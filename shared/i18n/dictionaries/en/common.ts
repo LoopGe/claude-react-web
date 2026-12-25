@@ -145,7 +145,6 @@ export const en = {
   'tab.about': 'About',
   'tab.openOnPhone': 'Open on phone',
   'tab.diagnostics': 'Diagnostics',
-  'tab.context': 'Context',
   'tab.usage': 'Usage',
   'tab.performance': 'Performance',
 

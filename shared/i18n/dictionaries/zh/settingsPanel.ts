@@ -40,21 +40,6 @@ export const zh = {
   'panel.display.pinnedTitle': '在顶部固定当前提问',
   'panel.display.resetInherit': '重置（继承全局）',
 
-  'panel.context.title': '上下文用量',
-  'panel.context.desc': '本会话上下文窗口的实时用量。',
-  'panel.context.autoCompactOff': '本会话已关闭自动压缩（由 CLI 报告）。',
-  'panel.context.autoCompactMarker': '标记位置表示对话会在何处自动压缩。',
-  'panel.context.autoCompactWhere':
-    '自动压缩窗口可在新建会话表单中设置，也可在会话中用 CLI 的 /autocompact 命令调整。',
-  'panel.context.compositionTitle': '上下文构成',
-  'panel.context.compositionDesc':
-    '每一轮都会把整个窗口发给模型：系统提示（CLAUDE.md、环境信息、内置与 MCP 工具的工具定义）、已发现的技能与代理定义、记忆文件，以及到目前为止的对话。SDK 会在窗口顶部留一段缓冲区供自动压缩使用，剩下的是可用空间。',
-  'panel.context.resumeHint': '恢复会话后才能加载上下文明细。',
-  'panel.context.detailsTitle': '详情',
-  'panel.context.detailsDesc': '各代理的 token 开销与原始用量数据。',
-  'panel.context.agentsSummary': '代理：{count} 个，{tokens}',
-  'panel.context.detailed': '详细构成',
-  'panel.context.detailedLoading': '详细构成（加载中…）',
   'panel.locked.native': '原生 provider 不支持此功能。',
   'panel.context.loading': '正在加载构成…',
   'panel.context.mcpServers': 'MCP 服务器',

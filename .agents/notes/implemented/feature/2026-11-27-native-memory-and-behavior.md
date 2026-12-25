@@ -199,7 +199,7 @@ land on the next turn, and worktree sessions get the worktree's checked-out
 rules plus the origin's local/ancestor rules without double injection. The
 Bash prefix behavior is addressed at its root (stated semantics) rather than
 policed. The prompt grows by the memory chain + behavior suite + environment
-block; the Context tab shows where it goes, and the stable base stays
+block; the context composition table shows where it goes, and the stable base stays
 session-stable with a byte-stable same-day overlay.
 
 The neutral-core boundary holds: the seventh port crosses only neutral

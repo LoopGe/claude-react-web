@@ -30,7 +30,7 @@ import type { ChatKey } from '../shared/i18n/dictionaries/en/chat'
  *  deliberately NARROW SUBSET of SettingsTab in components/SettingsPanel.tsx
  *  (only tabs some local command actually targets) — not a mirror of it, so
  *  adding a panel tab does not imply a member here. */
-export type SettingsTabName = 'general' | 'context' | 'hooks' | 'plugins' | 'mcp'
+export type SettingsTabName = 'general' | 'hooks' | 'plugins' | 'mcp'
 
 export interface ClearSessionOptions {
   deleteTranscript?: boolean

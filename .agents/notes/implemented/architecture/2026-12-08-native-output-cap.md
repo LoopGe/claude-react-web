@@ -133,7 +133,7 @@ Why this shape:
 - `AUTOCOMPACT_MAX_OUTPUT_FLOOR` (20,000) is the same discipline the CLI uses (`window − min(maxOutput, 20000) − …`). At the old 16k cap every existing threshold is byte-identical; a larger cap leaves the trigger where it was up to the 20k ceiling.
 - A percentage reserve would be algebraically redundant: `min(ratio·W, W − p·W) = W · min(ratio, 1 − p)`. The percentage knob already exists as `nativeAutoCompactRatio`. The [in-turn compaction change](../feature/2026-12-16-native-mid-turn-compaction.md) adds an absolute headroom knob (`nativeAutoCompactHeadroomTokens`, default 65536) and moves the ratio default to 0.8; the output reserve itself is unchanged.
 
-`getContextUsage` also returns `outputMaxTokens` and `outputCapSource`. Appdebug and the raw usage payload show them; the Context tab does **not** render the cap yet (deferred — see Consequences).
+`getContextUsage` also returns `outputMaxTokens` and `outputCapSource`. Appdebug and the raw usage payload show them; the context composition surfaces (ContextOrb popover / side-panel Context page) do **not** render the cap yet (deferred — see Consequences).
 
 ### 7. Observability and live application
 
@@ -174,7 +174,7 @@ Why this shape:
 - **Cost:** five resolution tiers plus a two-level facts cache. The cap is clamped by the context window and can never exceed a provider-declared fact; a profile edit needs the existing respawn flow, while global edits are live.
 - **Documented gap (deliberate):** a fact-less gateway's undeclared route inherits the profile/global value. If the endpoint enforces a lower maximum, the first turn fails visibly with the provider's message naming the allowed maximum; the settings card is the fix. No hidden retry exists.
 - **Documented gap (deliberate):** context-window facts are not shipped in this change (user decision, 2026-12-08). A 200k route without discovery or a profile override still reports the 1M fallback; the output cap clamp cannot fix that.
-- **Documented gap (deliberate):** the resolved cap/source are available on the full `getContextUsage` payload and appdebug, but the Context tab does not render them yet. Adding that row is a UI change of its own.
+- **Documented gap (deliberate):** the resolved cap/source are available on the full `getContextUsage` payload and appdebug, but the context composition surfaces do not render them yet. Adding that row is a UI change of its own.
 - **Documented gap:** the lightweight `GET /config` response does not carry the global cap; the settings hint reads `globalMaxOutputTokens` from `GET /profiles`. The full config's profile listing carries the per-profile fields for completeness.
 - **Forward compatibility:** the two profile fields are optional, so old configs load unchanged. The shipped catalog and `DEFAULT_OUTPUT_CAP` are client-safe (the settings hints import them directly).
 - **Not changed:** `DEFAULT_MAX_TOKENS` remains the hard fallback and the structured-output explicit cap; aux call caps, the thinking-budget clamp, the context-window resolution, and the auto-compact ratio knob are untouched.

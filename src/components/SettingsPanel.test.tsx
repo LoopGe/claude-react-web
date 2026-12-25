@@ -41,7 +41,7 @@ function renderPanel(opts: {
   session?: SessionInfo
   globalPrefs?: Record<string, unknown>
   /** Tab to deep-link into. Defaults to 'mcp' (the historical callers). */
-  tab?: 'general' | 'appearance' | 'mcp' | 'context' | 'skills' | 'plugins' | 'hooks' | 'usage'
+  tab?: 'general' | 'appearance' | 'mcp' | 'skills' | 'plugins' | 'hooks' | 'usage'
   /** Plugin-tab tests feed a command so a plugin group renders. */
   commands?: SlashCommand[]
   /** Optional plugin registry entries (e.g. session-settings contributions). */
@@ -551,7 +551,7 @@ describe('SettingsPanel MCP source grouping', () => {
 
 })
 
-describe('SettingsPanel Context / Skills tab split', () => {
+describe('SettingsPanel Skills tab detailed breakdown', () => {
   const detailedUsage = {
     totalTokens: 50000,
     maxTokens: 200000,
@@ -592,78 +592,27 @@ describe('SettingsPanel Context / Skills tab split', () => {
     })
   })
 
-  /** The composition block: a plain div inside the group body (NOT a
-   *  .settings-section — nesting one inside the .settings-group would
-   *  double its chrome). */
-  const compositionSection = (container: HTMLElement) =>
-    container.querySelector('.settings-context-composition')
-
-  it('moves the skill policy card to the Skills tab and keeps it off Context', async () => {
+  it('keeps the skill policy card on the Skills tab', async () => {
     const { container } = renderPanel({ tab: 'skills' })
     // 'Skill policy' now comes from the static group head; assert text only
     // the CARD renders (a mode-card title) so a card regression can't hide
     // behind the boilerplate.
     await waitFor(() => expect(container.textContent).toContain('Inherit (use global)'))
-    // The Skills tab wants the skills token detail too, so the detailed
-    // fetch fires here as well (one-shot guard shared with Context). The
-    // GET now carries an AbortSignal — assert the 2-arg shape, a 1-arg
-    // expectation would fail (and a 1-arg negative would pass vacuously).
+    // The Skills tab wants the skills token detail, so the detailed fetch
+    // fires on open. The GET carries an AbortSignal — assert the 2-arg
+    // shape, a 1-arg expectation would fail (and a 1-arg negative would
+    // pass vacuously).
     await waitFor(() =>
       expect(api.get).toHaveBeenCalledWith('/sessions/s1/context-usage', expect.anything()))
     await waitFor(() => expect(container.textContent).toContain('Skills:'))
     expect(container.textContent).toContain('Reload skills')
-
-    const { container: ctx } = renderPanel({ tab: 'context' })
-    await waitFor(() => expect(ctx.textContent).toContain('Context composition'))
-    expect(ctx.textContent).not.toContain('Skill policy')
-    expect(ctx.textContent).not.toContain('Reload skills')
-  })
-
-  it('auto-loads the detailed breakdown on Context open and renders kind-badged rows with the legend', async () => {
-    const { container } = renderPanel({ tab: 'context' })
-    await waitFor(() => expect(container.textContent).toContain('System prompt'))
-
-    const section = compositionSection(container)
-    expect(section, 'composition section').toBeDefined()
-    // Exactly the canonical categories rows — no supplement duplicates of
-    // memoryFiles/mcpTools while the categories list is present.
-    expect(section!.querySelectorAll('.settings-kv-row')).toHaveLength(5)
-    expect(section!.querySelector('.ctx-kind-used')).not.toBeNull()
-    expect(section!.querySelector('.ctx-kind-free')).not.toBeNull()
-    expect(section!.querySelector('.ctx-kind-deferred')).not.toBeNull()
-    expect(section!.querySelector('.ctx-kind-buffer')).not.toBeNull()
-    expect(section!.textContent).toContain('auto-compact reserve')
-    expect(section!.textContent).toContain('not injected (awareness only)')
-    // Sub-1% rows render '<1%' instead of a rounding-to-zero '0%'
-    // (MCP tools: 1500 / 200000 = 0.75%).
-    expect(section!.textContent).toContain('<1%')
-  })
-
-  it('falls back to memoryFiles/mcpTools supplement rows when the payload has no categories', async () => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/context-usage')) {
-        const { categories: _omitted, ...rest } = detailedUsage
-        return Promise.resolve({ usage: rest })
-      }
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
-      return Promise.resolve({})
-    })
-
-    const { container } = renderPanel({ tab: 'context' })
-    await waitFor(() => expect(container.textContent).toContain('Memory files'))
-
-    const section = compositionSection(container)!
-    expect(section.querySelectorAll('.settings-kv-row')).toHaveLength(2)
-    // No canonical rows → no kind legend (nothing to explain).
-    expect(section.querySelector('.ctx-kind-legend')).toBeNull()
   })
 
   it('does not fetch the detailed breakdown for a dormant session', async () => {
     // /context-usage is a live-Query-only control read (the server 410s it
     // for dormant sessions) — the auto-load must stay gated on running.
     const { container } = renderPanel({
-      tab: 'context',
+      tab: 'skills',
       session: { id: 's1', running: false, terminated: false } as unknown as SessionInfo,
     })
     await new Promise((res) => setTimeout(res, 0))
@@ -674,7 +623,7 @@ describe('SettingsPanel Context / Skills tab split', () => {
         String(u).endsWith('/context-usage')).length
     expect(contextUsageCalls()).toBe(0)
     // And the tab says why there is no breakdown instead of a silent blank.
-    expect(container.textContent).toContain('Resume the session to load the context breakdown.')
+    expect(container.textContent).toContain('Resume the session to load the skill token breakdown.')
   })
 
   it('offers a retry on the Skills tab when the detailed fetch fails, and recovers', async () => {
@@ -709,32 +658,6 @@ describe('SettingsPanel Context / Skills tab split', () => {
     expect(container.textContent).not.toContain("Couldn't load the skill token breakdown")
   })
 
-  it('surfaces the failed breakdown on the Context tab too, with a retry', async () => {
-    // The Skills tab has its own error hint; the composition section on the
-    // Context tab must not render a silent blank on the same failure.
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/context-usage')) return Promise.reject(new Error('timed out'))
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
-      return Promise.resolve({})
-    })
-
-    const { container } = renderPanel({ tab: 'context' })
-    await waitFor(() =>
-      expect(container.textContent).toContain("Couldn't load the breakdown"))
-    expect(compositionSection(container)!.textContent).toContain('retry')
-
-    // Recover + retry → rows land.
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/context-usage')) return Promise.resolve({ usage: detailedUsage })
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
-      return Promise.resolve({})
-    })
-    fireEvent.click(compositionSection(container)!.querySelector('.settings-reset-link')!)
-    await waitFor(() => expect(container.textContent).toContain('System prompt'))
-  })
-
   it('refetches the token breakdown after Reload skills (one-shot guard re-armed)', async () => {
     const { container } = renderPanel({ tab: 'skills' })
     await waitFor(() => expect(container.textContent).toContain('Skills:'))
@@ -754,14 +677,6 @@ describe('SettingsPanel Context / Skills tab split', () => {
     await waitFor(() => expect(contextUsageCalls()).toBe(before + 1))
   })
 
-  it('tells a dormant session to resume before the skill breakdown can load', async () => {
-    const { container } = renderPanel({
-      tab: 'skills',
-      session: { id: 's1', running: false, terminated: false } as unknown as SessionInfo,
-    })
-    await waitFor(() =>
-      expect(container.textContent).toContain('Resume the session to load the skill token breakdown.'))
-  })
 })
 
 describe('SettingsPanel grouped tab nav', () => {
@@ -808,7 +723,7 @@ describe('SettingsPanel grouped tab nav', () => {
     expect(leafBtns(container).map((b) => b.textContent)).toEqual(['Skills', 'Tools', 'Hooks'])
     clickBtn(() => groupBtns(container), 'Diagnostics')
     await waitFor(() => expect(activeGroup(container)).toBe('Diagnostics'))
-    expect(leafBtns(container).map((b) => b.textContent)).toEqual(['Context', 'Usage', 'Diagnostics'])
+    expect(leafBtns(container).map((b) => b.textContent)).toEqual(['Usage', 'Diagnostics'])
   })
 
   it('deep-links into a leaf via tabRequest and activates the leaf’s group', () => {

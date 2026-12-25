@@ -230,10 +230,10 @@ describe('useAppOverlays — openSettingsTab deep-link', () => {
     // A second call for a different tab produces a strictly greater nonce —
     // the SettingsPanel re-apply contract keys on the nonce, not the tab value,
     // so a stale request must never be reused.
-    act(() => result.current.openSettingsTab('s1', 'context'))
+    act(() => result.current.openSettingsTab('s1', 'general'))
     expect(result.current.settingsTabRequest).toEqual({
       sessionId: 's1',
-      tab: 'context',
+      tab: 'general',
       nonce: 2,
     })
     expect(result.current.settingsTabRequest!.nonce).toBeGreaterThan(1)

@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-The SettingsPanel Context tab's composition table is empty for `native`
+The context composition table is empty for `native`
 sessions: `NativeSession.getContextUsage()` returned only the lite shape
 (`totalTokens` / `maxTokens` / `model` / `autoCompactThreshold`), while the
 client renders rows exclusively from the detailed payload's `categories`
@@ -87,7 +87,7 @@ is a core usage scenario here.
 per-node prices over the durable log with shadow-price events for
 compaction, because its UI is projection-driven and must survive
 restart/reconnect/pagination. Our detailed payload is a lazy REST pull
-fetched when the Context/Skills tab opens; a durable projection would add
+fetched when the context composition surfaces / Skills tab open; a durable projection would add
 log events, state schemas and migration surface for a table nobody reads
 continuously. The residual also removes the reason to price messages at
 all on the hot path.
@@ -123,7 +123,7 @@ neutrality pins.
 The composition reads the session's effective tool snapshot
 (`this.tools` / `mcpToolServers`), which `rebuildTools()` refreshes. The
 constructor's rebuild runs before the fire-and-forget MCP connect pass
-settles, so a pre-turn reader (the Context tab opened right after
+settles, so a pre-turn reader (the context composition view opened right after
 create/resume) saw no MCP row until a turn ran `rebuildTools` — an
 intermittent "MCP missing after restart, gone after a message" gap, proven
 by a fresh-session probe (pre-turn MCP absent, post-turn present). The

@@ -33,8 +33,6 @@ import { useControlErrorText } from '../i18n/errorText'
 import { mcpDiagnostic } from '../../shared/mcp-types'
 import { McpToolRow } from './McpToolsList'
 import { CopyButton } from './ToolCard'
-import { ContextBar } from './ContextBar'
-import { ContextComposition } from './ContextComposition'
 import { IconChevronUp, IconChevronDown, IconLoader, IconSparkles, IconTerminal } from './icons/ToolIcons'
 import { EmptyState } from './EmptyState'
 import { Skeleton } from './Skeleton'
@@ -64,14 +62,14 @@ import ToolsTab from './tools/ToolsTab'
 const McpInstaller = lazy(() =>
   import('./McpInstaller').then((m) => ({ default: m.McpInstaller })),
 )
-import { formatTokens, formatJson } from '../utils/format'
+import { formatTokens } from '../utils/format'
 import { pluginTagOf } from '../utils/text'
 import type { ContextUsage } from '../types/context-usage'
 import { Checkbox, Radio } from './ui/FormControls'
 
 // Session-scoped leaves only. Agent definitions and server performance
 // metrics are app-wide and live in GlobalSettingsModal.
-type SettingsTab = 'general' | 'appearance' | 'context' | 'skills' | 'hooks' | 'plugins' | 'mcp' | 'usage' | 'tools' | 'diagnostics'
+type SettingsTab = 'general' | 'appearance' | 'skills' | 'hooks' | 'plugins' | 'mcp' | 'usage' | 'tools' | 'diagnostics'
 
 // Two-level nav grouping (see SettingsTabNav). The tab state stays a flat
 // leaf key; grouping is purely presentational, so the tabRequest deep link
@@ -92,9 +90,7 @@ interface Props {
   agents?: AgentInfo[]
   /** Live context-usage pushed over the WebSocket (the "lite" shape from
    *  session-pump.ts: totalTokens/maxTokens/rawMaxTokens/percentage/model).
-   *  Enough to paint ContextBar immediately, with zero blocking SDK round-
-   *  trip. The full breakdown (skills/agents/memoryFiles/categories) is
-   *  fetched once the user opens the Context or Skills tab — see
+   *  Combined with the detailed fetch for the Skills tab — see
    *  loadDetailedUsage(). */
   contextUsage?: ContextUsage | null
   /** Nonce-stamped request to switch tabs (the `/mcp` local command). The
@@ -115,17 +111,15 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // instances — useId guarantees document-unique values.
   const panelUid = useId()
   // Full context-usage breakdown from the (blocking) REST endpoint. Null
-  // until it is fetched — now automatic when the Context or Skills tab
-  // opens (see the effect near loadDetailedUsage()).
-  // ContextBar itself runs off the WS-pushed `contextUsage` prop and never
-  // waits on this.
+  // until it is fetched — now automatic when the Skills tab opens (see the
+  // effect near loadDetailedUsage()).
   const [detailedUsage, setDetailedUsage] = useState<ContextUsage | null>(null)
   // True when the last detailed-fetch attempt failed — the Skills tab offers
-  // a retry link (on the Context tab the raw-JSON disclosure is the retry
-  // path). Cleared on the next successful read.
+  // a retry link. Cleared on the next successful read.
   const [usageError, setUsageError] = useState(false)
   const [loadingUsage, setLoadingUsage] = useState(false)
-  // One-shot guard so re-opening a <details> doesn't re-fire the request.
+  // One-shot guard so switching away from and back to the Skills tab doesn't
+  // re-fire the request.
   const usageFetchedRef = useRef(false)
   // Session usage (cost / duration / rate limits) — pull-only, fetched on
   // demand when the Usage tab mounts (UsagePanel's mount effect calls
@@ -199,7 +193,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   const pluginsAutoLoadedRef = useRef(false)
   // Active tab. Mirrors the global settings modal's tabbed layout so the
   // session panel reads as one long scroll no more — each concern is its
-  // own tab (General controls, Context usage, Plugins, MCP servers).
+  // own tab (General controls, Plugins, MCP servers).
   const [tab, setTab] = useState<SettingsTab>('general')
   const t = useT('settingsPanel')
   const tSettings = useT('settings')
@@ -237,7 +231,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       key: 'diagnostics',
       label: t('tab.diagnostics'),
       tabs: [
-        { key: 'context', label: t('tab.context') },
         { key: 'usage', label: t('tab.usage') },
         { key: 'diagnostics', label: t('tab.diagnostics') },
       ],
@@ -361,9 +354,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     // NOTE: /context-usage is intentionally NOT fetched here. It's a
     // blocking SDK control request that hangs the whole panel open while
     // the subprocess is mid-turn or the proxy init handshake stalls.
-    // ContextBar runs off the WebSocket-pushed `contextUsage` prop
-    // instead (zero round-trip); the full breakdown is lazy-loaded only
-    // when a detail section is expanded — see loadDetailedUsage().
+    // The detailed breakdown is lazy-loaded when the Skills tab opens
+    // — see loadDetailedUsage(). The live `contextUsage` prop is merged in.
 
     // mcp-status forwards an SDK control request to the subprocess and
     // depends on its init handshake — for a non-running session the server
@@ -415,16 +407,15 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     return () => { cancelled = true }
   }, [session.id, session.firstPartyRevision])
 
-  // Lazy-load the full context-usage breakdown (skills / agents /
-  // memoryFiles / mcpTools / categories). This is the BLOCKING SDK control
-  // request we deliberately keep off the panel-open path; it fires when the
-  // user opens the Context or Skills tab (see the effect below) or expands
-  // the raw-JSON disclosure. Fetched once per panel mount.
+  // Lazy-load the detailed context-usage breakdown (the Skills tab reads
+  // its `skills` section). This is the BLOCKING SDK control request we
+  // deliberately keep off the panel-open path; it fires when the user opens
+  // the Skills tab (see the effect below). Fetched once per panel mount.
   // Monotonic token for the detailed fetch. reloadSkills re-arms the
-  // one-shot guard mid-flight, so two GETs CAN overlap (retry link /
-  // disclosure / reload are independent entry points); only the LATEST
-  // request may write state — a stale pre-reload response landing last
-  // must not silently overwrite fresh numbers.
+  // one-shot guard mid-flight, so two GETs CAN overlap (retry link / reload
+  // are independent entry points); only the LATEST request may write state —
+  // a stale pre-reload response landing last must not silently overwrite
+  // fresh numbers.
   const usageFetchSeqRef = useRef(0)
   // The GET is a blocking SDK control request serialized on the CLI
   // subprocess — a superseded request is aborted, not just ignored, so it
@@ -457,38 +448,30 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       })
   }, [session.id, session.running])
 
-  // Opening the Context or Skills tab IS the request for the breakdown —
-  // don't make the user expand a disclosure to trigger it. Same one-shot
-  // guard as above makes this idempotent with the disclosure's own
-  // onOpenChange trigger. Deferred through setTimeout so the synchronous
-  // setLoadingUsage inside loadDetailedUsage never runs during the effect
-  // body (react-hooks/set-state-in-effect — same shape as the plugins
-  // auto-load effect below).
+  // Opening the Skills tab IS the request for the breakdown. The one-shot
+  // guard above makes this idempotent. Deferred through setTimeout so the
+  // synchronous setLoadingUsage inside loadDetailedUsage never runs during
+  // the effect body (react-hooks/set-state-in-effect — same shape as the
+  // plugins auto-load effect below).
   useEffect(() => {
-    if (tab !== 'context' && tab !== 'skills') return
+    if (tab !== 'skills') return
     if (!session.running || session.terminated) return
     const t = setTimeout(() => loadDetailedUsage(), 0)
     return () => clearTimeout(t)
   }, [tab, session.running, session.terminated, loadDetailedUsage])
 
-  // Merge: WS-pushed lite usage paints the bar and keeps tracking every
-  // turn; the detailed REST payload (when loaded) supplies the extra
-  // breakdown sections (skills/agents/memoryFiles/mcpTools). We spread
-  // detailedUsage FIRST and contextUsage LAST so the live lite fields
-  // (totalTokens/maxTokens/percentage/model) always win — otherwise the
-  // one-shot detailed snapshot would shadow the live prop and freeze the
-  // ContextBar at the moment the user first expanded the breakdown.
-  // Memoized on identity: a fresh literal every render would defeat
-  // ContextComposition's memo (re-render on every unrelated panel state
-  // change, e.g. title typing).
+  // Merge: WS-pushed lite usage keeps tracking every turn; the detailed REST
+  // payload (when loaded) supplies the skills breakdown for the Skills tab.
+  // We spread detailedUsage FIRST and contextUsage LAST so the live lite
+  // fields (totalTokens/maxTokens/percentage/model) always win — otherwise
+  // the one-shot detailed snapshot would shadow the live prop and freeze the
+  // numbers at the moment the user first opened the Skills tab. Memoized on
+  // identity: a fresh literal every render would re-render every consumer on
+  // unrelated panel state changes (e.g. title typing).
   const usage: ContextUsage | null = useMemo(
     () => (detailedUsage || contextUsage ? { ...detailedUsage, ...contextUsage } : null),
     [detailedUsage, contextUsage],
   )
-
-  // ── Auto-compact window ──
-  // Display-only (ContextBar): the drag-to-pin feature was removed. Set the
-  // window on the New session form or mid-session via the CLI's /autocompact.
 
   const runAndRefresh = async (fn: () => Promise<{ session: SessionInfo }>) => {
     setBusy(true)
@@ -1240,105 +1223,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             onChange={(mode) => void changePref({ transcriptDetail: mode })}
           />
         </SettingsRow>
-      </section>
-      </div>
-      )}
-
-      {tab === 'context' && (
-      <div className="settings-stack">
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.context.title')}</h4>
-          <span className="settings-group-desc">{t('panel.context.desc')}</span>
-        </div>
-        <div className="settings-group-body">
-          {/* ContextBar runs off the WS-pushed lite usage — paints instantly,
-              no blocking request. The full breakdown (composition table and
-              agents below) comes from the detailed fetch, which the tab-open
-              effect fires automatically for running sessions. */}
-          <ContextBar usage={usage} />
-          <span className="hint">
-            {usage?.autoCompactEnabled === false
-              ? t('panel.context.autoCompactOff')
-              : t('panel.context.autoCompactMarker')}
-          </span>
-          <span className="hint">
-            {t('panel.context.autoCompactWhere')}
-          </span>
-        </div>
-      </section>
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.context.compositionTitle')}</h4>
-          <span className="settings-group-desc">
-            {t('panel.context.compositionDesc')}
-          </span>
-        </div>
-        <div className="settings-group-body">
-          {/* Composition table — the SDK's canonical categories rows
-              (kind-badged). Skill loading policy and the per-skill token
-              detail live on their own Skills tab. error is gated on
-              liveness: a dormant session gets the resume hint below instead
-              of a retry that would silently no-op. */}
-          <ContextComposition
-            usage={usage}
-            loading={loadingUsage}
-            error={usageError && session.running}
-            onRetry={loadDetailedUsage}
-          />
-          {!session.running && !session.terminated && (
-            <span className="hint">{t('panel.context.resumeHint')}</span>
-          )}
-        </div>
-      </section>
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.context.detailsTitle')}</h4>
-          <span className="settings-group-desc">{t('panel.context.detailsDesc')}</span>
-        </div>
-        <div className="settings-group-body">
-          {usage?.agents && (
-            <AnimatedDetails
-              className="settings-detail"
-              summary={t('panel.context.agentsSummary', {
-                count: usage.agents.agents?.length ?? 0,
-                tokens: formatTokens(usage.agents.tokenCount),
-              })}
-            >
-              <div className="settings-detail-body">
-                {usage.agents.agents?.map((a, i) => (
-                  <div key={i} className="settings-kv-row">
-                    <code>{a.agentType}</code>
-                    <span className="settings-kv-source">{a.source}</span>
-                    <span className="settings-kv-tokens">{formatTokens(a.tokens)}</span>
-                  </div>
-                ))}
-              </div>
-            </AnimatedDetails>
-          )}
-          {/* Always-present disclosure: opening it triggers the lazy fetch of
-              the full breakdown (a no-op when the tab-open effect already
-              fired — the one-shot guard dedupes). */}
-          <AnimatedDetails
-            className="settings-detail"
-            onOpenChange={(nextOpen) => { if (nextOpen) loadDetailedUsage() }}
-            summary={!detailedUsage && loadingUsage
-              ? t('panel.context.detailedLoading')
-              : t('panel.context.detailed')}
-          >
-            <pre className="tool-input settings-raw-pre">
-              {detailedUsage
-                ? formatJson(detailedUsage)
-                : loadingUsage
-                  ? t('state.loading')
-                  : usage
-                    ? formatJson(usage)
-                    : '-'}
-            </pre>
-          </AnimatedDetails>
-        </div>
       </section>
       </div>
       )}

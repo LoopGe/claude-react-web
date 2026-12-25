@@ -1,16 +1,16 @@
-// Context-composition breakdown for the SettingsPanel's Context tab.
+// Context-composition breakdown body for the ContextOrb popover.
 //
-// Body content only: the hosting .settings-group carries the title and the
-// static "what a context window holds" explainer in its settings-group-head
-// (same pattern as every other tab). The live table is driven by the SDK's
-// canonical `categories` rows. Rows are classified on `kind` — never on the
-// English `name` — so new SDK categories render with no changes here (see
-// ContextUsage.categories in types/context-usage.ts). memoryFiles / mcpTools ride
-// in as supplement rows only when the payload carries no categories (older
-// SDK shapes); the per-server MCP section below is a deliberate DRILL-DOWN
-// of the mcp_tools / mcp_instructions category rows (which stay totals) —
-// the same tokens appear twice by design, once as a row, once split by
-// server, so those views must not be summed together.
+// Body content only: the hosting .ctx-orb-pop carries the chrome. The live
+// table is driven by the SDK's canonical `categories` rows (or the
+// structured buckets view when present). Rows are classified on `kind` —
+// never on the English `name` — so new SDK categories render with no
+// changes here (see ContextUsage.categories in types/context-usage.ts).
+// memoryFiles / mcpTools ride in as supplement rows only when the payload
+// carries no categories (older SDK shapes); the per-server MCP section
+// below is a deliberate DRILL-DOWN of the mcp_tools / mcp_instructions
+// category rows (which stay totals) — the same tokens appear twice by
+// design, once as a row, once split by server, so those views must not be
+// summed together.
 
 import { memo } from 'react'
 import type { ContextUsage } from '../types/context-usage'
@@ -98,8 +98,8 @@ export const ContextComposition = memo(function ContextComposition({
    *  instead of an empty section. */
   loading?: boolean
   /** True when the last detailed-fetch attempt failed — without this the
-   *  empty area below the explainer would look like "no data" instead of
-   *  a failed read (the Skills tab has its own copy of this hint). */
+   *  empty area would look like "no data" instead of a failed read (the
+   *  Skills tab has its own copy of this hint). */
   error?: boolean
   /** Retry callback for the error hint (loadDetailedUsage). */
   onRetry?: () => void
@@ -200,10 +200,9 @@ export const ContextComposition = memo(function ContextComposition({
   const mcpServers = mcpServerRows(usage)
 
   return (
-    // Plain div inside the .settings-group body — a nested .settings-section
-    // or a second card chrome would double the group's own. This class only
-    // carries the inner stack spacing between the rows and the state hints;
-    // the group body's flex gap handles the rest.
+    // Plain div inside the popover body — no card chrome of its own. This
+    // class only carries the inner stack spacing between the rows and the
+    // state hints; the host popover body handles the rest.
     <div className="settings-context-composition">
       {rows.length > 0 ? (
         // Plain wrapper — .settings-detail-body's margin-top would stack
@@ -284,8 +283,7 @@ export const ContextComposition = memo(function ContextComposition({
       {/* Failure hint renders BESIDE the rows too: a failed refresh with
           stale rows still displayed must not read as current numbers (the
           Skills tab flags the same state as "showing last known numbers").
-          The caller passes error only for live sessions — a dormant one
-          gets the resume hint there instead of a retry that no-ops. */}
+          Callers pass error only for live sessions. */}
       {error && (
         <span className="hint">
           {rows.length > 0

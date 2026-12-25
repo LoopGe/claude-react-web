@@ -25,7 +25,7 @@ server-side, so a session with zero messages reports ~6%.
 Three things read that pre-turn zero:
 
 1. `ContextBar` (via the seed probe's cached snapshot) — the visible 0%.
-2. The Context tab's composition table — correct, because it never looked at
+2. The context composition table — correct, because it never looked at
    the total to price its rows.
 3. The auto-compact gate — `runAutoCompact` compared `totalTokens < threshold`
    and returned early, so a pre-turn reading meant "no pressure". It was only
@@ -95,7 +95,7 @@ than being resized to flatter the estimate.
 
 ## Alternatives considered
 
-**Fix the display only** — have the Context tab derive its percentage from the
+**Fix the display only** — have the context composition table derive its percentage from the
 categories it was already shown, leaving native's `totalTokens` as pure
 accounting. Rejected: it leaves the third consumer (the compaction gate) reading
 a number that cannot answer its question, and it makes the bar and the panel

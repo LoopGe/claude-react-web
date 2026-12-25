@@ -115,7 +115,6 @@ export const zh = {
   'tab.about': '关于',
   'tab.openOnPhone': '手机访问',
   'tab.diagnostics': '诊断',
-  'tab.context': '上下文',
   'tab.usage': '用量',
   'tab.performance': '性能',
 

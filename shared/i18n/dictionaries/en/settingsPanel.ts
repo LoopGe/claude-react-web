@@ -50,22 +50,6 @@ export const en = {
   'panel.display.pinnedTitle': 'Show pinned current question header',
   'panel.display.resetInherit': 'Reset (inherit global)',
 
-  // ── Context tab ──
-  'panel.context.title': 'Context usage',
-  'panel.context.desc': "Live usage of this session's context window.",
-  'panel.context.autoCompactOff': 'Auto-compact is off for this session (CLI-reported).',
-  'panel.context.autoCompactMarker': 'The marker shows when the conversation auto-compacts.',
-  'panel.context.autoCompactWhere':
-    "Set the auto-compact window on the New session form, or mid-session with the CLI's /autocompact command.",
-  'panel.context.compositionTitle': 'Context composition',
-  'panel.context.compositionDesc':
-    'Each turn sends the model the whole window: the system prompt (CLAUDE.md, environment info, tool schemas for built-in and MCP tools), discovered skills and agent definitions, memory files, and the conversation so far. The SDK keeps a buffer at the top of the window for auto-compact; whatever is left is free space.',
-  'panel.context.resumeHint': 'Resume the session to load the context breakdown.',
-  'panel.context.detailsTitle': 'Details',
-  'panel.context.detailsDesc': 'Per-agent token cost and the raw usage payload.',
-  'panel.context.agentsSummary': 'Agents: {count}, {tokens}',
-  'panel.context.detailed': 'Detailed breakdown',
-  'panel.context.detailedLoading': 'Detailed breakdown (loading…)',
   'panel.locked.native': 'This feature is not supported by the native provider.',
   'panel.context.loading': 'Loading breakdown…',
   'panel.context.mcpServers': 'MCP servers',

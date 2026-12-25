@@ -1696,11 +1696,6 @@ button.tool-group-failed-jump:focus-visible {
   margin-top: var(--space-1-5);
 }
 .settings-skill-reload-row .settings-detail { flex: 1; min-width: 0; margin-top: 0; }
-.settings-raw-pre {
-  max-height: 200px;
-  overflow: auto;
-  margin-top: var(--space-1-5);
-}
 .settings-kv-row {
   font-size: var(--fs-sm);
   padding: var(--space-0-5) 0;
@@ -1726,12 +1721,12 @@ button.tool-group-failed-jump:focus-visible {
   background: var(--btn-hover-bg);
 }
 
-/* ── Context composition (SettingsPanel → Context tab) ─────────────
+/* ── Context composition (ContextOrb popover) ──────────────────────
    Kind badges reuse the exact theme token pairs the provenance badges
    use (accent/ok/warn), so dark and light themes stay in parity without
    any new colours. The wrapper is a plain div (never .settings-section —
-   the Context tab root already provides that chrome); it only re-creates
-   the section's flex-column gap for its own children. */
+   the popover provides the chrome); it only re-creates the flex-column
+   stack gap for its own children. */
 .settings-context-composition {
   display: flex;
   flex-direction: column;
