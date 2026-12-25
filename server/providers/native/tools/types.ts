@@ -37,6 +37,16 @@ export interface ToolContext {
    *  Tasks panel can watch the command while it runs. Best-effort and
    *  synchronous: a tool must never await (or fail on) a viewer. */
   onOutput?: (channel: TaskOutputChannel, chunk: Uint8Array) => void
+  /** Foreground-deadline promotion (backgroundable shell tools): when the
+   *  foreground wait budget expires, ask the task manager to move this call to
+   *  the background instead of killing it. The manager detaches the record —
+   *  resolving the loop with the promotion acknowledgement — while the child
+   *  keeps running and its real completion arrives as a task notification.
+   *  Returns true when the run is now backgrounded (newly promoted, or already
+   *  detached — no deadline then applies); false when no background record can
+   *  hold it (a direct run outside the manager, or a settled call) and the tool
+   *  must enforce its own deadline kill. */
+  promoteToBackground?: (timeoutMs: number) => boolean
   /** Process-sandbox execution for this call. Undefined = off (or
    *  bypassPermissions): spawn the raw argv. A defined execution rewrites the
    *  argv/env through confine(); a rejection fails the tool closed. */

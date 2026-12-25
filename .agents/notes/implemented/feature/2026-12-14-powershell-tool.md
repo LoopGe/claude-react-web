@@ -27,8 +27,10 @@ Bash (Bash stays for Unix-style commands). The tool mirrors the Bash contract:
   redirected output in the OEM codepage (CP936/GBK on a Chinese host), which
   would mojibake both the tool result and the task-output pane;
 - `[exit code: N]` marker, non-zero exit not `is_error`, bounded head+tail
-  output, timeout/abort tree-kill, `run_in_background` through the existing
-  shell task channel, `description` only for the permission prompt;
+  output, abort tree-kill, `run_in_background` through the existing shell task
+  channel, `description` only for the permission prompt. A foreground
+  `timeout_ms` expiry promotes the command to the background instead of
+  killing it ([foreground timeout promotion](2026-12-25-foreground-timeout-promotion.md));
 - same permission semantics as Bash: default/auto ask, acceptEdits uses the
   existing `isAutoApprovableEditPowerShell` whitelist, dontAsk denies, bypass
   allows.

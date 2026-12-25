@@ -119,11 +119,27 @@ export function taskNotificationXml(facts: TaskNotificationFacts): string {
  *  model complies by building its own `sleep` / `TaskOutput` wait
  *  loop; saying the notification comes on its own is what stops that. */
 export function genericLaunchAcknowledgement(taskId: string): string {
-  return `Task ${taskId} is running in the background.\n`
-    + 'You will be notified with its result when it completes — keep working meanwhile; '
+  return `Task ${taskId} is running in the background.\n` + backgroundNotificationContract(taskId)
+}
+
+/** The notification contract shared by every detach acknowledgement (generic
+ *  launch, promotion, Monitor). One wording so the anti-poll promise cannot
+ *  drift between detach paths. */
+function backgroundNotificationContract(taskId: string): string {
+  return 'You will be notified with its result when it completes — keep working meanwhile; '
     + 'do not poll, sleep, or end your turn waiting for it. '
     + `Use TaskOutput with task_id="${taskId}" only if you need its output before that notification arrives. `
     + 'The notification may arrive while you are waiting for the user — it is not their reply.'
+}
+
+/** The acknowledgement a still-foreground shell command gets when its
+ *  foreground wait budget expires and it is promoted to the background instead
+ *  of being killed (DSH/opencode promote-on-timeout). The first line names the
+ *  expired timeout and the task id; the rest is the same notification contract
+ *  as a launch detach, so the model keeps working and does not poll. */
+export function promotedAcknowledgement(taskId: string, timeoutMs: number): string {
+  return `Command still running after ${timeoutMs}ms — moved to background task ${taskId}.\n`
+    + backgroundNotificationContract(taskId)
 }
 
 type TerminalStatus = 'completed' | 'failed' | 'stopped'
@@ -338,6 +354,21 @@ export class NativeTaskManager {
       if (record.state === 'foreground') detached = this.detach(record) || detached
     }
     return detached
+  }
+
+  /** Promote a foreground task whose wait budget expired (DSH/opencode
+   *  promote-on-timeout): detach it with the timeout acknowledgement so the
+   *  command keeps running and its real completion arrives as a task
+   *  notification instead of being killed. True when the record is now
+   *  backgrounded — including one that was already detached (host detach or
+   *  run_in_background), where no deadline applies and no second frame is
+   *  emitted. False for an unknown or settled record: the caller (a direct tool
+   *  run with no manager) then enforces its own deadline kill. */
+  promote(toolUseId: string, timeoutMs: number): boolean {
+    const record = this.records.get(toolUseId)
+    if (!record || record.state === 'terminal') return false
+    if (record.state === 'background') return true
+    return this.detach(record, promotedAcknowledgement(record.metadata.toolUseId, timeoutMs))
   }
 
   /** Never waits for a running task: a backgrounded result is delivered as a
@@ -575,7 +606,7 @@ export class NativeTaskManager {
     record.outputSubs.clear()
   }
 
-  private detach(record: TaskRecord | undefined): boolean {
+  private detach(record: TaskRecord | undefined, acknowledgement?: string): boolean {
     if (!record || record.state !== 'foreground') return false
     record.state = 'background'
     record.removeParentListener()
@@ -600,7 +631,7 @@ export class NativeTaskManager {
     // acknowledgement — which carries the same "the notification comes to you"
     // contract the CLI's background acks do.
     record.resolveLoop({
-      text: record.metadata.launchAcknowledgement ?? genericLaunchAcknowledgement(record.metadata.toolUseId),
+      text: acknowledgement ?? record.metadata.launchAcknowledgement ?? genericLaunchAcknowledgement(record.metadata.toolUseId),
       isError: false,
     })
     return true

@@ -81,11 +81,45 @@ describe('bashTool', () => {
     expect(res.text).toContain('oops')
   })
 
-  it('times out and kills the command', async () => {
+  it('times out and kills the command without a task manager', async () => {
     const res = await bashTool.run({ command: 'sleep 5', timeout_ms: 200 }, ctx(process.cwd()))
     expect(res.isError).toBe(true)
     expect(res.text).toContain('timed out after 200ms')
   }, 10_000)
+
+  it('promotes at the deadline instead of killing when the task manager claims the run', async () => {
+    const promote = vi.fn((ms: number) => {
+      expect(ms).toBe(150)
+      return true
+    })
+    const res = await bashTool.run(
+      { command: 'sleep 0.4; echo SURVIVED', timeout_ms: 150 },
+      { ...ctx(process.cwd()), promoteToBackground: promote },
+    )
+    expect(promote).toHaveBeenCalledTimes(1)
+    expect(res.isError).toBeFalsy()
+    expect(res.text).toContain('SURVIVED')
+    expect(res.text.endsWith('[exit code: 0]')).toBe(true)
+  }, 15_000)
+
+  it('falls back to the deadline kill when no background record can take the run', async () => {
+    const res = await bashTool.run(
+      { command: 'sleep 5', timeout_ms: 200 },
+      { ...ctx(process.cwd()), promoteToBackground: () => false },
+    )
+    expect(res.isError).toBe(true)
+    expect(res.text).toContain('timed out after 200ms')
+  }, 10_000)
+
+  it('a run_in_background command has no timeout deadline', async () => {
+    const res = await bashTool.run(
+      { command: 'sleep 0.3; echo BGDONE', timeout_ms: 50, run_in_background: true },
+      ctx(process.cwd()),
+    )
+    expect(res.isError).toBeFalsy()
+    expect(res.text).toContain('BGDONE')
+    expect(res.text.endsWith('[exit code: 0]')).toBe(true)
+  }, 15_000)
 
   it('rejects an empty command', async () => {
     await expect(bashTool.run({ command: '' }, ctx(process.cwd()))).rejects.toThrow(ToolInputError)
@@ -311,6 +345,101 @@ describe('Bash input validation through the real loop', () => {
     await expect(manager.output('bash-1', {}))
       .resolves.toMatchObject({ text: expect.stringContaining('Unknown'), isError: true })
   })
+})
+
+describe('Bash foreground timeout promotion through the real loop', () => {
+  it('moves the command to the background at its deadline and delivers the real output as a task notification', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'bash-promote-loop-'))
+    try {
+      const started = join(dir, 'started')
+      const release = join(dir, 'release')
+      const script = join(dir, 'late.cjs')
+      await writeFile(script, [
+        "const fs = require('node:fs')",
+        'const [started, release] = process.argv.slice(2)',
+        "fs.writeFileSync(started, 'started')",
+        'const timer = setInterval(() => {',
+        '  if (!fs.existsSync(release)) return',
+        '  clearInterval(timer)',
+        "  console.log('LATE-OUTPUT')",
+        '}, 10)',
+      ].join('\n'), 'utf8')
+      const quote = (p: string) => `'${p.replaceAll("'", "'\\''")}'`
+      const command = `node ${quote(script)} ${quote(started)} ${quote(release)}`
+
+      const injected: TaskNotificationFacts[] = []
+      const managerFrames: OperationalFrame[] = []
+      const manager = new NativeTaskManager((f) => managerFrames.push(f), (n) => injected.push(n))
+
+      const start: CanonicalEvent = { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } }
+      const scripts: CanonicalEvent[][] = [
+        [
+          start,
+          { kind: 'block_start', index: 0, block: { type: 'tool_use', id: 'promote-1', name: 'Bash' } },
+          { kind: 'block_delta', index: 0, delta: { type: 'tool_input', json: JSON.stringify({ command, timeout_ms: 250 }) } },
+          { kind: 'block_end', index: 0 },
+          { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+        ],
+        [
+          start,
+          { kind: 'block_start', index: 0, block: { type: 'text' } },
+          { kind: 'block_delta', index: 0, delta: { type: 'text', text: 'still working' } },
+          { kind: 'block_end', index: 0 },
+          { kind: 'message_end', stopReason: 'end_turn', usage: { output_tokens: 5 } },
+        ],
+      ]
+      let call = 0
+      const requests: unknown[] = []
+      const deps: LoopDeps = {
+        stream: async function* (req) {
+          requests.push(structuredClone(await projectNativeHistoryToWire(req.messages, {}, req.signal)))
+          for (const ev of scripts[call++] ?? []) yield ev
+        },
+        tools: [bashTool],
+        cwd: dir,
+        tasks: manager,
+        requestPermission: async (_t, input) => ({ allowed: true, input }),
+        emit: () => {},
+        persistToolResult: () => {},
+        system: 'SYS',
+      }
+
+      const res = await runTurn(
+        deps, defaultFrameContext('sess'), [],
+        { role: 'user', content: [{ type: 'text', text: 'go' }] }, 'm1', new AbortController().signal,
+      )
+
+      expect(res.isError).toBe(false)
+      expect(res.finalText).toBe('still working')
+      // The command is blocked on its release file, so the deadline fired: the
+      // tool_result is the promotion acknowledgement — not an error, not the
+      // command's output.
+      const lastMsg = (requests[1] as Array<{ role: string; content: Array<{ type: string; tool_use_id?: string; is_error?: boolean; content?: Array<{ text: string }> }> }>).at(-1)!
+      const tr = lastMsg.content.find((b) => b.type === 'tool_result')!
+      expect(tr.tool_use_id).toBe('promote-1')
+      expect(tr.is_error).toBe(false)
+      expect(tr.content![0].text).toContain('moved to background task promote-1')
+      expect(tr.content![0].text).not.toContain('LATE-OUTPUT')
+      // Detach surfaced as a backgrounded shell task; no completion yet.
+      expect(managerFrames).toContainEqual(expect.objectContaining({
+        type: 'task/started', taskId: 'promote-1', taskType: 'local_bash', isBackgrounded: true,
+      }))
+      expect(injected).toHaveLength(0)
+
+      // Let the promoted command finish: the real output arrives as the task
+      // notification (the process survived the deadline; it was not killed).
+      await writeFile(release, 'release', 'utf8')
+      await vi.waitFor(() => expect(injected).toHaveLength(1), { timeout: 5000 })
+      expect(injected[0]).toMatchObject({ taskId: 'promote-1', toolUseId: 'promote-1', status: 'completed' })
+      expect(injected[0].result).toContain('LATE-OUTPUT')
+      expect(injected[0].result).toContain('[exit code: 0]')
+      expect(managerFrames).toContainEqual(expect.objectContaining({
+        type: 'task/notification', taskId: 'promote-1', status: 'completed',
+      }))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
 })
 
 describe('bashTool sandbox seam', () => {

@@ -819,6 +819,11 @@ export async function runTurn(
             // backgroundable, so `runForeground` has already registered the
             // record by the time the first byte arrives.
             onOutput: (channel, chunk) => deps.tasks.pushOutput(call.id, channel, chunk),
+            // Foreground-deadline promotion: a backgroundable shell tool whose
+            // wait budget expires asks the manager to detach instead of killing
+            // the command. The manager owns the record; a tool with no record
+            // (direct run) gets false and keeps its own deadline kill.
+            promoteToBackground: (timeoutMs) => deps.tasks.promote(call.id, timeoutMs),
             ...(deps.assertWriteAllowed ? { assertWriteAllowed: deps.assertWriteAllowed } : {}),
           })
         }
