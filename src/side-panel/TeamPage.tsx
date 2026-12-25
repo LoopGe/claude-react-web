@@ -836,41 +836,23 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       closeTaskEditor()
       return
     }
-    let current = task
-    if (detailsChanged || criteriaChanged) {
-      const updated = await updateTask(task, {
-        action: 'edit',
-        subject,
-        description: editDraft.description,
-        writeScopes: scopes,
-        ...(criteriaChanged ? { acceptanceCriteria: criteria } : {}),
-      })
-      if (!updated) return
-      current = updated
-    }
-    if (depsChanged) {
-      const updated = await updateTask(current, {
-        action: 'set_dependencies',
-        blockedBy: editDraft.blockedBy,
-      })
-      if (!updated) return
-      current = updated
-    }
-    let notifiedOwner: string | null = null
-    if (ownerChanged) {
-      const updated = await updateTask(current, {
-        action: 'reassign',
-        owner: editOwner === '' ? null : editOwner,
-      })
-      if (!updated) return
-      current = updated
-      if (editNotify && notifyActive(editOwner, true)) notifiedOwner = editOwner
-    }
+    // One atomic edit PATCH: only the changed field groups travel, with the
+    // CAS revision from before the edit; the server validates/applies them together.
+    const updated = await updateTask(task, {
+      action: 'edit',
+      ...(detailsChanged || criteriaChanged
+        ? { subject, description: editDraft.description, writeScopes: scopes }
+        : {}),
+      ...(criteriaChanged ? { acceptanceCriteria: criteria } : {}),
+      ...(depsChanged ? { blockedBy: editDraft.blockedBy } : {}),
+      ...(ownerChanged ? { owner: editOwner === '' ? null : editOwner } : {}),
+    })
+    if (!updated) return
     closeTaskEditor()
-    if (notifiedOwner !== null) {
-      const noticeError = await sendAssignmentNotice(current, notifiedOwner)
+    if (ownerChanged && editNotify) {
+      const noticeError = await sendAssignmentNotice(updated, editOwner)
       if (noticeError !== null) {
-        setTaskError(t('team.notifyFailedEdit', { id: current.id, name: notifiedOwner, error: noticeError }))
+        setTaskError(t('team.notifyFailedEdit', { id: updated.id, name: editOwner, error: noticeError }))
       }
     }
   }

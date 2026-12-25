@@ -153,6 +153,21 @@ describe('diffTeamSnapshots', () => {
     expect(events.map((event) => event.taskId)).toEqual(['task-1'])
   })
 
+  it('emits exactly one task event for a combined edit, preferring reassign precedence', () => {
+    const dep = task({ id: 'task-2', subject: 'Dependency' })
+    const before = task({ id: 'task-1', subject: 'Old', owner: 'worker', blockedBy: [] })
+    const after = task({
+      id: 'task-1', subject: 'New', owner: 'worker2', blockedBy: ['task-2'], revision: 2, updatedAt: 2_000,
+    })
+    const events = diffTeamSnapshots(
+      snapshot({ tasks: [before, dep] }),
+      snapshot({ tasks: [after, dep] }),
+    )
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ kind: 'task', taskId: 'task-1' })
+    expect(events[0]!.summary).toBe('task "New" (task-1) reassigned to worker2')
+  })
+
   it('emits deletion only for tasks that left the active set', () => {
     const gone = task({ id: 'task-2', subject: 'Gone' })
     const events = diffTeamSnapshots(

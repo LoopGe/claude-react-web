@@ -100,7 +100,7 @@ export const TEAM_SEND_MESSAGE_GUIDANCE = 'Send a team message to the lead or a 
 export const TEAM_TASK_CREATE_GUIDANCE = 'Create a shared team task with an owner, dependencies, write scopes and optional acceptance criteria. Assigning a teammate notifies and wakes them by default (pass notify:false to skip).'
 export const TEAM_TASK_LIST_GUIDANCE = 'List active shared team tasks, optionally filtered by status or owner.'
 export const TEAM_TASK_GET_GUIDANCE = 'Read one shared team task by id.'
-export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, set dependencies, complete, accept, request changes, cancel, reopen, reassign, delete). Reassigning to a teammate notifies and wakes them by default (pass notify:false to skip).'
+export const TEAM_TASK_UPDATE_GUIDANCE = 'Update a shared team task (claim, release, edit, complete, accept, request changes, cancel, reopen, delete). edit can replace subject/description/writeScopes/acceptanceCriteria/blockedBy and (lead only) owner in one atomic call; assigning a teammate as owner notifies and wakes them by default (pass notify:false to skip).'
 export const TEAM_REPORT_GUIDANCE = 'Submit a structured report on a shared task you own: done moves it to pending_review for lead verification; blocked/question keep it in progress; include summary and optional evidence, blocker or question.'
 export const TEAM_WORKTREE_STATUS_GUIDANCE = 'Lead-only, read-only: show derived delivery status for worktree-isolated teammates (ahead/behind, merged, dirty, diff, conflicts, lead target); use before merge or discard.'
 export const TEAM_WORKTREE_MERGE_GUIDANCE = 'Lead-only: merge an isolated teammate branch into the lead workspace with --no-ff; refuses busy members, a dirty or detached lead workspace, and uncommitted member work unless commitUncommitted:true; conflicts abort without changing the lead workspace.'
@@ -584,7 +584,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
   const teamTaskUpdate: ToolDef<Record<string, unknown>> = {
     name: 'team_task_update',
     description:
-      'Update a task on the shared team task board. Actions: claim (take ownership, status -> in_progress; refused while dependencies are incomplete), release (clear owner, status -> pending), edit (subject/description/writeScopes/acceptanceCriteria; owner or lead), set_dependencies (replace blockedBy; acyclic; owner or lead), complete (blocked until dependencies complete; owner or lead), accept (pending_review -> completed; lead only; optional feedback), request_changes (pending_review -> in_progress; lead only; feedback required and sent to the owner), cancel (status -> cancelled; owner or lead), reopen (completed/cancelled -> pending; owner or lead), reassign (set owner, or owner:null to clear; lead only; assigning a teammate sends them a team message and wakes them by default unless notify:false), delete (tombstone; refused while other tasks depend on it; owner or lead). A configured TaskCompleted hook runs before complete or accept lands — if it blocks, the task is unchanged and the hook reason is returned as the tool error. Pass expectedRevision to enable compare-and-set; a stale revision returns TEAM_TASK_STALE_REVISION.',
+      'Update a task on the shared team task board. Actions: claim (take ownership, status -> in_progress; refused while dependencies are incomplete), release (clear owner, status -> pending), edit (replace subject/description/writeScopes/acceptanceCriteria/blockedBy; owner or lead — an edit carrying owner is lead only and refused on a pending_review task; blockedBy is validated for unknowns/cycles), complete (blocked until dependencies complete; owner or lead), accept (pending_review -> completed; lead only; optional feedback), request_changes (pending_review -> in_progress; lead only; feedback required and sent to the owner), cancel (status -> cancelled; owner or lead), reopen (completed/cancelled -> pending; owner or lead), delete (tombstone; refused while other tasks depend on it; owner or lead). Assigning a teammate via edit with owner sends them a team message and wakes them by default unless notify:false. A configured TaskCompleted hook runs before complete or accept lands — if it blocks, the task is unchanged and the hook reason is returned as the tool error. Pass expectedRevision to enable compare-and-set; a stale revision returns TEAM_TASK_STALE_REVISION.',
     guidance: TEAM_TASK_UPDATE_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -611,15 +611,15 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
         blockedBy: {
           type: 'array',
           items: { type: 'string' },
-          description: 'set_dependencies: replacement dependency task ids.',
+          description: 'edit: replacement dependency task ids (acyclic; unknown/deleted ids rejected).',
         },
         owner: {
           anyOf: [{ type: 'string' }, { type: 'null' }],
-          description: 'reassign: new owner name, or null to clear.',
+          description: 'edit: lead-only new owner name, or null to clear.',
         },
         notify: {
           type: 'boolean',
-          description: 'reassign only: when the new owner is a teammate, send them a team message that wakes them (default true).',
+          description: 'edit with owner only: when the new owner is a teammate, send them a team message that wakes them (default true).',
         },
         feedback: {
           type: 'string',
@@ -706,11 +706,14 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
           }
         }
         const task = await port.updateTask(sessionId, request)
-        // Notify only the teammate the lead explicitly reassigned TO. A task
-        // auto-claim grabbed after `owner: null` already got its auto-claim
-        // message, so returning it must not send a second assignment notice.
+        // Notify only the teammate the lead explicitly assigned via `edit`
+        // with an explicit owner. `owner: null` (a task auto-claim may grab it
+        // immediately — its returned owner differs from the requested null)
+        // and edits without an owner never send an assignment notice, and the
+        // returned owner must match the requested one so an auto-claimed
+        // owner does not get a duplicate notice.
         if (
-          action !== 'reassign'
+          action !== 'edit'
           || notify === false
           || owner === undefined
           || owner === null
@@ -1120,10 +1123,10 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
     workspaceLine,
     '',
     ...roleRules,
-    '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, `team_task_update`, and `team_report`. Claim before working; respect `blockedBy` dependencies (only `completed` satisfies them); pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can reassign owners; tasks marked `deleted` are tombstones. Tasks may carry `acceptanceCriteria`; a task in `pending_review` cannot be claimed, released, reassigned or completed. `writeScopes` are relative glob patterns (`*` one segment, `**` any segments, `?` one character); invalid/absolute/`..` patterns are rejected.',
+    '- Shared task board: use `team_task_create`, `team_task_list`, `team_task_get`, `team_task_update`, and `team_report`. Claim before working; respect `blockedBy` dependencies (only `completed` satisfies them); pass `expectedRevision` on updates to avoid overwriting concurrent changes; only the lead can change a task\'s owner (edit with owner); tasks marked `deleted` are tombstones. Tasks may carry `acceptanceCriteria`; a task in `pending_review` cannot be claimed, released, have its owner changed, or completed. `writeScopes` are relative glob patterns (`*` one segment, `**` any segments, `?` one character); invalid/absolute/`..` patterns are rejected.',
     '- Task hooks: `TaskCreated` runs when a task is created and `TaskCompleted` before `complete`/`accept` lands; a blocking hook refuses the change with its reason as the tool error and leaves the task unchanged.',
     `- \`team_list_agents\` shows each teammate's live status (idle, working, dormant, terminated, pending permissions), any worktree branch and effective configuration (model, effort, permissionMode, agent). \`team_send_message\` delivers a user message to "lead" or a teammate: busy targets queue it unless \`steer\` is requested, idle targets start a turn, and the lead receives a completion notice when a teammate's turn settles — do not poll.`,
-    '- Assigning a task to a teammate (`team_task_create` with a teammate owner, or `team_task_update` action `reassign`) sends them a team message and wakes them by default; pass `notify:false` to skip that. Other task changes (edits, status, dependencies) do not wake anyone — send an explicit `team_send_message` when a teammate needs to act.',
+    '- Assigning a task to a teammate (`team_task_create` with a teammate owner, or `team_task_update` edit with owner) sends them a team message and wakes them by default; pass `notify:false` to skip that. Other task changes (edits without owner, status, dependencies) do not wake anyone — send an explicit `team_send_message` when a teammate needs to act.',
     '- Approvals: a teammate\'s tool-permission, question and plan-review requests are answered by the user from the Team page. You cannot approve or deny them. When a teammate starts waiting for approval, the lead receives a Team notice — do not poll, approve, or retry on its behalf.',
     '- Nested `Agent`/`Task` runs have no Team tools and no Team policy. Do not try to delegate `team_*` operations to a nested subagent.',
   ].join('\n')

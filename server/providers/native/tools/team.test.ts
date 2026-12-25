@@ -234,9 +234,13 @@ describe('createTeamTools', () => {
       properties: {
         acceptanceCriteria: { type: 'array', items: { type: 'string' } },
         feedback: { type: 'string' },
-        action: { enum: expect.arrayContaining(['accept', 'request_changes', 'complete']) },
+        action: { enum: ['claim', 'release', 'edit', 'complete', 'accept', 'request_changes', 'cancel', 'reopen', 'delete'] },
       },
     })
+    expect(toolOf(port, 'team_task_update').description).not.toContain('set_dependencies')
+    expect(toolOf(port, 'team_task_update').description).not.toContain('reassign')
+    expect(toolOf(port, 'team_task_update').description).toContain('edit with owner')
+    expect(toolOf(port, 'team_task_update').description).toContain('lead only')
     expect(toolOf(port, 'team_member_update').schema).toMatchObject({
       required: ['member', 'action'],
       properties: {
@@ -334,10 +338,29 @@ describe('createTeamTools', () => {
     expect(port.getTask).toHaveBeenCalledWith('lead-1', 'task-1')
 
     const updated = await toolOf(port, 'team_task_update').run({
-      taskId: 'task-1', action: 'reassign', owner: null,
+      taskId: 'task-1', action: 'edit', subject: 'B', blockedBy: ['task-0'], owner: null,
     }, CTX)
-    expect(port.updateTask).toHaveBeenCalledWith('lead-1', { taskId: 'task-1', action: 'reassign', owner: null })
+    expect(port.updateTask).toHaveBeenCalledWith('lead-1', {
+      taskId: 'task-1', action: 'edit', subject: 'B', blockedBy: ['task-0'], owner: null,
+    })
     expect(JSON.parse(updated.text).task).toMatchObject({ id: 'task-1', revision: 2 })
+
+    await toolOf(port, 'team_task_update').run({
+      taskId: 'task-1', action: 'edit', blockedBy: [], owner: 'worker', acceptanceCriteria: ['x'], notify: false,
+    }, CTX)
+    expect(port.updateTask).toHaveBeenLastCalledWith('lead-1', {
+      taskId: 'task-1', action: 'edit', blockedBy: [], owner: 'worker', acceptanceCriteria: ['x'],
+    })
+  })
+
+  it('team_task_update rejects the removed set_dependencies and reassign actions', async () => {
+    const port = fakePort()
+    for (const action of ['set_dependencies', 'reassign']) {
+      await expect(toolOf(port, 'team_task_update').run({
+        taskId: 'task-1', action, blockedBy: [], owner: 'worker',
+      }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    }
+    expect(port.updateTask).not.toHaveBeenCalled()
   })
 
   it('team_task_create notifies a teammate owner by default and skips on notify:false or lead', async () => {
@@ -409,14 +432,14 @@ describe('createTeamTools', () => {
     expect(owned.autoClaim).not.toHaveBeenCalled()
   })
 
-  it('team_task_update does not notify an auto-claimed owner after reassign:null', async () => {
+  it('team_task_update does not notify an auto-claimed owner after edit with owner:null', async () => {
     const port = fakePort({
       updateTask: vi.fn(async () => task({
-        id: 'task-1', subject: 'Reassigned', owner: 'worker', status: 'in_progress', revision: 2,
+        id: 'task-1', subject: 'Edited', owner: 'worker', status: 'in_progress', revision: 2,
       })),
     })
-    const out = await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'reassign', owner: null }, CTX)
-    expect(port.updateTask).toHaveBeenCalledWith('lead-1', { taskId: 'task-1', action: 'reassign', owner: null })
+    const out = await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'edit', owner: null }, CTX)
+    expect(port.updateTask).toHaveBeenCalledWith('lead-1', { taskId: 'task-1', action: 'edit', owner: null })
     expect(port.sendMessage).not.toHaveBeenCalled()
     expect(JSON.parse(out.text)).toMatchObject({ task: { id: 'task-1', owner: 'worker' } })
   })
@@ -436,14 +459,14 @@ describe('createTeamTools', () => {
     })
   })
 
-  it('team_task_update notifies only on reassign to a teammate', async () => {
+  it('team_task_update notifies only on edit with an explicit teammate owner', async () => {
     const port = fakePort({
       updateTask: vi.fn(async (_sessionId, input) => task({
-        id: 'task-1', subject: 'Audit', owner: input.owner ?? undefined, revision: 2,
+        id: 'task-1', subject: 'Audit', owner: input.owner === null ? undefined : (input.owner ?? undefined), revision: 2,
       })),
     })
     const out = await toolOf(port, 'team_task_update').run({
-      taskId: 'task-1', action: 'reassign', owner: 'worker',
+      taskId: 'task-1', action: 'edit', owner: 'worker',
     }, CTX)
     expect(port.sendMessage).toHaveBeenCalledWith('lead-1', {
       to: 'worker',
@@ -453,12 +476,25 @@ describe('createTeamTools', () => {
 
     vi.mocked(port.sendMessage).mockClear()
     await toolOf(port, 'team_task_update').run({
-      taskId: 'task-1', action: 'reassign', owner: 'worker', notify: false,
+      taskId: 'task-1', action: 'edit', owner: 'worker', notify: false,
     }, CTX)
     expect(port.sendMessage).not.toHaveBeenCalled()
-    await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'reassign', owner: null }, CTX)
+    await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'edit', owner: null }, CTX)
     expect(port.sendMessage).not.toHaveBeenCalled()
+    // edit without owner (even with notify:true) never notifies.
+    await toolOf(port, 'team_task_update').run({
+      taskId: 'task-1', action: 'edit', subject: 'Renamed', notify: true,
+    }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+    // assigning to the lead never notifies.
+    await toolOf(port, 'team_task_update').run({
+      taskId: 'task-1', action: 'edit', owner: 'lead',
+    }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+    // other actions never notify.
     await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'complete', notify: true }, CTX)
+    expect(port.sendMessage).not.toHaveBeenCalled()
+    await toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'claim', owner: 'worker' }, CTX)
     expect(port.sendMessage).not.toHaveBeenCalled()
   })
 
@@ -799,7 +835,7 @@ describe('createTeamTools', () => {
     const hooks = fakeHooks()
     for (const input of [
       { taskId: 'task-1', action: 'request_changes', feedback: 'nope' },
-      { taskId: 'task-1', action: 'reassign', owner: 'worker' },
+      { taskId: 'task-1', action: 'edit', owner: 'worker' },
       { taskId: 'task-1', action: 'claim' },
     ]) {
       await toolOf(port, 'team_task_update', hooks).run(input, CTX)
@@ -1121,7 +1157,7 @@ describe('createTeamTools', () => {
       .rejects.toBeInstanceOf(ToolInputError)
     await expect(toolOf(port, 'team_task_create').run({ subject: 'x', notify: 'yes' }, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
-    await expect(toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'reassign', notify: 1 }, CTX))
+    await expect(toolOf(port, 'team_task_update').run({ taskId: 'task-1', action: 'edit', notify: 1 }, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
     await expect(toolOf(port, 'team_member_update').run({ member: 42, action: 'stop' }, CTX))
       .rejects.toBeInstanceOf(ToolInputError)
@@ -1244,8 +1280,11 @@ describe('renderTeamPolicy', () => {
       const text = renderTeamPolicy(ctx)
       expect(text).toContain('advisory coordination hints')
       expect(text).toContain('Assigning a task to a teammate')
+      expect(text).toContain('team_task_update` edit with owner')
       expect(text).toContain('notify:false')
-      expect(text).toContain('Other task changes (edits, status, dependencies) do not wake anyone')
+      expect(text).toContain('Other task changes (edits without owner, status, dependencies) do not wake anyone')
+      expect(text).toContain('only the lead can change a task\'s owner (edit with owner)')
+      expect(text).toContain('cannot be claimed, released, have its owner changed, or completed')
       expect(text).toContain('Nested `Agent`/`Task` runs have no Team tools')
       expect(text).toContain('team_send_message')
       expect(text).toContain('team_task_update')

@@ -275,13 +275,11 @@ export const TEAM_TASK_UPDATE_ACTIONS = [
   'claim',
   'release',
   'edit',
-  'set_dependencies',
   'complete',
   'accept',
   'request_changes',
   'cancel',
   'reopen',
-  'reassign',
   'delete',
 ] as const
 export type TeamTaskUpdateAction = (typeof TEAM_TASK_UPDATE_ACTIONS)[number]
@@ -299,11 +297,17 @@ export interface TeamTaskUpdateInput {
   taskId: string
   action: TeamTaskUpdateAction
   expectedRevision?: number
+  /** `edit`: replacement subject. */
   subject?: string
+  /** `edit`: replacement description. */
   description?: string
+  /** `edit`: replacement write scopes (relative globs). */
   writeScopes?: string[]
+  /** `edit`: replacement acceptance criteria. */
   acceptanceCriteria?: string[]
+  /** `edit`: replacement dependency task ids (validated for unknowns/cycles). */
   blockedBy?: string[]
+  /** `edit`: lead-only replacement owner name, or null to clear. */
   owner?: string | null
   /** `request_changes` (and optionally `accept`) verification feedback. */
   feedback?: string

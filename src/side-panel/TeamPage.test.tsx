@@ -758,12 +758,132 @@ describe('TeamPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
       '/sessions/lead-1/team/tasks/task-1',
-      { action: 'reassign', owner: 'worker', expectedRevision: 1 },
+      { action: 'edit', owner: 'worker', expectedRevision: 1 },
     ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
       '/sessions/lead-1/team/messages',
       { to: 'worker', text: 'Task “Ship” (task-1) has been assigned to you. Claim it and start working.' },
     ))
+  })
+
+  it('edits dependencies and owner together in one atomic PATCH', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const prereq = {
+      id: 'task-1', subject: 'Prereq', description: '', status: 'completed' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const task = {
+      id: 'task-2', subject: 'Dependent', description: '', status: 'pending' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const edited = { ...task, blockedBy: ['task-1'], owner: 'worker', revision: 2 }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [prereq, task] }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockResolvedValueOnce({
+      task: edited,
+      team: { ...initial, rev: 2, tasks: [prereq, edited] },
+    })
+    mocks.api.post.mockResolvedValue({
+      message: { seq: 1, kind: 'message', from: 'lead', to: 'worker', text: 'x', createdAt: 1, delivered: true },
+      team: { ...initial, rev: 3, tasks: [prereq, edited], messages: [] },
+    })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-2' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /task-1 · Prereq/ }))
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'worker' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-2',
+      { action: 'edit', blockedBy: ['task-1'], owner: 'worker', expectedRevision: 1 },
+    ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/messages',
+      expect.objectContaining({ to: 'worker' }),
+    ))
+  })
+
+  it('omits owner from the edit PATCH and skips the assignment notice when the owner is unchanged', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Old', description: '', status: 'in_progress' as const, owner: 'worker', createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const edited = { ...task, subject: 'New', revision: 2 }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockResolvedValueOnce({ task: edited, team: { ...initial, rev: 2, tasks: [edited] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    expect(screen.queryByRole('checkbox', { name: /Notify worker after saving/ })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'New' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      { action: 'edit', subject: 'New', description: '', writeScopes: [], expectedRevision: 1 },
+    ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
+    expect(mocks.api.post).not.toHaveBeenCalled()
+  })
+
+  it('keeps the editor open and skips the notice when the edit PATCH fails', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Ship', description: '', status: 'pending' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockRejectedValueOnce(Object.assign(new Error('stale'), {
+      code: 'TEAM_TASK_STALE_REVISION',
+      status: 409,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'worker' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'This task changed elsewhere. Your change was not applied; the board was refreshed.',
+    )
+    // The editor stays open and no assignment notice is sent.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+    expect((screen.getByLabelText('Subject') as HTMLInputElement).value).toBe('Ship')
+    expect(mocks.api.post).not.toHaveBeenCalled()
   })
 
   it('stops a working teammate and lists the sleep hint through the member menu', async () => {
@@ -1311,7 +1431,7 @@ describe('TeamPage', () => {
     expect(screen.queryByRole('button', { name: 'Request changes' })).toBeNull()
   })
 
-  it('creates and edits acceptance criteria and preserves them through chained saves', async () => {
+  it('creates and edits acceptance criteria and saves a combined edit atomically', async () => {
     const lead = session({
       id: 'lead-1',
       title: 'Lead',
@@ -1329,25 +1449,24 @@ describe('TeamPage', () => {
       createdAt: 1, updatedAt: 1, revision: 1,
     }
     const edited = {
-      ...created, subject: 'Ship it now', acceptanceCriteria: ['Tests pass', 'Docs updated'], revision: 2,
+      ...created,
+      subject: 'Ship it now',
+      acceptanceCriteria: ['Tests pass', 'Docs updated'],
+      owner: 'worker',
+      revision: 2,
     }
-    const reassigned = { ...edited, owner: 'worker', revision: 3 }
     mocks.api.get.mockResolvedValue(initial)
     mocks.api.post.mockImplementation(async (url: string) => {
       if (url.endsWith('/team/tasks')) return { task: created, team: { ...initial, rev: 2, tasks: [created] } }
       if (url.endsWith('/team/messages')) {
         return {
           message: { seq: 1, kind: 'message', from: 'lead', to: 'worker', text: 'x', createdAt: 1, delivered: true },
-          team: { ...initial, rev: 4, tasks: [reassigned], messages: [] },
+          team: { ...initial, rev: 3, tasks: [edited], messages: [] },
         }
       }
       throw new Error(`unexpected ${url}`)
     })
-    mocks.api.patch.mockImplementation(async (_url: string, body: { action: string }) => {
-      if (body.action === 'edit') return { task: edited, team: { ...initial, rev: 3, tasks: [edited] } }
-      if (body.action === 'reassign') return { task: reassigned, team: { ...initial, rev: 4, tasks: [reassigned] } }
-      throw new Error(`unexpected action ${body.action}`)
-    })
+    mocks.api.patch.mockResolvedValueOnce({ task: edited, team: { ...initial, rev: 3, tasks: [edited] } })
     renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
@@ -1369,8 +1488,8 @@ describe('TeamPage', () => {
     fireEvent.change(criteriaInput, { target: { value: 'Tests pass\nDocs updated' } })
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'worker' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(mocks.api.patch).toHaveBeenNthCalledWith(
-      1,
+    // Subject + acceptance criteria + owner travel in ONE atomic edit PATCH.
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
       '/sessions/lead-1/team/tasks/task-1',
       {
         action: 'edit',
@@ -1378,14 +1497,11 @@ describe('TeamPage', () => {
         description: '',
         writeScopes: [],
         acceptanceCriteria: ['Tests pass', 'Docs updated'],
+        owner: 'worker',
         expectedRevision: 1,
       },
     ))
-    await waitFor(() => expect(mocks.api.patch).toHaveBeenNthCalledWith(
-      2,
-      '/sessions/lead-1/team/tasks/task-1',
-      { action: 'reassign', owner: 'worker', expectedRevision: 2 },
-    ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
     expect(await screen.findByText('Docs updated')).toBeTruthy()
     await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
       '/sessions/lead-1/team/messages',

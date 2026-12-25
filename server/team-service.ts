@@ -3970,31 +3970,65 @@ export class TeamService {
           break
         }
         case 'edit': {
+          // Owner changes are lead-only; this check runs before editability so
+          // a member's owner-carrying edit is rejected as a whole.
+          if (input.owner !== undefined) this.requireLead(actor)
           this.assertTaskEditable(actor, target)
           const hasPatch = input.subject !== undefined
             || input.description !== undefined
             || input.writeScopes !== undefined
             || input.acceptanceCriteria !== undefined
+            || input.blockedBy !== undefined
+            || input.owner !== undefined
           if (!hasPatch) {
-            throw new TeamError('TEAM_TASK_INVALID', 'edit requires subject, description, writeScopes, or acceptanceCriteria', 400)
+            throw new TeamError(
+              'TEAM_TASK_INVALID',
+              'edit requires subject, description, writeScopes, acceptanceCriteria, blockedBy, or owner',
+              400,
+            )
           }
-          if (input.subject !== undefined) target.subject = this.normalizeSubject(input.subject)
-          if (input.description !== undefined) target.description = this.normalizeDescription(input.description)
-          if (input.writeScopes !== undefined) target.writeScopes = this.normalizeWriteScopes(input.writeScopes)
-          if (input.acceptanceCriteria !== undefined) {
-            const criteria = this.normalizeAcceptanceCriteria(input.acceptanceCriteria)
+          if (input.owner !== undefined && target.status === 'pending_review') {
+            throw new TeamError(
+              'TEAM_TASK_INVALID',
+              `cannot reassign task ${taskId} while it is pending review — use accept or request_changes first`,
+              409,
+            )
+          }
+          // Validate and normalize EVERY provided field before applying any of
+          // them: one edit is one atomic mutation, so a failed validation must
+          // leave the task untouched (TeamStore.mutate also discards on throw).
+          const subject = input.subject !== undefined ? this.normalizeSubject(input.subject) : undefined
+          const description = input.description !== undefined
+            ? this.normalizeDescription(input.description)
+            : undefined
+          const writeScopes = input.writeScopes !== undefined
+            ? this.normalizeWriteScopes(input.writeScopes)
+            : undefined
+          const criteria = input.acceptanceCriteria !== undefined
+            ? this.normalizeAcceptanceCriteria(input.acceptanceCriteria)
+            : undefined
+          const blockedBy = input.blockedBy !== undefined
+            ? this.validateBlockedBy(draft, target.id, this.normalizeDependencyIds(input.blockedBy))
+            : undefined
+          let owner: string | null | undefined
+          if (input.owner !== undefined) {
+            const nextOwner = this.normalizeOwner(input.owner)
+            if (nextOwner !== undefined) this.assertKnownMember(actor.rootId, nextOwner)
+            owner = nextOwner ?? null
+          }
+
+          if (subject !== undefined) target.subject = subject
+          if (description !== undefined) target.description = description
+          if (writeScopes !== undefined) target.writeScopes = writeScopes
+          if (criteria !== undefined) {
             if (criteria.length > 0) target.acceptanceCriteria = criteria
             else delete target.acceptanceCriteria
           }
-          break
-        }
-        case 'set_dependencies': {
-          this.assertTaskEditable(actor, target)
-          if (input.blockedBy === undefined) {
-            throw new TeamError('TEAM_TASK_INVALID', 'set_dependencies requires blockedBy', 400)
+          if (blockedBy !== undefined) target.blockedBy = blockedBy
+          if (owner !== undefined) {
+            if (owner === null) delete target.owner
+            else target.owner = owner
           }
-          const requested = this.normalizeDependencyIds(input.blockedBy)
-          target.blockedBy = this.validateBlockedBy(draft, target.id, requested)
           break
         }
         case 'complete': {
@@ -4061,20 +4095,6 @@ export class TeamService {
             throw new TeamError('TEAM_TASK_INVALID', 'only completed or cancelled tasks can be reopened', 409)
           }
           target.status = 'pending'
-          break
-        }
-        case 'reassign': {
-          this.requireLead(actor)
-          if (target.status === 'pending_review') {
-            throw new TeamError('TEAM_TASK_INVALID', `cannot reassign task ${taskId} while it is pending review — use accept or request_changes first`, 409)
-          }
-          if (input.owner === undefined) {
-            throw new TeamError('TEAM_TASK_INVALID', 'reassign requires owner (string or null)', 400)
-          }
-          const nextOwner = this.normalizeOwner(input.owner)
-          if (nextOwner !== undefined) this.assertKnownMember(actor.rootId, nextOwner)
-          if (nextOwner === undefined) delete target.owner
-          else target.owner = nextOwner
           break
         }
         case 'delete': {

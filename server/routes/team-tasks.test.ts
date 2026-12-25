@@ -93,6 +93,27 @@ describe('team task route body parsers', () => {
     }
     expect(sm.updateTeamTaskAsUser).toHaveBeenCalledTimes(3)
   })
+
+  it('forwards blockedBy and owner on edit and rejects removed actions', async () => {
+    const { app, sm } = makeApp()
+    const edit = await patch(app, '/sessions/lead/team/tasks/task-1', {
+      action: 'edit', blockedBy: ['task-2'], owner: 'worker', expectedRevision: 3,
+    })
+    expect(edit.status).toBe(200)
+    expect(sm.updateTeamTaskAsUser).toHaveBeenCalledWith('lead', {
+      taskId: 'task-1', action: 'edit', blockedBy: ['task-2'], owner: 'worker', expectedRevision: 3,
+    })
+    const cleared = await patch(app, '/sessions/lead/team/tasks/task-1', { action: 'edit', owner: null })
+    expect(cleared.status).toBe(200)
+    expect(sm.updateTeamTaskAsUser).toHaveBeenLastCalledWith('lead', { taskId: 'task-1', action: 'edit', owner: null })
+
+    for (const action of ['set_dependencies', 'reassign']) {
+      const res = await patch(app, '/sessions/lead/team/tasks/task-1', { action, blockedBy: [], owner: 'worker' })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ code: 'TEAM_TASK_INVALID' })
+    }
+    expect(sm.updateTeamTaskAsUser).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('team settings route partial patch', () => {

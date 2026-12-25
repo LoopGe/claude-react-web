@@ -641,7 +641,7 @@ describe('TeamService', () => {
       )
     })
 
-    it('authorizes owner vs lead edits, claim ownership and lead-only reassign', async () => {
+    it('authorizes owner vs lead edits, claim ownership and lead-only owner changes', async () => {
       const task = await service.createTask(LEAD, { subject: 'owned' })
       // An unowned task can be claimed by any member, but only edit after claim.
       await expectCode(service.updateTask(WORKER, { taskId: task.id, action: 'edit', subject: 'x' }), 'TEAM_TASK_UNAUTHORIZED', 403)
@@ -660,15 +660,15 @@ describe('TeamService', () => {
       )
       expect((await service.createTask(WORKER, { subject: 'self-assigned', owner: 'worker' })).owner).toBe('worker')
       await expectCode(
-        service.updateTask(WORKER, { taskId: task.id, action: 'reassign', owner: 'worker2' }),
+        service.updateTask(WORKER, { taskId: task.id, action: 'edit', owner: 'worker2' }),
         'TEAM_LEAD_REQUIRED', 403,
       )
-      const reassigned = await service.updateTask(LEAD, { taskId: task.id, action: 'reassign', owner: 'worker2' })
+      const reassigned = await service.updateTask(LEAD, { taskId: task.id, action: 'edit', owner: 'worker2' })
       expect(reassigned.owner).toBe('worker2')
-      const cleared = await service.updateTask(LEAD, { taskId: task.id, action: 'reassign', owner: null })
+      const cleared = await service.updateTask(LEAD, { taskId: task.id, action: 'edit', owner: null })
       expect(cleared.owner).toBeUndefined()
       await expectCode(
-        service.updateTask(LEAD, { taskId: task.id, action: 'reassign', owner: 'ghost' }),
+        service.updateTask(LEAD, { taskId: task.id, action: 'edit', owner: 'ghost' }),
         'TEAM_MEMBER_NOT_FOUND', 404,
       )
     })
@@ -710,19 +710,150 @@ describe('TeamService', () => {
     it('validates dependency ids and rejects cycles and self-dependencies', async () => {
       const a = await service.createTask(LEAD, { subject: 'A' })
       const b = await service.createTask(LEAD, { subject: 'B' })
-      await service.updateTask(LEAD, { taskId: b.id, action: 'set_dependencies', blockedBy: [a.id] })
+      await service.updateTask(LEAD, { taskId: b.id, action: 'edit', blockedBy: [a.id] })
       await expectCode(
-        service.updateTask(LEAD, { taskId: a.id, action: 'set_dependencies', blockedBy: [b.id] }),
+        service.updateTask(LEAD, { taskId: a.id, action: 'edit', blockedBy: [b.id] }),
         'TEAM_TASK_DEPENDENCY_CYCLE', 400,
       )
       await expectCode(
-        service.updateTask(LEAD, { taskId: a.id, action: 'set_dependencies', blockedBy: [a.id] }),
+        service.updateTask(LEAD, { taskId: a.id, action: 'edit', blockedBy: [a.id] }),
         'TEAM_TASK_DEPENDENCY_CYCLE', 400,
       )
       await expectCode(
-        service.updateTask(LEAD, { taskId: a.id, action: 'set_dependencies', blockedBy: ['task-999'] }),
+        service.updateTask(LEAD, { taskId: a.id, action: 'edit', blockedBy: ['task-999'] }),
         'TEAM_TASK_NOT_FOUND', 400,
       )
+    })
+
+    it('applies a combined edit atomically in one revision bump', async () => {
+      const dep = await service.createTask(LEAD, { subject: 'dep' })
+      const task = await service.createTask(LEAD, { subject: 'old', owner: 'worker' })
+      const beforeSnap = await service.snapshotForSession(LEAD)
+      const edited = await service.updateTask(LEAD, {
+        taskId: task.id,
+        action: 'edit',
+        expectedRevision: task.revision,
+        subject: 'new subject',
+        description: 'new description',
+        writeScopes: ['src/a.ts'],
+        acceptanceCriteria: ['tests pass'],
+        blockedBy: [dep.id],
+        owner: 'worker2',
+      })
+      expect(edited).toMatchObject({
+        id: task.id,
+        subject: 'new subject',
+        description: 'new description',
+        writeScopes: ['src/a.ts'],
+        acceptanceCriteria: ['tests pass'],
+        blockedBy: [dep.id],
+        owner: 'worker2',
+        revision: task.revision + 1,
+      })
+      const afterSnap = await service.snapshotForSession(LEAD)
+      expect(afterSnap.rev).toBe(beforeSnap.rev + 1)
+      expect(afterSnap.tasks.find((candidate) => candidate.id === task.id)).toEqual(edited)
+
+      // Empty acceptanceCriteria clears the optional field in the same edit.
+      const cleared = await service.updateTask(LEAD, {
+        taskId: task.id, action: 'edit', acceptanceCriteria: [],
+      })
+      expect(cleared.acceptanceCriteria).toBeUndefined()
+      expect(cleared.revision).toBe(edited.revision + 1)
+    })
+
+    it('leaves the task untouched when any field of a combined edit fails validation', async () => {
+      const a = await service.createTask(LEAD, { subject: 'A', owner: 'worker' })
+      const b = await service.createTask(LEAD, { subject: 'B', owner: 'worker', blockedBy: [a.id] })
+      const revBefore = (await store.read(ROOT))!.rev
+
+      // Cycle in blockedBy after a valid subject change: nothing applies.
+      await expectCode(service.updateTask(LEAD, {
+        taskId: a.id, action: 'edit', subject: 'half applied', blockedBy: [b.id],
+      }), 'TEAM_TASK_DEPENDENCY_CYCLE', 400)
+      let current = await service.getTask(LEAD, a.id)
+      expect(current.subject).toBe('A')
+      expect(current.blockedBy).toEqual([])
+      expect(current.revision).toBe(1)
+      expect((await store.read(ROOT))!.rev).toBe(revBefore)
+
+      // Unknown owner after a valid subject change: nothing applies.
+      await expectCode(service.updateTask(LEAD, {
+        taskId: a.id, action: 'edit', subject: 'also half', owner: 'ghost',
+      }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      current = await service.getTask(LEAD, a.id)
+      expect(current.subject).toBe('A')
+      expect(current.owner).toBe('worker')
+      expect((await store.read(ROOT))!.rev).toBe(revBefore)
+
+      // Invalid subject after valid owner/blockedBy fields: nothing applies.
+      await expectCode(service.updateTask(LEAD, {
+        taskId: a.id, action: 'edit', owner: 'worker2', blockedBy: [b.id], subject: '',
+      }), 'TEAM_TASK_INVALID', 400)
+      current = await service.getTask(LEAD, a.id)
+      expect(current.owner).toBe('worker')
+      expect(current.blockedBy).toEqual([])
+      expect((await store.read(ROOT))!.rev).toBe(revBefore)
+    })
+
+    it('rejects owner changes from members and on pending_review; edit without owner still works', async () => {
+      const task = await service.createTask(LEAD, { subject: 'owned', owner: 'worker' })
+      await service.updateTask(WORKER, { taskId: task.id, action: 'claim' })
+      // A member owning the task can edit blockedBy/subject...
+      const memberEdit = await service.updateTask(WORKER, {
+        taskId: task.id, action: 'edit', subject: 'member subject', blockedBy: [],
+      })
+      expect(memberEdit).toMatchObject({ subject: 'member subject', owner: 'worker', revision: 3 })
+      // ...but carrying owner (even their own name) is lead-only as a whole.
+      await expectCode(service.updateTask(WORKER, {
+        taskId: task.id, action: 'edit', subject: 'should not apply', owner: 'worker',
+      }), 'TEAM_LEAD_REQUIRED', 403)
+      const unchanged = await service.getTask(LEAD, task.id)
+      expect(unchanged.subject).toBe('member subject')
+      expect(unchanged.revision).toBe(3)
+
+      // Empty edit, unknown owner, owner: null and '' clearing (in_progress task).
+      await expectCode(service.updateTask(LEAD, { taskId: task.id, action: 'edit' }), 'TEAM_TASK_INVALID', 400)
+      await expectCode(service.updateTask(LEAD, {
+        taskId: task.id, action: 'edit', owner: 'nobody',
+      }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      const cleared = await service.updateTask(LEAD, { taskId: task.id, action: 'edit', owner: null })
+      expect(cleared.owner).toBeUndefined()
+      const reassigned = await service.updateTask(LEAD, { taskId: task.id, action: 'edit', owner: 'worker2' })
+      expect(reassigned.owner).toBe('worker2')
+      const clearedEmpty = await service.updateTask(LEAD, { taskId: task.id, action: 'edit', owner: '' })
+      expect(clearedEmpty.owner).toBeUndefined()
+
+      await service.updateTask(LEAD, { taskId: task.id, action: 'edit', owner: 'worker' })
+      await service.reportTask(WORKER, { taskId: task.id, outcome: 'done', summary: 'done' })
+      // pending_review: owner change refused, other fields still editable.
+      await expectCode(service.updateTask(LEAD, {
+        taskId: task.id, action: 'edit', subject: 'blocked by owner', owner: 'worker2',
+      }), 'TEAM_TASK_INVALID', 409)
+      expect((await service.getTask(LEAD, task.id)).subject).toBe('member subject')
+      const pendingEdit = await service.updateTask(LEAD, {
+        taskId: task.id, action: 'edit', subject: 'edited while pending review',
+      })
+      expect(pendingEdit.subject).toBe('edited while pending review')
+      expect(pendingEdit.owner).toBe('worker')
+    })
+
+    it('rejects the removed set_dependencies and reassign actions as unknown', async () => {
+      const task = await service.createTask(LEAD, { subject: 'old actions' })
+      await expectCode(service.updateTask(LEAD, {
+        taskId: task.id, action: 'set_dependencies', blockedBy: [],
+      } as never), 'TEAM_TASK_INVALID', 400)
+      await expectCode(service.updateTask(LEAD, {
+        taskId: task.id, action: 'reassign', owner: 'worker',
+      } as never), 'TEAM_TASK_INVALID', 400)
+      expect(await service.getTask(LEAD, task.id)).toMatchObject({ subject: 'old actions', revision: 1 })
+    })
+
+    it('clearing owner via edit still lets auto-claim pick the ready task', async () => {
+      const task = await service.createTask(LEAD, { subject: 'clear me', owner: 'worker' })
+      await service.updateSettings(LEAD, { autoClaim: true })
+      const cleared = await service.updateTask(LEAD, { taskId: task.id, action: 'edit', owner: null })
+      expect(cleared).toMatchObject({ owner: 'worker', status: 'in_progress' })
     })
 
     it('tombstones deleted tasks, refuses deleting dependencies, and keeps snapshots clean', async () => {
@@ -732,7 +863,7 @@ describe('TeamService', () => {
         service.updateTask(LEAD, { taskId: dep.id, action: 'delete' }),
         'TEAM_TASK_HAS_DEPENDENTS', 409,
       )
-      await service.updateTask(LEAD, { taskId: dependent.id, action: 'set_dependencies', blockedBy: [] })
+      await service.updateTask(LEAD, { taskId: dependent.id, action: 'edit', blockedBy: [] })
       const deleted = await service.updateTask(LEAD, { taskId: dep.id, action: 'delete' })
       expect(deleted.deletedAt).toBeTypeOf('number')
       const snapshot = await service.snapshotForSession(LEAD)
@@ -740,7 +871,7 @@ describe('TeamService', () => {
       await expectCode(service.getTask(LEAD, dep.id), 'TEAM_TASK_NOT_FOUND', 404)
       // Deleted tasks cannot be referenced as new dependencies.
       await expectCode(
-        service.updateTask(LEAD, { taskId: dependent.id, action: 'set_dependencies', blockedBy: [dep.id] }),
+        service.updateTask(LEAD, { taskId: dependent.id, action: 'edit', blockedBy: [dep.id] }),
         'TEAM_TASK_NOT_FOUND', 400,
       )
       // The id is never reused.
@@ -1004,7 +1135,7 @@ describe('TeamService', () => {
       const dep = await service.createTask(LEAD, { subject: 'dep', owner: 'worker' })
       const dependent = await claimOwned('dep-blocked')
       await service.reportTask(WORKER, { taskId: dependent.id, outcome: 'done', summary: 'ready' })
-      await service.updateTask(LEAD, { taskId: dependent.id, action: 'set_dependencies', blockedBy: [dep.id] })
+      await service.updateTask(LEAD, { taskId: dependent.id, action: 'edit', blockedBy: [dep.id] })
       await expectCode(service.updateTask(LEAD, { taskId: dependent.id, action: 'accept', feedback: 'looks good' }), 'TEAM_TASK_BLOCKED', 409)
       // A pending_review dependency does not count as completed.
       await service.updateTask(WORKER, { taskId: dep.id, action: 'claim' })
@@ -1074,14 +1205,14 @@ describe('TeamService', () => {
       expect(host.deliveries).toHaveLength(0)
     })
 
-    it('pending_review tasks reject claim/release/complete/reassign/report but still cancel and delete', async () => {
+    it('pending_review tasks reject claim/release/complete/owner change/report but still cancel and delete', async () => {
       const claimed = await claimOwned('locked')
       await service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'done' })
       await expectCode(service.updateTask(WORKER, { taskId: claimed.id, action: 'claim' }), 'TEAM_TASK_INVALID', 409)
       await expectCode(service.updateTask(WORKER, { taskId: claimed.id, action: 'release' }), 'TEAM_TASK_INVALID', 409)
       await expectCode(service.updateTask(WORKER, { taskId: claimed.id, action: 'complete' }), 'TEAM_TASK_INVALID', 409)
       await expectCode(service.updateTask(LEAD, { taskId: claimed.id, action: 'complete' }), 'TEAM_TASK_INVALID', 409)
-      await expectCode(service.updateTask(LEAD, { taskId: claimed.id, action: 'reassign', owner: 'worker2' }), 'TEAM_TASK_INVALID', 409)
+      await expectCode(service.updateTask(LEAD, { taskId: claimed.id, action: 'edit', owner: 'worker2' }), 'TEAM_TASK_INVALID', 409)
       await expectCode(service.reportTask(WORKER, { taskId: claimed.id, outcome: 'done', summary: 'again' }), 'TEAM_TASK_INVALID', 409)
       const cancelled = await service.updateTask(LEAD, { taskId: claimed.id, action: 'cancel' })
       expect(cancelled.status).toBe('cancelled')
@@ -3490,13 +3621,13 @@ describe('TeamService', () => {
         expect(await waitFor(async () => (await boardNotices(ticker)).length > 0)).toBe(true)
 
         await ticker.updateSettings(LEAD, { staleReminders: false })
-        expect(states.staleRoots.has(ROOT)).toBe(false)
-        expect(states.staleTimer).toBeNull()
+        // An in-flight timer scan that read the old record may briefly re-add
+        // the root; the next tick clears it.
+        expect(await waitFor(() => !states.staleRoots.has(ROOT) && states.staleTimer === null)).toBe(true)
 
         await ticker.updateSettings(LEAD, { staleReminders: true })
         await ticker.removeTeam(ROOT)
-        expect(states.staleRoots.has(ROOT)).toBe(false)
-        expect(states.staleTimer).toBeNull()
+        expect(await waitFor(() => !states.staleRoots.has(ROOT) && states.staleTimer === null)).toBe(true)
       } finally {
         ticker.dispose()
       }
