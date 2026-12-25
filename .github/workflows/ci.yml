@@ -48,7 +48,7 @@ jobs:
         run: npm run verify:agent-notes
 
       - name: Test
-        run: npm test
+        run: npm test -- --reporter=github-actions
 
       - name: Build
         run: npm run build
@@ -121,6 +121,7 @@ jobs:
           server/daemon/register/windows.test.ts
           server/daemon/ops.test.ts
           server/process-tree.test.ts
+          --reporter=github-actions
           plugins/system-stats/src/native-si.test.ts
           plugins/system-stats/src/hardware.test.ts
 
