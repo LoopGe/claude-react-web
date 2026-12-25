@@ -729,6 +729,27 @@ describe('SessionConnection (in-memory sink)', () => {
     expect(frame).toMatchObject({ kind: 'client-debug-request', id: 'req-1', op: 'dom_query', params: { selector: 'h1' } })
   })
 
+  it('yields to the event loop between burst message frames', async () => {
+    const sm = new FakeBroadcaster()
+    const sess = sm.addSession('s1', { running: true })
+    const { sink, conn } = setup(sm)
+    conn.start()
+    send(conn, { kind: 'subscribe', sessionId: 's1' })
+    await tick()
+    for (let i = 0; i < 200; i++) {
+      sess.messages.push({
+        type: 'stream_event', uuid: `se-${i}`, parent_tool_use_id: null,
+        event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'x' } },
+      } as unknown as SDKMessage)
+    }
+    let deliveredAtFirstMacrotask = -1
+    setImmediate(() => { deliveredAtFirstMacrotask = sink.kinds('message').length })
+    await waitForFrame(sink, () => sink.kinds('message').length === 200)
+    expect(deliveredAtFirstMacrotask).toBeGreaterThan(0)
+    expect(deliveredAtFirstMacrotask).toBeLessThan(200)
+    conn.close()
+  })
+
   it('serves ack + pending-request re-broadcast on subscribe, then streams live messages via sendRaw', async () => {
     const sm = new FakeBroadcaster()
     const sess = sm.addSession('s1', { running: true, history: [assistant('old', 'u1')] })

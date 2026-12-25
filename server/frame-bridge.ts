@@ -33,6 +33,7 @@ import { subscribeUpdateInfo } from './update-info-hub.js'
 import { subscribeAutomations } from './automation-hub.js'
 import { getCachedUpdateInfo } from './update-checker.js'
 import { imagePayloadOfMessage } from '../shared/user-frames.js'
+import { SliceBudget } from './cooperative-yield.js'
 import type {
   WsClientFrame,
   WsGitSnapshot,
@@ -1599,7 +1600,14 @@ export class SessionConnection {
     emit: (v: T) => void | Promise<void>,
     isStopped: () => boolean,
   ): Promise<void> {
+    // A subscriber queue can already hold a whole burst (8000 stream deltas,
+    // a terminal dump); iter.next() resolves from the in-memory queue without
+    // yielding, so serialize + enqueue would otherwise run as one microtask
+    // chain and block timers/HTTP/other sessions. Bound each slice and yield a
+    // macrotask before continuing. Order within the channel is preserved.
+    const sliceBudget = new SliceBudget()
     while (!isStopped()) {
+      await sliceBudget.beforeWork()
       const r = await iter.next()
       if (r.done || isStopped()) return
       const pending = emit(r.value)
