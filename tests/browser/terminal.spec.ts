@@ -47,6 +47,16 @@ async function toggleTerminal(page: Page) {
   await page.keyboard.press('Control+`')
 }
 
+/** Close the side panel's Terminal page tab; a running shell asks first. */
+async function closeTerminalTab(page: Page) {
+  const tab = page.locator('.side-tab', { has: page.getByRole('tab', { name: 'Terminal' }) })
+  await tab.getByRole('button', { name: 'Close Terminal', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Close running terminal?' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close terminal', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+}
+
 /** The rendered viewport text of the session's xterm (DOM renderer rows). */
 function screenText(page: Page) {
   return page.locator(`[data-panel-id="${D}"] .xterm-rows`).innerText()
@@ -72,7 +82,6 @@ test('terminal: spawn, type, resize, reload-reattach, exit, kill, revive', async
 
   const panel = page.locator(`[data-panel-id="${D}"]`)
   const overlay = panel.locator('.terminal-panel')
-  const status = overlay.locator('.terminal-panel-status')
   const composerButton = panel.locator('button.composer-terminal')
   const errorBar = panel.locator('.error-bar')
 
@@ -82,7 +91,6 @@ test('terminal: spawn, type, resize, reload-reattach, exit, kill, revive', async
   // fires onResize while no generation is live.
   await toggleTerminal(page)
   await expect(overlay).toBeVisible()
-  await expect(status).toHaveAttribute('data-status', 'running')
   // The running shell is the composer button's only visibility condition.
   await expect(composerButton).toBeVisible()
 
@@ -120,7 +128,7 @@ test('terminal: spawn, type, resize, reload-reattach, exit, kill, revive', async
   // the shell must keep working (a second command round-trips after the fit).
   await page.setViewportSize({ width: 1000, height: 700 })
   await expect(overlay).toBeVisible()
-  await expect(status).toHaveAttribute('data-status', 'running')
+  await expect(composerButton).toBeVisible()
   await panel.locator('.terminal-body').click()
   await page.keyboard.type(`echo ${RESIZE_MARKER}`)
   await page.keyboard.press('Enter')
@@ -136,7 +144,7 @@ test('terminal: spawn, type, resize, reload-reattach, exit, kill, revive', async
   await expect(composerButton).toBeVisible()
   await toggleTerminal(page)
   await expect(overlay).toBeVisible()
-  await expect(status).toHaveAttribute('data-status', 'running')
+  await expect(composerButton).toBeVisible()
   await expect.poll(async () => (await screenText(page)).includes(MARKER), { timeout: 15_000 }).toBe(true)
 
   // A second tab sees the same lifecycle fact with no terminal subscription
@@ -155,38 +163,32 @@ test('terminal: spawn, type, resize, reload-reattach, exit, kill, revive', async
   await panel.locator('.terminal-body').click()
   await page.keyboard.type('exit')
   await page.keyboard.press('Enter')
-  await expect(status).toHaveAttribute('data-status', 'exited')
-  await expect(overlay.locator('.terminal-banner-message')).toContainText('Process exited')
   await expect(composerButton).toHaveCount(0)
+  await expect(overlay.locator('.terminal-banner-message')).toContainText('Process exited')
 
   // Restart, then prove the sleep guard blames the RUNNING terminal…
   await overlay.getByRole('button', { name: 'Restart' }).click()
-  await expect(status).toHaveAttribute('data-status', 'running')
+  await expect(composerButton).toBeVisible()
   const blocked = await request.post(`/api/sessions/${D}/sleep`)
   expect(blocked.status()).toBe(409)
   expect(await blocked.text()).toContain('running terminal')
 
-  // …and the KILL affordance (C1) is the UI path that unblocks it: the shell
-  // tree dies, the screen clears, the indicator goes away.
-  await overlay.getByRole('button', { name: 'Kill terminal' }).click()
-  await expect(status).toHaveAttribute('data-status', 'idle')
+  // …and closing the terminal tab (with confirmation) terminates the shell
+  // and clears its screen.
+  await closeTerminalTab(page)
+  await expect(overlay).toBeHidden()
   await expect(composerButton).toHaveCount(0)
-  await expect(overlay.locator('.terminal-restored-badge')).toHaveCount(0)
-  await expect.poll(async () => (await screenText(page)).trim(), { timeout: 10_000 }).toBe('')
-  // No error bar from the kill either — close is a normal control op.
+  // No error bar from the close either — it is a normal control op.
   await expect(errorBar).toHaveClass(/error-bar-empty/)
 
-  // Kill-then-REOPEN auto-spawns (confirmed refinement): hiding the overlay and
-  // reopening it starts a fresh shell with no click. The kill above transitioned
-  // to idle (asserted) and did not respawn while open; only a close→reopen
-  // re-arms the auto-spawn (the per-episode latch is unit-pinned).
-  await overlay.getByRole('button', { name: 'Close terminal' }).click()
-  await expect(overlay).toBeHidden()
+  // Close-then-REOPEN auto-spawns: opening the terminal page again starts a
+  // fresh shell with no click.
   await toggleTerminal(page)
-  await expect(status).toHaveAttribute('data-status', 'running')
-  // Kill again so the sleep guard below is unblocked.
-  await overlay.getByRole('button', { name: 'Kill terminal' }).click()
-  await expect(status).toHaveAttribute('data-status', 'idle')
+  await expect(overlay).toBeVisible()
+  await expect(composerButton).toBeVisible()
+  // Close again so the sleep guard below is unblocked.
+  await closeTerminalTab(page)
+  await expect(composerButton).toHaveCount(0)
 
   const slept = await request.post(`/api/sessions/${D}/sleep`)
   expect(slept.status()).toBe(200)
@@ -209,8 +211,7 @@ test('terminal: spawn, type, resize, reload-reattach, exit, kill, revive', async
   // when it is not revealed — a blind Ctrl+` would CLOSE it.
   if (!(await overlay.isVisible())) await toggleTerminal(page)
   await expect(overlay).toBeVisible()
-  // Resumed fresh idle (the kill removed the persisted screen) auto-spawns.
-  await expect(status).toHaveAttribute('data-status', 'running')
+  // Resumed fresh idle (the close killed the persisted screen) auto-spawns.
   await expect(composerButton).toBeVisible()
   await expect.poll(async () => (await screenText(page)).includes('>'), { timeout: 20_000 }).toBe(true)
   await panel.locator('.terminal-body').click()
@@ -223,7 +224,8 @@ test('terminal: spawn, type, resize, reload-reattach, exit, kill, revive', async
   // Leave the fixture tidy: end the shell.
   await page.keyboard.type('exit')
   await page.keyboard.press('Enter')
-  await expect(status).toHaveAttribute('data-status', 'exited')
+  await expect(overlay.locator('.terminal-banner-message')).toContainText('Process exited')
+  await expect(composerButton).toHaveCount(0)
 
   expect(pageErrors, 'no uncaught page errors across the whole flow').toEqual([])
 })

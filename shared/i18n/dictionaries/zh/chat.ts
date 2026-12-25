@@ -891,12 +891,6 @@ export const zh = {
 
   // ── 内嵌终端外壳 ──
   'terminal.aria': '终端',
-  'terminal.fallbackTitle': '终端',
-  'terminal.restoredTitle': '重启分隔线之上的输出是服务器重启前的历史。',
-  'terminal.restored': '已恢复历史',
-  'terminal.killAria': '终止终端',
-  'terminal.killHint': '终止 shell 并清空其屏幕',
-  'terminal.closeAria': '关闭终端',
   'terminal.unavailable': '此主机不支持终端。',
   'terminal.exited': '进程已退出。',
   'terminal.exitedCode': '进程已退出（代码 {code}）。',
@@ -904,6 +898,9 @@ export const zh = {
   'terminal.previousRestored': '已恢复上一会话的历史。',
   'terminal.idle': '没有运行中的终端。',
   'terminal.new': '新建终端',
+  'terminal.closeRunningTitle': '关闭正在运行的终端？',
+  'terminal.closeRunningMessage': '终端中仍有进程在运行，关闭标签页将终止该进程。',
+  'terminal.closeRunningConfirm': '关闭终端',
   'terminal.menu.copy': '复制',
   'terminal.menu.paste': '粘贴',
   'terminal.menu.selectAll': '全选',

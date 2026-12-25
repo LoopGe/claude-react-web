@@ -927,13 +927,6 @@ export const en = {
 
   // ── Embedded terminal chrome ──
   'terminal.aria': 'Terminal',
-  'terminal.fallbackTitle': 'terminal',
-  'terminal.restoredTitle':
-    'Output above the restart divider is history from before the server restarted.',
-  'terminal.restored': 'Restored history',
-  'terminal.killAria': 'Kill terminal',
-  'terminal.killHint': 'Kill the shell and clear its screen',
-  'terminal.closeAria': 'Close terminal',
   'terminal.unavailable': 'Terminal is unavailable on this host.',
   'terminal.exited': 'Process exited.',
   'terminal.exitedCode': 'Process exited (code {code}).',
@@ -941,6 +934,9 @@ export const en = {
   'terminal.previousRestored': 'Previous session history restored.',
   'terminal.idle': 'No terminal running.',
   'terminal.new': 'New terminal',
+  'terminal.closeRunningTitle': 'Close running terminal?',
+  'terminal.closeRunningMessage': 'A process is still running in this terminal. Closing the tab will terminate it.',
+  'terminal.closeRunningConfirm': 'Close terminal',
   'terminal.menu.copy': 'Copy',
   'terminal.menu.paste': 'Paste',
   'terminal.menu.selectAll': 'Select all',

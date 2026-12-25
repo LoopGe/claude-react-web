@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { useDockPageShown } from './page-slots'
 import { PluginRegistryContext, type PluginRegistryApi } from '../app-plugins/plugin-registry-context'
 import { useContext, useEffect } from 'react'
@@ -12,6 +12,17 @@ import { browserAddressCheckpoint } from './browser/navigation'
 import { BROWSER_TABS_STORAGE_KEY, loadBrowserTabState, saveBrowserTabState } from './browser/state-store'
 import { forgetBrowserTabTitle, setBrowserTabTitle } from './browser/tab-titles'
 import type { SessionInfo } from '../types'
+import { terminalBindingKey } from '../constants/storageKeys'
+
+const { wsSent } = vi.hoisted(() => ({ wsSent: vi.fn() }))
+vi.mock('../hooks/useWsHub', () => {
+  const hub = {
+    send: wsSent,
+    subscribe: () => () => {},
+    addSessionListener: () => () => {},
+  }
+  return { useOptionalWsHub: () => hub, useWsHub: () => hub }
+})
 
 vi.mock('../hooks/useGitStatus', () => ({
   useGitStatus: () => ({ data: null, loading: false, error: null, refresh: () => {} }),
@@ -41,13 +52,13 @@ function Grab({ onReady }: { onReady: (open: Opener | null) => void }) {
 }
 const setGrabbed = (open: Opener | null) => { grabbed.open = open }
 
-function renderPanel(open: boolean, onOpenChange = vi.fn()) {
+function renderPanel(open: boolean, onOpenChange = vi.fn(), sessionInfo: SessionInfo = session) {
   window.localStorage.clear()
   const utils = render(
     <ResourcePaneProvider>
       <Grab onReady={setGrabbed} />
       <SidePanel
-        session={session}
+        session={sessionInfo}
         open={open}
         onOpenChange={onOpenChange}
         width={400}
@@ -198,6 +209,40 @@ describe('SidePanel', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
     expect(container.querySelector('[data-side-page="terminal"]')).toBe(slot)
     expect(slot.hidden).toBe(true)
+  })
+
+  it('closes a non-running terminal tab immediately without a confirmation', () => {
+    renderPanel(true)
+    addPage('Terminal')
+    fireEvent.click(screen.getByRole('button', { name: 'Close Terminal' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull()
+  })
+
+  it('confirms before closing a running terminal tab, cancels cleanly, and kills the shell on confirm', () => {
+    wsSent.mockClear()
+    const runningSession = { ...session, terminalRunning: true } as SessionInfo
+    window.localStorage.setItem(terminalBindingKey('s1'), 'term-1')
+    renderPanel(true, vi.fn(), runningSession)
+    addPage('Terminal')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Terminal' }))
+    const dialog = screen.getByRole('dialog', { name: 'Close running terminal?' })
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeTruthy()
+
+    // Cancel keeps the tab and the shell untouched.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Terminal' })).toBeTruthy()
+    expect(wsSent).not.toHaveBeenCalled()
+
+    // Confirm kills the shell and closes the tab.
+    fireEvent.click(screen.getByRole('button', { name: 'Close Terminal' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close terminal' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Terminal' })).toBeNull()
+    expect(wsSent).toHaveBeenCalledWith({ kind: 'terminal-close', sessionId: 's1' })
+    expect(window.localStorage.getItem(terminalBindingKey('s1'))).toBeNull()
   })
 
   it('has no activity rail; the + menu lists every page in groups', () => {

@@ -20,6 +20,9 @@ import { resourceTabLabels } from '../resources/tab-labels'
 import type { ClosedTab, ResourceTab } from '../resources/tab-store'
 import { IconChevronDown, IconDownload, IconGlobe, IconPin, IconPinOff, IconPlus, IconRotateCcw, IconX } from '../components/icons/ToolIcons'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { useOptionalWsHub } from '../hooks/useWsHub'
+import { terminalBindingKey } from '../constants/storageKeys'
 import { OverviewPage } from './OverviewPage'
 import { ContextPage } from './ContextPage'
 import { ContextTabRing } from './context/ContextTabRing'
@@ -266,6 +269,11 @@ function SidePanelTabs({
   const { lensRef: sideLensRef, ready: sideLensReady } = useSlidingLens(sideTabsRef, '.side-tab.on', 2, 4)
   const runningCount = useRunningCount(session.id)
   const store = useResourcePaneStore()
+  const hub = useOptionalWsHub()
+  // Closing a terminal tab terminates its running shell (same effect as the
+  // old header kill), so a live process asks first. Non-running terminal tabs
+  // close immediately like any other tab.
+  const [pendingTerminalClose, setPendingTerminalClose] = useState<string | null>(null)
   const baseId = useId()
   const panelId = `${baseId}-panel`
   // The tab body is the side panel's page-level scroller. Inner panels
@@ -301,6 +309,24 @@ function SidePanelTabs({
     store.close(session.id, tabId)
     const nextId = store.getState(session.id).activeTabId
     if (nextId) focusChip(nextId)
+  }
+
+  const requestCloseTab = (tabId: string) => {
+    const tab = tabs.find((t) => t.id === tabId)
+    if (tab && parsePageResource(tab.address) === 'terminal' && session.terminalRunning) {
+      setPendingTerminalClose(tabId)
+      return
+    }
+    closeTab(tabId)
+  }
+
+  const confirmTerminalClose = () => {
+    const tabId = pendingTerminalClose
+    setPendingTerminalClose(null)
+    if (!tabId) return
+    hub?.send({ kind: 'terminal-close', sessionId: session.id })
+    localStorage.removeItem(terminalBindingKey(session.id))
+    closeTab(tabId)
   }
 
   const activeAddress = active?.address
@@ -420,7 +446,7 @@ function SidePanelTabs({
       )
     }
     if (!tab.pinned) {
-      items.push({ label: t('sidePanel.closeTabMenu'), icon: <IconX size={14} />, onClick: () => closeTab(tab.id) })
+      items.push({ label: t('sidePanel.closeTabMenu'), icon: <IconX size={14} />, onClick: () => requestCloseTab(tab.id) })
     }
     if (closed.length > 0) {
       if (items.length > 0) items.push({ label: '' })
@@ -507,7 +533,7 @@ function SidePanelTabs({
                   type="button"
                   className="side-tab-close"
                   aria-label={t('sidePanel.closeTab', { label })}
-                  onClick={() => closeTab(tab.id)}
+                  onClick={() => requestCloseTab(tab.id)}
                 >
                   <IconX size={12} />
                 </button>
@@ -540,6 +566,16 @@ function SidePanelTabs({
         >
           <IconChevronDown size={14} />
         </button>
+      {pendingTerminalClose && (
+        <ConfirmDialog
+          title={t('terminal.closeRunningTitle')}
+          message={t('terminal.closeRunningMessage')}
+          confirmLabel={t('terminal.closeRunningConfirm')}
+          destructive
+          onConfirm={confirmTerminalClose}
+          onCancel={() => setPendingTerminalClose(null)}
+        />
+      )}
       {menu && (
         <ContextMenu
           x={menu.x}
