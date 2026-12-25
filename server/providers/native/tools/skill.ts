@@ -15,6 +15,7 @@ export function createSkillTool(catalog: NativeSkillCatalog): ToolDef<{ skill: s
     guidance: SKILL_GUIDANCE,
     promptOrder: 85,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {

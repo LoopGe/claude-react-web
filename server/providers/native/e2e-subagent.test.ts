@@ -37,7 +37,7 @@ import type { Session } from '../../session-types.js'
 import { liveSessionOf } from '../../__test-utils__/session.js'
 
 const AGENT_ID = 'agent-1'
-const PENDING_TOOL_ID = 'read-after-agent'
+const PENDING_TOOL_ID = 'bash-after-agent'
 const NESTED_TOOL_PREFIX = 'nested-read-'
 const NESTED_REPORT = 'NESTED-REPORT-MARKER'
 const PARENT_DONE = 'PARENT-DONE-MARKER'
@@ -79,8 +79,10 @@ function agentTurn(id: string, input: Record<string, unknown>): CanonicalEvent[]
   return toolUseTurn(id, 'Agent', JSON.stringify(input))
 }
 
-/** One assistant round with TWO calls: the Agent plus a follow-up tool the
- *  parent must abandon once the turn is interrupted mid-Agent. */
+/** One assistant round with TWO calls: the Agent plus an EXCLUSIVE follow-up
+ *  tool (Bash) that waits behind the Agent as a barrier and must be abandoned
+ *  once the turn is interrupted mid-Agent. A concurrency-safe follow-up (Read)
+ *  would instead overlap the Agent and finish on its own. */
 function agentPlusPendingTurn(agentId: string, pendingId: string): CanonicalEvent[] {
   return [
     { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
@@ -91,11 +93,11 @@ function agentPlusPendingTurn(agentId: string, pendingId: string): CanonicalEven
       delta: { type: 'tool_input', json: JSON.stringify({ description: 'd', prompt: 'p' }) },
     },
     { kind: 'block_end', index: 0 },
-    { kind: 'block_start', index: 1, block: { type: 'tool_use', id: pendingId, name: 'Read' } },
+    { kind: 'block_start', index: 1, block: { type: 'tool_use', id: pendingId, name: 'Bash' } },
     {
       kind: 'block_delta',
       index: 1,
-      delta: { type: 'tool_input', json: JSON.stringify({ file_path: 'package.json' }) },
+      delta: { type: 'tool_input', json: JSON.stringify({ command: 'echo pending' }) },
     },
     { kind: 'block_end', index: 1 },
     { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
@@ -326,6 +328,102 @@ describe('native subagents end to end through SessionManager', () => {
     expect(resumedLive.runtime.transcript.subagentHistory).toHaveLength(SIDECHAIN_FRAMES)
     expect(resumedLive.runtime.transcript.subagentHistory.every((f) => (f as Frame).parent_tool_use_id === AGENT_ID)).toBe(true)
     expect(JSON.stringify(resumedLive.runtime.transcript.subagentHistory)).toContain(NESTED_REPORT)
+  }, 30000)
+})
+
+describe('native parallel Agent batch', () => {
+  it('overlaps two foreground Agent calls from one assistant message and commits their results in model order', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sm-native-parallel-agents-'))
+    dirs.push(dir)
+    const fixture = await makeFixture(dir)
+    const nestedStarted: string[] = []
+    let releaseA!: () => void
+    let releaseB!: () => void
+    const gateA = new Promise<void>((resolve) => { releaseA = resolve })
+    const gateB = new Promise<void>((resolve) => { releaseB = resolve })
+    let parentRounds = 0
+    const twoAgentTurn = (): CanonicalEvent[] => [
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 } },
+      { kind: 'block_start', index: 0, block: { type: 'tool_use', id: 'agent-a', name: 'Agent' } },
+      {
+        kind: 'block_delta',
+        index: 0,
+        delta: { type: 'tool_input', json: JSON.stringify({ description: 'task A', prompt: 'PROMPT_A' }) },
+      },
+      { kind: 'block_end', index: 0 },
+      { kind: 'block_start', index: 1, block: { type: 'tool_use', id: 'agent-b', name: 'Agent' } },
+      {
+        kind: 'block_delta',
+        index: 1,
+        delta: { type: 'tool_input', json: JSON.stringify({ description: 'task B', prompt: 'PROMPT_B' }) },
+      },
+      { kind: 'block_end', index: 1 },
+      { kind: 'message_end', stopReason: 'tool_use', usage: { output_tokens: 5 } },
+    ]
+    ;(fixture.provider as unknown as { _testStream: unknown })._testStream = async function* (req: StreamReq) {
+      if (!isNestedRequest(req)) {
+        parentRounds++
+        const script = parentRounds === 1 ? twoAgentTurn() : textTurn(PARENT_DONE)
+        for (const ev of script) yield ev
+        return
+      }
+      const serialized = JSON.stringify(req.messages)
+      if (serialized.includes('PROMPT_A')) {
+        nestedStarted.push('a')
+        await gateA
+        for (const ev of textTurn('REPORT_A')) yield ev
+        return
+      }
+      if (serialized.includes('PROMPT_B')) {
+        nestedStarted.push('b')
+        await gateB
+        for (const ev of textTurn('REPORT_B')) yield ev
+        return
+      }
+      throw new Error('unexpected request')
+    }
+
+    const info = await fixture.sm.create({
+      cwd: dir,
+      model: 'test-model',
+      provider: 'native',
+      title: 'parallel-agents',
+      canUseTool: allowingCanUseTool(),
+    })
+    sessionIds.push({ sm: fixture.sm, id: info.id })
+    const sub = fixture.sm.subscribe(info.id)
+    const frames: Frame[] = []
+    void (async () => { for await (const f of sub.iterable) frames.push(f as Frame) })()
+
+    await fixture.sm.send(info.id, PROMPT)
+    // Both nested runs are in flight before either finishes: true overlap.
+    await vi.waitFor(() => expect([...nestedStarted].sort()).toEqual(['a', 'b']), { timeout: 5000 })
+
+    const parentToolResults = () => frames.filter(
+      (f) => f.type === 'user'
+        && f.parent_tool_use_id == null
+        && Array.isArray(f.message?.content)
+        && f.message.content[0]?.type === 'tool_result',
+    )
+    // The later call finishes first: its report reaches the parent only after
+    // the earlier call settles (model-ordered commit).
+    releaseB()
+    await vi.waitFor(
+      () => expect(frames.some(
+        (f) => f.parent_tool_use_id === 'agent-b' && JSON.stringify(f).includes('REPORT_B'),
+      )).toBe(true),
+      { timeout: 5000 },
+    )
+    expect(parentToolResults()).toEqual([])
+    releaseA()
+    await vi.waitFor(() => expect(frames.filter((f) => f.type === 'result')).toHaveLength(1), { timeout: 5000 })
+    sub.unsubscribe()
+
+    const results = parentToolResults()
+    expect(results.map((f) => f.message.content[0].tool_use_id)).toEqual(['agent-a', 'agent-b'])
+    expect(results.map((f) => f.message.content[0].is_error)).toEqual([false, false])
+    expect(JSON.stringify(results[0]!.message.content)).toContain('REPORT_A')
+    expect(JSON.stringify(results[1]!.message.content)).toContain('REPORT_B')
   }, 30000)
 })
 

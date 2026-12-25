@@ -35,6 +35,7 @@ export const globTool: ToolDef<{ pattern: string; path?: string }> = {
     '(e.g. `**/*.ts`); it skips node_modules, .git and dist and returns at most 100 filenames.',
   promptOrder: 140,
   readOnlyHint: true,
+  isConcurrencySafe: () => true,
   schema: {
     type: 'object',
     properties: {

@@ -209,6 +209,12 @@ describe('createAgentTool', () => {
       .toBe(false)
   })
 
+  it.each(['Agent', 'Task'] as const)('declares %s concurrency-safe so sibling delegations overlap', (toolName) => {
+    const agent = createAgentTool(baseDeps(), toolName)
+    expect(agent.isConcurrencySafe).toBeTypeOf('function')
+    expect(agent.isConcurrencySafe?.({ description: 'd', prompt: 'p' })).toBe(true)
+  })
+
   it.each(['Agent', 'Task'] as const)('detaches %s through the shared task manager and preserves its final report', async (toolName) => {
     let releaseReport!: () => void
     const reportGate = new Promise<void>((resolve) => { releaseReport = resolve })

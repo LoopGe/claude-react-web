@@ -57,6 +57,8 @@ describe('Monitor tool metadata', () => {
     const tool = createMonitorTool({ inject: () => {}, spawn: port })
     expect(tool).toMatchObject({ name: 'Monitor', guidance: MONITOR_GUIDANCE, promptOrder: 84 })
     expect(tool.backgroundable).toMatchObject({ taskType: 'monitor' })
+    // Launch-only (detaches immediately): safe to overlap with sibling calls.
+    expect(tool.isConcurrencySafe?.({ description: 'd', command: 'c' })).toBe(true)
     expect(tool.backgroundable!.shouldBackground!({ description: 'd', command: 'c' })).toBe(true)
     expect(tool.backgroundable!.describe({ description: 'watch logs', command: 'c' })).toBe('watch logs')
     expect(tool.readOnlyHint).toBeUndefined()

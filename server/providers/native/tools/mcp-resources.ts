@@ -102,6 +102,7 @@ export function createListMcpResourcesTool(deps: McpResourceToolDeps): ToolDef<L
     guidance: LIST_MCP_RESOURCES_GUIDANCE,
     promptOrder: 206,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {
@@ -147,6 +148,7 @@ export function createReadMcpResourceTool(deps: McpResourceToolDeps): ToolDef<Re
     guidance: READ_MCP_RESOURCE_GUIDANCE,
     promptOrder: 207,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {

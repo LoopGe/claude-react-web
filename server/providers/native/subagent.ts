@@ -200,6 +200,7 @@ export function createAgentTool(deps: AgentToolDeps, toolName: 'Agent' | 'Task' 
       'Delegate a self-contained subtask to a subagent that works in its own context with the same tools and permissions, then returns a concise final report.',
     guidance: AGENT_GUIDANCE,
     promptOrder: 80,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {

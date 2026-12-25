@@ -57,6 +57,7 @@ export function createWebFetchTool(deps: WebFetchDeps): ToolDef<WebFetchInput> {
     guidance: WEB_FETCH_GUIDANCE,
     promptOrder: 160,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {

@@ -200,6 +200,7 @@ export function createMonitorTool(deps: MonitorToolDeps): ToolDef<MonitorInput> 
       'Binary WS frames arrive as a [binary frame, N bytes] placeholder.',
     guidance: MONITOR_GUIDANCE,
     promptOrder: 84,
+    isConcurrencySafe: () => true,
     schema: sandboxed ? withSandboxEscalationSchema(monitoredSchema, 'command') : monitoredSchema,
     backgroundable: {
       taskType: 'monitor',

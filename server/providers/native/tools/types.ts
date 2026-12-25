@@ -98,6 +98,13 @@ export interface ToolDef<In = Record<string, unknown>> {
   schema: Record<string, unknown>
   /** Explicit tool-level read-only metadata; absent is always false. */
   readOnlyHint?: boolean
+  /** Scheduling mode for a batch of calls from one assistant message (DSH
+   *  `isConcurrencySafe`): only an explicit `true` may overlap with sibling
+   *  calls; absent, non-true, or a throw is exclusive (fail-closed). The loop
+   *  re-reads this before every start and treats an exclusive call as an
+   *  ordering barrier. `input` is the model's parsed arguments, read BEFORE
+   *  hooks and approval (policy never changes scheduling). */
+  isConcurrencySafe?(input: In): boolean
   /** True when this tool's child process runs under the host sandbox.
    *  The loop resolves a policy ONLY for these tools (not for Read/Agent).
    *  Windows: Git Bash/MSYS cannot run under the ACL restricted token (S0),

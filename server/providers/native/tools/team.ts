@@ -378,6 +378,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     guidance: TEAM_LIST_AGENTS_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: { type: 'object', properties: {}, additionalProperties: false },
     async run() {
       return invoke(async () => {
@@ -533,6 +534,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     guidance: TEAM_TASK_LIST_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {
@@ -564,6 +566,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     guidance: TEAM_TASK_GET_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {
@@ -811,6 +814,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     guidance: TEAM_WORKTREE_STATUS_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {
@@ -950,6 +954,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
     guidance: TEAM_WAIT_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {

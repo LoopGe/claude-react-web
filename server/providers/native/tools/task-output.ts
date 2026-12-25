@@ -34,6 +34,7 @@ export function createTaskOutputTool(tasks: NativeTaskManager): ToolDef {
     guidance: TASK_OUTPUT_GUIDANCE,
     promptOrder: 82,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {
