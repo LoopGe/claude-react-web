@@ -197,7 +197,7 @@ function roundTokens(value: number): number {
 export function buildContextUsage(input: BuildContextUsageInput): ContextUsageBuild {
   const topItems = input.topItems ?? CONTEXT_RAW_TOP_ITEMS
   const maxSteps = input.maxSteps ?? CONTEXT_RAW_MAX_STEPS
-  const events = input.events
+  const { events } = input
 
   const settled = new Map<ContextBucketId, BucketAccumulator>()
   const pending: PendingItem[] = []
