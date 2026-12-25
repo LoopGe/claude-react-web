@@ -80,8 +80,10 @@ worktree tools existed).
   no user-facing end-of-session moment to mirror (existing parity ruling).
 - `ConfigChange` — native has no settings-file watcher; `applyFlagSettings`
   changes runtime flags, which is not a config-file change.
-- `Setup`, `TeammateIdle`, `CwdChanged`, `FileChanged` — no corresponding
-  mechanism (no setup phase, no teammates, no cwd-watch, no file-watch).
+- `Setup`, `CwdChanged`, `FileChanged` — no corresponding mechanism (no setup
+  phase, no cwd-watch, no file-watch). `TeammateIdle` was wired later by the
+  Agent Team Phase B-2 turn-end seam (see
+  [native Agent Team](./2026-12-17-native-agent-team.md)).
 
 `Elicitation` / `ElicitationResult` were on this list only because native MCP had
 no elicitation flow at the time. The same-day [MCP elicitation note](2026-11-29-native-mcp-elicitation.md)
@@ -122,9 +124,9 @@ in `src/components/HooksPanel.tsx`.
   native; the Hooks panel shows their activity through the unchanged pump path.
 - `TaskCreated` blocking burns the assigned id (the store rolls the record back),
   so task numbers can skip; the CLI's own counter behaves the same way.
-- `TaskCreated` / `TaskCompleted` carry no `teammate_name` / `team_name` (native
-  has no team concept) and `WorktreeRemove` `worktree_path` is the session's
-  adopted path.
+- `TaskCreated` / `TaskCompleted` carry no `teammate_name` / `team_name` (team
+  board tasks dispatch them with `task_id`/`task_subject`/`task_description`
+  only) and `WorktreeRemove` `worktree_path` is the session's adopted path.
 - `Notification` only covers `permission_prompt`: `idle_prompt`, `auth_success`
   and `elicitation_dialog` have no native producer. Its `additionalContext`
   lands on the next turn, not the in-flight one.

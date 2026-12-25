@@ -86,6 +86,13 @@ const xterm = vi.hoisted(() => {
     onSelectionChange() {
       return { dispose() {} }
     }
+    attachCustomKeyEventHandler(_cb: (e: unknown) => boolean) {}
+    hasSelection() {
+      return false
+    }
+    getSelection() {
+      return ''
+    }
     scrollToBottom() {}
   }
   class MockFitAddon {
@@ -110,6 +117,9 @@ const xterm = vi.hoisted(() => {
 vi.mock('@xterm/xterm', () => ({ Terminal: xterm.MockTerminal }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: xterm.MockFitAddon }))
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
+vi.mock('../../hooks/useToast', () => ({
+  useToast: () => ({ error: () => {}, success: () => {}, info: () => {}, show: () => {}, dismiss: () => {} }),
+}))
 
 // ── mock channel ──────────────────────────────────────────────────────
 function state(over: Partial<TerminalState> = {}): TerminalState {
@@ -583,17 +593,14 @@ describe('TerminalOverlay — restored-idle fresh tab (case h)', () => {
   })
 })
 
-describe('TerminalOverlay — restored-history indicator (Task 6 carry)', () => {
-  it('shows a persistent header indicator while snapshot.restored, cleared by a fresh non-restored generation', async () => {
-    const mock = makeChannel({ snapshot: snapshot({ restored: true }) })
-    const { view } = await renderOverlay({ open: true, channel: mock })
+describe('TerminalOverlay — headerless chrome', () => {
+  it('renders no panel header (shell/cwd/status/kill/close live on the surrounding chrome)', async () => {
+    await renderOverlay({ open: true })
     await waitForBody()
-    expect(document.querySelector('.terminal-restored-badge')).toBeTruthy()
-
-    // A fresh generation's snapshot (restored=false) clears the indicator.
-    const fresh = makeChannel({ snapshot: snapshot({ terminalId: 'gen-2', restored: false }) })
-    view.rerender(<TerminalOverlay sessionId="s1" open onClose={vi.fn()} supported channel={fresh.channel} />)
-    await waitFor(() => expect(document.querySelector('.terminal-restored-badge')).toBeNull())
+    expect(document.querySelector('.terminal-panel-header')).toBeNull()
+    expect(document.querySelector('.terminal-restored-badge')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Kill terminal' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close terminal' })).toBeNull()
   })
 })
 
@@ -677,50 +684,6 @@ describe('TerminalOverlay — body mechanics', () => {
   })
 })
 
-describe('TerminalOverlay — kill affordance (C1)', () => {
-  it('a running terminal shows the kill button; clicking it calls channel.close', async () => {
-    const { mock } = await renderOverlay({ open: true })
-    await waitForBody()
-    const kill = screen.getByRole('button', { name: 'Kill terminal' })
-    fireEvent.click(kill)
-    expect(mock.close).toHaveBeenCalledTimes(1)
-    // The hide-X is a separate control and was not clicked.
-    expect(screen.getByRole('button', { name: 'Close terminal' })).toBeTruthy()
-  })
-
-  it('an exited generation keeps the kill button (retained screen to clear)', async () => {
-    const mock = makeChannel({
-      state: state({ status: 'exited', exitCode: 0 }),
-      snapshot: snapshot({ state: state({ status: 'exited', exitCode: 0 }) }),
-    })
-    await renderOverlay({ open: true, channel: mock })
-    await waitForBody()
-    fireEvent.click(screen.getByRole('button', { name: 'Kill terminal' }))
-    expect(mock.close).toHaveBeenCalledTimes(1)
-  })
-
-  it('restored-idle history keeps the kill button (close clears the history)', async () => {
-    const mock = makeChannel({
-      state: state({ status: 'idle' }),
-      snapshot: snapshot({ terminalId: '', seq: 0, screen: 'history', restored: true, state: state({ status: 'idle' }) }),
-    })
-    await renderOverlay({ open: true, channel: mock })
-    await waitForBody()
-    expect(screen.getByRole('button', { name: 'Kill terminal' })).toBeTruthy()
-  })
-
-  it('a fresh idle slot (no terminal, no history) hides the kill button', async () => {
-    const mock = makeChannel({
-      state: state({ status: 'idle', cols: 0, rows: 0 }),
-      snapshot: snapshot({ terminalId: '', seq: 0, screen: '', restored: false, state: state({ status: 'idle', cols: 0, rows: 0 }) }),
-    })
-    await renderOverlay({ open: true, channel: mock })
-    await waitForBody()
-    expect(screen.queryByRole('button', { name: 'Kill terminal' })).toBeNull()
-    // The hide-X remains.
-    expect(screen.getByRole('button', { name: 'Close terminal' })).toBeTruthy()
-  })
-})
 
 describe('TerminalOverlay — terminal-local error notice (C2)', () => {
   it('renders channel.error as a transient status notice inside the overlay', async () => {

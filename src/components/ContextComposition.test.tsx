@@ -168,3 +168,55 @@ describe('ContextComposition per-server MCP breakdown', () => {
     expect(row.textContent).toContain('8.0k')
   })
 })
+
+describe('ContextComposition rows and legend', () => {
+  it('renders kind-badged category rows with the legend', () => {
+    const usage = {
+      totalTokens: 50000,
+      maxTokens: 200000,
+      rawMaxTokens: 200000,
+      percentage: 25,
+      memoryFiles: { tokenCount: 900 },
+      mcpTools: { tokenCount: 1500 },
+      categories: [
+        { name: 'System prompt', tokens: 10000, kind: 'used' },
+        { name: 'MCP tools', tokens: 1500, kind: 'used' },
+        { name: 'Deferred tool', tokens: 30000, kind: 'deferred' },
+        { name: 'Auto-compact reserve', tokens: 40000, kind: 'buffer' },
+        { name: 'Free space', tokens: 118500, kind: 'free' },
+      ],
+    } as unknown as ContextUsage
+    const { container } = render(<ContextComposition usage={usage} />)
+    const section = container.querySelector('.settings-context-composition')!
+    // Exactly the canonical categories rows — the memoryFiles/mcpTools
+    // supplement rows are suppressed while categories exist.
+    expect(section.querySelectorAll('.settings-kv-row')).toHaveLength(5)
+    expect(section.querySelector('.ctx-kind-used')).not.toBeNull()
+    expect(section.querySelector('.ctx-kind-free')).not.toBeNull()
+    expect(section.querySelector('.ctx-kind-deferred')).not.toBeNull()
+    expect(section.querySelector('.ctx-kind-buffer')).not.toBeNull()
+    expect(section.textContent).toContain('auto-compact reserve')
+    expect(section.textContent).toContain('not injected (awareness only)')
+    // Sub-1% rows render '<1%' instead of a rounding-to-zero '0%'
+    // (MCP tools: 1500 / 200000 = 0.75%).
+    expect(section.textContent).toContain('<1%')
+  })
+
+  it('falls back to memoryFiles/mcpTools supplement rows when the payload has no categories', () => {
+    const usage = {
+      totalTokens: 50000,
+      maxTokens: 200000,
+      rawMaxTokens: 200000,
+      percentage: 25,
+      memoryFiles: { tokenCount: 900 },
+      mcpTools: { tokenCount: 1500 },
+    } as unknown as ContextUsage
+    const { container } = render(<ContextComposition usage={usage} />)
+    const section = container.querySelector('.settings-context-composition')!
+    expect(section.querySelectorAll('.settings-kv-row')).toHaveLength(2)
+    expect(section.textContent).toContain('Memory files')
+    expect(section.textContent).toContain('MCP tools')
+    // No canonical rows → no kind legend (nothing to explain).
+    expect(section.querySelector('.ctx-kind-legend')).toBeNull()
+  })
+})

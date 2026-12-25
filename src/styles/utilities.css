@@ -1637,44 +1637,8 @@ button.tool-group-failed-jump:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .settings-switcher-chev { transition: none; }
 }
-/* Plugin load failures reported by the CLI on system/init (SDK 0.3.295
-   plugin_errors), rendered in the SettingsPanel plugins tab. Danger-tinted
-   card — same mix recipe as the tool-result error tint — sitting above the
-   loaded-plugins list so a plugin that failed to load entirely (absent from
-   that list) is still explained. */
-.plugin-errors-note {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-1-5);
-  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--danger) 6%, transparent);
-}
-.plugin-error-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0-5);
-  font-size: var(--fs-base);
-}
-.plugin-error-name {
-  color: var(--danger-text);
-  font-weight: var(--fw-semibold);
-}
-.plugin-error-type {
-  color: var(--fg-muted);
-  font-size: var(--fs-sm);
-}
-.plugin-error-message {
-  color: var(--fg);
-}
-.plugin-error-path {
-  color: var(--fg-muted);
-  font-size: var(--fs-sm);
-  font-family: var(--mono);
-}
 /* Locked-feature notice (LockedFeatureNotice) — the shown-but-disabled
-   settings surfaces (native provider's plugins/hooks tabs, memory/sandbox
+   settings surfaces (native provider's hooks tab, memory/sandbox
    sections, account section) explain the lock with this calm informational
    card. Colors come from the --locked-feature-note-* tokens, defined in both
    :root and [data-theme="light"]. */
@@ -1719,11 +1683,6 @@ button.tool-group-failed-jump:focus-visible {
   margin-top: var(--space-1-5);
 }
 .settings-skill-reload-row .settings-detail { flex: 1; min-width: 0; margin-top: 0; }
-.settings-raw-pre {
-  max-height: 200px;
-  overflow: auto;
-  margin-top: var(--space-1-5);
-}
 .settings-kv-row {
   font-size: var(--fs-sm);
   padding: var(--space-0-5) 0;
@@ -1749,12 +1708,12 @@ button.tool-group-failed-jump:focus-visible {
   background: var(--btn-hover-bg);
 }
 
-/* ── Context composition (SettingsPanel → Context tab) ─────────────
+/* ── Context composition (ContextOrb popover) ──────────────────────
    Kind badges reuse the exact theme token pairs the provenance badges
    use (accent/ok/warn), so dark and light themes stay in parity without
    any new colours. The wrapper is a plain div (never .settings-section —
-   the Context tab root already provides that chrome); it only re-creates
-   the section's flex-column gap for its own children. */
+   the popover provides the chrome); it only re-creates the flex-column
+   stack gap for its own children. */
 .settings-context-composition {
   display: flex;
   flex-direction: column;
@@ -1824,14 +1783,6 @@ button.tool-group-failed-jump:focus-visible {
   border-radius: var(--radius-circle);
   background: var(--dot, var(--fg-muted));
   flex-shrink: 0;
-}
-/* "Follows marketplace" state (plugin cards on unpinned sessions): a hollow
-   ring — neither the active nor the inactive fill, because the live state is
-   not observable client-side and the dot must not claim one. Reuses
-   --fg-muted; no new color token needed. */
-.settings-card-dot[data-follow] {
-  background: transparent;
-  border: 1px solid var(--fg-muted);
 }
 .settings-card-pending {
   display: inline-flex;

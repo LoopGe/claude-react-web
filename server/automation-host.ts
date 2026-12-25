@@ -61,7 +61,7 @@ async function createSessionFromComposition(
   if (comp.betas !== undefined) opts.betas = comp.betas
   if (comp.taskBudget !== undefined) opts.taskBudget = comp.taskBudget
   if (comp.additionalDirectories !== undefined) opts.additionalDirectories = comp.additionalDirectories
-  if (comp.memory !== undefined) opts.memory = comp.memory
+  if (comp.pluginSettings !== undefined) opts.pluginSettings = comp.pluginSettings
   if (comp.enabledPlugins !== undefined) opts.enabledPlugins = comp.enabledPlugins
   if (comp.firstPartyTools !== undefined) {
     const firstParty: Record<string, boolean> = {}

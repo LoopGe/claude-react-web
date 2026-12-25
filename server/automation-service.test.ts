@@ -230,7 +230,7 @@ describe('new-session targets', () => {
             fastMode: true,
             taskBudget: { total: 1000.4 },
             additionalDirectories: ['.'],
-            memory: { autoMemoryEnabled: true },
+            pluginSettings: { 'memory.claude-react-web': { autoMemoryEnabled: true } },
             mcpServerNames: ['github'],
             enabledPlugins: [],
             firstPartyTools: { apptools: true, 'skills-tools': false },
@@ -252,7 +252,7 @@ describe('new-session targets', () => {
         fastMode: true,
         taskBudget: { total: 1000 },
         additionalDirectories: [dir],
-        memory: { autoMemoryEnabled: true },
+        pluginSettings: { 'memory.claude-react-web': { autoMemoryEnabled: true } },
         mcpServerNames: ['github'],
         enabledPlugins: [],
         firstPartyTools: { 'git-tools': true, 'skills-tools': false },
@@ -276,8 +276,8 @@ describe('new-session targets', () => {
     await expect(service.create(target({ cwd: dir, effortLevel: 'bad/id' }))).rejects.toMatchObject({ status: 400 })
     await expect(service.create(target({ cwd: dir, thinking: { type: 'weird' } }))).rejects.toMatchObject({ status: 400 })
     await expect(service.create(target({ cwd: dir, taskBudget: { total: 0 } }))).rejects.toMatchObject({ status: 400 })
-    await expect(service.create(target({ cwd: dir, memory: { bogus: true } }))).rejects.toMatchObject({ status: 400 })
-    await expect(service.create(target({ cwd: dir, memory: { autoMemoryEnabled: 'yes' } }))).rejects.toMatchObject({ status: 400 })
+    await expect(service.create(target({ cwd: dir, pluginSettings: { bogus: true } }))).rejects.toMatchObject({ status: 400 })
+    await expect(service.create(target({ cwd: dir, pluginSettings: { p: { flag: 1 } } }))).rejects.toMatchObject({ status: 400 })
     await expect(service.create(target({ cwd: dir, firstPartyTools: { a: 'yes' } }))).rejects.toMatchObject({ status: 400 })
     await expect(service.create(target({ cwd: dir, betas: 'x' }))).rejects.toMatchObject({ status: 400 })
     await expect(service.create(target({ cwd: dir }, { title: 'x'.repeat(201) }))).rejects.toMatchObject({ status: 400 })

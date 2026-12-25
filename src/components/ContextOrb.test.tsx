@@ -81,7 +81,7 @@ describe('ContextOrb', () => {
       expect(rows[1].textContent).toContain('MCP tools')
     })
 
-    // Merge semantics (same as SettingsPanel): the LIVE lite numbers stay on
+    // Merge semantics (same as the side-panel Context page): the LIVE lite numbers stay on
     // the bar; only the categories arrive from the detailed payload.
     // formatTokens: 50000 → "50k", 200000 → "200k".
     const nums = document.body.querySelector('.ctx-bar-nums')

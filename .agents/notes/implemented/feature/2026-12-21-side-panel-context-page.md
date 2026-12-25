@@ -34,5 +34,5 @@ Status: implemented
 
 ## Consequences
 
-- 得到：侧栏一键打开完整上下文构成，含分段条、分组、检查点行、下钻、原始 JSON 与刷新；现有 ContextOrb / Settings Context 页保持不变，刻度数学共用 `contextUsageStats` / `contextWindowTokens`，不会漂移；摘要/检查点的 token 被单独呈现且 used 行总和仍与栏位总量一致。
-- 放弃：客户端依赖 provider 的英文 category 名做分类映射，provider 改名会使该行退化为原名显示；检查点 token 是与其他固定段相同的估算值（总量仍由 API 实测锚定，sample 不足时会被夹到 0，与 memory/skills 同语义）；来源标记只存在于模型历史重建层，不进入持久事件或 wire 协议；页面不持久化展开状态（切页重挂载后收起）；窄屏没有侧栏，仍只能走设置面板。
+- 得到：侧栏一键打开完整上下文构成，含分段条、分组、检查点行、下钻、原始 JSON 与刷新；现有 ContextOrb 浮层保持不变（设置面板的 Context 子页已在 2026-12-24 移除，上下文构成统一走侧栏页与 ContextOrb 浮层），刻度数学共用 `contextUsageStats` / `contextWindowTokens`，不会漂移；摘要/检查点的 token 被单独呈现且 used 行总和仍与栏位总量一致。
+- 放弃：客户端依赖 provider 的英文 category 名做分类映射，provider 改名会使该行退化为原名显示；检查点 token 是与其他固定段相同的估算值（总量仍由 API 实测锚定，sample 不足时会被夹到 0，与 memory/skills 同语义）；来源标记只存在于模型历史重建层，不进入持久事件或 wire 协议；页面不持久化展开状态（切页重挂载后收起）；窄屏没有侧栏，只能通过 ContextOrb 浮层查看构成。

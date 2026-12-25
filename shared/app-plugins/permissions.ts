@@ -34,6 +34,7 @@ export type AppPluginPermission =
   | 'sessions.transcript.read'
   | 'sessions.transcript.import'
   | 'memory.files.read'
+  | 'memory.provider'
   | 'agent.contributions'
   | 'messages.selectedText'
   | 'git.read'
@@ -63,6 +64,7 @@ export const ALL_PERMISSIONS: readonly AppPluginPermission[] = [
   'sessions.transcript.read',
   'sessions.transcript.import',
   'memory.files.read',
+  'memory.provider',
   'agent.contributions',
   'messages.selectedText',
   'git.read',

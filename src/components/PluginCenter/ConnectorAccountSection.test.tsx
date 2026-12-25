@@ -34,6 +34,7 @@ function makePlugin(overrides: Partial<AppPluginClientInfo> = {}): AppPluginClie
       transcriptImporters: [],
       memorySources: [],
       memoryStores: [],
+      sessionSettings: [],
       settingsPages: [],
       toolServers: [],
       contributionSources: [],

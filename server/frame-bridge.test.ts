@@ -389,7 +389,7 @@ class FakeBroadcaster implements SessionBroadcaster {
   subscribeTeam(rootId: string) {
     return Promise.resolve({
       iterable: chan<TeamSnapshot>().iterable,
-      snapshot: { rootId, rev: 0, enabled: false, writeScopesMode: 'advisory' as const, tasks: [], messages: [] },
+      snapshot: { rootId, rev: 0, enabled: false, writeScopesMode: 'advisory' as const, autoClaim: false, staleReminders: false, tasks: [], messages: [] },
       unsubscribe: () => {},
     })
   }

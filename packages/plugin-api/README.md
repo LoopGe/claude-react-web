@@ -76,6 +76,8 @@ a plugin fails closed even while a live session still holds the old server.
 | `ctx.storage` / `ctx.secrets` / `ctx.config` / `ctx.ai` / `ctx.network` | Permission-gated host services |
 | `ctx.commands` / `ctx.mentions` / `ctx.transcripts` / `ctx.memory` / `ctx.widgets` | Registration for manifest-declared contribution points |
 | `ctx.sessionBadges` | `set(badgeId, sessionId)`, `clear(badgeId, sessionId?)` — sidebar session badges declared in `contributes.sessionBadges` (since 2.7) |
+| `ctx.memoryProvider` | `register(localId, handler)` — session memory loop declared in `contributes.memoryProvider` (needs `memory.provider`); one active provider by priority, others shadowed (since 2.8). See [`docs/plugin-api/memory-provider.md`](../../docs/plugin-api/memory-provider.md) |
+| `contributes.sessionSettings` | Declarative per-session settings sections rendered in Session Settings; effective values reach the plugin's session commands as `SessionCommandContext.sessionSettings` (since 2.8) |
 
 Permissions are **consent + feature flags**, not a sandbox: a v2 plugin runs
 in the host process (see the Plugin Center design's trust model B). Install

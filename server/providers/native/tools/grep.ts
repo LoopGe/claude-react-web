@@ -112,6 +112,7 @@ export const grepTool: ToolDef<{ pattern: string; path?: string; include?: strin
   guidance: 'Grep is a plain regex search over text files; it does not read .gitignore.',
   promptOrder: 130,
   readOnlyHint: true,
+  isConcurrencySafe: () => true,
   schema: {
     type: 'object',
     properties: {

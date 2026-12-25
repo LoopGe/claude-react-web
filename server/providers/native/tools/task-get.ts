@@ -24,6 +24,7 @@ export function createTaskGetTool(store: NativeTaskStore): ToolDef<TaskGetInput>
     guidance: TASK_GET_GUIDANCE,
     promptOrder: 180,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {

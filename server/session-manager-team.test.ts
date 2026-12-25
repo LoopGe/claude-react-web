@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
@@ -32,8 +32,16 @@ import { SessionStore } from './persistence.js'
 import { McpConfigStore } from './mcp-config.js'
 import { buildSessionRouter } from './routes/sessions.js'
 import { createErrorHandler } from './errors.js'
-import { TeamError } from './team-service.js'
-import { parseTeamDeliveryBatch } from '../shared/team.js'
+import { TeamError, type TeamHost } from './team-service.js'
+import type { TeamToolPort } from './providers/team-port.js'
+import {
+  parseTeamDeliveryBatch,
+  type TeamShutdownRequest,
+  type TeamSnapshot,
+  type TeamWorktreeDiscardResult,
+  type TeamWorktreeMergeResult,
+  type TeamWorktreeStatus,
+} from '../shared/team.js'
 import { liveSessionOf, liveSessionsOf, transcriptOf } from './__test-utils__/session.js'
 
 function routerApp(manager: SessionManager) {
@@ -107,6 +115,7 @@ describe('SessionManager Agent Team lifecycle', () => {
   let sm: SessionManager
   let registry: ProviderRegistry
   let provider: FakeTestProvider
+  let agentDefs: Map<string, Record<string, unknown>>
 
   beforeEach(async () => {
     mockHandles.length = 0
@@ -120,7 +129,26 @@ describe('SessionManager Agent Team lifecycle', () => {
     registry = new ProviderRegistry()
     provider = new FakeTestProvider()
     registry.register(provider)
-    sm = new SessionManager({ store, providers: registry, defaultProvider: 'test', mcpConfigStore: mcpStore })
+    agentDefs = new Map([
+      ['reviewer', {
+        name: 'reviewer', enabled: true, description: 'Reviewer', prompt: 'Review code',
+        createdAt: 1, updatedAt: 1,
+        model: 'claude-opus-4-7', effort: 'xhigh', permissionMode: 'default',
+      }],
+      ['scribe', { name: 'scribe', enabled: true, description: 'Scribe', prompt: 'Write docs', createdAt: 1, updatedAt: 1 }],
+      ['disabled', { name: 'disabled', enabled: false, description: 'Disabled', prompt: 'x', createdAt: 1, updatedAt: 1 }],
+    ])
+    const agentStore = {
+      get: (name: string) => agentDefs.get(name),
+      has: (name: string) => agentDefs.has(name),
+      list: () => [...agentDefs.values()],
+      getEnabledDefinitions: () => Object.fromEntries(
+        [...agentDefs.values()].filter((d) => d.enabled === true).map((d) => [String(d.name), d]),
+      ),
+    }
+    sm = new SessionManager({
+      store, providers: registry, defaultProvider: 'test', mcpConfigStore: mcpStore, agentStore: agentStore as never,
+    })
   })
 
   afterEach(async () => {
@@ -132,7 +160,8 @@ describe('SessionManager Agent Team lifecycle', () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     expect(lead.team).toBeUndefined()
     expect(await sm.getTeamSnapshot(lead.id)).toEqual({
-      rootId: lead.id, rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [],
+      rootId: lead.id, rev: 0, enabled: false, writeScopesMode: 'advisory',
+      autoClaim: false, staleReminders: false, tasks: [], messages: [],
     })
 
     const enabled = await sm.setTeamMode(lead.id, true)
@@ -247,6 +276,135 @@ describe('SessionManager Agent Team lifecycle', () => {
     const agents = await sm.teamListAgents(lead.id)
     expect(agents.map((a) => [a.name, a.role])).toEqual([['lead', 'lead'], ['worker', 'member']])
   })
+
+  it('spawns a teammate with explicit model, effort and permission mode overrides', async () => {
+    const lead = await sm.create({
+      cwd: dir, model: 'claude-sonnet-4-6', permissionMode: 'auto',
+    })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, {
+      name: 'worker',
+      model: 'claude-opus-4-7',
+      effort: 'xhigh',
+      permissionMode: 'default',
+    })
+    const opts = mockHandles.at(-1)!.options as Record<string, unknown>
+    expect(opts).toMatchObject({
+      model: 'claude-opus-4-7', effort: 'xhigh', permissionMode: 'default',
+    })
+    expect(opts.agent).toBeUndefined()
+    expect(store.get(sessionId)).toMatchObject({
+      model: 'claude-opus-4-7', effortLevel: 'xhigh', permissionMode: 'default',
+    })
+    expect(store.get(sessionId)?.agent).toBeUndefined()
+    const agents = await sm.teamListAgents(lead.id)
+    expect(agents.find((a) => a.name === 'worker')).toMatchObject({
+      model: 'claude-opus-4-7', effort: 'xhigh', permissionMode: 'default',
+    })
+  })
+
+  it('drops the inherited effort when the member model changes, and clears it with effort: null', async () => {
+    const lead = await sm.create({
+      cwd: dir, model: 'claude-sonnet-4-6', permissionMode: 'auto', effort: 'low',
+    })
+    expect(lead.effortLevel).toBe('low')
+    await sm.setTeamMode(lead.id, true)
+
+    const inherited = await sm.spawnTeamMember(lead.id, { name: 'same-model' })
+    expect(store.get(inherited.sessionId)?.effortLevel).toBe('low')
+    expect((mockHandles.at(-1)!.options as Record<string, unknown>).effort).toBe('low')
+
+    const changed = await sm.spawnTeamMember(lead.id, {
+      name: 'other-model', model: 'claude-opus-4-7',
+    })
+    expect(store.get(changed.sessionId)?.effortLevel).toBeUndefined()
+    expect((mockHandles.at(-1)!.options as Record<string, unknown>).effort).toBeUndefined()
+
+    const cleared = await sm.spawnTeamMember(lead.id, { name: 'cleared', effort: null })
+    expect(store.get(cleared.sessionId)?.effortLevel).toBeUndefined()
+    expect((mockHandles.at(-1)!.options as Record<string, unknown>).effort).toBeUndefined()
+  })
+
+  it('applies an enabled agent preset and clears the inherited persona with agent: null', async () => {
+    const lead = await sm.create({
+      cwd: dir, model: 'claude-sonnet-4-6', agent: 'scribe',
+    })
+    expect(lead.agent).toBe('scribe')
+    await sm.setTeamMode(lead.id, true)
+
+    const reviewer = await sm.spawnTeamMember(lead.id, { name: 'rev', agent: 'reviewer' })
+    // The preset name rides as Options.agent; the native provider applies the
+    // preset's own model/effort/permissionMode pins as the effective profile
+    // (covered by team-member-config.test.ts / native agent-profile tests).
+    expect(store.get(reviewer.sessionId)).toMatchObject({
+      agent: 'reviewer',
+      model: 'claude-sonnet-4-6',
+      permissionMode: 'auto',
+    })
+    expect(store.get(reviewer.sessionId)?.effortLevel).toBeUndefined()
+    expect(mockHandles.at(-1)!.options.agent).toBe('reviewer')
+
+    const plain = await sm.spawnTeamMember(lead.id, { name: 'plain', agent: null })
+    expect(store.get(plain.sessionId)?.agent).toBeUndefined()
+    expect((mockHandles.at(-1)!.options as Record<string, unknown>).agent).toBeUndefined()
+
+    // Unspecified agent still inherits the lead persona.
+    const inherited = await sm.spawnTeamMember(lead.id, { name: 'inheritor' })
+    expect(store.get(inherited.sessionId)?.agent).toBe('scribe')
+    expect(mockHandles.at(-1)!.options.agent).toBe('scribe')
+  })
+
+  it('rejects invalid spawn composition before creating a session, worktree or delivery', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({
+      cwd: repo, model: 'claude-sonnet-4-6', permissionMode: 'auto',
+    })
+    await sm.setTeamMode(lead.id, true)
+    const handlesBefore = mockHandles.length
+
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-model', model: '   ', prompt: 'work',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-effort', model: 'claude-haiku-4-5', effort: 'high',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-mode', permissionMode: 'bypassPermissions',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-agent', agent: 'missing',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+    await expect(sm.spawnTeamMember(lead.id, {
+      name: 'bad-reviewer', agent: 'reviewer', model: 'claude-sonnet-4-6',
+      isolation: 'worktree',
+    })).rejects.toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID', status: 400 })
+
+    // No session, handle, delivery or worktree was created.
+    expect(mockHandles).toHaveLength(handlesBefore)
+    expect(store.list().filter((m) => m.teamParentId === lead.id)).toHaveLength(0)
+    expect((await sm.getTeamSnapshot(lead.id)).messages).toHaveLength(0)
+    const worktreesDir = join(dir, 'worktrees')
+    expect(existsSync(worktreesDir) ? readdirSync(worktreesDir) : []).toEqual([])
+    expect(git(repo, ['branch', '--list', 'crw/*'])).toBe('')
+  })
+
+  it('provisions a worktree with an explicit composition override', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({
+      cwd: repo, model: 'claude-sonnet-4-6', permissionMode: 'auto',
+    })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, {
+      name: 'wt-dev', isolation: 'worktree', model: 'claude-opus-4-7', effort: 'max',
+    })
+    const meta = store.get(sessionId)!
+    expect(meta.worktree?.path).toBeTruthy()
+    expect(meta).toMatchObject({
+      model: 'claude-opus-4-7', effortLevel: 'max', permissionMode: 'auto',
+    })
+  }, 20_000)
 
   it('mirrors enabled state onto member projections and blocks spawn while disabled', async () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
@@ -451,12 +609,20 @@ describe('SessionManager Agent Team lifecycle', () => {
     void second.catch(() => {})
   })
 
-  it('forbids /clear on team sessions', async () => {
+  it('forbids /clear on team member sessions (lead clears are migrated)', async () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     await sm.setTeamMode(lead.id, true)
     const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
-    await expect(sm.clear(lead.id)).rejects.toMatchObject({ status: 400, message: 'team_session_not_clearable' })
-    await expect(sm.clear(sessionId)).rejects.toMatchObject({ status: 400, message: 'team_session_not_clearable' })
+    await expect(sm.clear(sessionId)).rejects.toMatchObject({
+      status: 400,
+      message: 'team_session_not_clearable',
+      body: { code: 'team_session_not_clearable' },
+    })
+    // The lead root IS clearable; its team migrates to the replacement id.
+    const next = await sm.clear(lead.id)
+    expect(next.id).not.toBe(lead.id)
+    expect(store.get(next.id)?.teamRootId).toBe(next.id)
+    expect(store.get(sessionId)?.teamRootId).toBe(next.id)
   })
 
   it('a fork becomes an ordinary session with no team binding', async () => {
@@ -851,6 +1017,73 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(await disabled.json()).toMatchObject({ code: 'TEAM_DISABLED' })
   })
 
+  it('reports tasks through the team tool port and verifies them through the REST task route', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+
+    const created = await app.request(`/sessions/${lead.id}/team/tasks`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subject: 'Parser', owner: 'worker', acceptanceCriteria: [' tests pass ', 'tests pass'] }),
+    })
+    expect(created.status).toBe(200)
+    expect((await created.json() as { task: { acceptanceCriteria?: string[] } }).task.acceptanceCriteria).toEqual(['tests pass'])
+
+    await sm.teamUpdateTask(memberId, { taskId: 'task-1', action: 'claim' })
+    const reported = await port.reportTask(memberId, {
+      taskId: 'task-1', outcome: 'done', summary: 'Parser done', evidence: { files: ['src/a.ts'] },
+    })
+    expect(reported.status).toBe('pending_review')
+    expect(reported.report).toMatchObject({ outcome: 'done', summary: 'Parser done', by: 'worker' })
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      return snap.messages.some((m) => m.kind === 'notice' && m.from === 'worker' && m.delivered === true && m.text.includes('reported task'))
+    })).toBe(true)
+
+    // REST validation: request_changes requires a string feedback.
+    const missingFeedback = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'request_changes' }),
+    })
+    expect(missingFeedback.status).toBe(400)
+    expect(await missingFeedback.json()).toMatchObject({ code: 'TEAM_TASK_INVALID' })
+    const badFeedback = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'request_changes', feedback: 12 }),
+    })
+    expect(badFeedback.status).toBe(400)
+
+    const changes = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'request_changes', feedback: 'add tests' }),
+    })
+    expect(changes.status).toBe(200)
+    expect((await changes.json() as { task: { status: string; verification?: { decision: string; feedback?: string } } }).task)
+      .toMatchObject({ status: 'in_progress', verification: { decision: 'changes_requested', feedback: 'add tests' } })
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      return snap.messages.some((m) => m.kind === 'message' && m.from === 'lead' && m.to === 'worker' && m.text.includes('add tests'))
+    })).toBe(true)
+
+    const retry = await port.reportTask(memberId, { taskId: 'task-1', outcome: 'done', summary: 'tests added' })
+    expect(retry.status).toBe('pending_review')
+    const accepted = await app.request(`/sessions/${lead.id}/team/tasks/task-1`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'accept', feedback: 'looks good' }),
+    })
+    expect(accepted.status).toBe(200)
+    expect((await accepted.json() as { task: { status: string; verification?: { decision: string; feedback?: string } } }).task)
+      .toMatchObject({ status: 'completed', verification: { decision: 'accepted', feedback: 'looks good' } })
+
+    const badCriteria = await app.request(`/sessions/${lead.id}/team/tasks`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subject: 'x', acceptanceCriteria: 'nope' }),
+    })
+    expect(badCriteria.status).toBe(400)
+    expect(await badCriteria.json()).toMatchObject({ code: 'TEAM_TASK_INVALID' })
+  })
+
   it('validates and forwards the optional team message steer flag', async () => {
     const app = routerApp(sm)
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
@@ -991,6 +1224,401 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(await bad.json()).toMatchObject({ code: 'TEAM_SETTINGS_INVALID' })
   })
 
+  it('applies partial team settings patches through REST and exposes them to the tool context', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    expect(port.context(lead.id)).toMatchObject({ autoClaim: false, staleReminders: false, writeScopesMode: 'advisory' })
+
+    const auto = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoClaim: true }),
+    })
+    expect(auto.status).toBe(200)
+    expect(await auto.json()).toMatchObject({
+      team: { rev: 2, autoClaim: true, staleReminders: false, writeScopesMode: 'advisory' },
+    })
+    expect(port.context(lead.id)).toMatchObject({ autoClaim: true, staleReminders: false })
+    expect(port.context(memberId)).toMatchObject({ autoClaim: true, staleReminders: false })
+
+    const both = await app.request(`/sessions/${memberId}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ staleReminders: true, writeScopesMode: 'enforced' }),
+    })
+    expect(both.status).toBe(200)
+    expect(await both.json()).toMatchObject({
+      team: { rev: 3, autoClaim: true, staleReminders: true, writeScopesMode: 'enforced' },
+    })
+    expect(port.context(memberId)).toMatchObject({
+      autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+
+    for (const body of [
+      {},
+      { autoClaim: 'yes' },
+      { staleReminders: 1 },
+      { unknownSetting: true },
+    ]) {
+      const rejected = await app.request(`/sessions/${lead.id}/team/settings`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      expect(rejected.status).toBe(400)
+      expect(await rejected.json()).toMatchObject({ code: 'TEAM_SETTINGS_INVALID' })
+    }
+    // Snapshot reflects the persisted settings.
+    expect(await sm.getTeamSnapshot(lead.id)).toMatchObject({
+      autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+    await sm.setTeamMode(lead.id, false)
+    const disabled = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoClaim: false }),
+    })
+    expect(disabled.status).toBe(409)
+    expect(await disabled.json()).toMatchObject({ code: 'TEAM_DISABLED' })
+  })
+
+  it('auto-claims a ready task for an idle teammate and delivers the auto-claim turn', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const res = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoClaim: true }),
+    })
+    expect(res.status).toBe(200)
+    const task = await sm.teamCreateTask(lead.id, { subject: 'auto claimed' })
+    expect(task).toMatchObject({ owner: 'worker', status: 'in_progress' })
+    expect(await waitFor(() => teamFrames(sm, memberId).some(
+      (frame) => frame.content.includes('was auto-claimed for you'),
+    ))).toBe(true)
+    const autoFrame = teamFrames(sm, memberId).find((frame) => frame.content.includes('was auto-claimed for you'))
+    expect(autoFrame?.content).toContain(
+      'Team message from lead:\nTask "auto claimed" (task-1) was auto-claimed for you',
+    )
+    expect(autoFrame?.origin).toMatchObject({ kind: 'team-message', from: 'lead' })
+    expect((await sm.getTeamSnapshot(lead.id)).messages.at(-1)).toMatchObject({
+      kind: 'message', from: 'lead', to: 'worker', delivered: true,
+    })
+  }, 40_000)
+
+  it('waits for team events through the team tool port and aborts cleanly', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    const service = (sm as unknown as {
+      teamService: { waitStates: Map<string, { waiters: Set<unknown> }> }
+    }).teamService
+    const hasWaiter = () => (service.waitStates.get(lead.id)?.waiters.size ?? 0) > 0
+
+    const wait = port.waitForTeam(lead.id, { timeoutMs: 5_000, kinds: ['task'] })
+    expect(await waitFor(hasWaiter)).toBe(true)
+    await port.createTask(lead.id, { subject: 'port wake' })
+    const res = await wait
+    expect(res.status).toBe('event')
+    expect(res.events[0]).toMatchObject({ kind: 'task', taskId: 'task-1' })
+
+    const controller = new AbortController()
+    const aborted = port.waitForTeam(lead.id, { timeoutMs: 5_000 }, controller.signal)
+    expect(await waitFor(hasWaiter)).toBe(true)
+    controller.abort()
+    await expect(aborted).resolves.toMatchObject({ status: 'aborted', events: [] })
+
+    await expect(port.waitForTeam(memberId, { timeoutMs: 0 })).rejects.toMatchObject({ code: 'TEAM_LEAD_REQUIRED' })
+    await expect(port.waitForTeam(lead.id, { timeoutMs: -5 })).rejects.toMatchObject({ code: 'TEAM_WAIT_INVALID' })
+  }, 40_000)
+
+  it('preserves team settings and the wait-event ring across a lead /clear migration', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    const service = (sm as unknown as {
+      teamService: { waitStates: Map<string, { waiters: Set<unknown> }> }
+    }).teamService
+
+    const patched = await app.request(`/sessions/${lead.id}/team/settings`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ autoClaim: true, staleReminders: true, writeScopesMode: 'enforced' }),
+    })
+    expect(patched.status).toBe(200)
+    expect(port.context(lead.id)).toMatchObject({
+      autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+
+    // Seed the wait ring baseline, then record one task event.
+    await port.waitForTeam(lead.id, { timeoutMs: 0 })
+    await port.createTask(lead.id, { subject: 'ring task', owner: 'worker' })
+    const pendingWait = port.waitForTeam(lead.id, { timeoutMs: 5_000 })
+    expect(await waitFor(() => (service.waitStates.get(lead.id)?.waiters.size ?? 0) > 0)).toBe(true)
+
+    const next = await sm.clear(lead.id)
+    await expect(pendingWait).resolves.toMatchObject({ status: 'aborted', events: [] })
+
+    expect(await sm.getTeamSnapshot(next.id)).toMatchObject({
+      rootId: next.id, autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+    expect(port.context(next.id)).toMatchObject({
+      autoClaim: true, staleReminders: true, writeScopesMode: 'enforced',
+    })
+    const replay = await port.waitForTeam(next.id, { sinceSeq: 0, timeoutMs: 0 })
+    expect(replay.status).toBe('event')
+    expect(replay.events.some((event) => event.kind === 'task' && event.summary.includes('ring task'))).toBe(true)
+    expect(service.waitStates.has(lead.id)).toBe(false)
+  }, 40_000)
+
+  it('switches a teammate permission mode live and dormant through the REST route', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker', permissionMode: 'default' })
+    const leadModeBefore = sm.get(lead.id).permissionMode ?? 'default'
+
+    const live = await app.request(`/sessions/${lead.id}/team/members/${sessionId}/permission-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'auto' }),
+    })
+    expect(live.status).toBe(200)
+    expect(await live.json()).toMatchObject({
+      session: { id: sessionId, permissionMode: 'auto' },
+      team: { rootId: lead.id, enabled: true },
+    })
+    expect(sm.get(sessionId).permissionMode).toBe('auto')
+    // The lead's own mode is untouched by a member switch.
+    expect(sm.get(lead.id).permissionMode ?? 'default').toBe(leadModeBefore)
+    expect(await waitFor(() => historyText(sm, lead.id).includes('permission mode was changed to auto by the user'))).toBe(true)
+
+    // Validation: missing/invalid/legacy modes and unknown members.
+    for (const body of [{}, { mode: 'bogus' }, { mode: 'acceptEdits' }, { mode: 5 }]) {
+      const bad = await app.request(`/sessions/${lead.id}/team/members/${sessionId}/permission-mode`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      expect(bad.status).toBe(400)
+      expect(await bad.json()).toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
+    }
+    const missing = await app.request(`/sessions/${lead.id}/team/members/unknown-member/permission-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'auto' }),
+    })
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
+
+    // Dormant: the user switch patches the stored meta (still not capped by
+    // the lead's default mode).
+    await sm.unload(sessionId)
+    expect(liveSessionsOf(sm).has(sessionId)).toBe(false)
+    const dormant = await app.request(`/sessions/${lead.id}/team/members/${sessionId}/permission-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'bypassPermissions' }),
+    })
+    expect(dormant.status).toBe(200)
+    expect(await dormant.json()).toMatchObject({ session: { id: sessionId, permissionMode: 'bypassPermissions' } })
+    expect(store.get(sessionId)?.permissionMode).toBe('bypassPermissions')
+    // The lead may already be mid-turn from the first notice, so the second
+    // notice is recorded (and accepted) even if it queues in the inbox.
+    const afterDormant = await sm.getTeamSnapshot(lead.id)
+    expect(afterDormant.messages.at(-1)).toMatchObject({ kind: 'notice', from: 'worker', delivered: true })
+    expect(afterDormant.messages.at(-1)?.text).toContain(
+      'permission mode was changed to bypassPermissions by the user',
+    )
+  }, 40_000)
+
+  it('drops a preset permission pin once the agent preset is disabled', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'rev', agent: 'reviewer' })
+    const post = (mode: string) =>
+      app.request(`/sessions/${lead.id}/team/members/${sessionId}/permission-mode`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      })
+
+    // The enabled preset pins the mode: a direct switch is refused.
+    const pinned = await post('bypassPermissions')
+    expect(pinned.status).toBe(409)
+    expect(await pinned.json()).toMatchObject({ code: 'TEAM_PERMISSION_PINNED' })
+
+    // A disabled preset no longer starts as that agent (effectiveStartAsAgent),
+    // so its stale pin must not keep blocking the mode change either.
+    agentDefs.get('reviewer')!.enabled = false
+    const applied = await post('bypassPermissions')
+    expect(applied.status).toBe(200)
+    expect(await applied.json()).toMatchObject({ session: { id: sessionId, permissionMode: 'bypassPermissions' } })
+    expect(sm.get(sessionId).permissionMode).toBe('bypassPermissions')
+  }, 40_000)
+
+  it('lists pending permission requests and approves or rejects them through REST', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker', permissionMode: 'default' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    await sm.setPermissionMode(lead.id, 'auto')
+
+    // Only the lead model may propose; a member tool call is refused.
+    await expect(port.requestPermission(memberId, { member: 'worker', permissionMode: 'auto' }))
+      .rejects.toMatchObject({ code: 'TEAM_LEAD_REQUIRED' })
+
+    const modeReq = await port.requestPermission(lead.id, { member: 'worker', permissionMode: 'auto' })
+    expect((await sm.getTeamSnapshot(lead.id)).permissionRequests).toEqual([modeReq])
+
+    const approved = await app.request(`/sessions/${lead.id}/team/permission-requests/${modeReq.id}/approve`, {
+      method: 'POST',
+    })
+    expect(approved.status).toBe(200)
+    expect(await approved.json()).toMatchObject({
+      request: { id: modeReq.id, state: 'approved' },
+      team: { rootId: lead.id, permissionRequests: [{ id: modeReq.id, state: 'approved' }] },
+    })
+    expect(sm.get(memberId).permissionMode).toBe('auto')
+    expect(await waitFor(() => historyText(sm, lead.id).includes(
+      `permission request ${modeReq.id} (permission mode auto) approved by the user`,
+    ))).toBe(true)
+    const again = await app.request(`/sessions/${lead.id}/team/permission-requests/${modeReq.id}/approve`, {
+      method: 'POST',
+    })
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({ code: 'TEAM_PERMISSION_NOT_FOUND' })
+
+    // Allowed-path proposal rejected with a reason.
+    const extraDir = join(dir, 'extra')
+    mkdirSync(extraDir, { recursive: true })
+    const pathReq = await port.requestPermission(lead.id, { member: 'worker', allowedPath: extraDir })
+    const rejected = await app.request(`/sessions/${lead.id}/team/permission-requests/${pathReq.id}/reject`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: ' not needed ' }),
+    })
+    expect(rejected.status).toBe(200)
+    const rejectedBody = await rejected.json() as {
+      request: { id: string; state: string; responseReason?: string }
+      team: { rootId: string; permissionRequests?: Array<{ id: string; state: string }> }
+    }
+    expect(rejectedBody.request).toMatchObject({
+      id: pathReq.id, state: 'rejected', responseReason: 'not needed',
+    })
+    expect(rejectedBody.team.rootId).toBe(lead.id)
+    expect(rejectedBody.team.permissionRequests).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: modeReq.id, state: 'approved' }),
+      expect.objectContaining({ id: pathReq.id, state: 'rejected' }),
+    ]))
+    expect(sm.get(memberId).additionalDirectories ?? []).toEqual([])
+    const afterReject = await sm.getTeamSnapshot(lead.id)
+    expect(afterReject.messages.at(-1)).toMatchObject({ kind: 'notice', from: 'worker', delivered: true })
+    expect(afterReject.messages.at(-1)?.text).toContain(`permission request ${pathReq.id} (allowed path`)
+
+    // Unknown request → 409; invalid reason → 400.
+    const unknown = await app.request(`/sessions/${lead.id}/team/permission-requests/perm-missing/reject`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(unknown.status).toBe(409)
+    expect(await unknown.json()).toMatchObject({ code: 'TEAM_PERMISSION_NOT_FOUND' })
+    const badReason = await app.request(`/sessions/${lead.id}/team/permission-requests/${pathReq.id}/reject`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: 5 }),
+    })
+    expect(badReason.status).toBe(400)
+    expect(await badReason.json()).toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
+  }, 40_000)
+
+  it('applies approved allowed paths to live and dormant teammates and refuses unsafe targets', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    const host = (sm as unknown as { teamService: { host: TeamHost } }).teamService.host
+
+    const extraDir = join(dir, 'extra')
+    const extraDir2 = join(dir, 'extra2')
+    mkdirSync(extraDir, { recursive: true })
+    mkdirSync(extraDir2, { recursive: true })
+    // Approvals store/apply the canonical realpath (Windows expands short temp names).
+    const realExtraDir = realpathSync.native(extraDir)
+    const realExtraDir2 = realpathSync.native(extraDir2)
+    const filePath = join(dir, 'plain-file.txt')
+    writeFileSync(filePath, 'not a directory', 'utf8')
+
+    const setDirs = vi.fn(async () => {})
+    ;(liveSessionOf(sm, sessionId).services.handle as unknown as { setAdditionalDirectories?: typeof setDirs })
+      .setAdditionalDirectories = setDirs
+
+    // Live teammate: the host handle receives the new roots and meta updates.
+    const liveReq = await port.requestPermission(lead.id, { member: 'worker', allowedPath: extraDir })
+    const liveApprove = await app.request(`/sessions/${lead.id}/team/permission-requests/${liveReq.id}/approve`, {
+      method: 'POST',
+    })
+    expect(liveApprove.status).toBe(200)
+    expect(setDirs).toHaveBeenCalledWith([realExtraDir])
+    expect(sm.get(sessionId).additionalDirectories).toContain(realExtraDir)
+    // The session state now exposes additionalDirectories: the same path is refused.
+    await expect(port.requestPermission(lead.id, { member: 'worker', allowedPath: extraDir }))
+      .rejects.toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
+
+    // Dormant teammate: the stored meta is patched.
+    await sm.unload(sessionId)
+    const dormantReq = await port.requestPermission(lead.id, { member: 'worker', allowedPath: extraDir2 })
+    const dormantApprove = await app.request(`/sessions/${lead.id}/team/permission-requests/${dormantReq.id}/approve`, {
+      method: 'POST',
+    })
+    expect(dormantApprove.status).toBe(200)
+    expect(store.get(sessionId)?.additionalDirectories ?? []).toEqual(
+      expect.arrayContaining([realExtraDir, realExtraDir2]),
+    )
+
+    // A non-directory path is refused by the host action.
+    await expect(host.addMemberAllowedPath(sessionId, filePath))
+      .rejects.toMatchObject({ code: 'TEAM_PERMISSION_APPLY_FAILED' })
+
+    // A live mid-turn member cannot take new roots: wrapped as APPLY_FAILED.
+    const busy = await sm.spawnTeamMember(lead.id, { name: 'busy', prompt: 'Start' })
+    ;(liveSessionOf(sm, busy.sessionId).services.handle as unknown as { setAdditionalDirectories?: typeof setDirs })
+      .setAdditionalDirectories = setDirs
+    await expect(host.addMemberAllowedPath(busy.sessionId, extraDir))
+      .rejects.toMatchObject({ code: 'TEAM_PERMISSION_APPLY_FAILED' })
+  }, 40_000)
+
+  it('exposes the agent permission pin and blocks pinned members from mode changes', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+
+    // 'reviewer' pins permissionMode 'default' in its preset.
+    const pinned = await sm.spawnTeamMember(lead.id, { name: 'rev', agent: 'reviewer' })
+    await expect(port.requestPermission(lead.id, { member: 'rev', permissionMode: 'auto' }))
+      .rejects.toMatchObject({ code: 'TEAM_PERMISSION_PINNED' })
+    const directPinned = await app.request(`/sessions/${lead.id}/team/members/${pinned.sessionId}/permission-mode`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'auto' }),
+    })
+    expect(directPinned.status).toBe(409)
+    expect(await directPinned.json()).toMatchObject({ code: 'TEAM_PERMISSION_PINNED' })
+
+    // 'scribe' has no permissionMode pin, so a proposal is allowed.
+    await sm.setPermissionMode(lead.id, 'auto')
+    await sm.spawnTeamMember(lead.id, { name: 'writer', agent: 'scribe', permissionMode: 'default' })
+    const proposed = await port.requestPermission(lead.id, { member: 'writer', permissionMode: 'auto' })
+    expect(proposed).toMatchObject({ permissionMode: 'auto', state: 'pending' })
+  }, 40_000)
+
   it('refuses delivery to a dormant team target held by another host', async () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     await sm.setTeamMode(lead.id, true)
@@ -1079,4 +1707,510 @@ describe('SessionManager Agent Team lifecycle', () => {
     // Branch follows the existing keep-branch rule.
     expect(git(repo, ['branch', '--list', 'crw/*'])).toContain('crw/')
   }, 20_000)
+
+  it('exposes worktree delivery status, merge and discard through REST and resets the member to the shared workspace', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(memberId)!
+    const wtDir = meta.cwd!
+    expect(meta.worktree).toBeTruthy()
+
+    // Member commits work on its own branch. (Stage the new file explicitly:
+    // the test helper pins core.autocrlf=false while production git uses the
+    // host config, so `add -A` would re-normalize the seeded a.txt too.)
+    writeFileSync(join(wtDir, 'b.txt'), 'member work\n')
+    git(wtDir, ['add', 'b.txt'])
+    git(wtDir, ['commit', '--quiet', '-m', 'feat: b'])
+
+    const statusRes = await app.request(`/sessions/${lead.id}/team/worktrees`)
+    expect(statusRes.status).toBe(200)
+    const status = await statusRes.json() as TeamWorktreeStatus
+    expect(status.target).toMatchObject({
+      sessionId: lead.id, cwd: repo, branch: git(repo, ['symbolic-ref', '--short', 'HEAD']), dirty: false,
+    })
+    expect(status.worktrees).toHaveLength(1)
+    expect(status.worktrees[0]).toMatchObject({
+      memberId,
+      name: 'dev',
+      branch: meta.worktree!.branch,
+      path: wtDir,
+      ahead: 1,
+      behind: 0,
+      merged: false,
+      available: true,
+      worktreeExists: true,
+      busy: false,
+    })
+
+    // Any member id resolves to the team root for status.
+    const memberStatus = await app.request(`/sessions/${memberId}/team/worktrees`)
+    expect(memberStatus.status).toBe(200)
+    expect((await memberStatus.json() as TeamWorktreeStatus).worktrees).toHaveLength(1)
+
+    // REST body validation runs before touching git.
+    const badMerge = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/merge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ commitUncommitted: 'yes' }),
+    })
+    expect(badMerge.status).toBe(400)
+    expect(await badMerge.json()).toMatchObject({ code: 'TEAM_WORKTREE_INVALID' })
+    const badMessage = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/merge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 12 }),
+    })
+    expect(badMessage.status).toBe(400)
+    const badDiscard = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/discard`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+    })
+    expect(badDiscard.status).toBe(400)
+    expect(await badDiscard.json()).toMatchObject({ code: 'TEAM_WORKTREE_CONFIRM_REQUIRED' })
+    const unknownMember = await app.request(`/sessions/${lead.id}/team/worktrees/not-a-member/merge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+    })
+    expect(unknownMember.status).toBe(404)
+    expect(await unknownMember.json()).toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
+
+    const mergeRes = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/merge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+    })
+    expect(mergeRes.status).toBe(200)
+    const merged = await mergeRes.json() as TeamWorktreeMergeResult
+    expect(merged).toMatchObject({
+      merged: true, alreadyMerged: false, memberId, branch: meta.worktree!.branch, files: 1,
+    })
+    expect(existsSync(join(repo, 'b.txt'))).toBe(true)
+    expect(git(repo, ['rev-parse', 'HEAD'])).toBe(merged.headSha)
+
+    const afterMerge = await (await app.request(`/sessions/${lead.id}/team/worktrees`)).json() as TeamWorktreeStatus
+    expect(afterMerge.worktrees[0]).toMatchObject({ ahead: 0, merged: true })
+
+    const discardRes = await app.request(`/sessions/${lead.id}/team/worktrees/${memberId}/discard`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+    })
+    expect(discardRes.status).toBe(200)
+    const discarded = await discardRes.json() as TeamWorktreeDiscardResult
+    expect(discarded).toMatchObject({
+      memberId,
+      branch: meta.worktree!.branch,
+      branchDeleted: true,
+      worktreeRemoved: true,
+      merged: true,
+      discardedCommits: 0,
+      discardedDirtyFiles: 0,
+      cwd: repo,
+    })
+    expect(existsSync(wtDir)).toBe(false)
+    const updated = store.get(memberId)!
+    expect(updated.cwd).toBe(repo)
+    expect(updated.worktree).toBeUndefined()
+    expect(updated.slept).toBe(true) // live idle member was slept before cleanup
+    expect(git(repo, ['branch', '--list', meta.worktree!.branch])).toBe('')
+
+    // Next resume runs in the shared workspace with no worktree recreated.
+    const resumed = await sm.resume(memberId)
+    expect(resumed.cwd).toBe(repo)
+    expect(store.get(memberId)!.worktree).toBeUndefined()
+    expect(existsSync(wtDir)).toBe(false)
+    const statusAfter = await (await app.request(`/sessions/${lead.id}/team/worktrees`)).json() as TeamWorktreeStatus
+    expect(statusAfter.worktrees).toEqual([])
+  }, 40_000)
+
+  it('wires worktreeStatus / mergeWorktree / discardWorktree through the team tool port and auto-fills report branch', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(memberId)!
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+
+    writeFileSync(join(meta.cwd!, 'b.txt'), 'port work\n')
+    git(meta.cwd!, ['add', 'b.txt'])
+    git(meta.cwd!, ['commit', '--quiet', '-m', 'feat: port'])
+
+    // team_report auto-fills evidence.branch from the member's worktree branch.
+    await sm.teamCreateTask(lead.id, { subject: 'port task', owner: 'dev' })
+    await sm.teamUpdateTask(memberId, { taskId: 'task-1', action: 'claim' })
+    const reported = await port.reportTask(memberId, { taskId: 'task-1', outcome: 'done', summary: 'done' })
+    expect(reported.report?.evidence).toEqual({ branch: meta.worktree!.branch })
+
+    const status = await port.worktreeStatus(lead.id, { member: 'dev' })
+    expect(status.worktrees).toHaveLength(1)
+    expect(status.worktrees[0]).toMatchObject({ memberId, ahead: 1, branch: meta.worktree!.branch })
+
+    const merged = await port.mergeWorktree(lead.id, { member: 'dev' })
+    expect(merged).toMatchObject({ merged: true, memberId })
+    expect(existsSync(join(repo, 'b.txt'))).toBe(true)
+
+    // TeamError crosses the port as TeamToolError with the stable code.
+    await expect(port.discardWorktree(lead.id, { member: 'dev', confirm: false })).rejects
+      .toMatchObject({ code: 'TEAM_WORKTREE_CONFIRM_REQUIRED' })
+    const discarded = await port.discardWorktree(lead.id, { member: 'dev', confirm: true })
+    expect(discarded).toMatchObject({ memberId, branchDeleted: true, worktreeRemoved: true, merged: true })
+  }, 40_000)
+
+  it('answers the empty worktree shape for a plain or disabled team session', async () => {
+    const app = routerApp(sm)
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const plain = await sm.create({ cwd: repo, model: 'test-model' })
+    const plainRes = await app.request(`/sessions/${plain.id}/team/worktrees`)
+    expect(plainRes.status).toBe(200)
+    expect(await plainRes.json()).toEqual({ target: null, worktrees: [] })
+
+    await sm.setTeamMode(plain.id, true)
+    await sm.spawnTeamMember(plain.id, { name: 'dev', isolation: 'worktree' })
+    await sm.setTeamMode(plain.id, false)
+    const disabledRes = await app.request(`/sessions/${plain.id}/team/worktrees`)
+    expect(disabledRes.status).toBe(200)
+    expect(await disabledRes.json()).toEqual({ target: null, worktrees: [] })
+  }, 30_000)
+
+  it('serializes discard against a concurrent resume so the member lands in the shared workspace', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(memberId)!
+    const wtDir = meta.cwd!
+    expect(meta.worktree).toBeTruthy()
+
+    // Member is live and idle (no prompt was delivered). Fire discard and
+    // resume concurrently: whichever grabs the member op lock first, the loser
+    // reads the updated meta (shared cwd, no worktree) and the member never
+    // re-spawns onto the deleted worktree.
+    const [discarded] = await Promise.all([
+      sm.discardTeamWorktreeAsUser(lead.id, memberId, { confirm: true }),
+      sm.resume(memberId),
+    ])
+    expect(discarded).toMatchObject({
+      memberId,
+      branch: meta.worktree!.branch,
+      branchDeleted: true,
+      worktreeRemoved: true,
+      cwd: repo,
+    })
+    expect(existsSync(wtDir)).toBe(false)
+    const after = store.get(memberId)!
+    expect(after.worktree).toBeUndefined()
+    expect(after.cwd).toBe(repo)
+    const liveAfter = liveSessionsOf(sm).get(memberId)
+    if (liveAfter) expect(liveAfter.meta.cwd).toBe(repo)
+
+    // A later resume stays in the shared workspace and never rebuilds a worktree.
+    const resumed = await sm.resume(memberId)
+    expect(resumed.cwd).toBe(repo)
+    expect(store.get(memberId)!.worktree).toBeUndefined()
+    expect(existsSync(wtDir)).toBe(false)
+    const status = await sm.teamWorktreeStatusAsUser(lead.id)
+    expect(status.worktrees).toEqual([])
+  }, 40_000)
+
+  it('treats a member hosted in another host as busy for worktree status, merge and discard', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', isolation: 'worktree' })
+    const meta = store.get(memberId)!
+    const wtDir = meta.cwd!
+    writeFileSync(join(wtDir, 'b.txt'), 'x\n')
+    git(wtDir, ['add', 'b.txt'])
+    git(wtDir, ['commit', '--quiet', '-m', 'feat'])
+    const headBefore = git(repo, ['rev-parse', 'HEAD'])
+
+    // Dormant member whose writer lease is held by another host instance.
+    await sm.unload(memberId)
+    provider.heldElsewhere.add(memberId)
+
+    const status = await sm.teamWorktreeStatusAsUser(lead.id)
+    expect(status.worktrees[0]).toMatchObject({ memberId, available: true, busy: true })
+
+    await expect(sm.mergeTeamWorktreeAsUser(lead.id, memberId, {})).rejects
+      .toMatchObject({ code: 'TEAM_WORKTREE_BUSY' })
+    await expect(sm.discardTeamWorktreeAsUser(lead.id, memberId, { confirm: true })).rejects
+      .toMatchObject({ code: 'TEAM_WORKTREE_BUSY' })
+
+    // No side effects: HEAD, worktree dir, branch and meta are intact.
+    expect(git(repo, ['rev-parse', 'HEAD'])).toBe(headBefore)
+    expect(existsSync(wtDir)).toBe(true)
+    expect(git(repo, ['branch', '--list', meta.worktree!.branch])).toContain(meta.worktree!.branch)
+    expect(store.get(memberId)!.worktree).toBeTruthy()
+    expect(existsSync(join(repo, 'b.txt'))).toBe(false)
+  }, 40_000)
+
+  it('migrates the team to the replacement session when the lead is cleared', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const shared = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const dormant = await sm.spawnTeamMember(lead.id, { name: 'sleeper' })
+    await sm.unload(dormant.sessionId)
+    const task = await sm.teamCreateTask(lead.id, { subject: 'migrated task', owner: 'worker' })
+    await sm.teamSendMessage(lead.id, { to: 'worker', text: 'hello team' })
+    const before = await sm.getTeamSnapshot(lead.id)
+    expect(before.tasks).toHaveLength(1)
+
+    const next = await sm.clear(lead.id)
+    expect(next.id).not.toBe(lead.id)
+    // Old X is gone and its store file moved; nothing lingers under the old id.
+    expect(store.get(lead.id)).toBeUndefined()
+    expect(liveSessionsOf(sm).has(lead.id)).toBe(false)
+    expect(existsSync(join(dir, 'teams', `${lead.id}.json`))).toBe(false)
+    expect(existsSync(join(dir, 'teams', `${next.id}.json`))).toBe(true)
+
+    // Y is the new lead root with Team mode preserved and the team projection.
+    expect(store.get(next.id)).toMatchObject({
+      teamRootId: next.id, teamName: 'lead', teamMode: true,
+    })
+    expect(sm.get(next.id).team).toEqual({ rootId: next.id, name: 'lead', role: 'lead', enabled: true })
+
+    // Members were rehomed (live and dormant) and keep their names.
+    expect(store.get(shared.sessionId)).toMatchObject({ teamRootId: next.id, teamParentId: next.id, teamName: 'worker' })
+    expect(store.get(dormant.sessionId)).toMatchObject({ teamRootId: next.id, teamParentId: next.id, teamName: 'sleeper' })
+    expect(sm.get(shared.sessionId).team).toMatchObject({ rootId: next.id, name: 'worker', role: 'member', enabled: true })
+
+    // Tasks, messages and the snapshot revision are retained under Y.
+    const after = await sm.getTeamSnapshot(next.id)
+    expect(after).toMatchObject({ rootId: next.id, enabled: true, rev: before.rev })
+    expect(after.tasks.map((t) => t.subject)).toEqual(['migrated task'])
+    expect(after.tasks[0]).toMatchObject({ id: task.id, owner: 'worker' })
+    expect(after.messages.some((m) => m.text === 'hello team')).toBe(true)
+
+    // The dormant member resumes against the new root; lead tools work on Y.
+    const resumed = await sm.resume(dormant.sessionId)
+    expect(resumed.team).toMatchObject({ rootId: next.id, name: 'sleeper', role: 'member' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+    expect(port.context(shared.sessionId)).toMatchObject({
+      rootId: next.id, name: 'worker', role: 'member', enabled: true,
+    })
+    expect((await sm.teamListAgents(next.id)).map((a) => a.name).sort()).toEqual(['lead', 'sleeper', 'worker'])
+  }, 40_000)
+
+  it('refuses to clear a lead whose team store is corrupt or busy with zero side effects', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const teamsDir = join(dir, 'teams')
+    const file = join(teamsDir, `${lead.id}.json`)
+    await writeFileSync(file, 'not-json', 'utf8')
+    const liveBefore = liveSessionsOf(sm).size
+
+    await expect(sm.clear(lead.id)).rejects.toMatchObject({ code: 'TEAM_STORE_CORRUPT', status: 409 })
+    // Zero side effects: X stays live and bound, members untouched, no
+    // replacement spawned and the corrupt file is not overwritten.
+    expect(liveSessionsOf(sm).has(lead.id)).toBe(true)
+    expect(liveSessionsOf(sm).size).toBe(liveBefore)
+    expect(store.get(lead.id)?.teamRootId).toBe(lead.id)
+    expect(store.get(memberId)?.teamRootId).toBe(lead.id)
+    expect(readFileSync(file, 'utf8')).toBe('not-json')
+
+    // Busy (lock held by another host instance): refused before any side
+    // effect too. A fresh lead has no cached revision, so the read takes the lock.
+    const busyLead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(busyLead.id, true)
+    const busyFile = join(teamsDir, `${busyLead.id}.json`)
+    await writeFileSync(`${busyFile}.lock`, JSON.stringify({
+      v: 1, pid: process.pid, hostname: 'other-host', token: 't', mechanism: 'pidfile', createdAt: Date.now(),
+    }), 'utf8')
+    const busyBefore = liveSessionsOf(sm).size
+    await expect(sm.clear(busyLead.id)).rejects.toMatchObject({ code: 'TEAM_STORE_BUSY', status: 409 })
+    expect(liveSessionsOf(sm).has(busyLead.id)).toBe(true)
+    expect(liveSessionsOf(sm).size).toBe(busyBefore)
+    expect(store.get(busyLead.id)?.teamRootId).toBe(busyLead.id)
+    expect(existsSync(join(teamsDir, `${busyLead.id}.json`))).toBe(true)
+  }, 40_000)
+
+  it('preserves a disabled team binding and board across a lead /clear migration', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    await sm.teamCreateTask(lead.id, { subject: 'kept while disabled' })
+    await sm.setTeamMode(lead.id, false)
+
+    const next = await sm.clear(lead.id)
+    expect(next.id).not.toBe(lead.id)
+    expect(store.get(next.id)).toMatchObject({ teamRootId: next.id, teamName: 'lead', teamMode: false })
+    expect(store.get(memberId)!.teamRootId).toBe(next.id)
+    const snapshot = await sm.getTeamSnapshot(next.id)
+    expect(snapshot).toMatchObject({ rootId: next.id, enabled: false })
+    expect(snapshot.tasks.map((t) => t.subject)).toEqual(['kept while disabled'])
+    // Re-enabling Team mode on the new lead keeps using the migrated board.
+    await sm.setTeamMode(next.id, true)
+    expect((await sm.getTeamSnapshot(next.id)).enabled).toBe(true)
+  }, 40_000)
+
+  it('serializes a lead clear against a concurrent disband without a lock-order deadlock', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    // Both paths take opLock(root) -> runExclusive(root) -> member opLocks;
+    // the reverse order used to deadlock under concurrency.
+    const [clearRes, disbandRes] = await Promise.allSettled([
+      sm.clear(lead.id),
+      sm.disbandTeamAsUser(lead.id),
+    ])
+    expect(clearRes.status).toBe('fulfilled')
+    if (clearRes.status === 'fulfilled') {
+      // Whichever operation won, the replacement is never left half-bound.
+      const next = clearRes.value
+      const meta = store.get(next.id)
+      expect(meta?.teamRootId === next.id || meta?.teamRootId === undefined).toBe(true)
+    }
+    if (disbandRes.status === 'fulfilled') {
+      expect(disbandRes.value.session.team).toBeUndefined()
+    }
+  }, 40_000)
+
+  it('migrates the team on a permanent lead clear and on the seeded/compact clear path', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    await sm.teamCreateTask(lead.id, { subject: 'permanent task' })
+
+    const next = await sm.clear(lead.id, { deleteTranscript: true })
+    expect(next.id).not.toBe(lead.id)
+    expect(store.get(lead.id)).toBeUndefined()
+    expect(liveSessionsOf(sm).has(lead.id)).toBe(false)
+    expect(store.get(next.id)).toMatchObject({ teamRootId: next.id, teamName: 'lead', teamMode: true })
+    expect(store.get(memberId)!.teamRootId).toBe(next.id)
+    expect((await sm.getTeamSnapshot(next.id)).tasks.map((t) => t.subject)).toEqual(['permanent task'])
+    expect(existsSync(join(dir, 'teams', `${lead.id}.json`))).toBe(false)
+
+    // Seeded clear (handoff/compact continuation) migrates the same way.
+    await sm.teamCreateTask(next.id, { subject: 'seeded task' })
+    const seeded = await sm.clear(next.id, { seedText: '# Summary\nHandoff', handoff: true })
+    expect(seeded.id).not.toBe(next.id)
+    expect(store.get(next.id)).toBeUndefined()
+    expect(store.get(seeded.id)).toMatchObject({ teamRootId: seeded.id, teamName: 'lead', teamMode: true })
+    expect(store.get(memberId)!.teamRootId).toBe(seeded.id)
+    expect((await sm.getTeamSnapshot(seeded.id)).tasks.map((t) => t.subject))
+      .toEqual(['permanent task', 'seeded task'])
+  }, 60_000)
+
+  it('a permanent-clear retry after a post-unload failure keeps the migrated team mode and board', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    await sm.teamCreateTask(lead.id, { subject: 'survives retry' })
+    const smPrivate = sm as unknown as {
+      deleteProviderTranscript: (providerName: string, id: string, opts: { single: boolean }) => Promise<boolean>
+    }
+    // Fail AFTER unload: the team migration already moved X→Y, and X is
+    // restored only in the store (no live handle), the retry case that used to
+    // re-bind Y with teamMode:false.
+    const transcriptSpy = vi.spyOn(smPrivate, 'deleteProviderTranscript')
+      .mockRejectedValueOnce(new Error('transcript delete failed'))
+    try {
+      await expect(sm.clear(lead.id, { deleteTranscript: true }))
+        .rejects.toThrow('transcript delete failed')
+    } finally {
+      transcriptSpy.mockRestore()
+    }
+    const replacementIds = [...liveSessionsOf(sm).keys()].filter((id) => id !== memberId && id !== lead.id)
+    const replacement = replacementIds[0]!
+    expect(liveSessionsOf(sm).has(lead.id)).toBe(false)
+    expect(store.get(lead.id)).toBeDefined()
+    expect(store.get(replacement)).toMatchObject({
+      teamRootId: replacement, teamName: 'lead', teamMode: true,
+    })
+
+    const retried = await sm.clear(lead.id, { deleteTranscript: true })
+    expect(retried.id).toBe(replacement)
+    expect(store.get(lead.id)).toBeUndefined()
+    expect(liveSessionsOf(sm).has(lead.id)).toBe(false)
+    expect(store.get(replacement)).toMatchObject({
+      teamRootId: replacement, teamName: 'lead', teamMode: true,
+    })
+    expect(store.get(memberId)!.teamRootId).toBe(replacement)
+    const snapshot = await sm.getTeamSnapshot(replacement)
+    expect(snapshot).toMatchObject({ rootId: replacement, enabled: true })
+    expect(snapshot.tasks.map((t) => t.subject)).toEqual(['survives retry'])
+    expect(existsSync(join(dir, 'teams', `${lead.id}.json`))).toBe(false)
+    expect(existsSync(join(dir, 'teams', `${replacement}.json`))).toBe(true)
+  }, 60_000)
+
+  it('exposes graceful shutdown over REST + the team tool port, then disbands through REST', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'test-model' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'dev', prompt: 'Start' })
+    const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
+
+    // Route validation before touching the team.
+    const badReason = await app.request(`/sessions/${lead.id}/team/members/${memberId}/shutdown-request`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: 'x'.repeat(501) }),
+    })
+    expect(badReason.status).toBe(400)
+    expect(await badReason.json()).toMatchObject({ code: 'TEAM_SHUTDOWN_INVALID' })
+    const unknownMember = await app.request(`/sessions/${lead.id}/team/members/not-a-member/shutdown-request`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+    })
+    expect(unknownMember.status).toBe(404)
+
+    // Request shutdown via REST (member id resolves to the team root). The
+    // member is mid-turn, so the notice queues in its inbox.
+    const created = await app.request(`/sessions/${memberId}/team/members/${memberId}/shutdown-request`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reason: 'wrap up' }),
+    })
+    expect(created.status).toBe(200)
+    const createdBody = await created.json() as { request: TeamShutdownRequest; team: TeamSnapshot }
+    expect(createdBody.request).toMatchObject({
+      memberId, memberName: 'dev', state: 'pending', reason: 'wrap up',
+    })
+    expect(createdBody.team.shutdownRequests?.map((r) => r.id)).toEqual([createdBody.request.id])
+
+    // The member approves through the tool port; the lead gets the notice.
+    const approved = await port.respondShutdown(memberId, {
+      requestId: createdBody.request.id, decision: 'approve',
+    })
+    expect(approved.state).toBe('approved')
+    expect(await waitFor(() => historyText(sm, lead.id).includes('approved shutdown request'))).toBe(true)
+
+    // The member's turn settles: the approved shutdown auto-sleeps it, removes
+    // the request and notifies the lead with the shutdown-completed notice (no
+    // generic completion notice).
+    mockHandles[1].emit({
+      type: 'result', subtype: 'success', uuid: 'res-shutdown', session_id: memberId,
+      num_turns: 1, result: 'wrapped up', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => store.get(memberId)?.slept === true)).toBe(true)
+    expect(liveSessionsOf(sm).has(memberId)).toBe(false)
+    expect(await waitFor(async () => {
+      const snap = await sm.getTeamSnapshot(lead.id)
+      return snap.shutdownRequests === undefined
+        && snap.messages.some((m) => m.text.includes('shut down and is now asleep'))
+    })).toBe(true)
+    const snap = await sm.getTeamSnapshot(lead.id)
+    expect(snap.messages.some((m) => m.text.includes('finished a turn'))).toBe(false)
+
+    // Disband: requires confirm: true.
+    const noConfirm = await app.request(`/sessions/${lead.id}/team/disband`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
+    })
+    expect(noConfirm.status).toBe(400)
+    expect(await noConfirm.json()).toMatchObject({ code: 'TEAM_DISBAND_CONFIRM_REQUIRED' })
+    const disbanded = await app.request(`/sessions/${lead.id}/team/disband`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+    })
+    expect(disbanded.status).toBe(200)
+    const disbandBody = await disbanded.json() as {
+      session: { id: string; team?: unknown }
+      team: TeamSnapshot
+    }
+    expect(disbandBody.session.id).toBe(lead.id)
+    expect(disbandBody.session.team).toBeUndefined()
+    expect(disbandBody.team).toMatchObject({ enabled: false, tasks: [], messages: [] })
+    expect(store.get(lead.id)?.teamMode).toBeUndefined()
+    expect(store.get(memberId)).toBeUndefined()
+    expect(existsSync(join(dir, 'teams', `${lead.id}.json`))).toBe(false)
+    // The lead session survives disband; only the team is gone.
+    expect(liveSessionsOf(sm).has(lead.id)).toBe(true)
+  }, 40_000)
 })

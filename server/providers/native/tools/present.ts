@@ -32,6 +32,7 @@ export const presentTool: ToolDef<PresentInput> = {
   guidance: PRESENT_GUIDANCE,
   promptOrder: 200,
   readOnlyHint: true,
+  isConcurrencySafe: () => true,
   schema: {
     type: 'object',
     properties: {

@@ -284,11 +284,10 @@ describe('live-turn streaming re-renders only the leaves', () => {
     expect(draft?.textContent).toContain(`word${DELTAS}`)
     // The working bar shows the leaf-subscribed phase label.
     expect(container.querySelector('.working-bar-label')?.textContent).toBe('Writing...')
-    // Catalog initial GETs are the only ones: the token-rate / items / cache
-    // churn of the flush window must not retrigger an initial /commands or
-    // /agents fetch (the hook's effect deps exclude token/items/cache).
+    // The catalog initial GET is the only one: the token-rate / items / cache
+    // churn of the flush window must not retrigger an initial /commands fetch
+    // (the hook's effect deps exclude token/items/cache).
     expect(callsFor('/commands')).toHaveLength(1)
-    expect(callsFor('/agents')).toHaveLength(1)
   }, 30_000)
 
   it('MessageList stays at 0 renders per flush (the draft body leaf owns the subscription)', async () => {

@@ -13,13 +13,15 @@ import type { McpConfigStore } from './mcp-config.js'
 import type { ManagedMcpRegistry } from './mcp/managed-registry.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
-import type { PluginLoadError, SessionInfoBase } from '../shared/session-info.js'
+import type { SessionInfoBase } from '../shared/session-info.js'
 import type { ProviderRegistry } from './providers/registry.js'
 import type { ProviderSessionHandle } from './providers/types.js'
 import type { FileCopy } from './snapshot/capture.js'
 import type { HookRunRecord, HookRuntimeEvent } from '../shared/hooks.js'
 import type { SessionSkillOverride } from '../shared/skills.js'
 import type { SessionToolProfile } from '../shared/tool-profile.js'
+import type { MemoryProviderRegistry } from './memory-providers/registry.js'
+import type { MemoryStoreRegistry } from './memory-stores/registry.js'
 import type { PromptUuidEntry } from './prompt-uuid-store.js'
 import type { ElicitationDecision, ElicitationRequestUi } from '../shared/elicitation.js'
 import type { CliNotification, WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, WsTranscriptRebased, WsRebuildWaiting, WsTurnChanges, WsTerminalSnapshot, WsTerminalOutput, WsTerminalState } from '../shared/ws-protocol.js'
@@ -484,15 +486,6 @@ export function createSessionDispatchState(): SessionDispatchState {
 
 /** Capability facts, overrides, and provider-reported diagnostics for one Session. */
 export interface SessionCapabilityState {
-  /** Resolved native auto-memory containment roots for the permission broker
-   *  (own = CRW-managed writable store, claude = CLI-managed read-only compat
-   *  dir). NATIVE-only: claude sessions keep their CLI-managed memory and leave
-   *  this undefined, so the broker's root-scoped exemption is inert for them.
-   *  Runtime-derived (never persisted) — recomputed at spawn and whenever the
-   *  memory directory setting changes (see SessionManager.refreshMemoryRoots).
-   *  Undefined when the roots cannot be resolved (no cwd, or an override that
-   *  fails validation), which fails the exemption closed. */
-  memoryRoots?: MemoryRoots
   /** SDK-reported runtime fast-mode state ('off' | 'cooldown' | 'on'),
    *  parsed from system/init and result messages. Read-only — reflects what
    *  the backend is actually doing (e.g. 'cooldown' after a rate limit).
@@ -508,13 +501,6 @@ export interface SessionCapabilityState {
    *  undefined = no model set yet → UI shows the chip; false = hide it.
    *  Recomputed at spawn and on every model switch, like effortOptions. */
   fastModeSupported?: boolean
-  /** Plugin load failures reported by the CLI on `system/init` (SDK 0.3.295
-   *  `plugin_errors`). Latest-wins per init frame — the key is omitted when
-   *  the load was clean, so an init frame without it CLEARS the list. Not
-   *  persisted; a respawn starts from a fresh Session object (undefined) and
-   *  the next init frame repopulates. See PluginLoadError in
-   *  shared/session-info.ts for the shape. */
-  pluginErrors?: PluginLoadError[]
   /** Reasoning levels the CURRENT model offers, with display names, and its
    *  default level. Resolved from the spawn profile's declaration/catalog at
    *  spawn / model-change; not persisted. Empty hides the effort control. */
@@ -870,6 +856,11 @@ export interface Session {
   runtime: SessionRuntime
   /** Host-wired provider handle and interactive callbacks. */
   services: SessionServices
+  /** Live memory-provider root access for the permission broker. Provided by
+   *  the host memory-loop adapter: returns the active provider's validated
+   *  roots, or null when no provider is active / the permission is revoked /
+   *  memory is disabled. Runtime-derived, never persisted. */
+  memoryAccess?: () => MemoryRoots | null
 }
 
 /** Fresh empty SessionRuntime for spawn and test fixtures (fresh groups and
@@ -944,6 +935,12 @@ export function endAllSubscribers(s: Session): void {
 
 export interface SessionManagerOptions {
   providers?: ProviderRegistry
+  /** Memory-provider registry (active provider selection). Defaults to the
+   *  process-wide registry; tests pass a fresh instance. */
+  memoryProviders?: MemoryProviderRegistry
+  /** Plugin read-only memory-store registry (`memoryStores`). Defaults to the
+   *  process-wide registry. */
+  memoryStores?: MemoryStoreRegistry
   defaultProvider?: string
   historyCap?: number
   /** FIFO budget for the subagent ring — see ServerConfig.subagentHistoryCap.

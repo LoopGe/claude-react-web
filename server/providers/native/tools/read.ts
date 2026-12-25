@@ -55,6 +55,7 @@ export function createReadTool(
     guidance: 'Read a file before editing or writing it; resolve paths against the session working directory (an absolute path inside it, or inside an additional working directory the user added, is also accepted). Images and PDFs are returned as model-visible content, not as text.',
     promptOrder: 100,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {

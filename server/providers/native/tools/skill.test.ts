@@ -79,6 +79,7 @@ describe('createSkillTool', () => {
     expect(tool.name).toBe('Skill')
     expect(tool.promptOrder).toBe(85)
     expect(tool.guidance).toBe(SKILL_GUIDANCE)
+    expect(tool.isConcurrencySafe?.({ skill: 'demo' })).toBe(true)
     expect(tool.schema).toEqual({
       type: 'object',
       properties: { skill: { type: 'string' }, args: { type: 'string' } },

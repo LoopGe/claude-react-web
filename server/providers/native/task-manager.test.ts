@@ -233,6 +233,76 @@ describe('NativeTaskManager', () => {
     await flush()
   })
 
+  it('promotes a foreground task at its deadline with the timeout acknowledgement', async () => {
+    const { manager, frames } = setup()
+    const execution = deferred<ToolOutcome>()
+    let executionSettled = false
+    void execution.promise.then(() => { executionSettled = true })
+    const parent = new AbortController()
+    let taskSignal!: AbortSignal
+
+    const waiting = manager.runForeground(
+      metadata('tu-promote'),
+      (signal) => {
+        taskSignal = signal
+        return execution.promise
+      },
+      parent.signal,
+    )
+    expect(manager.promote('tu-promote', 120_000)).toBe(true)
+
+    await expect(waiting).resolves.toEqual({
+      text: 'Command still running after 120000ms — moved to background task tu-promote.\n'
+        + 'You will be notified with its result when it completes — keep working meanwhile; '
+        + 'do not poll, sleep, or end your turn waiting for it. '
+        + 'Use TaskOutput with task_id="tu-promote" only if you need its output before that notification arrives. '
+        + 'The notification may arrive while you are waiting for the user — it is not their reply.',
+      isError: false,
+    })
+    // The run is detached: still executing, now backgrounded, and the
+    // originating turn abort no longer reaches it.
+    expect(executionSettled).toBe(false)
+    expect(started(frames)).toHaveLength(1)
+    expect(started(frames)[0]).toMatchObject({
+      type: 'task/started',
+      taskId: 'tu-promote',
+      toolUseId: 'tu-promote',
+      taskType: 'local_bash',
+      isBackgrounded: true,
+    })
+    parent.abort()
+    expect(taskSignal.aborted).toBe(false)
+
+    execution.resolve({ text: 'finished later', exitCode: 0 })
+    await flush()
+    expect(notifications(frames)).toHaveLength(1)
+    expect(notifications(frames)[0]).toMatchObject({
+      taskId: 'tu-promote',
+      status: 'completed',
+      result: 'finished later',
+      exitCode: 0,
+    })
+  })
+
+  it('promote is a no-op true for an already detached task and false for unknown or settled ids', async () => {
+    const { manager, frames } = setup()
+    const execution = deferred<ToolOutcome>()
+    const waiting = manager.runForeground(metadata('tu-promote-bg'), () => execution.promise, new AbortController().signal)
+
+    expect(manager.promote('missing', 1000)).toBe(false)
+    expect(manager.background('tu-promote-bg')).toBe(true)
+    // A late deadline timer on a host-detached / run_in_background command
+    // finds it already backgrounded: no kill, no second task/started frame,
+    // the original launch acknowledgement stands.
+    expect(manager.promote('tu-promote-bg', 1000)).toBe(true)
+    await waiting
+    expect(started(frames)).toHaveLength(1)
+
+    execution.resolve({ text: 'done' })
+    await flush()
+    expect(manager.promote('tu-promote-bg', 1000)).toBe(false)
+  })
+
   it('emits the real completion as a task notification and never as a tool result', async () => {
     const { manager, frames } = setup()
     const execution = deferred<ToolOutcome>()

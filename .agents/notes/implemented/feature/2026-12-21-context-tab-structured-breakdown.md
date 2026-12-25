@@ -13,7 +13,7 @@ Status: implemented
 3. **修正固定段漏计**：`turnSystemParts` 成为请求拼接、`priceContextSections`、breakdown 与 raw 的唯一系统提示词投影；Team policy / Sandbox 计入 `fixedTokens` 的 System prompt 行（no-team/no-sandbox 时数值不变）。
 4. **Raw 接口**：`getContextUsageRaw({ includePrompt })` 返回 wire 顺序 parts（system → tools → messages），`includePrompt` 附带 system/tools 正文，消息正文按需经 `getContextUsagePart(ref)` 按 ref 解析 system/tools/system 文本、消息块、工具 `Input/Output/Error` 分节、压缩检查点、指令/技能/连接器分节与图片/媒体预览（120k 字符 / 4MB 上限），manager + `/sessions/:id/context-usage/raw`、`/raw/part` 路由（live-only、ref 校验 400）。
 5. **客户端页面**：`ContextPage` 拆为 Header（圆环、缓存命中切换、Raw/导出/刷新、rail）、Map（squarified treemap，小桶折叠、未归属纹理块）、Temporal（Added/Total/Cache）、Ledger（分组、item 下钻、Show more、`Largest N of M · View all in Raw`、未归属/媒体行）与 Raw 弹窗（过滤 Tab、wire tape、窗口化 rail、reader、tool 分页、图片预览、prev/next、复制）。focus 在四块视图间共享；选中桶与时间模式按 session 存 `sessionStorage`；详细数据新增 `refreshSignature` 驱动的 350ms 尾随刷新（同 session 单次请求、切会话/卸载中止），手动刷新绕过 TTL 缓存。
-6. **相邻界面统一**：`ContextComposition`（设置 Context 子页与 ContextOrb 浮层）在结构化 payload 存在时改读 `buildContextView` 的桶行（无 buckets 的旧快照保留 categories 回退）；ContextOrb 浮层增加「查看上下文详情」打开侧栏 Context 页，点击输入框的圆环本身也直接打开该页（无 resource-pane host 时回退为钉住浮层）；侧栏 Context 页签标签显示圆环。
+6. **相邻界面统一**：`ContextComposition`（ContextOrb 浮层；设置面板的 Context 子页已在 2026-12-24 移除）在结构化 payload 存在时改读 `buildContextView` 的桶行（无 buckets 的旧快照保留 categories 回退）；ContextOrb 浮层增加「查看上下文详情」打开侧栏 Context 页，点击输入框的圆环本身也直接打开该页（无 resource-pane host 时回退为钉住浮层）；侧栏 Context 页签标签显示圆环。
 
 ## Alternatives considered
 
@@ -28,4 +28,4 @@ Status: implemented
 ## Consequences
 
 - 得到：与 opencode 同档的上下文审计能力（比例 Map、时间线、逐项 Ledger、Raw 检查器、缓存/对账/对账告警）、点击 item 定位原文、回合后自动刷新、页签圆环与 Orb 跳转；legacy 消费者迁移到统一桶模型后不再有新旧口径。
-- 放弃/边界：分类依赖 native 工具名与事件来源（未知工具落 `other_tools`）；Raw 与 detailed 仍仅 live 会话可用；`reconcile` 的 `mismatch` 抑制 Map 并展示未缩放计数；team/sandbox 固定段修复会让启用它们的新会话 seed 估算上调（正确行为，已有测试锁定）；窄屏无侧栏时仍只有 Settings 表格，不提供 Map/Raw。
+- 放弃/边界：分类依赖 native 工具名与事件来源（未知工具落 `other_tools`）；Raw 与 detailed 仍仅 live 会话可用；`reconcile` 的 `mismatch` 抑制 Map 并展示未缩放计数；team/sandbox 固定段修复会让启用它们的新会话 seed 估算上调（正确行为，已有测试锁定）；窄屏无侧栏时仍只有 ContextOrb 浮层表格，不提供 Map/Raw。

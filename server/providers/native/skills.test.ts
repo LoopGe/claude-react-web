@@ -530,8 +530,8 @@ describe('canonical plugin names', () => {
 describe('NativeSkillCatalog — plugin scope', () => {
   /** A plugin-scope record whose document lives at an ordinary path (the
    *  composed `plugin:skill` name is record-only, never a directory). The
-   *  catalog reads `record.path` for the body and `record.scope`/`plugin` for
-   *  the picker tag — discovery itself stays host-side behind the port. */
+   *  catalog reads `record.path` for the body and `record.name` for the
+   *  namespaced command row — discovery itself stays host-side behind the port. */
   async function pluginRecord(): Promise<SkillRecord> {
     const dir = join(root, 'plugins', 'superpowers', 'skills', 'demo')
     await mkdir(dir, { recursive: true })
@@ -558,7 +558,7 @@ describe('NativeSkillCatalog — plugin scope', () => {
     }
   }
 
-  it('tags the command description with the owning plugin but keeps the model listing plain', async () => {
+  it('keeps the command description plain while the composed name namespaces the plugin', async () => {
     const record = await pluginRecord()
     const catalog = new NativeSkillCatalog(project, {
       listSkills: async (_cwd, contributed = []) => ({ roots: [], skills: [...contributed] }),
@@ -567,9 +567,9 @@ describe('NativeSkillCatalog — plugin scope', () => {
     catalog.configure('all')
     await catalog.reload()
 
-    // Picker grouping: the `/` command description carries `(plugin) `.
+    // Ownership lives in the composed `plugin:skill` name; no description tag.
     expect(catalog.commands()).toEqual([
-      { name: 'superpowers:demo', description: '(superpowers) Plugin demo skill', argumentHint: '' },
+      { name: 'superpowers:demo', description: 'Plugin demo skill', argumentHint: '' },
     ])
 
     // The model-facing listing stays PLAIN — no picker tag leaks into the prompt.

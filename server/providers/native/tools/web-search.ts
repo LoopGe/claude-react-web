@@ -127,6 +127,7 @@ export function createWebSearchTool(): ToolDef<WebSearchInput> {
     guidance: WEB_SEARCH_GUIDANCE,
     promptOrder: 170,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {

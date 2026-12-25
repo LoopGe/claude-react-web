@@ -25,7 +25,7 @@ import { parseSessionMeta, type SessionMeta } from './session-meta.js'
 // Re-exported for the existing import surface: callers that imported these
 // from persistence.ts keep working without a migration-only churn.
 export type { SessionMeta } from './session-meta.js'
-export { coerceMemory, coerceTaskBudget, normalizeLegacyPlanPermissionMode } from './session-meta.js'
+export { coercePluginSettings, coerceTaskBudget, normalizeLegacyPlanPermissionMode } from './session-meta.js'
 
 const log = createLogger('persistence')
 

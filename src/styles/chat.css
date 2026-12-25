@@ -884,10 +884,9 @@ button.chat-empty-env-chip:hover {
   border-color: var(--danger);
 }
 /* Context-usage bar.
-   Default (SettingsPanel Context tab): full-width strip with elevated
-   fill — the historical layout.
+   Default: full-width strip with elevated fill — the historical layout.
    Inside .ctx-orb-pop: chrome is stripped and labels stack, because the
-   popover is narrow. Scoped there so the settings mount is untouched. */
+   popover is narrow. */
 .ctx-bar {
   padding: var(--space-1-5) var(--chat-reading-inset) var(--space-1);
   background: var(--bg-elev);
@@ -895,15 +894,6 @@ button.chat-empty-env-chip:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-}
-/* SettingsPanel Context tab: the bar sits inside a .settings-group body —
-   the group card is the container now, so the chat-strip chrome (elevated
-   background, top rule, reading-inset side padding) becomes a box-in-box.
-   Same strip-and-reset shape as the .ctx-orb-pop override above. */
-.settings-group-body .ctx-bar {
-  padding: 0;
-  background: transparent;
-  border-top: none;
 }
 .ctx-orb-pop .ctx-bar {
   padding: 0;
@@ -927,9 +917,9 @@ button.chat-empty-env-chip:hover {
   color: var(--fg-muted);
   margin-top: var(--space-1-5);
 }
-/* Label row. Default (SettingsPanel): one space-between row — percentages
-   left, token/cache right. Inside the ContextOrb popover the row stacks
-   (percentages above tokens) because the panel is only ~320px wide. */
+/* Label row. Default: one space-between row — percentages left, token/cache
+   right. Inside the ContextOrb popover the row stacks (percentages above
+   tokens) because the panel is only ~320px wide. */
 .ctx-bar-label {
   display: flex;
   justify-content: space-between;

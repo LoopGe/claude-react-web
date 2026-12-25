@@ -243,7 +243,6 @@ describe('session create body validation (narrowCreateBody)', () => {
       // other whitelisted create-time fields
       profileId: 'default',
       effortLevel: 'medium',
-      memory: { autoMemoryEnabled: true },
       settings: { model: 'x' },
       includePartialMessages: true,
       includeHookEvents: false,

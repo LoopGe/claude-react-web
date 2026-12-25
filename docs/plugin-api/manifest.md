@@ -28,7 +28,7 @@ the manifest for editor completion; the host never fetches it.
 | `name` / `version` | yes | Version must be SemVer (`1.0.0`, pre-release suffixes allowed). |
 | `icon` | no | Optional relative asset path (`icon.svg`, `assets/icon.png`, …) under the plugin dir. Shown on Plugin Center cards, the detail header and the marketplace catalog through the plugin asset route. |
 | `engines.claudeReactWeb` | yes | SemVer range checked against the host package version. |
-| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.7.0` (2.7 added `contributes.sessionBadges` + `ctx.sessionBadges.set/clear` for sidebar session-row badges; 2.6 added outbound session subscription via `ctx.session.subscribe` under `sessions.read`; 2.5 added connectors: `contributes.connector` + `ctx.mcpServers` / `ctx.cliAccounts` / `ctx.upstreamSkills`, and plugin approval dialogs via `ui.dialogs`; 2.4 added image content blocks in tool results; 2.3 added client-safe `sessionRpc` + the `clientData` command flag; a 2.7 host still accepts `^2.0.0` / `^2.1.0` / `^2.2.0` / `^2.3.0` / `^2.4.0` / `^2.5.0` / `^2.6.0`). |
+| `engines.pluginApi` | yes | SemVer range **enforced** against the host's `@claude-react-web/plugin-api` version. Current contract: `^2.8.0` (2.8 added the memory provider role: `contributes.memoryProvider` + `ctx.memoryProvider`, `contributes.sessionSettings`, and the `memory.provider` permission; 2.7 added `contributes.sessionBadges` + `ctx.sessionBadges.set/clear` for sidebar session-row badges; 2.6 added outbound session subscription via `ctx.session.subscribe` under `sessions.read`; 2.5 added connectors: `contributes.connector` + `ctx.mcpServers` / `ctx.cliAccounts` / `ctx.upstreamSkills`, and plugin approval dialogs via `ui.dialogs`; 2.4 added image content blocks in tool results; 2.3 added client-safe `sessionRpc` + the `clientData` command flag; a 2.8 host still accepts `^2.0.0` / `^2.1.0` / `^2.2.0` / `^2.3.0` / `^2.4.0` / `^2.5.0` / `^2.6.0` / `^2.7.0`). |
 | `engines.node` | yes | SemVer range checked against the running Node major. |
 | `runtime.service` | one of service/client | Pre-built ESM `.mjs`, relative to the plugin root. Runs in-process. |
 | `runtime.client` | one of service/client | Pre-built ESM `.mjs`, default-exports `activate(hostApi)`. |
@@ -69,6 +69,8 @@ match, so the manifest is reported as `incompatible`.
 | `mentionSources` | see `shared/app-plugins/contributions.ts` | `@prefix` mention family |
 | `memorySources` | `{ id, title, description? }` | Read-only instruction files for the workspace-instruction context (`ctx.memory.register`; `read({ cwd, dirs?, candidates?, maxSourceBytes? })` may report `unavailable` candidates) |
 | `memoryStores` | `{ id, title, description? }` | Read-only memory store root merged into the auto-memory audit (`ctx.memoryStores.register`) |
+| `memoryProvider` | `{ id, title, description?, priority? }` | The plugin owns the session memory loop (`ctx.memoryProvider.register`, needs `memory.provider` + `runtime.service`; since 2.8). At most one active provider by priority; others are shadowed with a diagnostic. See [memory-provider.md](memory-provider.md) |
+| `sessionSettings` | `{ id, title, description?, properties }` | Per-session settings section rendered in Session Settings; properties are `boolean` / `string` / `enum` with localized title/description/placeholder and a typed default (since 2.8) |
 | `transcriptImporters` | `{ id, title, format, roots }` | Resume-source provider |
 | `contributionSources` | `{ id, title, kinds, priority? }` | Session-contribution family registered through `ctx.contributions` (needs `agent.contributions` + `runtime.service`) |
 | `connector` | `{ kind: 'mcp' \| 'cli', title?, description?, icon? }` | Static connector metadata for the Plugin Center catalog (since 2.5); requires `runtime.service` and the matching permission (`mcp.register` for `mcp`, `process.execute` for `cli`). A plugin declares at most one connector |
@@ -80,12 +82,14 @@ A connector plugin registers its integration at activation through
 `panels`, `headerChips`, `transcriptImporters`, `settingsPages`, and
 `contributionSources` are **v2-only**. A v2 manifest without a
 `runtime.client` may not declare `panels` / `headerChips` /
-`settingsPages`; the host rejects them as dead weight. `contributionSources`
-is server-only and does not need a client module.
+`settingsPages`; the host rejects them as dead weight. `contributionSources`,
+`memoryProvider`, and `sessionSettings` are server-only and do not need a
+client module.
 
-Ids for `panels`, `headerChips`, `settingsPages`, `transcriptImporters`, and
-`contributionSources` are **plugin-local** (`git`); the host qualifies them to
-`<pluginId>.git`. Command ids and `toolServers[].id` remain global.
+Ids for `panels`, `headerChips`, `settingsPages`, `transcriptImporters`,
+`contributionSources`, `memoryProvider`, and `sessionSettings` are
+**plugin-local** (`git`); the host qualifies them to `<pluginId>.git`. Command
+ids and `toolServers[].id` remain global.
 
 A `contributionSources` family is a trust/kind allowlist, not the source
 itself. Every source registered at runtime must carry an id prefixed

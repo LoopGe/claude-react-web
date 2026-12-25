@@ -27,7 +27,7 @@
 import { createPushable, type Pushable } from '../../pushable.js'
 import { createLogger } from '../../log.js'
 import { profileProtocol, type ProviderProfile } from '../../../shared/profile.js'
-import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../../shared/memory-store.js'
+import type { MemoryExternalStore } from '../../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../../shared/task-output.js'
 import type { SandboxStatus } from '../../../shared/sandbox.js'
 import {
@@ -75,9 +75,15 @@ import { finishReasonOf, isRetainedThinkingBlock, parseToolInput, type ContentBl
 import type { AssistantStreamRecord, NativeSessionEvent, SessionEvent } from './vocabulary/session-event.js'
 import type { OperationalFrame, NativeCoreFrame, AssistantFrame } from './vocabulary/live-frame.js'
 import type { RawStreamEvent } from './vocabulary/stream.js'
-import type { MemoryCandidate, NativeHostPorts } from './ports.js'
+import type {
+  NativeBackgroundAgentHandle,
+  NativeBackgroundAgentRequest,
+  NativeHostPorts,
+  NativeMemoryLoopPort,
+} from './ports.js'
+import { launchBackgroundAgentRun } from './background-agent.js'
 import type { SessionContributionSnapshot } from '../../../shared/session-contributions/types.js'
-import { joinPromptParts, renderAutoMemorySection, renderEnvironment } from './prompt/overlay.js'
+import { joinPromptParts, renderEnvironment } from './prompt/overlay.js'
 import {
   buildContextUsage,
   instructionPathOf,
@@ -113,7 +119,6 @@ import { persistInterruptedTurnRepair } from './session-log/repair-apply.js'
 import { neutralEventsOf, neutralFileOccurrences } from './session-log/neutral-read.js'
 import { foldSessionStats } from './session-stats.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
-import { HttpError } from '../../errors.js'
 import { nativeSessionLogPath } from './session-log/paths.js'
 import type { NativeFileAttachment, NativeTurnEndReason } from './session-log/format.js'
 import { mcpToolDefs } from './mcp/tools.js'
@@ -182,21 +187,11 @@ import {
 import { filterToolsForProfile } from './agent-tools.js'
 import type { SessionToolProfile } from '../../../shared/tool-profile.js'
 import { formatSupplementInstruction, formatMemoryRecallInstruction, type SupplementOutcome } from '../steering-format.js'
-import {
-  newRecallState,
-  excludeCandidates,
-  selectMemories,
-  buildRecallText,
-  RECALL_DEADLINE_MS,
-  type RecallState,
-} from './memory.js'
-import { prefilterCandidates, PREFILTER_POOL } from './memory-prefilter.js'
-import { startDreamRun as startDreamRunCore, runDreamTrigger, type DreamRunHandle } from './dream.js'
 import { isQuestionResult } from '../../../shared/question-result.js'
 import { isBypassImmuneInteractiveTool, SUBMIT_PLAN_TOOL_NAME } from '../../../shared/interactive-tools.js'
 import { extractEnvelopedTitle, AUTO_TITLE_MAX_IMAGES } from '../../../shared/auto-title.js'
 import type { ImageAttachmentRef } from '../../../shared/image-attachment.js'
-import { sameActiveWorktreeInfo, type ActiveWorktreeInfo, type PluginLoadError, type SessionMemorySettings, type ThinkingDisplay, type ThinkingSetting } from '../../../shared/session-info.js'
+import { sameActiveWorktreeInfo, type ActiveWorktreeInfo, type ThinkingDisplay, type ThinkingSetting } from '../../../shared/session-info.js'
 import type { UploadStore } from '../../upload-store.js'
 import type { NativeAttachmentReferenceIndex } from './attachment-reference-index.js'
 import {
@@ -485,12 +480,8 @@ const SKILL_COMMAND_RE = new RegExp('^/(' + CANONICAL_SKILL_NAME_SOURCE + ')(?:\
 /** One bare topic filename for the read-only audit surface: no separators,
  *  no absolute path, no control bytes, and `.md` only. The read itself then
  *  realpath-checks the joined path inside its memory root (the port guard). */
-const MEMORY_FILE_NAME_RE = /^[^/\\\0]+\.md$/
+const MEMORY_LOOP_DEADLINE_MS = 2000
 
-/** Audit reads go through the caller's own byte cap (the model-injection read
- *  stays at the 4 KiB store budget): 64 KiB is enough to judge a topic file
- *  while keeping a pathological file out of the response. */
-const MEMORY_AUDIT_MAX_BYTES = 65536
 
 /** The skills one prompt named, with the byte ceiling that prompt may spend on
  *  their bodies. The host derives the ceiling from the model window (it is the
@@ -685,11 +676,9 @@ export interface NativeSessionOptions {
   /** Fast-mode intent carried over from `SessionMeta.fastMode`. Only the
    *  starting point: `applyFlagSettings({fastMode})` keeps a live field. */
   fastMode?: boolean
-  /** Auto-memory intent carried over from `SessionMeta.memory`. Only the
-   *  starting point: `applyFlagSettings` keeps a live `memorySettings` field.
-   *  The directory override is validated through the auto-memory port's
-   *  realpath resolve at the spawn seed (awaited before the first turn). */
-  memory?: SessionMemorySettings
+  /** Plugin-backed memory loop seam (per-session host adapter). Absent = no
+   *  memory loop for this session (the host wires it from the active provider). */
+  memoryLoop?: NativeMemoryLoopPort
   /** The resolved provider profile, threaded from the manager. `supportedModels`
    *  prefers its model list; absent = the ConfigPort's active profile / model list. */
   profile?: ProviderProfile
@@ -782,12 +771,6 @@ export interface NativeSessionOptions {
    *  summarizes, calls compactInPlace, appends client frames, and resolves true
    *  only when the history was actually replaced. Absent in unit sessions. */
   compactDuringTurn?: (req: NativeTurnCompactionRequest) => Promise<boolean>
-  /** Host callback for plugin-contribution load errors, fired after each
-   *  plugin discovery commit with the errors mapped to the shared
-   *  PluginLoadError shape (plugin key / error kind / detail). The manager
-   *  surfaces them on the session's pluginErrors channel. Absent in unit
-   *  sessions without a host manager. */
-  onPluginErrors?: (errors: PluginLoadError[]) => void
   /** Host callback for the active-worktree transitions (EnterWorktree /
    *  ExitWorktree success, and the resume restore's settlement). Absent in
    *  unit sessions without a host manager. */
@@ -1063,38 +1046,19 @@ export class NativeSession implements NativeSessionCore {
   private effortLevel: EffortLevel | undefined
   /** Live fast-mode intent, read when the next request is built. */
   private fastMode: boolean
-  /** Live auto-memory intent (the shared SessionMemorySettings shape). Seeded
-   *  from opts.memory at spawn; the applyFlagSettings memory keys replace keys
-   *  live (null clears). Per-turn consumers read this field, never the spawn
-   *  snapshot. */
-  private memorySettings: SessionMemorySettings
-  /** The validated auto-memory roots from the spawn/settings seed — null until
-   *  the seed settles. `ownDir` is the writable CRW-managed store (default or
-   *  the validated override); `external` the plugin-provided read-only stores
-   *  whose directories exist. Stored for the session's live use (the prompt
-   *  section / recall). */
-  private resolvedMemoryRoots: { ownDir: string; external: MemoryExternalStore[] } | null = null
   /** Additional working directories (absolute, spawn-time). Combined with the
    *  memory roots into the tool-layer `extraRoots` so Read/Write/Edit and the
    *  search tools may reach them without leaving the cwd-only default for
    *  sessions that never set them. */
   private additionalDirectories: readonly string[]
-  /** The session-level auto-memory index snapshot (spec §6): the validated
-   *  ownDir plus the MEMORY.md index text, loaded at the spawn/settings seed
-   *  and refreshed at the head of every main user turn. The per-turn render
-   *  reads THIS — never a fresh readIndex mid-turn. Directory CONTENT changes
-   *  (model writes, dream) therefore become visible on the NEXT turn, while an
-   *  unchanged index leaves the rendered system prefix byte-stable (no cache
-   *  churn); only a memory-settings change reloads it synchronously. Null until
-   *  the seed settles. */
-  private autoMemorySnapshot: { ownDir: string; index: string | null } | null = null
-  /** The auto-memory spawn/settings validation seed. The first turn awaits it
-   *  BEFORE any tool dispatch (the sessionStartInit precedent): a rejected
-   *  directory override fails every turn loudly with the port's HttpError until
-   *  applyFlagSettings re-validates and replaces the seed — or the feature is
-   *  disabled, which skips the await entirely (no memory path runs then). A
-   *  resolved promise on every later turn — no per-turn cost. */
+  /** The memory-loop spawn validation seed. The first turn awaits it BEFORE
+   *  any tool dispatch (the sessionStartInit precedent): the host adapter
+   *  resolves the active provider's roots (fail-soft — a failure leaves roots
+   *  null, never fails the turn). A resolved promise on every later turn — no
+   *  per-turn cost. */
   private memorySettingsSeed: Promise<void>
+  /** Last rendered plugin memory-loop prompt section (for context pricing). */
+  private loopMemorySection = ''
   /** Live flag-source hooks config. Seeded from opts.hooks at spawn;
    *  applyFlagSettings({hooks}) REPLACES it (never merges). The flag HookSource
    *  reads this field on every collection, so a replacement takes effect on
@@ -1159,12 +1123,6 @@ export class NativeSession implements NativeSessionCore {
    *  the recall wrapper and skips the steering delivery callback; absent /
    *  'steering' is the mid-run user-guidance path. */
   private supplementQueue: Array<{ uuid: string; text: string; kind?: 'steering' | 'memory' }> = []
-  /** Session-level recall state (spec §7/§10): the paths already surfaced and
-   *  the cumulative surfaced bytes (the budget walk). Fresh per session
-   *  instance — resume/clear/fork each construct a new NativeSession, so the
-   *  field initializer IS the reset; in-place compact preserves the instance
-   *  (and thus the budget set), matching the read-state preservation precedent. */
-  private recallState: RecallState = newRecallState()
   /** T23 (RS §4.4): system injections — asyncRewake exit-2 wakes (hook
    *  feedback) and backgrounded-task completion notifications. The engine's
    *  background completion and the task manager's settle sink enqueue here.
@@ -1221,7 +1179,6 @@ export class NativeSession implements NativeSessionCore {
     this.tools = [...opts.tools]
     this.nestedTools = [...opts.tools]
     this.teamPort = opts.teamPort
-    this.teamTools = opts.teamPort ? createTeamTools(opts.teamPort, opts.id) : []
     this.baseSystem = opts.system
     this.baseModel = opts.model ?? DEFAULT_MODEL
     this.basePermissionMode = opts.permissionMode
@@ -1239,15 +1196,10 @@ export class NativeSession implements NativeSessionCore {
     // spawn-only). Copied so a caller's array cannot change under a running
     // turn.
     this.additionalDirectories = [...(opts.additionalDirectories ?? [])]
-    this.memorySettings = { ...opts.memory }
-    // Validate the effective memory directory through the auto-memory port's
-    // realpath resolve and store the roots. Fire-and-forget here (the ctor is
-    // sync); the first turn awaits the seed before any tool dispatch, so a bad
-    // override fails loudly rather than letting a tool run under unvalidated
-    // roots. The no-op catch only marks the promise handled for the case where
-    // no turn ever runs (destroy before first send) — the stored promise still
-    // rejects for the turn's await.
-    this.memorySettingsSeed = this.seedAutoMemoryRoots()
+    // Resolve the memory loop's initial roots (the host adapter owns the
+    // provider policy; fail-soft). Fire-and-forget here (the ctor is sync);
+    // the first turn awaits the seed before any tool dispatch.
+    this.memorySettingsSeed = this.seedMemoryLoop()
     void this.memorySettingsSeed.catch(() => {})
     this.pdfBudgets = opts.pdfBudgets ?? new PdfBudgetLedger()
     this.preparedPdfs = opts.preparedPdfs ?? new PreparedPdfStore(this.pdfBudgets)
@@ -1406,6 +1358,11 @@ export class NativeSession implements NativeSessionCore {
           ...fields,
         }, { signal, hasContext: true }),
       }
+      // Team tools fire TaskCreated/TaskCompleted through the same session hook
+      // seam as the Task* family; the port must be built once toolHooks exists.
+      // Declared readonly but assigned here (the try block's catch rethrows), so
+      // every normal constructor path has it before the first rebuildTools().
+      this.teamTools = opts.teamPort ? createTeamTools(opts.teamPort, opts.id, toolHooks) : []
       this.taskCreateTool = createTaskCreateTool(this.taskStore, toolHooks)
       this.taskUpdateTool = createTaskUpdateTool(this.taskStore, toolHooks)
       this.taskGetTool = createTaskGetTool(this.taskStore)
@@ -1622,26 +1579,15 @@ export class NativeSession implements NativeSessionCore {
     }
   }
 
-  /** Resolve the effective auto-memory directory (default or the live override)
-   *  through the host port's realpath write-isolation guard and store the roots.
-   *  The port throws HttpError(400) for an override that resolves inside the
-   *  external store (symlink aliases included); the core never imports
-   *  HttpError — it just awaits the port and lets the rejection propagate. A
-   *  live settings change supersedes an in-flight seed: the roots are stored
-   *  only when the directory this seed resolved is still the live one (the
-   *  settings path's own resolve is authoritative). */
-  private async seedAutoMemoryRoots(): Promise<void> {
-    const override = this.memorySettings.autoMemoryDirectory
-    const roots = await this.opts.ports.autoMemory.resolve(this.opts.cwd, override)
-    if (this.memorySettings.autoMemoryDirectory !== override) return
-    this.resolvedMemoryRoots = roots
-    // Load the session-level index snapshot once (spec §6). readIndex is bounded
-    // and never throws (the port returns null on an unreadable index). The guard
-    // is re-checked after the read so a settings change landing mid-read supersedes
-    // this snapshot — the settings path loads its own.
-    const index = await this.opts.ports.autoMemory.readIndex(roots.ownDir)
-    if (this.memorySettings.autoMemoryDirectory === override) {
-      this.autoMemorySnapshot = { ownDir: roots.ownDir, index }
+  /** Wait for the host memory-loop adapter's initial provider resolve. Fail-soft
+   *  (the adapter resolves roots or null; a throw here degrades to no memory). */
+  private async seedMemoryLoop(): Promise<void> {
+    const loop = this.opts.memoryLoop
+    if (!loop) return
+    try {
+      await loop.ready()
+    } catch (err) {
+      log.warn(`[${this.opts.id}] memory loop seed failed:`, err)
     }
   }
 
@@ -2131,22 +2077,36 @@ export class NativeSession implements NativeSessionCore {
     return this._closed
   }
 
-  /** The validated auto-memory roots (null until the spawn/settings seed
-   *  settles). The neutral read surface for the per-turn memory consumers:
-   *  `ownDir` is the writable store the prompt section names and recall scans;
-   *  `external` the plugin-provided read-only stores present on disk. */
-  get autoMemoryRoots(): { ownDir: string; external: MemoryExternalStore[] } | null {
-    return this.resolvedMemoryRoots
+  /** Live roots from the plugin memory loop, fail-soft: a throwing adapter
+   *  degrades to no roots instead of failing a turn, tool dispatch or broker
+   *  check. */
+  private memoryLoopRoots(): { ownDir: string; external: MemoryExternalStore[] } | null {
+    const loop = this.opts.memoryLoop
+    if (!loop) return null
+    try {
+      return loop.roots()
+    } catch (err) {
+      log.warn(`[${this.opts.id}] memory loop roots unavailable: ${err instanceof Error ? err.message : String(err)}`)
+      return null
+    }
+  }
+
+  /** Signal for one memory-loop callback: the turn/session abort plus a
+   *  deadline, so a hung provider can never stall a turn. */
+  private memoryLoopSignal(signal?: AbortSignal): AbortSignal {
+    const signals: AbortSignal[] = [this.sessionAbort.signal, AbortSignal.timeout(MEMORY_LOOP_DEADLINE_MS)]
+    if (signal) signals.push(signal)
+    return AbortSignal.any(signals)
   }
 
   /** Tool-layer containment roots beyond cwd for MAIN-thread tools: the user's
    *  additional working directories (spawn-time, write+read) plus the
    *  validated auto-memory roots (own writable, own+claude readable). A live
-   *  getter — the caller reads it per tool call — so a mid-turn memory-settings
-   *  change stays aligned with the broker's live exemption roots. Undefined
+   *  getter — the caller reads it per tool call — so a live provider root
+   *  change stays aligned with the tool containment roots. Undefined
    *  when neither source exists: the closed, cwd-only sandbox. */
   private mainExtraRoots(): { write: readonly string[]; read: readonly string[] } | undefined {
-    const memory = this.resolvedMemoryRoots
+    const memory = this.memoryLoopRoots()
     const extra = this.additionalDirectories
     if (!memory && extra.length === 0) return undefined
     return {
@@ -2183,41 +2143,38 @@ export class NativeSession implements NativeSessionCore {
     })
   }
 
-  /** Re-read the MEMORY.md index at the head of a main user turn and swap the
-   *  snapshot only when its bytes changed (spec §6). Model writes and dream
-   *  consolidation therefore surface on the NEXT turn, while an unchanged index
-   *  leaves the snapshot — and the rendered system prefix — byte-identical (no
-   *  prompt-cache churn). Fail-soft: a read failure keeps the previous snapshot
-   *  and warns; a concurrent settings change wins over this in-flight read. */
-  private async refreshAutoMemorySnapshot(): Promise<void> {
-    if (this.memorySettings.autoMemoryEnabled === false) return
-    const roots = this.resolvedMemoryRoots
-    if (!roots) return
-    try {
-      const index = await this.opts.ports.autoMemory.readIndex(roots.ownDir)
-      // The settings path resolves AND stores its own snapshot; if the roots
-      // object was replaced while this read was in flight, drop the stale read.
-      if (this.resolvedMemoryRoots !== roots) return
-      const prev = this.autoMemorySnapshot
-      if (prev && prev.ownDir === roots.ownDir && prev.index === index) return
-      this.autoMemorySnapshot = { ownDir: roots.ownDir, index }
-    } catch (err) {
-      log.warn(`[${this.opts.id}] memory index refresh failed:`, err)
-    }
-  }
-
-  /** The `# Memory` auto-memory section for the per-turn overlay, or '' when
-   *  disabled (`autoMemoryEnabled === false`; default on, CLI parity) or the
-   *  session-level snapshot has not settled. Reads the snapshot — never a fresh
-   *  index read (spec §6: content changes surface on the next turn). */
+  /** The `# Memory` section last rendered by the plugin memory loop: the
+   *  settled snapshot for sync readers (pricing/context parts) and the fallback
+   *  when a turn path did not await a fresh section. Empty when no loop, and
+   *  empty whenever the sync roots view is null (memory disabled, provider
+   *  switched/deactivated) so sync readers never show a stale block while the
+   *  async host adapter resolves the new state. The request path uses the
+   *  freshly awaited override (`turnSystemParts(profile, memoryOverride)`). */
   private autoMemorySection(): string {
-    if (this.memorySettings.autoMemoryEnabled === false) return ''
-    return this.autoMemorySnapshot ? renderAutoMemorySection(this.autoMemorySnapshot) : ''
+    if (!this.opts.memoryLoop) return ''
+    if (!this.memoryLoopRoots()) return ''
+    return this.loopMemorySection
   }
 
-  /** Read-only audit snapshot of the store (session Settings → Memory list).
-   *  Null before the roots seed settles — the caller reads that as "not
-   *  available yet", never as an empty store. */
+  /** The plugin-backed `# Memory` section for a main turn. Null/failure degrades
+   *  to no section; the signal carries the deadline and session/turn aborts.
+   *  Deliberately NOT gated on the sync roots view: the host adapter's async
+   *  `section()` awaits its own provider resolve, so the first turn after a
+   *  provider switch/activation still sees the freshly resolved roots (a null
+   *  sync view there means "refresh in flight", not "disabled"; the adapter
+   *  returns null itself when no provider is active/permitted/resolved). */
+  private async memoryTurnSection(signal: AbortSignal): Promise<string> {
+    const loop = this.opts.memoryLoop
+    if (!loop) return ''
+    try {
+      this.loopMemorySection = (await loop.section(this.memoryLoopSignal(signal))) ?? ''
+    } catch (err) {
+      this.loopMemorySection = ''
+      log.warn(`[${this.opts.id}] memory section skipped: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    return this.loopMemorySection
+  }
+
   /** Effective sandbox status for SessionInfo. bypassPermissions means the
    *  session runs unrestricted, so it reports no sandbox. */
   getSandboxStatus(): SandboxStatus | undefined {
@@ -2252,40 +2209,6 @@ export class NativeSession implements NativeSessionCore {
     }
     return `# Sandbox
 Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
-  }
-
-  async getMemoryStore(): Promise<MemoryStoreSnapshot | null> {
-    // The spawn seed resolves the own root asynchronously; an audit that
-    // races it would report "unavailable" for a store that is about to exist.
-    await this.memorySettingsSeed.catch(() => {})
-    const roots = this.resolvedMemoryRoots
-    if (!roots) return null
-    return this.opts.ports.autoMemory.readStore(roots)
-  }
-
-  /** Bounded read of ONE topic file by bare filename (the audit preview).
-   *  A malformed name is a 400 (never a path probe), an absent file / unknown
-   *  store is null, and a realpath escape is the port's 400. */
-  async readMemoryFileAudit(
-    source: 'own' | string,
-    filename: string,
-  ): Promise<{ content: string; truncated: boolean; bytes: number } | null> {
-    await this.memorySettingsSeed.catch(() => {})
-    const roots = this.resolvedMemoryRoots
-    if (!roots) return null
-    if (!MEMORY_FILE_NAME_RE.test(filename)) {
-      throw new HttpError(400, 'memory file name must be a single .md filename')
-    }
-    const root = source === 'own'
-      ? roots.ownDir
-      : roots.external.find((store) => store.id === source)?.dir
-    if (!root) return null
-    try {
-      return await this.opts.ports.autoMemory.readMemoryFile(join(root, filename), MEMORY_AUDIT_MAX_BYTES, Infinity)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw err
-    }
   }
 
   private requestPermission = async (
@@ -2558,7 +2481,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  disabled, mirrored here. */
   private async hostReadAuthority(): Promise<{ cwd: string; extraRoots: readonly string[] | undefined }> {
     if (this.worktreeReady) await this.worktreeReady
-    if (this.memorySettings.autoMemoryEnabled !== false) await this.memorySettingsSeed.catch(() => {})
+    if (this.opts.memoryLoop) await this.memorySettingsSeed.catch(() => {})
     return { cwd: this.workingCwd, extraRoots: this.mainExtraRoots()?.read }
   }
 
@@ -3116,23 +3039,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // commandsReady await) observe the applied composition, not just the
       // catalog snapshot.
       await this.applyComposedMcpServers()
-      // Surface contribution load errors (e.g. an MCPB bundle refusal) to the
-      // host's pluginErrors channel — parity with claude's init-frame errors.
-      // Fired AFTER the commit fully lands so a throwing host callback cannot
-      // tear the command-surface commit; contained for the same reason. The
-      // generation re-check + _closed guard drop a stale commit (a newer
-      // discovery pass or a destroyed core's replacement owns the session now).
-      if (!this._closed && generation === this.committedCommandGeneration) {
-        try {
-          this.opts.onPluginErrors?.(contributions.errors.map((e) => ({
-            plugin: e.sourceId,
-            type: e.kind,
-            message: e.detail,
-          })))
-        } catch (err) {
-          log.warn(`[${this.opts.id}] plugin error surfacing failed:`, err)
-        }
-      }
     })
     void reload.catch((err) => log.warn(`[${this.opts.id}] command discovery failed:`, err))
     return reload
@@ -3493,16 +3399,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         // UserPromptSubmit so its context/seed lead this turn's messages. A
         // resolved promise on every later turn — no per-turn cost.
         await this.sessionStartInit
-        // The auto-memory seed must settle before any tool dispatch: a rejected
-        // directory override fails this turn loudly (the port's HttpError) and
-        // parks the prompt for durable retry, so no tool ever runs under an
-        // unvalidated override. A settings fix replaces the seed with a resolved
-        // promise; every later turn awaits that resolved promise — no cost.
-        // Disabling the feature skips the await: every memory consumer (prompt
-        // section, recall, dream) is gated off when autoMemoryEnabled === false,
-        // so a bad override must not keep failing turns after the user turned
-        // the feature off.
-        if (this.memorySettings.autoMemoryEnabled !== false) await this.memorySettingsSeed
+        // The memory-loop seed (initial provider resolution) must settle before
+        // any tool dispatch so the first turn's tool roots and prompt see the
+        // validated roots. Fail-soft: the adapter stores null on failure and
+        // this promise always resolves, so a bad provider never parks the turn.
+        if (this.opts.memoryLoop) await this.memorySettingsSeed
         let turnSkillView: NativeSkillInvocationView | undefined
         // The focus instructions ride alongside the outer-scoped compactControl
         // flag: the control turn delivers them to requestCompact.
@@ -3822,7 +3723,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           // Runs AFTER steering opens (so the memory supplement is admitted)
           // and BEFORE runTurn (so the round-start drain injects it ahead of
           // the first model round). Fail-soft — never blocks the turn.
-          if (!compactControl) await this.runMemoryRecall(promptTextOf(effectiveMessage.content))
+          if (!compactControl) await this.runMemoryRecall(promptTextOf(effectiveMessage.content), turnAbort.signal)
         }
         if (compactControl) {
           // Control turn: no model round for the literal text. Request the
@@ -3889,7 +3790,15 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           // prepare refreshes the instruction chain so edits land on the next
           // turn and populates the repository fact for `# Environment`.
           await this.instructions.prepare(this.history)
-          const turnSystem = this.turnSystemParts(turnProfile).text
+          const memorySection = await this.memoryTurnSection(turnAbort.signal)
+          const turnSystem = this.turnSystemParts(turnProfile, memorySection).text
+          // TeammateIdle identity: ONLY an enabled teammate's main turn carries
+          // it. Leads, non-team sessions, a disabled team and nested Agent/Task
+          // runners (which build their own LoopDeps) never dispatch TeammateIdle.
+          const teamCtx = this.teamContext()
+          const teammateIdle = teamCtx !== null && teamCtx.enabled && teamCtx.role === 'member'
+            ? { teammateName: teamCtx.name, teamName: teamCtx.rootId }
+            : null
           const res = await runTurn(
             {
               stream: (req) => {
@@ -3983,6 +3892,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
               // re-waking forever. A task-notification continuation is an
               // ordinary turn with a fresh Stop guard (false).
               initialStopHookActive: wake === null ? undefined : wake.kind === 'hook-rewake' ? wake.wake.stopHookActive : false,
+              teammateIdle,
             },
             this.ctx,
             this.history,
@@ -4695,154 +4605,59 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     return retained
   }
 
-  /** Turn-start memory recall (spec §7): enumerate the validated roots' topic
-   *  files, exclude already-surfaced / already-read paths and the exhausted
-   *  budget, ask the aux selector which are relevant, read the selections
-   *  (bounded host-side) and enqueue ONE memory-kind supplement drained before
-   *  the first model round. Main user turns only — the caller gates wake /
-   *  compact-control / aux / subagent paths out.
-   *
-   *  Fail-soft (spec §7.2): ANY failure (enumeration, aux, abort, read) skips
-   *  recall for this turn with a log.warn and NEVER blocks or fails the user
-   *  turn. On a successful enqueue it emits the memory/recall live frame (the
-   *  user-visible card, uuid shared with the supplement). The surfaced-path/byte
-   *  state advances only after a successful enqueue, so a skipped or unadmitted
-   *  turn leaves the budget untouched. */
-  private async runMemoryRecall(queryText: string): Promise<void> {
-    if (this.memorySettings.autoMemoryEnabled === false) return
-    const roots = this.resolvedMemoryRoots
-    if (!roots) return
-    // Main-turn head: pick up index edits before the request (and the # Memory
-    // section) is built. Only main user turns reach here, so wake/compact/
-    // subagent paths keep whatever snapshot the last main turn left.
-    await this.refreshAutoMemorySnapshot()
+  /** Turn-start memory recall: ask the active memory provider for relevant
+   *  entries on a main user turn, enqueue ONE memory-kind supplement (drained
+   *  before the first model round) and emit the memory/recall card frame from
+   *  the returned paths. Fail-soft — any failure/timeout skips recall for the
+   *  turn and never blocks or fails the user turn. */
+  private async runMemoryRecall(queryText: string, signal?: AbortSignal): Promise<void> {
+    const loop = this.opts.memoryLoop
+    if (!loop) return
+    // No sync-roots gate: the host adapter's recall() awaits its own provider
+    // resolve (a provider switch/activation resolves here before tool dispatch
+    // reads the roots view), and returns null when disabled/revoked.
     try {
-      const dirs = [roots.ownDir, ...roots.external.map((store) => store.dir)]
-      const candidates = await this.opts.ports.autoMemory.listCandidates(dirs)
-      const eligible = excludeCandidates(candidates, this.recallState, this.opts.readState.readPaths())
-      if (eligible.length === 0) return
-      // Deterministic lexical narrowing BEFORE the aux selector: a large store
-      // would otherwise bury an exact-match file in a long list. The selector
-      // still ranks the survivors; the prefilter never picks the recall set.
-      const pool = prefilterCandidates(queryText, eligible)
-      if (eligible.length > PREFILTER_POOL) {
-        log.debug(`[${this.opts.id}] recall prefilter kept ${pool.length}/${eligible.length}`)
-      }
-      const selected = await selectMemories(
-        {
-          auxLlm: this.opts.ports.auxLlm,
-          // Same aux-model source as the dream run (this.profile — the resolved
-          // profile, opts.profile ?? activeProfile()), so a spawn without an
-          // explicit profile still selects on the configured recap model rather
-          // than silently falling back to the session model.
-          model: this.profile.recapModel || this.model,
-          credentials: this.opts.credentials,
-          onUsage: (usage, usedModel) => this.recordAuxUsage(
-            'memoryRecall',
-            tokenUsageOfAuxReading(usage),
-            usedModel,
-          ),
-        },
+      const result = await loop.recall({
         queryText,
-        pool,
-        AbortSignal.timeout(RECALL_DEADLINE_MS),
-      )
-      if (selected.length === 0) return
-      // Resolve filenames → candidates, first match in the port's returned
-      // order (mtime-desc) winning a cross-root filename collision, then dedup
-      // by resolved path so a repeated selector name never double-injects or
-      // double-counts.
-      const byFilename = new Map<string, MemoryCandidate>()
-      for (const candidate of eligible) {
-        if (!byFilename.has(candidate.filename)) byFilename.set(candidate.filename, candidate)
-      }
-      const chosen: MemoryCandidate[] = []
-      const seen = new Set<string>()
-      for (const name of selected) {
-        const candidate = byFilename.get(name)
-        if (!candidate || seen.has(candidate.path)) continue
-        seen.add(candidate.path)
-        chosen.push(candidate)
-      }
-      const items: Array<{ filename: string; content: string; truncated: boolean; path: string }> = []
-      for (const candidate of chosen) {
-        const { content, truncated } = await this.opts.ports.autoMemory.readMemoryFile(candidate.path)
-        items.push({ filename: candidate.filename, content, truncated, path: candidate.path })
-      }
-      if (items.length === 0) return
-      const text = buildRecallText(items)
+        readPaths: [...this.opts.readState.readPaths()],
+        signal: this.memoryLoopSignal(signal),
+      })
+      if (!result || !result.text) return
       const uuid = this.ctx.uuid()
-      if (!this.enqueueSupplement({ uuid, text, kind: 'memory' })) return
-      for (const item of items) {
-        this.recallState.surfacedPaths.add(item.path)
-        this.recallState.surfacedBytes += Buffer.byteLength(item.content, 'utf8')
-      }
-      // The user-visible recall card: uuid SHARED with the supplement entry so
-      // the live card and the durable injection pair by identity. File-backed
-      // entries carry NO content — the renderer lazy-loads by path (the SDK
-      // memory_recall contract). The host adapter projects this to system/
-      // memory_recall, which the pump admits to the ring + seq sidecar.
+      if (!this.enqueueSupplement({ uuid, text: result.text, kind: 'memory' })) return
       this.output.push({
         type: 'memory/recall',
         sessionId: this.opts.id,
         uuid,
         parentToolUseId: null,
         mode: 'select',
-        memories: items.map((item) => ({ path: item.path, scope: 'personal' as const })),
+        memories: result.entries.map((entry) => ({ path: entry.path, scope: 'personal' as const })),
       })
     } catch (err) {
       log.warn(`[${this.opts.id}] memory recall skipped: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
-  /** Turn-end dream trigger (spec §8). Fire-and-forget after turn settlement:
-   *  gate on the auto-memory master switch and the dream switch (both default
-   *  ON, the `=== false` convention), then delegate the per-cwd lease lifecycle
-   *  to the neutral core's runDreamTrigger. The dream key is the raw session cwd
-   *  (opaque to the port — no slug derivation in the core). `turnResult` is
-   *  accepted for placement parity with maybeSuggestPrompt; consolidation is
-   *  periodic, so it does not gate on the last turn's success. The trigger owns
-   *  its failure contract (log + release), so this never errors the user turn. */
-  private async maybeDream(_turnResult: TurnResult | null): Promise<void> {
-    if (this.memorySettings.autoMemoryEnabled === false) return
-    if (this.memorySettings.autoDreamEnabled === false) return
-    const roots = this.resolvedMemoryRoots
-    if (!roots) return
-    await runDreamTrigger({
-      port: this.opts.ports.autoMemory,
-      cwd: this.opts.cwd,
-      sessionId: this.opts.id,
-      ownDir: roots.ownDir,
-      cfg: {
-        afterMs: this.opts.ports.config.nativeDreamAfterMs,
-        sessionCount: this.opts.ports.config.nativeDreamSessionCount,
-      },
-      startRun: (input) => this.startDreamRun(input),
-    })
-  }
-
-  /** Launch a background dream consolidation run (the Task 10 mechanism),
-   *  called by the turn-end trigger (maybeDream → runDreamTrigger). Binds the
-   *  session-owned seams the dream core needs — the same live getters and
-   *  stream / permission / persist+push paths the Agent tool uses — and resolves
-   *  the dream model (the profile's recapModel, empty → the session's own model).
-   *  The caller supplies the resolved own root, the touched session-log paths
-   *  and the current index snapshot. Returns once the task is registered (not
-   *  once the run finishes); await the handle's `settled` for the outcome. */
-  private startDreamRun(input: { ownDir: string; logPaths: string[]; index: string | null }): Promise<DreamRunHandle> {
+  /** Launch a plugin-initiated background nested agent in this session. The
+   *  generic runner behind the memory provider's `launchSubagent` (dream
+   *  consolidation). Model `'aux'` selects the profile recap model (fallback to
+   *  the session model), matching the old dream run; the host validates tools
+   *  and roots before calling. */
+  async launchBackgroundAgent(req: NativeBackgroundAgentRequest): Promise<NativeBackgroundAgentHandle> {
+    const model = req.model === 'aux' ? (this.profile.recapModel || this.model) : this.model
     const system = joinPromptParts(
       this.opts.subagentSystem ?? this.baseSystem,
-      this.autoMemorySection(),
+      req.systemSection ?? '',
       this.environmentSection(),
     )
-    return startDreamRunCore({
+    const handle = await launchBackgroundAgentRun({
       cwd: this.opts.cwd,
       frameCtx: this.ctx,
       tasks: this.tasks,
       tools: () => this.nestedTools,
       permissionMode: () => this.permissionMode,
       effortLevel: () => this.effortLevel,
-      streamFor: (req, streamOpts) => this.streamFor(req, { ...streamOpts, suppressRetryFrames: true }),
+      streamFor: (streamReq, streamOpts) => this.streamFor(streamReq, { ...streamOpts, suppressRetryFrames: true }),
       requestPermission: this.requestPermission,
       emit: (frame, parentToolUseId) => {
         this.persistFrame(frame, parentToolUseId)
@@ -4855,15 +4670,34 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         return { ...descriptor, seq: appended.seq } as SessionEvent<'subagent/descriptor'>
       },
     }, {
-      ownDir: input.ownDir,
-      logPaths: input.logPaths,
-      index: input.index,
-      stateDir: this.opts.stateDir,
-      model: this.profile.recapModel || this.model,
+      prompt: req.prompt,
       system,
+      tools: req.tools,
+      extraRoots: req.extraRoots,
+      model,
+      label: req.label,
+      subagentType: req.subagentType,
+      silentCompletion: req.silentCompletion ?? true,
       signal: this.sessionAbort.signal,
-      recordUsage: (model, usage, calls) => this.recordAuxUsage('dream', usage, model, calls),
+      recordUsage: (usedModel, usage, calls) =>
+        this.recordAuxUsage(req.usageCaller === 'pluginAi' ? 'pluginAi' : 'dream', usage, usedModel, calls),
     })
+    return { runId: handle.runId, settled: handle.settled }
+  }
+
+  /** Turn-end memory hook: fire-and-forget after turn settlement, delegating
+   *  the consolidation policy/rules to the active memory provider. Fail-soft —
+   *  a failing/throwing provider never errors the user turn. */
+  private async maybeDream(_turnResult: TurnResult | null): Promise<void> {
+    const loop = this.opts.memoryLoop
+    if (!loop) return
+    // No sync-roots gate: the host adapter awaits its own resolve and no-ops
+    // when disabled/revoked (same fail-soft contract as section/recall).
+    try {
+      await loop.turnSettled()
+    } catch (err) {
+      log.warn(`[${this.opts.id}] memory turn-end skipped: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   /** The loop's per-round MID-TURN injection drain (Task 10): pull ONLY
@@ -4985,8 +4819,8 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     this.envFacts = null
     this.instructions.invalidate()
     this.skills.setCwd(cwd)
-    void this.seedAutoMemoryRoots()
-      .catch((err) => log.warn(`[${this.opts.id}] auto-memory re-seed failed:`, err))
+    this.memorySettingsSeed = this.seedMemoryLoop()
+    void this.memorySettingsSeed.catch((err) => log.warn(`[${this.opts.id}] memory loop re-seed failed:`, err))
     // A failed re-discovery must not fail the switch: the cwd is already
     // re-pointed and the host persists it; the per-turn skill await surfaces
     // the failure loudly, and the previous catalog snapshot stands.
@@ -5054,14 +4888,19 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  labelled parts that produced it. The request builder, fixed-section
    *  pricing and the context-usage breakdown all read this one projection so
    *  what is sent, what is charged and what is displayed cannot drift. */
-  private turnSystemParts(profile: NativeAgentProfile | null = this.currentProfile): {
+  private turnSystemParts(
+    profile: NativeAgentProfile | null = this.currentProfile,
+    /** Per-turn memory section already awaited by the caller (the plugin
+     *  memory loop's `section` is async); omitted = the settled snapshot. */
+    memoryOverride?: string,
+  ): {
     text: string
     parts: ContextFixedPart[]
   } {
     const persona = profile?.instruction ?? ''
     const baseText = persona ? `${this.baseSystem}\n\n${persona}` : this.baseSystem
     const teamPolicy = this.teamPolicySection()
-    const autoMemory = this.autoMemorySection()
+    const autoMemory = memoryOverride ?? this.autoMemorySection()
     const environment = this.environmentSection()
     const sandbox = this.sandboxSection()
     const mcpInstructions = this.mcpInstructionsSection()
@@ -6473,18 +6312,14 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
    *  replacement live on the next dispatch (RS §12.3); `enabledPlugins` takes
    *  the SDK's `{[pluginKey]: boolean}` toggle dict, pins the post-toggle
    *  subset and re-resolves every contribution type through the shared
-   *  discovery commit; `autoMemoryEnabled` / `autoDreamEnabled` take a boolean
-   *  or null (clear) and `autoMemoryDirectory` a string or null (clear back to
-   *  the default root), the directory validated through the auto-memory port's
-   *  realpath resolve and the live roots/seed refreshed plus the session-level
-   *  index snapshot reloaded on change.
+   *  discovery commit.
    *
    *  Every key and any incoming definition is validated BEFORE state changes.
    *  Agent/base snapshots take effect on the next turn; fast mode and skill
    *  overrides keep their existing live-field behavior. Every other key fails
    *  loudly rather than reporting a change the native provider cannot honor. */
   async applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
-    const supported = new Set(['skillOverrides', 'effortLevel', 'fastMode', 'agent', 'hooks', 'enabledPlugins', 'autoMemoryEnabled', 'autoMemoryDirectory', 'autoDreamEnabled'])
+    const supported = new Set(['skillOverrides', 'effortLevel', 'fastMode', 'agent', 'hooks', 'enabledPlugins'])
     const unknownKeys = Object.keys(settings).filter((key) => !supported.has(key))
     if (unknownKeys.length > 0) {
       throw new Error(`native provider does not support flag settings: ${unknownKeys.join(', ')}`)
@@ -6505,28 +6340,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     const fastMode = settings.fastMode
     if (fastMode !== undefined && fastMode !== null && typeof fastMode !== 'boolean') {
       throw new Error(`native provider does not support fast mode: ${String(fastMode)}`)
-    }
-
-    // Auto-memory intent: boolean|null for the two switches, string|null for the
-    // directory. The directory is validated through the auto-memory port's
-    // realpath resolve — the SAME write-isolation guard as the spawn seed — so an
-    // override resolving inside an external store (symlink aliases included)
-    // rejects with the port's HttpError(400), which propagates to the route. That
-    // resolve also provisions the root (mkdir + MEMORY.md), so it runs AFTER every
-    // other key's validation below — a call that fails hooks/plugin/agent
-    // validation must not leave a created directory behind. null clears the
-    // override back to the default root (re-resolved there).
-    const memoryEnabled = settings.autoMemoryEnabled
-    if (memoryEnabled !== undefined && memoryEnabled !== null && typeof memoryEnabled !== 'boolean') {
-      throw new Error(`native provider does not support autoMemoryEnabled: ${String(memoryEnabled)}`)
-    }
-    const dreamEnabled = settings.autoDreamEnabled
-    if (dreamEnabled !== undefined && dreamEnabled !== null && typeof dreamEnabled !== 'boolean') {
-      throw new Error(`native provider does not support autoDreamEnabled: ${String(dreamEnabled)}`)
-    }
-    const memoryDirectory = settings.autoMemoryDirectory
-    if (memoryDirectory !== undefined && memoryDirectory !== null && typeof memoryDirectory !== 'string') {
-      throw new Error(`native provider does not support autoMemoryDirectory: ${String(memoryDirectory)}`)
     }
 
     // Hooks: validate at the unknown boundary BEFORE any state change (the
@@ -6588,15 +6401,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       }
     }
 
-    // All validation passed: NOW run the provisioning resolve (it creates the
-    // override dir + MEMORY.md). Placing it after the hooks/plugin/agent fences
-    // keeps a rejected call from leaving a created directory behind; placing it
-    // before the mutations below keeps the stored roots the ones just validated.
-    let nextMemoryRoots: { ownDir: string; external: MemoryExternalStore[] } | undefined
-    if (memoryDirectory !== undefined) {
-      nextMemoryRoots = await this.opts.ports.autoMemory.resolve(this.opts.cwd, memoryDirectory ?? undefined)
-    }
-
     const nextBase = this.agentBaseSnapshot()
     if (level !== undefined) {
       if (nextEffort === undefined) delete nextBase.effortLevel
@@ -6608,44 +6412,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       await this.updateAgentBase({ effortLevel: nextEffort })
     }
     if (fastMode !== undefined) this.fastMode = fastMode === true
-    // Auto-memory: replace keys live (null clears). A directory change stores the
-    // roots the validation resolve already proved and replaces the spawn seed
-    // with a resolved promise — healing a failed seed so the next turn proceeds.
-    // The equality guard in seedAutoMemoryRoots discards any in-flight spawn seed
-    // whose directory this change superseded.
-    if (memoryEnabled !== undefined) {
-      if (memoryEnabled === null) delete this.memorySettings.autoMemoryEnabled
-      else this.memorySettings.autoMemoryEnabled = memoryEnabled
-    }
-    if (dreamEnabled !== undefined) {
-      if (dreamEnabled === null) delete this.memorySettings.autoDreamEnabled
-      else this.memorySettings.autoDreamEnabled = dreamEnabled
-    }
-    if (memoryDirectory !== undefined) {
-      if (memoryDirectory === null) delete this.memorySettings.autoMemoryDirectory
-      else this.memorySettings.autoMemoryDirectory = memoryDirectory
-      this.resolvedMemoryRoots = nextMemoryRoots!
-      this.memorySettingsSeed = Promise.resolve()
-    }
-    // Settings invalidation reloads the session-level index snapshot (spec §6):
-    // ANY memory-settings change re-reads MEMORY.md so the next turn renders
-    // fresh — a directory change (or re-set) picks up the new root's index, an
-    // enabled/dream toggle re-reads the current root. Directory CONTENT changes
-    // (model writes, dream) never reach here, so they stay visible only next
-    // session. A directory change stored the freshly resolved roots above; an
-    // enabled/dream-only change reuses the live roots (null until the spawn seed
-    // settles, which loads the snapshot itself). readIndex never throws (port
-    // contract); the reference guard discards a load a later settings change
-    // superseded mid-read (the seed's supersede model).
-    if (memoryEnabled !== undefined || dreamEnabled !== undefined || memoryDirectory !== undefined) {
-      const roots = this.resolvedMemoryRoots
-      if (roots) {
-        const index = await this.opts.ports.autoMemory.readIndex(roots.ownDir)
-        if (this.resolvedMemoryRoots === roots) {
-          this.autoMemorySnapshot = { ownDir: roots.ownDir, index }
-        }
-      }
-    }
     // Replace (never merge): the flag source re-collects per dispatch, so the
     // next hook event observes exactly this config (RS §12.3).
     if (nextHooks !== undefined) this.hooksConfig = nextHooks

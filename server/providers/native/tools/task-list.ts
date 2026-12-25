@@ -16,6 +16,7 @@ export function createTaskListTool(store: NativeTaskStore): ToolDef {
     guidance: TASK_LIST_GUIDANCE,
     promptOrder: 180,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       properties: {},

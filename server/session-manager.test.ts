@@ -9,10 +9,10 @@ import type { Options, SDKMessage } from '../shared/sdk-shapes/index.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import * as nodeFs from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, transcriptOf } from './__test-utils__/session.js'
+import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
@@ -21,6 +21,7 @@ import { createPluginTranscriptAdapter } from './transcript-importers/plugin-ada
 import type { TaskOutputStore } from './task-output-store.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
 import { ProviderRegistry } from './providers/registry.js'
+import { MemoryProviderRegistry } from './memory-providers/registry.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../shared/structured.js'
 
 // Wrap node:fs/promises so `stat` is a controllable mock that defaults to the
@@ -232,7 +233,6 @@ import type { Session } from './session-types.js'
 import { FakeTestHandle as ClaudeSessionHandle } from './__test-utils__/fake-test-provider.js'
 import { SessionStore } from './persistence.js'
 import { ContributionRegistry } from './session-contributions/registry.js'
-import { resolveMemoryRoots } from './providers/native-host-auto-memory.js'
 import { AgentDefinitionStore } from './agent-definition-store.js'
 import { __setConfigForTest, config as defaultConfig } from './config.js'
 import { McpConfigStore } from './mcp-config.js'
@@ -551,12 +551,10 @@ describe('SessionManager', () => {
       supportsTaskOutputStream: false,
       supportsSteering: false,
       supportsHooks: false,
-      supportsMemory: false,
       tasksSurviveRestart: false,
       interleavedSubagentHistory: false,
       hostDrivenAutoCompact: false,
       persistentAttachmentRefs: false,
-      hostAutoMemoryStore: false,
     }
 
     function structuredProvider(name: string) {
@@ -899,8 +897,6 @@ describe('SessionManager', () => {
     const native = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
     expect(claude.pluginsSupported).toBe(true)
     expect(native.pluginsSupported).toBe(true)
-    expect(claude.memorySupported).toBe(true)
-    expect(native.memorySupported).toBe(true)
     // Hooks is NOT locked on native: its engine runs the session-scoped config.
     expect(native.hooksSupported).toBe(true)
     expect(claude.hooksSupported).toBe(true)
@@ -912,8 +908,6 @@ describe('SessionManager', () => {
     const dormantClaude = sm.list().find((session) => session.id === claude.id)
     expect(dormantNative?.pluginsSupported).toBe(true)
     expect(dormantClaude?.pluginsSupported).toBe(true)
-    expect(dormantNative?.memorySupported).toBe(true)
-    expect(dormantClaude?.memorySupported).toBe(true)
     expect(dormantNative?.hooksSupported).toBe(true)
     expect(dormantClaude?.hooksSupported).toBe(true)
   })
@@ -2985,8 +2979,7 @@ describe('SessionManager', () => {
     vi.mocked(summarizeForCompact).mockImplementationOnce(
       () => new Promise<string>((resolve) => { releaseSummary = resolve }),
     )
-    const pendingCompact = (sm as unknown as { maybeAutoCompact(session: Session): Promise<void> })
-      .maybeAutoCompact(live)
+    const pendingCompact = usageCompactionOf(sm).maybeAutoCompact(live)
     await vi.waitFor(() => expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1))
     await tick()
 
@@ -3041,17 +3034,7 @@ describe('SessionManager', () => {
         model: string
         autoCompactThreshold?: number
       } | null,
-    ) => (sm as unknown as {
-      maybeAutoCompact(
-        session: Session,
-        pressure?: {
-          totalTokens: number
-          maxTokens: number
-          model: string
-          autoCompactThreshold?: number
-        } | null,
-      ): Promise<void>
-    }).maybeAutoCompact(session, pressure)
+    ) => usageCompactionOf(sm).maybeAutoCompact(session, pressure)
     const cachedUsage = (overrides: Partial<Session['runtime']['usage']['lastContextUsage']> = {}) => ({
       totalTokens: 90,
       maxTokens: 100,
@@ -3616,8 +3599,7 @@ describe('SessionManager', () => {
       const pending = sm.send(info.id, 'cancel me')
       await vi.waitFor(() => expect(live.services.handle.getContextUsage).toHaveBeenCalledTimes(1))
 
-      ;(sm as unknown as { cancelPendingSend(id: string, reason: 'interrupt'): void })
-        .cancelPendingSend(info.id, 'interrupt')
+      turnOf(sm).cancelPendingSend(info.id, 'interrupt')
       resolveUsage({
         totalTokens: 1,
         maxTokens: 200_000,
@@ -3636,8 +3618,7 @@ describe('SessionManager', () => {
         pressure?: { totalTokens: number; maxTokens: number; threshold: number; model: string }
       }
       const callCompactDuringTurn = (id: string, req: TurnCompactionReq): Promise<boolean> =>
-        (sm as unknown as { compactDuringTurn(id: string, req: TurnCompactionReq): Promise<boolean> })
-          .compactDuringTurn(id, req)
+        usageCompactionOf(sm).compactDuringTurn(id, req as unknown)
       const liveInput = (sessionId: string) => [{
         type: 'user',
         message: { role: 'user', content: [{ type: 'text', text: 'LIVE' }] },
@@ -3728,9 +3709,7 @@ describe('SessionManager', () => {
         const gate = new Promise<void>((resolve) => { release = resolve })
         live.runtime.compaction.autoCompacting = true
         const inFlight = gate.then(() => { live.runtime.compaction.autoCompacting = false })
-        ;(sm as unknown as {
-          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
-        }).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => true })
+        usageCompactionOf(sm).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => true })
         const pending = callCompactDuringTurn(info.id, {
           trigger: 'context-overflow', signal: new AbortController().signal,
         })
@@ -3746,9 +3725,7 @@ describe('SessionManager', () => {
         const gate = new Promise<void>((resolve) => { release = resolve })
         live.runtime.compaction.autoCompacting = true
         const inFlight = gate.then(() => { live.runtime.compaction.autoCompacting = false })
-        ;(sm as unknown as {
-          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
-        }).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => false })
+        usageCompactionOf(sm).autoCompactOperations.set(live, { promise: inFlight, hasLanded: () => false })
         const pending = callCompactDuringTurn(info.id, {
           trigger: 'pressure',
           signal: new AbortController().signal,
@@ -3762,9 +3739,7 @@ describe('SessionManager', () => {
 
       it('ignores a retained settled compaction entry when starting mid-turn work', async () => {
         const { info, live } = await fixture()
-        ;(sm as unknown as {
-          autoCompactOperations: WeakMap<Session, { promise: Promise<void>; hasLanded: () => boolean }>
-        }).autoCompactOperations.set(live, { promise: Promise.resolve(), hasLanded: () => true })
+        usageCompactionOf(sm).autoCompactOperations.set(live, { promise: Promise.resolve(), hasLanded: () => true })
         const result = await callCompactDuringTurn(info.id, {
           trigger: 'pressure',
           signal: new AbortController().signal,
@@ -3857,19 +3832,13 @@ describe('SessionManager', () => {
     const callAutoCompact = (session: Session, pressure?: {
       totalTokens: number; maxTokens: number; model: string
       autoCompactThreshold?: number; measuredTotalTokens?: number
-    } | null) => (sm as unknown as {
-      maybeAutoCompact(session: Session, pressure?: unknown): Promise<boolean>
-    }).maybeAutoCompact(session, pressure)
+    } | null) => usageCompactionOf(sm).maybeAutoCompact(session, pressure)
     const callPrecompute = (session: Session, pressure?: {
       totalTokens: number; maxTokens: number; model: string
       autoCompactThreshold?: number; measuredTotalTokens?: number
-    } | null) => (sm as unknown as {
-      maybePrecomputeCompact(session: Session, pressure?: unknown): void
-    }).maybePrecomputeCompact(session, pressure)
-    const precomputedMap = () =>
-      (sm as unknown as { precomputedSummaries: WeakMap<Session, unknown> }).precomputedSummaries
-    const opsMap = () =>
-      (sm as unknown as { precomputeOperations: WeakMap<Session, unknown> }).precomputeOperations
+    } | null) => usageCompactionOf(sm).maybePrecomputeCompact(session, pressure)
+    const precomputedMap = () => usageCompactionOf(sm).precomputedSummaries
+    const opsMap = () => usageCompactionOf(sm).precomputeOperations
     const user = (uuid: string, text: string) => ({
       type: 'user', uuid, session_id: 's', parent_tool_use_id: null,
       message: { role: 'user', content: [{ type: 'text', text }] },
@@ -4047,13 +4016,9 @@ describe('SessionManager', () => {
         callPrecompute(live, near)
         await vi.waitFor(() => expect(precomputedMap().get(live)).toBeDefined())
 
-        const run = (sm as unknown as {
-          runInPlaceCompact(
-            session: Session, compact: typeof compactInPlace, preTokens: number,
-            trigger: 'auto' | 'manual', threshold?: number, focus?: string,
-            opts?: { mode?: 'idle' | 'turn' },
-          ): Promise<boolean>
-        }).runInPlaceCompact(live, compactInPlace, 900, 'manual', undefined, 'focus on the API')
+        const run = usageCompactionOf(sm).runInPlaceCompact(
+          live, compactInPlace, 900, 'manual', undefined, 'focus on the API',
+        )
         await expect(run).resolves.toBe(true)
         expect(summarizeForCompact).toHaveBeenCalledTimes(2)
         expect(compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', expect.objectContaining({ trigger: 'manual' }))
@@ -4123,17 +4088,7 @@ describe('SessionManager', () => {
         model: string
         autoCompactThreshold?: number
       } | null,
-    ) => (sm as unknown as {
-      maybeAutoCompact(
-        session: Session,
-        pressure?: {
-          totalTokens: number
-          maxTokens: number
-          model: string
-          autoCompactThreshold?: number
-        } | null,
-      ): Promise<void>
-    }).maybeAutoCompact(session, pressure)
+    ) => usageCompactionOf(sm).maybeAutoCompact(session, pressure)
     const overThreshold = { totalTokens: 90, maxTokens: 100, model: 'test-model', autoCompactThreshold: 50 }
     const isBoundary = (m: SDKMessage) => m.type === 'system' && m.subtype === 'compact_boundary'
     const isSummary = (m: SDKMessage) => (m as { isCompactSummary?: boolean }).isCompactSummary === true
@@ -4707,7 +4662,7 @@ describe('SessionManager', () => {
       hasNativeMedia: false,
     })
 
-    await (sm as unknown as { maybeAutoCompact(session: Session): Promise<void> }).maybeAutoCompact(live)
+    await usageCompactionOf(sm).maybeAutoCompact(live)
 
     expect(live.services.handle.compactInPlace).toHaveBeenCalledWith('MOCK SUMMARY', {
       uuid: expect.any(String), timestamp: expect.any(String), summaryUuid: expect.any(String), trigger: 'auto',
@@ -6337,7 +6292,7 @@ describe('SessionManager', () => {
     })
     // Fire the private reconcile directly (the dep path is covered above);
     // the point is the guard: pendingTurns must NOT skip it.
-    ;(sm as unknown as { reconcileContextUsage: (s: unknown) => void }).reconcileContextUsage(s)
+    usageCompactionOf(sm).reconcileContextUsage(s as Session)
     for (let i = 0; i < 20 && sm.getCachedContextUsage(info.id)?.totalTokens !== 155641; i++) await tick()
 
     expect(mockHandles[0].getContextUsage).toHaveBeenCalledWith({ detail: 'summary' })
@@ -6386,8 +6341,7 @@ describe('SessionManager', () => {
     let resolveProbe: (v: unknown) => void = () => {}
     mockHandles[0].getContextUsage.mockClear()
     mockHandles[0].getContextUsage.mockReturnValueOnce(new Promise((res) => { resolveProbe = res }))
-    ;(sm as unknown as { reconcileContextUsage: (s: unknown) => void })
-      .reconcileContextUsage(usageStateOf(info.id))
+    usageCompactionOf(sm).reconcileContextUsage(usageStateOf(info.id))
     for (let i = 0; i < 5; i++) await tick()
 
     // …then the snapshot is replaced while it is in flight (a concurrent
@@ -6458,8 +6412,7 @@ describe('SessionManager', () => {
         new Promise((res) => { holders.push(res) }),
       )
     }
-    ;(sm as unknown as { reconcileContextUsage: (s: unknown) => void })
-      .reconcileContextUsage(usageStateOf(info.id))
+    usageCompactionOf(sm).reconcileContextUsage(usageStateOf(info.id))
     for (let i = 0; i < 5; i++) await tick()
     expect(mockHandles[0].getContextUsage).toHaveBeenCalledTimes(1)
 
@@ -6576,8 +6529,7 @@ describe('SessionManager', () => {
     // Fire the reconcile directly with a tiny timeout (the default is 10s —
     // far too slow for a test; the value itself is not what's under test).
     const session = usageStateOf(info.id)
-    ;(sm as unknown as { reconcileContextUsage: (s: unknown, timeoutMs?: number) => void })
-      .reconcileContextUsage(session, 30)
+    usageCompactionOf(sm).reconcileContextUsage(session, 30)
     // Poll for the timeout to land — no fixed wall-clock sleep (flake risk
     // under loaded CI); bounded at ~3000 polls worst case. NOTE: the poll
     // must be setTimeout(0)-based — an unref'd (or even ref'd) setTimeout
@@ -7515,7 +7467,7 @@ describe('SessionManager', () => {
   it('delete() drops the session auxiliary counters', async () => {
     const info = await sm.create({})
     sm.recordAuxUsage(info.id, 'recap', { inputTokens: 1, outputTokens: 1 }, 'm')
-    const tracker = (sm as unknown as { auxUsage: { snapshot(id: string): Record<string, unknown> } }).auxUsage
+    const tracker = usageCompactionOf(sm).auxUsage
     expect(tracker.snapshot(info.id)).not.toEqual({})
     await sm.delete(info.id)
     expect(tracker.snapshot(info.id)).toEqual({})
@@ -7671,10 +7623,7 @@ describe('SessionManager', () => {
     // directly (the critical regression: captureAnchor re-checks idle, and
     // at consume time pendingTurns is still >= 1, which would re-defer
     // forever and orphan the anchor).
-    const smAny = sm as unknown as {
-      onInputConsumed: (id: string, msg: unknown) => void
-    }
-    smAny.onInputConsumed(info.id, {
+    turnOf(sm).onInputConsumed(info.id, {
       type: 'user',
       uuid: queued.uuid,
       parent_tool_use_id: null,
@@ -7922,135 +7871,155 @@ describe('SessionManager', () => {
     expect(sm.get(info.id).title).toBe('My session')
   })
 
-  it('setMemorySettings() forwards only present keys and records them on the session', async () => {
-    const info = await sm.create({})
-    expect(info.memory).toBeUndefined()
-    const updated = await sm.setMemorySettings(info.id, { autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({
-      autoMemoryEnabled: true,
-      autoMemoryDirectory: '~/mem',
-    })
-    expect(updated.memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-    expect(sm.get(info.id).memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-  })
+  describe('plugin session settings', () => {
+    const sections = [{
+      id: 'test.plugin.memory',
+      title: 'Memory',
+      properties: [
+        { key: 'autoMemoryEnabled', type: 'boolean' as const, title: 'Auto-memory', default: true },
+        { key: 'autoMemoryDirectory', type: 'string' as const, title: 'Directory' },
+        { key: 'mode', type: 'enum' as const, title: 'Mode', enum: ['select', 'off'], default: 'select' },
+      ],
+    }]
 
-  it('setMemorySettings() treats an empty partial as a no-op', async () => {
-    const info = await sm.create({})
-    // Create itself fires one applyFlagSettings({ autoCompactEnabled: true })
-    // (ab10bb15: auto-compact is always on) — assert the no-op as "no call
-    // carrying a MEMORY key landed after the capture", not as zero calls:
-    // the spawn stamp is unrelated and must not mask a memory regression.
-    const callsBefore = mockHandles[0].applyFlagSettings.mock.calls.length
-    const updated = await sm.setMemorySettings(info.id, {})
-    const memoryCalls = mockHandles[0].applyFlagSettings.mock.calls
-      .slice(callsBefore)
-      .filter(([flags]) => {
-        const f = flags as Record<string, unknown>
-        return 'autoMemoryEnabled' in f || 'autoMemoryDirectory' in f || 'autoDreamEnabled' in f
-      })
-    expect(memoryCalls).toEqual([])
-    expect(updated.memory).toBeUndefined()
-  })
-
-  it('setMemorySettings() null clears a key; clearing the last key drops the object', async () => {
-    const info = await sm.create({})
-    await sm.setMemorySettings(info.id, { autoMemoryEnabled: true })
-    await sm.setMemorySettings(info.id, { autoMemoryEnabled: null })
-    // null forwards to the SDK so the flag tier clears too.
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ autoMemoryEnabled: null })
-    expect(sm.get(info.id).memory).toBeUndefined()
-  })
-
-  it('setMemorySettings() forwards a trimmed directory and null-normalises whitespace-only', async () => {
-    const info = await sm.create({})
-    await sm.setMemorySettings(info.id, { autoMemoryDirectory: '  ~/mem  ' })
-    // The SDK must see the trimmed value — matching what gets recorded.
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ autoMemoryDirectory: '~/mem' })
-    expect(sm.get(info.id).memory).toEqual({ autoMemoryDirectory: '~/mem' })
-
-    // A whitespace-only directory forwards as null (clear), not a literal " "
-    // dir — the SDK's view and the persisted record must agree.
-    await sm.setMemorySettings(info.id, { autoMemoryDirectory: '   ' })
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenLastCalledWith({ autoMemoryDirectory: null })
-    expect(sm.get(info.id).memory).toBeUndefined()
-  })
-
-  it('setMemorySettings() persists the intent so it survives resume', async () => {
-    const info = await sm.create({})
-    await sm.setMemorySettings(info.id, { autoMemoryEnabled: true, autoDreamEnabled: false })
-    await store.flush()
-    expect(store.get(info.id)?.memory).toEqual({ autoMemoryEnabled: true, autoDreamEnabled: false })
-  })
-
-  it('create({ memory }) seeds the session intent and re-applies it at spawn', async () => {
-    // `memory` is an app-level create-body field (not an SDK Options key), so
-    // cast through unknown the same way the route does.
-    const info = await sm.create({ memory: { autoMemoryEnabled: true } } as unknown as Parameters<typeof sm.create>[0])
-    expect(info.memory).toEqual({ autoMemoryEnabled: true })
-    // The provider re-applies the intent post-spawn (spawn-time values are
-    // never null — nulls only arrive via the live route).
-    expect(mockHandles[0].applyFlagSettings).toHaveBeenCalledWith({ autoMemoryEnabled: true })
-    // And the app-level field must NOT leak into the SDK Options.
-    expect(mockHandles[0].options.memory).toBeUndefined()
-  })
-
-  it('fork() carries the auto-memory intent onto the new session', async () => {
-    const source = await sm.create({})
-    await sm.setMemorySettings(source.id, { autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-    await sm.send(source.id, 'hi')
-    mockHandles[0].emit({ type: 'result' })
-    await tick()
-    const forked = await sm.fork(source.id)
-    expect(forked.memory).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-    expect(mockHandles[1].applyFlagSettings).toHaveBeenCalledWith({
-      autoMemoryEnabled: true,
-      autoMemoryDirectory: '~/mem',
-    })
-  })
-
-  describe('native auto-memory roots wiring (Session.memoryRoots)', () => {
-    // memoryRoots is internal broker state on the live Session, not a wire
-    // field — read the live session map, not the SessionInfo projection.
-    function liveRoots(id: string): Session['runtime']['capabilities']['memoryRoots'] {
-      return liveSessionMaybeOf(sm, id)?.runtime.capabilities.memoryRoots
-    }
-
-    it('native spawn resolves the default roots; claude leaves them undefined', async () => {
-      const native = await sm.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
-      const claude = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
-      expect(liveRoots(native.id)).toEqual(resolveMemoryRoots(TEST_CWD, store.getDir()))
-      expect(liveRoots(claude.id)).toBeUndefined()
+    beforeEach(() => {
+      sm.setPluginSessionSettingsLookup((pluginId) => pluginId === 'test.plugin' ? sections : null)
     })
 
-    it('native spawn honors a create-body autoMemoryDirectory override', async () => {
-      const override = join(dir, 'custom-mem')
-      const native = await sm.create({
-        provider: 'native', cwd: TEST_CWD, model: 'test-model',
-        memory: { autoMemoryDirectory: override },
-      } as unknown as Parameters<typeof sm.create>[0])
-      expect(liveRoots(native.id)?.own).toBe(override)
-    })
-
-    it('native spawn fails closed on an invalid override (no exemption roots)', async () => {
-      // A `..` override is rejected by resolveMemoryRoots, so the spawn must
-      // not crash and must leave memoryRoots undefined (every memory tool call
-      // then prompts).
-      // A raw `..` segment (not path.join, which normalizes it away) is the
-      // lexical shape resolveMemoryRoots refuses.
-      const badOverride = `${store.getDir()}${sep}a${sep}..${sep}b`
-      const native = await sm.create({
-        provider: 'native', cwd: TEST_CWD, model: 'test-model',
-        memory: { autoMemoryDirectory: badOverride },
-      } as unknown as Parameters<typeof sm.create>[0])
-      expect(liveRoots(native.id)).toBeUndefined()
-    })
-
-    it('claude setMemorySettings leaves memoryRoots undefined (no behavior change)', async () => {
+    it('rejects an unknown plugin, unknown key, type mismatch and invalid enum', async () => {
       const info = await sm.create({})
-      await sm.setMemorySettings(info.id, { autoMemoryEnabled: true, autoMemoryDirectory: '~/mem' })
-      expect(liveRoots(info.id)).toBeUndefined()
+      await expect(sm.setPluginSessionSettings(info.id, 'nope.plugin', {}))
+        .rejects.toThrow(/declares no session settings/)
+      await expect(sm.setPluginSessionSettings(info.id, 'test.plugin', { bogus: true }))
+        .rejects.toThrow(/unknown session setting/)
+      await expect(sm.setPluginSessionSettings(info.id, 'test.plugin', { autoMemoryEnabled: 'yes' }))
+        .rejects.toThrow(/must be a boolean/)
+      await expect(sm.setPluginSessionSettings(info.id, 'test.plugin', { mode: 'nope' }))
+        .rejects.toThrow(/must be one of/)
+      expect(sm.get(info.id).pluginSettings).toBeUndefined()
     })
 
+    it('applies, persists, exposes and clears explicit values', async () => {
+      const info = await sm.create({})
+      expect(info.pluginSettings).toBeUndefined()
+      const updated = await sm.setPluginSessionSettings(info.id, 'test.plugin', {
+        autoMemoryEnabled: false,
+        autoMemoryDirectory: '~/mem',
+      })
+      expect(updated.pluginSettings).toEqual({
+        'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+      })
+      await store.flush()
+      expect(store.get(info.id)?.pluginSettings).toEqual({
+        'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+      })
+      const cleared = await sm.setPluginSessionSettings(info.id, 'test.plugin', {
+        autoMemoryEnabled: null,
+        autoMemoryDirectory: null,
+      })
+      expect(cleared.pluginSettings).toBeUndefined()
+      await store.flush()
+      expect(store.get(info.id)?.pluginSettings).toBeUndefined()
+    })
+
+    it('clear carries plugin settings onto the fresh session', async () => {
+      const source = await sm.create({})
+      await sm.setPluginSessionSettings(source.id, 'test.plugin', { autoMemoryEnabled: false })
+      await sm.send(source.id, 'hi')
+      mockHandles[0].emit({ type: 'result' })
+      await tick()
+      const cleared = await sm.clear(source.id)
+      expect(cleared.pluginSettings).toEqual({ 'test.plugin': { autoMemoryEnabled: false } })
+    })
+
+    it('fork carries plugin settings onto the new session', async () => {
+      const source = await sm.create({})
+      await sm.setPluginSessionSettings(source.id, 'test.plugin', { mode: 'off' })
+      await sm.send(source.id, 'hi')
+      mockHandles[0].emit({ type: 'result' })
+      await tick()
+      const forked = await sm.fork(source.id)
+      expect(forked.pluginSettings).toEqual({ 'test.plugin': { mode: 'off' } })
+    })
+
+    it('team spawn carries plugin settings onto the teammate session', async () => {
+      const lead = await sm.create({ cwd: TEST_CWD })
+      await sm.setPluginSessionSettings(lead.id, 'test.plugin', { mode: 'off' })
+      await sm.setTeamMode(lead.id, true)
+      const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+      expect(sm.get(sessionId).pluginSettings).toEqual({ 'test.plugin': { mode: 'off' } })
+      expect(store.get(sessionId)?.pluginSettings).toEqual({ 'test.plugin': { mode: 'off' } })
+    })
+
+    it('resume carries plugin settings and the re-spawned memory loop resolves with them', async () => {
+      const resumeSections = [{
+        id: 'test.plugin.memory',
+        title: 'Memory',
+        properties: [
+          { key: 'autoMemoryEnabled', type: 'boolean' as const, title: 'Auto-memory', default: true },
+          { key: 'autoMemoryDirectory', type: 'string' as const, title: 'Directory' },
+        ],
+      }]
+      const resolvedSettings: Array<Record<string, unknown>> = []
+      const memoryProviders = new MemoryProviderRegistry()
+      memoryProviders.register({
+        pluginId: 'test.plugin',
+        providerId: 'test.plugin.memory',
+        priority: 100,
+        assertAllowed: () => {},
+        handler: {
+          resolve: async (input) => {
+            resolvedSettings.push(input.settings)
+            return null
+          },
+          section: () => null,
+          recall: () => null,
+          turnEnd: () => {},
+        },
+      })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store, memoryProviders })
+      sm2.setPluginSessionSettingsLookup((pluginId) => pluginId === 'test.plugin' ? resumeSections : null)
+      try {
+        const requests = captureNativeRequests(sm2)
+        const info = await sm2.create({ provider: 'native', cwd: TEST_CWD, model: 'test-model' })
+        await sm2.setPluginSessionSettings(info.id, 'test.plugin', {
+          autoMemoryEnabled: false,
+          autoMemoryDirectory: '~/mem',
+        })
+        // The settings write validated through the active provider's resolve.
+        expect(resolvedSettings.at(-1)).toEqual({
+          autoMemoryEnabled: false,
+          autoMemoryDirectory: '~/mem',
+        })
+        // One turn writes the native session log so resume takes the
+        // transcript-resume path (and not a fresh respawn).
+        await sm2.send(info.id, 'hi')
+        expect(await waitFor(() => requests.length === 1 && sm2.get(info.id).phase === 'idle')).toBe(true)
+        await store.flush()
+        await sm2.sleep(info.id)
+        resolvedSettings.length = 0
+
+        const resumed = await sm2.resume(info.id)
+        expect(resumed.pluginSettings).toEqual({
+          'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+        })
+        expect(sm2.get(info.id).pluginSettings).toEqual({
+          'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+        })
+        expect(store.get(info.id)?.pluginSettings).toEqual({
+          'test.plugin': { autoMemoryEnabled: false, autoMemoryDirectory: '~/mem' },
+        })
+        // The resumed session's new memory loop resolves with carried settings.
+        await vi.waitFor(() => {
+          expect(resolvedSettings).toContainEqual({
+            autoMemoryEnabled: false,
+            autoMemoryDirectory: '~/mem',
+          })
+        })
+      } finally {
+        await sm2.shutdown()
+      }
+    })
   })
 
   it('applyHooks() forwards, records, and persists structured hooks', async () => {
@@ -11719,7 +11688,7 @@ describe('SessionManager', () => {
       live.runtime.usage.lastContextUsage = {
         totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model',
       }
-      await (sm as unknown as { maybeAutoCompact(session: Session): Promise<void> }).maybeAutoCompact(live)
+      await usageCompactionOf(sm).maybeAutoCompact(live)
       expect(live.services.handle.compactInPlace).toHaveBeenCalledTimes(1)
       expect(sm.transcriptHead(info.id)?.generation).toBe(0)
       expect(live.runtime.transcript.history.some((m) => m.type === 'system' && m.subtype === 'compact_boundary')).toBe(true)
@@ -12159,7 +12128,7 @@ describe('SessionManager', () => {
       it('an in-flight send rejects', async () => {
         const info = await sm.create({ cwd: TEST_CWD })
         const s = live(info.id)
-        ;(sm as unknown as { sendState(x: Session): { controller?: AbortController } }).sendState(s).controller = new AbortController()
+        turnOf(sm).sendState(s).controller = new AbortController()
         expect(sm.quiesceEligible(s)).toBe(false)
       })
       it('an accepted plugin invocation rejects (probe seam)', async () => {
@@ -12276,7 +12245,7 @@ describe('SessionManager', () => {
       const s = live(info.id)
       ;(s.services.handle as unknown as { compactInPlace: () => Promise<void> }).compactInPlace = vi.fn(async () => {})
       s.runtime.usage.lastContextUsage = { totalTokens: 90, maxTokens: 100, rawMaxTokens: 100, percentage: 90, model: 'test-model' }
-      await (sm as unknown as { maybeAutoCompact(x: Session): Promise<void> }).maybeAutoCompact(s)
+      await usageCompactionOf(sm).maybeAutoCompact(s)
       expect(sm.transcriptHead(info.id)?.generation).toBe(0)
       expect(readPendingRebuilds(await new TranscriptSidecar(dir, info.id).load())).toHaveLength(1)
       const writer = transcriptOf(sm).transcriptWriters.get(info.id)!
@@ -12318,15 +12287,11 @@ describe('SessionManager', () => {
       await arm(info.id)
       const s = live(info.id)
       const ctrl = new AbortController()
-      const internals = sm as unknown as {
-        sendState(x: Session): { interruptEpoch: number; clearGeneration: number; controller?: AbortController }
-        endSend(x: Session, l: { interruptEpoch: number; clearGeneration: number; controller: AbortController }): void
-      }
-      internals.sendState(s).controller = ctrl   // simulate an in-flight send (no turn dispatched)
+      turnOf(sm).sendState(s).controller = ctrl   // simulate an in-flight send (no turn dispatched)
       sm.schedulePendingRebuilds(info.id)
       await tick()
       expect(exec).not.toHaveBeenCalled()         // in-flight send blocks quiesce
-      internals.endSend(s, { interruptEpoch: 0, clearGeneration: 0, controller: ctrl }) // settle
+      turnOf(sm).endSend(s, { interruptEpoch: 0, clearGeneration: 0, controller: ctrl }) // settle
       expect(await waitFor(() => exec.mock.calls.some((c) => c[0] === info.id))).toBe(true)
     })
 
@@ -12441,8 +12406,7 @@ describe('SessionManager', () => {
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 2)).toBe(true)
       // Control hand-off seed mid-turn (real seedCompactSummary path → host queue
       // + dispatch ledger ordinal). shouldQuery:false so it never starts a turn.
-      await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
-        .seedCompactSummary(info.id, 'handoff summary', false)
+      await usageCompactionOf(sm).seedCompactSummary(info.id, 'handoff summary', false)
       const seedUuid = [...s.runtime.dispatch.dispatchLedger!.entries()].find(([, e]) => e.kind === 'control')![0]
       // Dependent user turn mid-turn → queued-not-published (writer queue).
       const queued = (await sm.send(info.id, 'dependent user') as { uuid: string }).uuid
@@ -12774,8 +12738,7 @@ describe('SessionManager', () => {
       await sm.send(info.id, 'first')
       emitAssistant('A1', 'reply')
       const queued = (await sm.send(info.id, 'queued user') as { uuid: string }).uuid
-      await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
-        .seedCompactSummary(info.id, 'summary', false)
+      await usageCompactionOf(sm).seedCompactSummary(info.id, 'summary', false)
       const handle = s.services.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
       const supp = (await sm.send(info.id, 'pivot') as { uuid: string }).uuid
@@ -12804,8 +12767,7 @@ describe('SessionManager', () => {
       const first = (await sm.send(info.id, 'first') as { uuid: string }).uuid
       emitAssistant('A1', 'reply')
       expect(await waitFor(() => sm.transcriptHead(info.id)?.headSeq === 2)).toBe(true)
-      await (sm as unknown as { seedCompactSummary(id: string, summary: string, handoff: boolean): Promise<void> })
-        .seedCompactSummary(info.id, 'summary', false)
+      await usageCompactionOf(sm).seedCompactSummary(info.id, 'summary', false)
       const queued = (await sm.send(info.id, 'dependent user') as { uuid: string }).uuid
       const handle = s.services.handle as ClaudeSessionHandle
       handle.enqueueSupplement = () => true
@@ -14252,7 +14214,7 @@ describe('SessionManager', () => {
       }, { timeout: 15_000 })
 
       // 3. Review Focus #3 — a live frame for a DIFFERENT taskId must coexist.
-      const { applyTaskNotificationInjection } = await import('./session-pump.js')
+      const { applyTaskNotificationInjection } = await import('./session-task-events.js')
       applyTaskNotificationInjection(s1 as never, {
         type: 'user', parent_tool_use_id: null,
         message: { content: [{ type: 'text', text:

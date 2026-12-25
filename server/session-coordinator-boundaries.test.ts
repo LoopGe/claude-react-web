@@ -1,0 +1,34 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+function sourceOf(file: string): string {
+  return readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
+}
+
+describe('session coordinator module boundaries', () => {
+  const coordinators = ['session-transcript.ts', 'session-usage-compaction.ts', 'session-turn.ts']
+
+  it('never imports SessionManager back into a coordinator', () => {
+    for (const file of [...coordinators, 'session-terminal.ts']) {
+      expect(sourceOf(file), file).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+    }
+  })
+
+  it('keeps usage/compaction independent of turn and of the pump module', () => {
+    const usage = sourceOf('session-usage-compaction.ts')
+    expect(usage).not.toMatch(/from\s+['"]\.\/session-turn(?:\.[jt]s)?['"]/)
+    expect(usage).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps the terminal service independent of the pump and turn modules', () => {
+    const terminal = sourceOf('session-terminal.ts')
+    expect(terminal).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(terminal).not.toMatch(/from\s+['"]\.\/session-turn(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps task-event folding independent of the manager and pump loop', () => {
+    const taskEvents = sourceOf('session-task-events.ts')
+    expect(taskEvents).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(taskEvents).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+})

@@ -235,12 +235,10 @@ export class NativeProvider implements AgentProvider {
     // the rejected note) — and the events without a native trigger are called
     // out in the Hooks panel instead of locking the surface.
     supportsHooks: true,
-    supportsMemory: true,
     tasksSurviveRestart: false,
     interleavedSubagentHistory: true,
     hostDrivenAutoCompact: true,
     persistentAttachmentRefs: true,
-    hostAutoMemoryStore: true,
   }
 
   readonly subagentTranscripts = {
@@ -475,7 +473,6 @@ export class NativeProvider implements AgentProvider {
         thinking: opts.thinking,
         effortLevel: opts.effortLevel,
         fastMode: opts.fastMode,
-        memory: opts.memory,
         profile,
         modelContext: this.modelContext,
         autoCompactWindow,
@@ -493,6 +490,7 @@ export class NativeProvider implements AgentProvider {
         // The host's session pump acks every terminal result; the core holds
         // an injection-only turn until queued user prompts are materialized.
         hostSettlesTurn: opts.hostSettlesTurn,
+        memoryLoop: opts.memoryLoop,
         // The user-scope command root resolves host-side here (the CLI config
         // dir, via the Claude compat seam); the neutral core receives it as a
         // plain path and never derives host config itself.
@@ -505,7 +503,6 @@ export class NativeProvider implements AgentProvider {
         canUseTool: opts.canUseTool,
         requestCompact: opts.requestCompact,
         compactDuringTurn: opts.compactDuringTurn,
-        onPluginErrors: opts.onPluginErrors,
         onActiveWorktree: opts.onActiveWorktree,
         onElicitation: hostElicitation,
         streamSupplier: () => this._testStream,

@@ -41,7 +41,7 @@ import {
   type SandboxEscalationRequest,
 } from '../shared/sandbox-escalation.js'
 import { resolveWritableTarget } from './providers/native/path-fence.js'
-import { isMemoryRootWrite, isMemoryRootRead, type MemoryRoots } from './memory-permission.js'
+import { isMemoryRootWrite, isMemoryRootRead } from './memory-permission.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 import { SUBMIT_PLAN_TOOL_NAME } from '../shared/interactive-tools.js'
 import { APPROVAL_ANSWER, type PermissionApproval } from '../shared/permission-request.js'
@@ -216,11 +216,17 @@ const SAFE_AUTO_TOOLS: ReadonlySet<string> = new Set([
   // Agent Team session-local control tools (native): they only coordinate
   // team stores and sessions — no filesystem or network access. Safe in auto
   // mode, like the Task* family; they never open a permission dialog.
-  // team_remove_member is deliberately NOT here: it permanently deletes a
-  // teammate session, so it goes through the normal classifier gate in auto
-  // mode and prompts the user in default mode.
+  // team_wait only waits for a team event (read-only, bounded timeout).
+  // team_permission_request only records a pending request for the user to
+  // decide — it grants nothing, and no model tool can approve or reject it.
+  // team_remove_member and team_disband are deliberately NOT here: they
+  // permanently delete teammate sessions (and the whole team's data for
+  // disband), so they go through the normal classifier gate in auto mode and
+  // prompt the user in default mode. The worktree merge/discard tools also
+  // stay outside this set (they mutate git branches and the lead workspace).
   'team_spawn', 'team_member_update', 'team_list_agents', 'team_send_message',
-  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
+  'team_shutdown_response', 'team_wait', 'team_permission_request',
   // User interaction (intercepted above but guard just in case)
   'AskUserQuestion',
   // Non-destructive (WebSearch intentionally excluded — network op per SDK)
@@ -643,37 +649,29 @@ export class PermissionBroker {
           abortHandler,
         }), `plan review request — ${toolName}`)
       }
-      // Native auto-memory root-scoped exemption. The memory store lives
-      // OUTSIDE the session cwd, so acceptEdits' in-cwd auto-approve never
-      // covers it and every "save what I learned" write would prompt (a
+      // Memory-provider root-scoped exemption. The active memory provider's
+      // store lives OUTSIDE the session cwd, so acceptEdits' in-cwd auto-approve
+      // never covers it and every "save what I learned" write would prompt (a
       // background dream run would stall on a permission decision). Auto-allow
-      // ONLY targets whose REALPATH lands inside the session's resolved memory
-      // roots: writes inside ownDir, reads inside ownDir, a plugin-provided
-      // read-only store, or the native session-log tree (the dream's consolidation source).
-      // Read-only stores NEVER get a write exemption (write-isolation invariant —
-      // the write helper checks own only). Realpath, not lexical, so a symlink
-      // inside a root cannot escape it. Gated off dontAsk (CI lockdown keeps its
-      // restrictive posture); bypassPermissions is unaffected. Inert when
-      // session.memoryRoots is undefined (claude sessions). The session-log
-      // read root grants the main session no new reach — its tool-layer
-      // containment already refuses that tree — it only unblocks the dream.
+      // ONLY targets whose REALPATH lands inside the session's live provider
+      // roots: writes inside ownDir, reads inside ownDir, plugin-provided
+      // read-only stores, or provider readRoots (the session-log tree is the
+      // dream's consolidation source). Read-only roots NEVER get a write
+      // exemption (write-isolation invariant — the write helper checks own only).
+      // Realpath, not lexical, so a symlink inside a root cannot escape it.
+      // Gated off dontAsk (CI lockdown keeps its restrictive posture).
       //
-      // The CORE's realpath-validated resolve is the write-isolation authority:
-      // the exemption engages only once that seed has settled (getAutoMemoryRoots
-      // non-null) AND the user has not disabled auto-memory (§5.4 — the exemption
-      // is justified by the explicit opt-in switch). A rejected override never
-      // settles the seed, so the broker never exempts against roots the core
-      // refused — a cwd-internal junction into a read-only store passes the
-      // lexical root resolve and the tool's lexical cwd check, but the core's
-      // realpath guard rejects it and this gate keeps the write prompting.
-      if (session.runtime.capabilities.memoryRoots && session.meta.memory?.autoMemoryEnabled !== false && mode !== 'dontAsk') {
-        const validated = session.services.handle.getAutoMemoryRoots?.()
-        if (validated) {
-          const roots: MemoryRoots = {
-            own: validated.ownDir,
-            external: validated.external.map((store) => store.dir),
-            sessionLogs: session.runtime.capabilities.memoryRoots.sessionLogs,
-          }
+      // `Session.memoryAccess` is the host memory-loop adapter's live view: it
+      // returns null when no provider is active, the provider was disabled or its
+      // `memory.provider` permission was revoked, or the session's resolve
+      // returned no roots (disabled). The adapter's roots are the provider's
+      // resolve output, validated by the host (absolute ownDir outside the
+      // read-only stores). The session-log read root grants the main session no
+      // new reach — its tool-layer containment still refuses that tree — it only
+      // unblocks the background dream subagent.
+      if (mode !== 'dontAsk') {
+        const roots = session.memoryAccess?.()
+        if (roots) {
           // session.cwd anchors relative path fields against the same base the
           // tool executes against (the acceptEdits convention), so the exemption
           // judges the path actually written, not one anchored at process.cwd().

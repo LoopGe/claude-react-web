@@ -155,11 +155,45 @@ describe.runIf(process.platform === 'win32')('powershellTool win32 execution', (
     expect(res.text.endsWith('[exit code: 0]')).toBe(true)
   })
 
-  it('times out and kills the command', async () => {
+  it('times out and kills the command without a task manager', async () => {
     const res = await powershellTool.run({ command: 'Start-Sleep -Seconds 5', timeout_ms: 200 }, ctx(process.cwd()))
     expect(res.isError).toBe(true)
     expect(res.text).toContain('timed out after 200ms')
   }, 10_000)
+
+  it('promotes at the deadline instead of killing when the task manager claims the run', async () => {
+    const promote = vi.fn((ms: number) => {
+      expect(ms).toBe(150)
+      return true
+    })
+    const res = await powershellTool.run(
+      { command: 'Start-Sleep -Milliseconds 400; Write-Output "SURVIVED"', timeout_ms: 150 },
+      { ...ctx(process.cwd()), promoteToBackground: promote },
+    )
+    expect(promote).toHaveBeenCalledTimes(1)
+    expect(res.isError).toBeFalsy()
+    expect(res.text).toContain('SURVIVED')
+    expect(res.text.endsWith('[exit code: 0]')).toBe(true)
+  }, 15_000)
+
+  it('falls back to the deadline kill when no background record can take the run', async () => {
+    const res = await powershellTool.run(
+      { command: 'Start-Sleep -Seconds 5', timeout_ms: 200 },
+      { ...ctx(process.cwd()), promoteToBackground: () => false },
+    )
+    expect(res.isError).toBe(true)
+    expect(res.text).toContain('timed out after 200ms')
+  }, 10_000)
+
+  it('a run_in_background command has no timeout deadline', async () => {
+    const res = await powershellTool.run(
+      { command: 'Start-Sleep -Milliseconds 300; Write-Output "BGDONE"', timeout_ms: 50, run_in_background: true },
+      ctx(process.cwd()),
+    )
+    expect(res.isError).toBeFalsy()
+    expect(res.text).toContain('BGDONE')
+    expect(res.text.endsWith('[exit code: 0]')).toBe(true)
+  }, 15_000)
 
   it('aborts and kills the command', async () => {
     const controller = new AbortController()

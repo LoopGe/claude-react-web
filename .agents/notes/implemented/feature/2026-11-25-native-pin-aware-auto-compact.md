@@ -20,7 +20,7 @@ that pin differently, and native's context reporting ignored it:
   compaction decision, which used it directly as the threshold
   (`s.autoCompactWindow ?? usage.autoCompactThreshold ?? ratio`).
 
-Two defects followed. The Context tab's composition table derives
+Two defects followed. The context composition table derives
 `Autocompact buffer = maxTokens − autoCompactThreshold` and free space from the
 lite fields, so on a pinned native session the buffer/free rows described the
 unpinned ratio threshold while compaction fired at the pin — display ≠

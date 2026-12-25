@@ -31,7 +31,9 @@ describe('gitClone error surfacing', () => {
         (e: { status?: number; message?: string }) => e,
       )
       expect(err.status).toBe(500)
-      expect(err.message).toMatch(/Failed to connect|Could not connect|Connection refused/i)
+      expect(err.message).toMatch(
+        /Failed to connect|Could not connect|Connection refused|SSL\/TLS connection failed|schannel/i,
+      )
       // The surfaced detail stays bounded: cap (500) + message prefix.
       expect(err.message!.length).toBeLessThanOrEqual(560)
     } finally {

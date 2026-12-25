@@ -23,12 +23,28 @@ import { jsonFileRevision, withJsonFileLock } from './json-file-lock.js'
 import { runKeyed } from './keyed-queue.js'
 import { isSafeSessionId } from '../shared/transcript-format.js'
 import {
+  isTeamMemberPermissionMode,
+  isTeamPermissionRequestKind,
+  isTeamPermissionRequestState,
+  isTeamReportOutcome,
+  isTeamShutdownRequestState,
   isTeamTaskStatus,
   isTeamWriteScopesMode,
   TEAM_MAX_MESSAGES,
+  TEAM_PERMISSION_PATH_MAX,
+  TEAM_PERMISSION_REASON_MAX,
+  TEAM_PERMISSION_REQUESTS_MAX,
+  TEAM_SHUTDOWN_REASON_MAX,
+  TEAM_SHUTDOWN_REQUESTS_MAX,
   type TeamMessage,
   type TeamMessageKind,
+  type TeamPermissionRequest,
+  type TeamReportEvidence,
+  type TeamReportTest,
+  type TeamShutdownRequest,
   type TeamTask,
+  type TeamTaskReport,
+  type TeamTaskVerification,
   type TeamWriteScopesMode,
 } from '../shared/team.js'
 
@@ -65,6 +81,15 @@ export interface TeamRecord {
    *  files load without migration; mixing old hosts that ignore this field with
    *  new hosts is unsupported (documented in the Agent Note). */
   writeScopesMode?: TeamWriteScopesMode
+  /** Opt-in board advancement settings (Phase C-1): absent means false. */
+  autoClaim?: boolean
+  staleReminders?: boolean
+  /** Bounded graceful-shutdown requests (Phase B-4). Optional additive
+   *  schema-1 field: absent on old files; dropped when empty. */
+  shutdownRequests?: TeamShutdownRequest[]
+  /** Bounded permission-collaboration requests (Phase C-2). Optional additive
+   *  schema-1 field: absent on old files; dropped when empty. */
+  permissionRequests?: TeamPermissionRequest[]
   tasks: TeamTask[]
   messages: TeamMessage[]
 }
@@ -110,6 +135,184 @@ function isMessageKind(v: unknown): v is TeamMessageKind {
   return v === 'message' || v === 'notice'
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+const REPORT_EVIDENCE_KEYS: ReadonlySet<string> = new Set(['files', 'tests', 'commit', 'branch'])
+const REPORT_TEST_KEYS: ReadonlySet<string> = new Set(['command', 'ok'])
+const REPORT_KEYS: ReadonlySet<string> = new Set(['outcome', 'summary', 'evidence', 'blocker', 'question', 'by', 'at'])
+const VERIFICATION_KEYS: ReadonlySet<string> = new Set(['decision', 'feedback', 'by', 'at'])
+
+/** Strict coercion for the optional structured report evidence: unknown keys
+ *  inside report/evidence objects are rejected (fail-visible) rather than
+ *  silently dropped, so a newer report field is never lost on rewrite. */
+function coerceReportEvidence(raw: unknown): TeamReportEvidence | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!REPORT_EVIDENCE_KEYS.has(key)) return null
+  }
+  const out: TeamReportEvidence = {}
+  if (raw.files !== undefined) {
+    if (!isStringArray(raw.files)) return null
+    out.files = [...raw.files]
+  }
+  if (raw.tests !== undefined) {
+    if (!Array.isArray(raw.tests)) return null
+    const tests: TeamReportTest[] = []
+    for (const item of raw.tests) {
+      if (!isPlainObject(item)) return null
+      for (const key of Object.keys(item)) {
+        if (!REPORT_TEST_KEYS.has(key)) return null
+      }
+      if (typeof item.command !== 'string' || typeof item.ok !== 'boolean') return null
+      tests.push({ command: item.command, ok: item.ok })
+    }
+    out.tests = tests
+  }
+  if (raw.commit !== undefined) {
+    if (typeof raw.commit !== 'string') return null
+    out.commit = raw.commit
+  }
+  if (raw.branch !== undefined) {
+    if (typeof raw.branch !== 'string') return null
+    out.branch = raw.branch
+  }
+  return out
+}
+
+function coerceTaskReport(raw: unknown): TeamTaskReport | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!REPORT_KEYS.has(key)) return null
+  }
+  if (!isTeamReportOutcome(raw.outcome)) return null
+  if (typeof raw.summary !== 'string') return null
+  if (raw.blocker !== undefined && typeof raw.blocker !== 'string') return null
+  if (raw.question !== undefined && typeof raw.question !== 'string') return null
+  if (typeof raw.by !== 'string' || !isFiniteNumber(raw.at)) return null
+  let evidence: TeamReportEvidence | undefined
+  if (raw.evidence !== undefined) {
+    const coerced = coerceReportEvidence(raw.evidence)
+    if (!coerced) return null
+    evidence = coerced
+  }
+  return {
+    outcome: raw.outcome,
+    summary: raw.summary,
+    ...(evidence !== undefined ? { evidence } : {}),
+    ...(raw.blocker !== undefined ? { blocker: raw.blocker } : {}),
+    ...(raw.question !== undefined ? { question: raw.question } : {}),
+    by: raw.by,
+    at: raw.at,
+  }
+}
+
+function coerceTaskVerification(raw: unknown): TeamTaskVerification | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!VERIFICATION_KEYS.has(key)) return null
+  }
+  if (raw.decision !== 'accepted' && raw.decision !== 'changes_requested') return null
+  if (raw.feedback !== undefined && typeof raw.feedback !== 'string') return null
+  if (typeof raw.by !== 'string' || !isFiniteNumber(raw.at)) return null
+  return {
+    decision: raw.decision,
+    ...(raw.feedback !== undefined ? { feedback: raw.feedback } : {}),
+    by: raw.by,
+    at: raw.at,
+  }
+}
+
+const SHUTDOWN_REQUEST_KEYS: ReadonlySet<string> = new Set([
+  'id', 'memberId', 'memberName', 'state', 'reason', 'responseReason', 'requestedAt', 'respondedAt',
+])
+
+/** Strict coercion for one persisted graceful-shutdown request: exact keys,
+ *  non-empty strings, bounded optional reasons, known state, finite times. */
+function coerceShutdownRequest(raw: unknown): TeamShutdownRequest | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!SHUTDOWN_REQUEST_KEYS.has(key)) return null
+  }
+  if (typeof raw.id !== 'string' || !raw.id) return null
+  if (typeof raw.memberId !== 'string' || !raw.memberId) return null
+  if (typeof raw.memberName !== 'string' || !raw.memberName) return null
+  if (!isTeamShutdownRequestState(raw.state)) return null
+  if (raw.reason !== undefined) {
+    if (typeof raw.reason !== 'string' || raw.reason.length > TEAM_SHUTDOWN_REASON_MAX) return null
+  }
+  if (raw.responseReason !== undefined) {
+    if (typeof raw.responseReason !== 'string' || raw.responseReason.length > TEAM_SHUTDOWN_REASON_MAX) return null
+  }
+  if (!isFiniteNumber(raw.requestedAt)) return null
+  if (raw.respondedAt !== undefined && !isFiniteNumber(raw.respondedAt)) return null
+  return {
+    id: raw.id,
+    memberId: raw.memberId,
+    memberName: raw.memberName,
+    state: raw.state,
+    ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
+    ...(raw.responseReason !== undefined ? { responseReason: raw.responseReason } : {}),
+    requestedAt: raw.requestedAt,
+    ...(raw.respondedAt !== undefined ? { respondedAt: raw.respondedAt } : {}),
+  }
+}
+
+const PERMISSION_REQUEST_KEYS: ReadonlySet<string> = new Set([
+  'id', 'memberId', 'memberName', 'kind', 'state', 'permissionMode', 'allowedPath',
+  'reason', 'responseReason', 'requestedAt', 'respondedAt',
+])
+
+/** Strict coercion for one persisted permission-collaboration request: exact
+ *  keys, kind/payload mutual exclusion, canonical mode, bounded path/reasons,
+ *  finite times. */
+function coercePermissionRequest(raw: unknown): TeamPermissionRequest | null {
+  if (!isPlainObject(raw)) return null
+  for (const key of Object.keys(raw)) {
+    if (!PERMISSION_REQUEST_KEYS.has(key)) return null
+  }
+  if (typeof raw.id !== 'string' || !raw.id) return null
+  if (typeof raw.memberId !== 'string' || !raw.memberId) return null
+  if (typeof raw.memberName !== 'string' || !raw.memberName) return null
+  if (!isTeamPermissionRequestKind(raw.kind)) return null
+  if (!isTeamPermissionRequestState(raw.state)) return null
+  let permissionMode: TeamPermissionRequest['permissionMode']
+  let allowedPath: string | undefined
+  if (raw.kind === 'permission_mode') {
+    if (!isTeamMemberPermissionMode(raw.permissionMode)) return null
+    if (raw.allowedPath !== undefined) return null
+    permissionMode = raw.permissionMode
+  } else {
+    if (typeof raw.allowedPath !== 'string' || !raw.allowedPath || raw.allowedPath.length > TEAM_PERMISSION_PATH_MAX) {
+      return null
+    }
+    if (raw.permissionMode !== undefined) return null
+    allowedPath = raw.allowedPath
+  }
+  if (raw.reason !== undefined) {
+    if (typeof raw.reason !== 'string' || raw.reason.length > TEAM_PERMISSION_REASON_MAX) return null
+  }
+  if (raw.responseReason !== undefined) {
+    if (typeof raw.responseReason !== 'string' || raw.responseReason.length > TEAM_PERMISSION_REASON_MAX) return null
+  }
+  if (!isFiniteNumber(raw.requestedAt)) return null
+  if (raw.respondedAt !== undefined && !isFiniteNumber(raw.respondedAt)) return null
+  return {
+    id: raw.id,
+    kind: raw.kind,
+    memberId: raw.memberId,
+    memberName: raw.memberName,
+    ...(permissionMode !== undefined ? { permissionMode } : {}),
+    ...(allowedPath !== undefined ? { allowedPath } : {}),
+    ...(raw.reason !== undefined ? { reason: raw.reason } : {}),
+    state: raw.state,
+    ...(raw.responseReason !== undefined ? { responseReason: raw.responseReason } : {}),
+    requestedAt: raw.requestedAt,
+    ...(raw.respondedAt !== undefined ? { respondedAt: raw.respondedAt } : {}),
+  }
+}
+
 function coerceTask(raw: unknown): TeamTask | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const r = raw as Record<string, unknown>
@@ -123,6 +326,21 @@ function coerceTask(raw: unknown): TeamTask | null {
   if (!isFiniteNumber(r.createdAt) || !isFiniteNumber(r.updatedAt)) return null
   if (!isNonNegInt(r.revision)) return null
   if (r.deletedAt !== undefined && !isFiniteNumber(r.deletedAt)) return null
+  // Optional additive schema-1 fields: absent on old files (load with defaults),
+  // present-but-malformed fails visible as a corrupt store.
+  if (r.acceptanceCriteria !== undefined && !isStringArray(r.acceptanceCriteria)) return null
+  let report: TeamTaskReport | undefined
+  if (r.report !== undefined) {
+    const coerced = coerceTaskReport(r.report)
+    if (!coerced) return null
+    report = coerced
+  }
+  let verification: TeamTaskVerification | undefined
+  if (r.verification !== undefined) {
+    const coerced = coerceTaskVerification(r.verification)
+    if (!coerced) return null
+    verification = coerced
+  }
   return {
     id: r.id,
     subject: r.subject,
@@ -132,6 +350,9 @@ function coerceTask(raw: unknown): TeamTask | null {
     createdBy: r.createdBy,
     blockedBy: [...r.blockedBy],
     writeScopes: [...r.writeScopes],
+    ...(r.acceptanceCriteria !== undefined ? { acceptanceCriteria: [...r.acceptanceCriteria] } : {}),
+    ...(report !== undefined ? { report } : {}),
+    ...(verification !== undefined ? { verification } : {}),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
     revision: r.revision,
@@ -170,6 +391,8 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
   if (!isNonNegInt(r.nextTaskNumber) || r.nextTaskNumber < 1) return null
   if (!isNonNegInt(r.nextMessageSeq) || r.nextMessageSeq < 1) return null
   if (r.writeScopesMode !== undefined && !isTeamWriteScopesMode(r.writeScopesMode)) return null
+  if (r.autoClaim !== undefined && typeof r.autoClaim !== 'boolean') return null
+  if (r.staleReminders !== undefined && typeof r.staleReminders !== 'boolean') return null
   if (!Array.isArray(r.tasks) || !Array.isArray(r.messages)) return null
   const tasks: TeamTask[] = []
   for (const item of r.tasks) {
@@ -183,6 +406,32 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
     if (!message) return null
     messages.push(message)
   }
+  // Optional additive shutdown requests: absent on old files (loads as
+  // absent); present-but-malformed fails visible as a corrupt store.
+  let shutdownRequests: TeamShutdownRequest[] | undefined
+  if (r.shutdownRequests !== undefined) {
+    if (!Array.isArray(r.shutdownRequests) || r.shutdownRequests.length > TEAM_SHUTDOWN_REQUESTS_MAX) return null
+    const coerced: TeamShutdownRequest[] = []
+    for (const item of r.shutdownRequests) {
+      const request = coerceShutdownRequest(item)
+      if (!request) return null
+      coerced.push(request)
+    }
+    if (coerced.length > 0) shutdownRequests = coerced
+  }
+  // Optional additive permission-collaboration requests: same rules as
+  // shutdown requests (absent loads, malformed/corrupt cap refused, empty drops).
+  let permissionRequests: TeamPermissionRequest[] | undefined
+  if (r.permissionRequests !== undefined) {
+    if (!Array.isArray(r.permissionRequests) || r.permissionRequests.length > TEAM_PERMISSION_REQUESTS_MAX) return null
+    const coerced: TeamPermissionRequest[] = []
+    for (const item of r.permissionRequests) {
+      const request = coercePermissionRequest(item)
+      if (!request) return null
+      coerced.push(request)
+    }
+    if (coerced.length > 0) permissionRequests = coerced
+  }
   return {
     schema: SCHEMA,
     rootId,
@@ -192,6 +441,10 @@ function coerceRecord(raw: unknown, rootId: string): TeamRecord | null {
     nextTaskNumber: r.nextTaskNumber,
     nextMessageSeq: r.nextMessageSeq,
     ...(r.writeScopesMode !== undefined ? { writeScopesMode: r.writeScopesMode as TeamWriteScopesMode } : {}),
+    ...(r.autoClaim !== undefined ? { autoClaim: r.autoClaim as boolean } : {}),
+    ...(r.staleReminders !== undefined ? { staleReminders: r.staleReminders as boolean } : {}),
+    ...(shutdownRequests !== undefined ? { shutdownRequests } : {}),
+    ...(permissionRequests !== undefined ? { permissionRequests } : {}),
     tasks,
     messages: messages.slice(-TEAM_MAX_MESSAGES),
   }
@@ -352,6 +605,68 @@ export class TeamStore {
         return { result, record: structuredClone(draft) }
       }))
     })
+  }
+
+  /** Move one team's file from `oldRootId` to `newRootId` (lead /clear
+   *  migration). Runs under the old file's cross-process lock AND the target
+   *  file's lock (old -> target order; every other operation locks one file),
+   *  re-reading the old record from disk and validating it:
+   *
+   *  - missing old file => nothing to transfer (no-op);
+   *  - an existing/corrupt target file is refused (never clobbered);
+   *  - the new file is written with `rootId: newRootId`, the same `rev` (the
+   *    logical team state did not change; old subscribers are ended by the
+   *    caller and the new root seeds at the same revision) and a fresh
+   *    `updatedAt`;
+   *  - the old file is removed only after the new file is durable, and any
+   *    failure after the new write rolls it back so two files never remain;
+   *  - in-memory cache entries move only after success (old dropped, new set). */
+  transferRoot(oldRootId: string, newRootId: string): Promise<void> {
+    if (oldRootId === newRootId) return Promise.resolve()
+    const oldFile = this.fileOf(oldRootId)
+    const newFile = this.fileOf(newRootId)
+    return this.enqueue(oldRootId, () => this.dropCacheOnCorrupt(oldRootId, async () => {
+      await this.withLock(oldFile, async () => {
+        const record = await this.readRecordFromDisk(oldRootId, oldFile)
+        if (!record) {
+          this.cache.delete(oldRootId)
+          return
+        }
+        await this.withLock(newFile, async () => {
+          let existingTarget: TeamRecord | null
+          try {
+            existingTarget = await this.readRecordFromDisk(newRootId, newFile)
+          } catch (err) {
+            throw new TeamStoreCorruptError(
+              `target team store ${newRootId} already exists: ${(err as Error).message}`,
+            )
+          }
+          if (existingTarget) {
+            throw new TeamStoreCorruptError(`target team store ${newRootId} already exists`)
+          }
+          const next: TeamRecord = { ...record, rootId: newRootId, updatedAt: Date.now() }
+          let wroteNew = false
+          try {
+            await writeAtomicDurable(this.dir, newFile, next)
+            wroteNew = true
+            await this.cacheFromDiskLocked(newRootId, newFile, next)
+            await fs.rm(oldFile, { force: true })
+            this.cache.delete(oldRootId)
+          } catch (err) {
+            this.cache.delete(newRootId)
+            if (wroteNew) {
+              try {
+                await fs.rm(newFile, { force: true })
+              } catch {
+                // Best-effort rollback of the half-transferred file; the
+                // original failure is what the caller must see.
+              }
+            }
+            throw err
+          }
+        })
+      })
+    }))
   }
 
   /** Delete the team file and drop any cached copy. Missing files are ok. */

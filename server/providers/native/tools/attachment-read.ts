@@ -272,6 +272,7 @@ export function createAttachmentReadTool(deps: AttachmentReadDeps): ToolDef<Read
     guidance: ATTACHMENT_READ_GUIDANCE,
     promptOrder: 105,
     readOnlyHint: true,
+    isConcurrencySafe: () => true,
     schema: {
       type: 'object',
       additionalProperties: false,

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import {
   SESSION_META_KEYS,
   checkpointSessionMeta,
-  coerceMemory,
   coerceTaskBudget,
   normalizeLegacyPlanPermissionMode,
   parseSessionMeta,
@@ -40,7 +39,7 @@ function fullMeta(): SessionMeta {
     title: 'Fixture session',
     betas: ['context-1m-2025-08-07'],
     fastMode: true,
-    memory: { autoMemoryEnabled: true, autoDreamEnabled: false, autoMemoryDirectory: '/mem' },
+    pluginSettings: { 'memory.claude-react-web': { autoMemoryEnabled: true, autoDreamEnabled: false, autoMemoryDirectory: '/mem' } },
     effortLevel: 'high',
     thinking: { type: 'enabled', budgetTokens: 4096 },
     taskBudget: { total: 120000 },
@@ -152,14 +151,20 @@ describe('session-meta contract', () => {
     expect(migrated!.firstPartyTools).toEqual({ 'git-tools': true })
   })
 
-  it('coerceTaskBudget / coerceMemory narrow and preserve the valid shapes', () => {
+  it('coerceTaskBudget narrows and preserves the valid shapes', () => {
     expect(coerceTaskBudget({ total: 10.6 })).toEqual({ total: 11 })
     expect(coerceTaskBudget({ total: 0 })).toBeUndefined()
-    expect(coerceMemory({ autoMemoryEnabled: true, autoMemoryDirectory: '  /mem  ' })).toEqual({
-      autoMemoryEnabled: true,
-      autoMemoryDirectory: '/mem',
+  })
+
+  it('parseSessionMeta migrates legacy memory into the bundled memory plugin settings', () => {
+    const parsed = parseSessionMeta({
+      id: 'legacy-mem',
+      memory: { autoMemoryEnabled: true, autoDreamEnabled: false, autoMemoryDirectory: '  /mem  ' },
     })
-    expect(coerceMemory({})).toBeUndefined()
+    expect(parsed!.pluginSettings).toEqual({
+      'memory.claude-react-web': { autoMemoryEnabled: true, autoDreamEnabled: false, autoMemoryDirectory: '/mem' },
+    })
+    expect((parsed as unknown as { memory?: unknown }).memory).toBeUndefined()
   })
 
   it('normalizeLegacyPlanPermissionMode folds plan to default only', () => {
@@ -180,7 +185,7 @@ describe('session-meta contract', () => {
       title: 'Fixture',
       betas: ['context-1m-2025-08-07'],
       additionalDirectories: ['extra'],
-      memory: { autoMemoryEnabled: true },
+      pluginSettings: { 'test.plugin': { autoMemoryEnabled: true } },
       effort: 'medium',
       thinking: { type: 'enabled', budgetTokens: 2048 },
       taskBudget: { total: 50000 },
@@ -206,7 +211,7 @@ describe('session-meta contract', () => {
       title: 'Fixture',
       betas: ['context-1m-2025-08-07'],
       additionalDirectories: [resolve(REPO, 'extra')],
-      memory: { autoMemoryEnabled: true },
+      pluginSettings: { 'test.plugin': { autoMemoryEnabled: true } },
       effortLevel: 'medium',
       thinking: { type: 'enabled', budgetTokens: 2048 },
       taskBudget: { total: 50000 },

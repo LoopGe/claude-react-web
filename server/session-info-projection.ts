@@ -61,7 +61,7 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   permissionMode: 'base',
   title: 'base',
   fastMode: 'base',
-  memory: 'base',
+  pluginSettings: 'base',
   effortLevel: 'base',
   thinking: 'base',
   taskBudget: 'base',
@@ -69,7 +69,6 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   taskOutputStreamSupported: 'base',
   pluginsSupported: 'base',
   hooksSupported: 'base',
-  memorySupported: 'base',
   pluginSkillsSupported: 'base',
   terminalSupported: 'base',
   terminalRunning: 'base',
@@ -100,7 +99,6 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   fastModeState: 'live',
   fastModeSupported: 'live',
   compacting: 'live',
-  pluginErrors: 'live',
   effortOptions: 'live',
   effortDefault: 'live',
   thinkingSupported: 'live',
@@ -136,7 +134,6 @@ export interface SessionLiveOverlay {
   fastModeSupported?: SessionInfo['fastModeSupported']
   sandbox?: SessionInfo['sandbox']
   compacting?: SessionInfo['compacting']
-  pluginErrors?: SessionInfo['pluginErrors']
   effortOptions?: SessionInfo['effortOptions']
   effortDefault?: SessionInfo['effortDefault']
   thinkingSupported?: SessionInfo['thinkingSupported']
@@ -204,7 +201,7 @@ function baseSessionInfo(
     permissionMode: meta.permissionMode,
     title: meta.title,
     fastMode: meta.fastMode,
-    memory: meta.memory,
+    pluginSettings: meta.pluginSettings,
     effortLevel: meta.effortLevel,
     thinking: meta.thinking,
     taskBudget: meta.taskBudget,
@@ -214,10 +211,9 @@ function baseSessionInfo(
     // reads to show-but-disable surfaces the provider cannot honor.
     pluginsSupported: caps.supportsPlugins,
     hooksSupported: caps.supportsHooks,
-    memorySupported: caps.supportsMemory,
-    // Plugin-skill discovery is distinct from plugin agent extensions
-    // (pluginsSupported): native consumes enabledPlugins to narrow its
-    // plugin-skill catalog.
+    // Contribution-skill discovery is distinct from contribution-source
+    // support (pluginsSupported): the provider consumes enabledPlugins to
+    // narrow its contribution-skill catalog.
     pluginSkillsSupported: caps.supportsPluginSkills,
     // Host property (the cached native PTY probe), not a provider one — the
     // same value for every session, live or dormant.

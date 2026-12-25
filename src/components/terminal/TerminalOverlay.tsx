@@ -14,7 +14,6 @@
 
 import { Suspense, lazy, useCallback, useEffect, useRef } from 'react'
 import { Overlay } from '../Overlay'
-import { IconTerminal, IconTrash, IconX } from '../icons/ToolIcons'
 import type { TerminalChannel } from '../../hooks/useTerminalChannel'
 import { useT } from '../../i18n/useT'
 
@@ -39,25 +38,9 @@ export function TerminalOverlay({ sessionId, open, onClose, supported, channel, 
   const state = channel.state
   const snapshot = channel.snapshot
   const status = state?.status ?? 'idle'
-  // Persistent restored-history indicator (Task 6 carry): win32's restart
-  // divider lands in scrollback above the fold, so the header badge is what
-  // makes the boundary unmistakable. A fresh non-restored generation's
-  // snapshot (restored=false) clears it — as does a server-confirmed idle
-  // (the channel synthesizes the cleared anchor on close/dispose).
   const restored = snapshot?.restored === true
-  // The kill affordance exists whenever close() would do something: a live
-  // shell, an exited generation's retained screen, or restored history. A
-  // fresh idle slot (nothing to kill, no screen) hides it.
-  const killable = status === 'running' || status === 'exited' || restored
-
   const handleEscape = useCallback(() => {
     channel.input('\x1b')
-  }, [channel])
-
-  // Explicit kill (spec goal 3): close() kills the process tree and clears
-  // the screen server-side; the X beside it only hides the keep-alive overlay.
-  const handleKill = useCallback(() => {
-    channel.close()
   }, [channel])
 
   // Spawn at the last known size; the body refits to the viewport when the
@@ -109,40 +92,6 @@ export function TerminalOverlay({ sessionId, open, onClose, supported, channel, 
       // (interrupt / resume picker) must not also fire.
       onKeyDown={docked ? (e) => { if (e.key === 'Escape') e.stopPropagation() } : undefined}
     >
-      <header className="terminal-panel-header">
-        <span className="terminal-panel-title">
-          <IconTerminal size={14} />
-          {state?.shell ?? t('terminal.fallbackTitle')}
-        </span>
-        <span className="terminal-panel-cwd" title={state?.cwd ?? undefined}>
-          {state?.cwd ?? ''}
-        </span>
-        <span className="terminal-panel-status" data-status={status}>
-          {status}
-        </span>
-        {restored && (
-          <span
-            className="terminal-restored-badge"
-            title={t('terminal.restoredTitle')}
-          >
-            {t('terminal.restored')}
-          </span>
-        )}
-        {killable && (
-          <button
-            className="btn btn-icon terminal-panel-kill"
-            onClick={handleKill}
-            aria-label={t('terminal.killAria')}
-            title={t('terminal.killHint')}
-          >
-            <IconTrash size={14} />
-          </button>
-        )}
-        <button className="btn btn-icon terminal-panel-close" onClick={onClose} aria-label={t('terminal.closeAria')}>
-          <IconX size={14} />
-        </button>
-      </header>
-
       {channel.error && (
         <div className="terminal-error-notice" role="status">
           {channel.error}

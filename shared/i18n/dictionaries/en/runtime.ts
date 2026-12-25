@@ -40,7 +40,6 @@ export const en = {
   'settings.mcpReconnected': 'Reconnected MCP server "{name}"',
   'settings.mcpReconnectUnconfirmed': 'Reconnect did not restore MCP server "{name}"',
   'settings.mcpReconnectRequested': 'Reconnect requested for MCP server "{name}"',
-  'settings.pluginsReloadFailed': "Couldn't reload plugins: {message}",
   'settings.skillsReloadFailed': "Couldn't reload skills: {message}",
   'settings.mcpAdded': 'Added MCP server "{name}"',
   'settings.mcpAddFailed': "Couldn't add MCP: {message}",
@@ -82,6 +81,9 @@ export const en = {
   'composer.cutFailed': 'Cut failed — use Ctrl+X instead.',
   'composer.copyFailed': 'Copy failed — use Ctrl+C instead.',
   'composer.pasteFailed': 'Paste failed — use Ctrl+V instead.',
+
+  // Terminal clipboard failures (copy failures reuse the global `copy.failed`)
+  'terminal.pasteFailed': 'Paste failed — use Ctrl+V instead.',
 
   // Profile switcher
   'profile.loadSessionsFailed': "Couldn't load sessions: {message}",

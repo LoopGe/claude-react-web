@@ -33,6 +33,7 @@ const contribution: ResolvedPluginContributions = {
   settingsPages: [],
   contributionSources: [],
   memoryStores: [],
+  sessionSettings: [],
   toolServers: [],
   diagnostics: [],
 }

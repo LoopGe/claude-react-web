@@ -3,7 +3,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ToastHost } from './ToastHost'
 import { ToastProvider } from './ToastProvider'
 import { SettingsPanel } from './SettingsPanel'
-import type { SessionInfo, SlashCommand } from '../types'
+import { PluginRegistryContext } from '../app-plugins/plugin-registry-context'
+import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state'
+import type { SessionInfo } from '../types'
 import { DEFAULT_GLOBAL_PREFS } from '../types/config'
 import { mkSkillRecord } from '../test-utils/skill-fixtures'
 
@@ -39,18 +41,17 @@ function renderPanel(opts: {
   session?: SessionInfo
   globalPrefs?: Record<string, unknown>
   /** Tab to deep-link into. Defaults to 'mcp' (the historical callers). */
-  tab?: 'general' | 'appearance' | 'mcp' | 'context' | 'skills' | 'plugins' | 'hooks' | 'usage'
-  /** Plugin-tab tests feed a command so a plugin group renders. */
-  commands?: SlashCommand[]
+  tab?: 'general' | 'appearance' | 'mcp' | 'skills' | 'hooks' | 'usage'
+  /** Optional plugin registry entries (e.g. session-settings contributions). */
+  plugins?: AppPluginClientInfo[]
 }) {
-  return render(
+  const panel = (
     <ToastProvider>
       {/* The app renders the panel inside the settings overlay (Chat →
           Overlay variant="settings"); the measure contract depends on it. */}
       <div className="settings-overlay">
         <SettingsPanel
           session={opts.session ?? mkSession()}
-          commands={opts.commands}
           globalPrefs={
             {
               ...DEFAULT_GLOBAL_PREFS,
@@ -62,7 +63,16 @@ function renderPanel(opts: {
           tabRequest={{ tab: opts.tab ?? 'mcp', nonce: 1 }}
         />
       </div>
-    </ToastProvider>,
+    </ToastProvider>
+  )
+  if (!opts.plugins) return render(panel)
+  const plugins = opts.plugins
+  return render(
+    <PluginRegistryContext.Provider
+      value={{ plugins, refresh: async () => {}, get: (id) => plugins.find((p) => p.id === id) }}
+    >
+      {panel}
+    </PluginRegistryContext.Provider>,
   )
 }
 
@@ -538,7 +548,7 @@ describe('SettingsPanel MCP source grouping', () => {
 
 })
 
-describe('SettingsPanel Context / Skills tab split', () => {
+describe('SettingsPanel Skills tab detailed breakdown', () => {
   const detailedUsage = {
     totalTokens: 50000,
     maxTokens: 200000,
@@ -579,78 +589,27 @@ describe('SettingsPanel Context / Skills tab split', () => {
     })
   })
 
-  /** The composition block: a plain div inside the group body (NOT a
-   *  .settings-section — nesting one inside the .settings-group would
-   *  double its chrome). */
-  const compositionSection = (container: HTMLElement) =>
-    container.querySelector('.settings-context-composition')
-
-  it('moves the skill policy card to the Skills tab and keeps it off Context', async () => {
+  it('keeps the skill policy card on the Skills tab', async () => {
     const { container } = renderPanel({ tab: 'skills' })
     // 'Skill policy' now comes from the static group head; assert text only
     // the CARD renders (a mode-card title) so a card regression can't hide
     // behind the boilerplate.
     await waitFor(() => expect(container.textContent).toContain('Inherit (use global)'))
-    // The Skills tab wants the skills token detail too, so the detailed
-    // fetch fires here as well (one-shot guard shared with Context). The
-    // GET now carries an AbortSignal — assert the 2-arg shape, a 1-arg
-    // expectation would fail (and a 1-arg negative would pass vacuously).
+    // The Skills tab wants the skills token detail, so the detailed fetch
+    // fires on open. The GET carries an AbortSignal — assert the 2-arg
+    // shape, a 1-arg expectation would fail (and a 1-arg negative would
+    // pass vacuously).
     await waitFor(() =>
       expect(api.get).toHaveBeenCalledWith('/sessions/s1/context-usage', expect.anything()))
     await waitFor(() => expect(container.textContent).toContain('Skills:'))
     expect(container.textContent).toContain('Reload skills')
-
-    const { container: ctx } = renderPanel({ tab: 'context' })
-    await waitFor(() => expect(ctx.textContent).toContain('Context composition'))
-    expect(ctx.textContent).not.toContain('Skill policy')
-    expect(ctx.textContent).not.toContain('Reload skills')
-  })
-
-  it('auto-loads the detailed breakdown on Context open and renders kind-badged rows with the legend', async () => {
-    const { container } = renderPanel({ tab: 'context' })
-    await waitFor(() => expect(container.textContent).toContain('System prompt'))
-
-    const section = compositionSection(container)
-    expect(section, 'composition section').toBeDefined()
-    // Exactly the canonical categories rows — no supplement duplicates of
-    // memoryFiles/mcpTools while the categories list is present.
-    expect(section!.querySelectorAll('.settings-kv-row')).toHaveLength(5)
-    expect(section!.querySelector('.ctx-kind-used')).not.toBeNull()
-    expect(section!.querySelector('.ctx-kind-free')).not.toBeNull()
-    expect(section!.querySelector('.ctx-kind-deferred')).not.toBeNull()
-    expect(section!.querySelector('.ctx-kind-buffer')).not.toBeNull()
-    expect(section!.textContent).toContain('auto-compact reserve')
-    expect(section!.textContent).toContain('not injected (awareness only)')
-    // Sub-1% rows render '<1%' instead of a rounding-to-zero '0%'
-    // (MCP tools: 1500 / 200000 = 0.75%).
-    expect(section!.textContent).toContain('<1%')
-  })
-
-  it('falls back to memoryFiles/mcpTools supplement rows when the payload has no categories', async () => {
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/context-usage')) {
-        const { categories: _omitted, ...rest } = detailedUsage
-        return Promise.resolve({ usage: rest })
-      }
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
-      return Promise.resolve({})
-    })
-
-    const { container } = renderPanel({ tab: 'context' })
-    await waitFor(() => expect(container.textContent).toContain('Memory files'))
-
-    const section = compositionSection(container)!
-    expect(section.querySelectorAll('.settings-kv-row')).toHaveLength(2)
-    // No canonical rows → no kind legend (nothing to explain).
-    expect(section.querySelector('.ctx-kind-legend')).toBeNull()
   })
 
   it('does not fetch the detailed breakdown for a dormant session', async () => {
     // /context-usage is a live-Query-only control read (the server 410s it
     // for dormant sessions) — the auto-load must stay gated on running.
     const { container } = renderPanel({
-      tab: 'context',
+      tab: 'skills',
       session: { id: 's1', running: false, terminated: false } as unknown as SessionInfo,
     })
     await new Promise((res) => setTimeout(res, 0))
@@ -661,7 +620,7 @@ describe('SettingsPanel Context / Skills tab split', () => {
         String(u).endsWith('/context-usage')).length
     expect(contextUsageCalls()).toBe(0)
     // And the tab says why there is no breakdown instead of a silent blank.
-    expect(container.textContent).toContain('Resume the session to load the context breakdown.')
+    expect(container.textContent).toContain('Resume the session to load the skill token breakdown.')
   })
 
   it('offers a retry on the Skills tab when the detailed fetch fails, and recovers', async () => {
@@ -696,32 +655,6 @@ describe('SettingsPanel Context / Skills tab split', () => {
     expect(container.textContent).not.toContain("Couldn't load the skill token breakdown")
   })
 
-  it('surfaces the failed breakdown on the Context tab too, with a retry', async () => {
-    // The Skills tab has its own error hint; the composition section on the
-    // Context tab must not render a silent blank on the same failure.
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/context-usage')) return Promise.reject(new Error('timed out'))
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
-      return Promise.resolve({})
-    })
-
-    const { container } = renderPanel({ tab: 'context' })
-    await waitFor(() =>
-      expect(container.textContent).toContain("Couldn't load the breakdown"))
-    expect(compositionSection(container)!.textContent).toContain('retry')
-
-    // Recover + retry → rows land.
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/context-usage')) return Promise.resolve({ usage: detailedUsage })
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
-      return Promise.resolve({})
-    })
-    fireEvent.click(compositionSection(container)!.querySelector('.settings-reset-link')!)
-    await waitFor(() => expect(container.textContent).toContain('System prompt'))
-  })
-
   it('refetches the token breakdown after Reload skills (one-shot guard re-armed)', async () => {
     const { container } = renderPanel({ tab: 'skills' })
     await waitFor(() => expect(container.textContent).toContain('Skills:'))
@@ -741,14 +674,6 @@ describe('SettingsPanel Context / Skills tab split', () => {
     await waitFor(() => expect(contextUsageCalls()).toBe(before + 1))
   })
 
-  it('tells a dormant session to resume before the skill breakdown can load', async () => {
-    const { container } = renderPanel({
-      tab: 'skills',
-      session: { id: 's1', running: false, terminated: false } as unknown as SessionInfo,
-    })
-    await waitFor(() =>
-      expect(container.textContent).toContain('Resume the session to load the skill token breakdown.'))
-  })
 })
 
 describe('SettingsPanel grouped tab nav', () => {
@@ -795,29 +720,30 @@ describe('SettingsPanel grouped tab nav', () => {
     expect(leafBtns(container).map((b) => b.textContent)).toEqual(['Skills', 'Tools', 'Hooks'])
     clickBtn(() => groupBtns(container), 'Diagnostics')
     await waitFor(() => expect(activeGroup(container)).toBe('Diagnostics'))
-    expect(leafBtns(container).map((b) => b.textContent)).toEqual(['Context', 'Usage', 'Diagnostics'])
+    expect(leafBtns(container).map((b) => b.textContent)).toEqual(['Usage', 'Diagnostics'])
   })
 
   it('deep-links into a leaf via tabRequest and activates the leaf’s group', () => {
     const { container } = renderPanel({ tab: 'mcp' })
     expect(activeGroup(container)).toBe('Integrations')
     expect(activeLeaf(container)).toBe('MCP Servers')
+    expect(leafBtns(container).map((b) => b.textContent)).toEqual(['MCP Servers'])
   })
 
   it('clicking a group lands on its first leaf and remembers the last visited leaf', async () => {
     const { container } = renderPanel({ tab: 'general' })
 
-    clickBtn(() => groupBtns(container), 'Integrations')
-    await waitFor(() => expect(activeLeaf(container)).toBe('MCP Servers'))
+    clickBtn(() => groupBtns(container), 'Behavior')
+    await waitFor(() => expect(activeLeaf(container)).toBe('Skills'))
 
-    clickBtn(() => leafBtns(container), 'Plugins')
-    await waitFor(() => expect(activeLeaf(container)).toBe('Plugins'))
+    clickBtn(() => leafBtns(container), 'Hooks')
+    await waitFor(() => expect(activeLeaf(container)).toBe('Hooks'))
 
     // Away and back: the group reopens on the leaf last visited in it.
     clickBtn(() => groupBtns(container), 'General')
     await waitFor(() => expect(activeLeaf(container)).toBe('General'))
-    clickBtn(() => groupBtns(container), 'Integrations')
-    await waitFor(() => expect(activeLeaf(container)).toBe('Plugins'))
+    clickBtn(() => groupBtns(container), 'Behavior')
+    await waitFor(() => expect(activeLeaf(container)).toBe('Hooks'))
   })
 
   it('a fresh nonce in tabRequest switches to the requested tab even while mounted', async () => {
@@ -880,41 +806,60 @@ describe('SettingsPanel grouped tab nav', () => {
   })
 })
 
-describe('SettingsPanel plugins tab — per-session enabled state', () => {
-  /** A command tagged `(plugA)` / `(plugB)` groups it under that plugin —
-   *  the tag must ALSO appear in the reloadPlugins response (pluginNames),
-   *  else keyFor() classifies it built-in. */
-  const taggedCommand = (plugin: string) => ({
-    name: `skill-${plugin}`,
-    description: `(${plugin}) A bundled skill`,
-    argumentHint: '',
-  }) as unknown as SlashCommand
-
-  const renderPluginsTab = (session: SessionInfo) => {
-    const panel = renderPanel({
-      session,
-      tab: 'plugins',
-      commands: [taggedCommand('plugA'), taggedCommand('plugB')],
-    })
-    const dotEl = (cardName: string) =>
-      [...panel.container.querySelectorAll('.settings-card')]
-        .find((el) => el.querySelector('.settings-card-name')?.textContent === cardName)
-        ?.querySelector<HTMLElement>('.settings-card-dot')
-    return {
-      ...panel,
-      // Cards only exist once the reload POST has landed (it supplies the
-      // plugin name→meta map).
-      open: async () => {
-        const reload = [...panel.container.querySelectorAll('button')].find(
-          (b) => b.textContent === 'Reload plugins',
-        )!
-        fireEvent.click(reload)
-        await waitFor(() => expect(panel.container.textContent).toContain('plugA'))
-      },
-      dotVar: (cardName: string) => dotEl(cardName)?.style.getPropertyValue('--dot'),
-      dotFollows: (cardName: string) => dotEl(cardName)?.hasAttribute('data-follow') ?? false,
-    }
+describe('SettingsPanel General tab — plugin-declared session settings', () => {
+  const memoryPlugin: AppPluginClientInfo = {
+    id: 'memory.claude-react-web',
+    host: 'web',
+    pendingUpdate: false,
+    name: { en: 'Memory', zh: '记忆' },
+    version: '1.0.0',
+    enabled: true,
+    runtimeState: 'active',
+    declaredPermissions: [],
+    grantedPermissions: [],
+    permissionRequired: false,
+    compatible: true,
+    sourceMode: 'store',
+    secretsBackend: 'none',
+    contributions: {
+      commands: [],
+      contextMenus: [],
+      actions: [],
+      configuration: { properties: [] },
+      statusIndicators: [],
+      widgets: [],
+      mentionSources: [],
+      panels: [],
+      headerChips: [],
+      sessionBadges: [],
+      transcriptImporters: [],
+      memorySources: [],
+      memoryStores: [],
+      sessionSettings: [{
+        id: 'memory.claude-react-web.memory',
+        title: { en: 'Memory', zh: '记忆' },
+        description: 'Per-session memory controls',
+        properties: [
+          {
+            key: 'autoMemoryEnabled',
+            type: 'boolean',
+            title: 'Auto-memory',
+            description: 'Store and recall',
+            default: true,
+          },
+        ],
+      }],
+      settingsPages: [],
+      toolServers: [],
+      contributionSources: [],
+      diagnostics: [],
+    },
   }
+
+  const groupTitles = (container: HTMLElement) =>
+    [...container.querySelectorAll('.settings-group')].map(
+      (g) => g.querySelector('.settings-group-head h4')?.textContent,
+    )
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -926,47 +871,32 @@ describe('SettingsPanel plugins tab — per-session enabled state', () => {
       if (url === '/config') return Promise.resolve({ models: [] })
       return Promise.resolve({})
     })
-    ;(api.post as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/contribution-sources/reload')) {
-        return Promise.resolve({
-          result: {
-            plugins: [
-              { name: 'plugA', path: '/fake/plugA' },
-              { name: 'plugB', path: '/fake/plugB' },
-            ],
-          },
-        })
-      }
-      return Promise.resolve({})
-    })
+    vi.mocked(api.post).mockResolvedValue({ session: mkSession() })
   })
 
-  it('derives the initial dot from the materialized session subset (plugA pinned on, plugB off)', async () => {
-    const view = renderPluginsTab(
-      { id: 's1', running: true, terminated: false, enabledPlugins: ['plugA@mp1'] } as unknown as SessionInfo,
+  it('renders a contributed section in General and patches the plugin-settings route', async () => {
+    const { container } = renderPanel({ tab: 'general', plugins: [memoryPlugin] })
+    expect(groupTitles(container)).toContain('Memory')
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Auto-memory"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/sessions/s1/plugin-settings/memory.claude-react-web', {
+        autoMemoryEnabled: false,
+      }),
     )
-    await view.open()
-    expect(view.dotVar('plugA')).toBe('var(--plugin-active)')
-    expect(view.dotFollows('plugA')).toBe(false)
-    expect(view.dotVar('plugB')).toBe('var(--plugin-inactive)')
-    expect(view.dotFollows('plugB')).toBe(false)
+    expect(api.post).not.toHaveBeenCalledWith('/sessions/s1/memory', expect.anything())
   })
 
-  it('renders an undefined subset as the hollow follows-marketplace dot, not a state claim', async () => {
-    // The unpinned session follows the marketplace toggle — its live state is
-    // not observable client-side (the global ripple applies live without
-    // materializing), so the dot must assert nothing.
-    const view = renderPluginsTab({ id: 's1', running: true, terminated: false } as unknown as SessionInfo)
-    await view.open()
-    expect(view.dotFollows('plugA')).toBe(true)
-    expect(view.dotFollows('plugB')).toBe(true)
+  it('renders no hardcoded Memory block when no plugin contributes session settings', () => {
+    const { container } = renderPanel({ tab: 'general' })
+    expect(groupTitles(container)).not.toContain('Memory')
   })
 })
 
 describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () => {
-  // The projected native frame: plugins supported (the T6 capability flip) and
-  // hooks supported (the engine runs the session-scoped config plus plugin
-  // sources); memory explicit false. The gate convention is
+  // The projected native frame: hooks supported (the engine runs the
+  // session-scoped config plus plugin sources). The gate convention is
   // `!== false`, so a legacy frame (booleans undefined) stays claude-compatible
   // — pinned in its own tests below.
   const nativeSession = {
@@ -974,30 +904,17 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     provider: 'native',
     running: true,
     terminated: false,
-    pluginsSupported: true,
     hooksSupported: true,
-    memorySupported: false,
   } as unknown as SessionInfo
   const claudeSession = {
     id: 's1',
     provider: 'claude',
     running: true,
     terminated: false,
-    pluginsSupported: true,
     hooksSupported: true,
-    memorySupported: true,
   } as unknown as SessionInfo
 
-  const leaves = (container: HTMLElement) =>
-    [...container.querySelectorAll<HTMLButtonElement>('.settings-tab-leaves button')].map((b) => b.textContent)
   const notice = (container: HTMLElement) => container.querySelector('.locked-feature-notice')
-  const switchEl = (container: HTMLElement, label: string) =>
-    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
-  /** The `.settings-group` box whose head title matches exactly. */
-  const findGroup = (container: HTMLElement, title: string) =>
-    [...container.querySelectorAll('.settings-group')].find(
-      (g) => g.querySelector('.settings-group-head h4')?.textContent === title,
-    )
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -1012,68 +929,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
       return Promise.resolve({})
     })
     ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValue({})
-  })
-
-  // ── Plugins tab: show-but-locked (the leaf is no longer hidden) ──
-
-  it('keeps the Plugins leaf visible for a native session', async () => {
-    const { container } = renderPanel({ session: nativeSession, tab: 'mcp' })
-    await waitFor(() => expect(container.querySelector('.settings-tab-leaves')).not.toBeNull())
-    expect(leaves(container)).toEqual(['MCP Servers', 'Plugins'])
-  })
-
-  it('keeps the Plugins leaf for a claude session', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'mcp' })
-    await waitFor(() => expect(container.querySelector('.settings-tab-leaves')).not.toBeNull())
-    expect(leaves(container)).toEqual(['MCP Servers', 'Plugins'])
-  })
-
-  it('a Plugins deep link on a plugins-locked frame lands on the locked tab with the notice and never reloads plugins', async () => {
-    // Native projects pluginsSupported: true now; the lock gate itself is
-    // exercised on a frame whose plugins boolean is false (the `!== false`
-    // convention, same as the single-false-boolean test below).
-    const session = { ...nativeSession, pluginsSupported: false } as SessionInfo
-    const { container } = renderPanel({ session, tab: 'plugins' })
-    await waitFor(() =>
-      expect(container.querySelector('.settings-tab-leaves .active')?.textContent).toBe('Plugins'),
-    )
-    expect(notice(container)?.textContent).toContain('not supported by the native provider')
-    // No dead controls behind the notice: the reload/browse actions are gone.
-    expect(container.textContent).not.toContain('Reload plugins')
-    expect(container.textContent).not.toContain('Browse plugins')
-    // Let the deferred auto-reload effect (setTimeout 0) run if it were armed.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)) })
-    const reloadCalls = (api.post as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) =>
-      String(url).endsWith('/plugins/reload'),
-    )
-    expect(reloadCalls).toHaveLength(0)
-  })
-
-  it('clicking the Plugins leaf on a plugins-locked frame shows the locked notice', async () => {
-    const session = { ...nativeSession, pluginsSupported: false } as SessionInfo
-    const { container } = renderPanel({ session, tab: 'mcp' })
-    await waitFor(() => expect(container.querySelector('.settings-tab-leaves')).not.toBeNull())
-    const pluginsLeaf = [...container.querySelectorAll<HTMLButtonElement>('.settings-tab-leaves button')]
-      .find((b) => b.textContent === 'Plugins')!
-    fireEvent.click(pluginsLeaf)
-    await waitFor(() => expect(notice(container)).not.toBeNull())
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)) })
-    const reloadCalls = (api.post as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) =>
-      String(url).endsWith('/plugins/reload'),
-    )
-    expect(reloadCalls).toHaveLength(0)
-  })
-
-  it('native plugins tab renders the live panel, no notice (the T6 capability flip)', async () => {
-    const { container } = renderPanel({ session: nativeSession, tab: 'plugins' })
-    await waitFor(() => expect(container.textContent).toContain('Reload plugins'))
-    expect(notice(container)).toBeNull()
-  })
-
-  it('claude plugins tab renders the live panel, no notice', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'plugins' })
-    await waitFor(() => expect(container.textContent).toContain('Reload plugins'))
-    expect(notice(container)).toBeNull()
   })
 
   // ── Hooks tab ──
@@ -1101,75 +956,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     const { container } = renderPanel({ session: mkSession(), tab: 'hooks' })
     await waitFor(() => expect(container.textContent).toContain('Configured Hooks'))
     expect(notice(container)).toBeNull()
-  })
-
-  // ── Memory section (General tab) ──
-
-  it('native memory controls are disabled with the notice', async () => {
-    const { container } = renderPanel({ session: nativeSession, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    const memoryGroup = findGroup(container, 'Memory')!
-    expect(memoryGroup, 'Memory group stays visible').toBeDefined()
-    expect(memoryGroup.querySelector('.locked-feature-notice')?.textContent).toContain('not supported by the native provider')
-    expect(switchEl(container, 'Auto-memory')!.disabled).toBe(true)
-    expect(switchEl(container, 'Background memory consolidation')!.disabled).toBe(true)
-    const dirInput = container.querySelector<HTMLInputElement>('input[id$="-memory-dir"]')!
-    expect(dirInput.disabled).toBe(true)
-  })
-
-  it('claude memory controls are enabled, no notice', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Auto-memory')!.disabled).toBe(false)
-    expect(switchEl(container, 'Background memory consolidation')!.disabled).toBe(false)
-    expect(container.querySelector<HTMLInputElement>('input[id$="-memory-dir"]')!.disabled).toBe(false)
-    expect(notice(container)).toBeNull()
-  })
-
-  it('legacy frame (booleans undefined): memory controls stay enabled', async () => {
-    const { container } = renderPanel({ session: mkSession(), tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Auto-memory')!.disabled).toBe(false)
-    expect(notice(container)).toBeNull()
-  })
-
-  it('unset memory switches render the effective default (on) and toggle off in one click', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    const auto = switchEl(container, 'Auto-memory')!
-    const dream = switchEl(container, 'Background memory consolidation')!
-    expect(auto.getAttribute('aria-checked')).toBe('true')
-    expect(dream.getAttribute('aria-checked')).toBe('true')
-    expect(container.textContent).toContain('Not set (enabled by default).')
-    fireEvent.click(auto)
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/sessions/s1/memory', { autoMemoryEnabled: false }))
-    // The write disables both controls while in flight; wait for it to clear.
-    await waitFor(() => expect(dream.disabled).toBe(false))
-    fireEvent.click(dream)
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/sessions/s1/memory', { autoDreamEnabled: false }))
-  })
-
-  it('explicitly disabled memory switches render off', async () => {
-    const session = {
-      ...claudeSession,
-      memory: { autoMemoryEnabled: false, autoDreamEnabled: false },
-    } as SessionInfo
-    const { container } = renderPanel({ session, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Auto-memory')!.getAttribute('aria-checked')).toBe('false')
-    expect(switchEl(container, 'Background memory consolidation')!.getAttribute('aria-checked')).toBe('false')
-  })
-
-  // ── Each surface gates on its OWN boolean, not a shared provider check ──
-
-  it('a single false boolean locks only its own surface', async () => {
-    const session = { ...claudeSession, memorySupported: false } as SessionInfo
-    const { container } = renderPanel({ session, tab: 'general' })
-    await waitFor(() => expect(container.textContent).toContain('Live controls'))
-    expect(switchEl(container, 'Auto-memory')!.disabled).toBe(true)
-    expect(findGroup(container, 'Memory')!.querySelector('.locked-feature-notice')).not.toBeNull()
   })
 
   // ── Usage tab is native-only: no account / plan surfaces ──

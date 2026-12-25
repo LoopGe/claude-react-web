@@ -106,11 +106,9 @@ function OrbPopover({
   // Detailed breakdown — mounted == open, so the hook fetches on mount and
   // refetches on each retry; DISABLED sessions (dormant / terminated) are
   // gated off — the endpoint is a live-Query control read that would 4xx
-  // forever (SettingsPanel gates the same read; ContextComposition's doc
-  // promises a resume hint there instead of a dead retry). Merged
-  // lite-first so the live numbers always win on shared fields and the
-  // categories ride in from the detailed payload; the same merge shape as
-  // SettingsPanel's Context tab.
+  // forever. Merged lite-first so the live numbers always win on shared
+  // fields and the categories ride in from the detailed payload (same merge
+  // shape as the side-panel Context page).
   const { detailed, loading, error, retry } = useDetailedContextUsage(sessionId, !disabled)
   const mergedUsage = useMemo<ContextUsage | null>(
     () => (detailed || usage ? { ...detailed, ...usage } : null),

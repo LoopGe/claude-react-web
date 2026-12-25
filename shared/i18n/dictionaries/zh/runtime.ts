@@ -37,7 +37,6 @@ export const zh = {
   'settings.mcpReconnected': '已重新连接 MCP 服务器“{name}”',
   'settings.mcpReconnectUnconfirmed': '重新连接未恢复 MCP 服务器“{name}”',
   'settings.mcpReconnectRequested': '已请求重新连接 MCP 服务器“{name}”',
-  'settings.pluginsReloadFailed': '无法重新加载插件：{message}',
   'settings.skillsReloadFailed': '无法重新加载技能：{message}',
   'settings.mcpAdded': '已添加 MCP 服务器“{name}”',
   'settings.mcpAddFailed': '无法添加 MCP：{message}',
@@ -74,6 +73,8 @@ export const zh = {
   'composer.cutFailed': '剪切失败——请改用 Ctrl+X。',
   'composer.copyFailed': '复制失败——请改用 Ctrl+C。',
   'composer.pasteFailed': '粘贴失败——请改用 Ctrl+V。',
+
+  'terminal.pasteFailed': '粘贴失败——请改用 Ctrl+V。',
 
   'profile.loadSessionsFailed': '无法加载会话：{message}',
   'profile.switchFailed': '无法切换配置档：{message}',

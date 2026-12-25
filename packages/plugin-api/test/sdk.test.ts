@@ -24,7 +24,7 @@ describe('plugin SDK v2', () => {
       contributes: {},
     })
     expect(manifest.id).toBe('com.example.hello')
-    expect(PLUGIN_API_VERSION).toBe('2.7.0')
+    expect(PLUGIN_API_VERSION).toBe('2.8.0')
   })
 
   it('rejects a v1 manifest and a manifest without a runtime entry', () => {

@@ -2,7 +2,8 @@
 //
 // The Windows counterpart to the Bash tool: one fresh `powershell.exe`
 // process per call, cwd = the session working directory, bounded output,
-// tree-kill on timeout/abort, and the same backgroundable shell contract.
+// abort tree-kill, foreground-timeout promotion to the background, and the
+// same backgroundable shell contract.
 //
 // `-Command` is passed as ONE argv element (no cmd.exe quoting layer). The
 // UTF-8 preamble mirrors DSH's pwsh executor: Windows PowerShell 5.1 writes
@@ -17,10 +18,8 @@ import { ToolInputError, type ToolDef } from './types.js'
 import { sandboxUnavailableText } from '../sandbox-types.js'
 import { withSandboxEscalationSchema } from '../../../../shared/sandbox-escalation.js'
 import { CappedOutput, HEAD_CHARS, TAIL_CHARS, TRUNCATION_MARK } from './process-output.js'
+import { armForegroundWait, resolveTimeoutMs, TIMEOUT_MS_DESCRIPTION } from './shell-timeout.js'
 import { spawnTracked } from '../../../process-tree.js'
-
-const DEFAULT_TIMEOUT_MS = 120_000
-const MAX_TIMEOUT_MS = 600_000
 
 export const ENCODING_PREAMBLE =
   '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [System.Text.UTF8Encoding]::new($false); '
@@ -133,14 +132,15 @@ export const powershellTool: ToolDef<PowerShellInput> = {
           'Examples: "Get-Location" → "show the working directory"; "Get-ChildItem" → "list directory contents".',
       },
       command: { type: 'string', description: 'The PowerShell command to run.' },
-      timeout_ms: { type: 'number', description: `Kill the command after this many ms. Defaults to ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS}.` },
+      timeout_ms: { type: 'number', description: TIMEOUT_MS_DESCRIPTION },
       run_in_background: {
         type: 'boolean',
         description:
           'Set to true to run this command in the background: the call returns immediately with a task id ' +
           'instead of waiting. The command then reports its own output and exit through a completion ' +
           'notification, so do not follow it with a sleep loop or a poll. Use for long-running commands ' +
-          '(servers, watches) so the turn can continue. Anything left behind when the call ends ' +
+          '(servers, watches) so the turn can continue. A background command has no timeout — stop it with ' +
+          'TaskStop if needed. Anything left behind when the call ends ' +
           '(Start-Process, background jobs) is killed, so use this flag instead of detaching processes. Defaults to false.',
       },
     },
@@ -154,7 +154,7 @@ export const powershellTool: ToolDef<PowerShellInput> = {
   validate: validatePowerShellInput,
   async run(input, ctx) {
     validatePowerShellInput(input)
-    const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(1, Math.floor(input.timeout_ms ?? DEFAULT_TIMEOUT_MS)))
+    const timeoutMs = resolveTimeoutMs(input.timeout_ms)
     let argv = [powershellPath(), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `${ENCODING_PREAMBLE}${input.command}`]
     let env = process.env
     if (ctx.sandbox) {
@@ -183,7 +183,7 @@ export const powershellTool: ToolDef<PowerShellInput> = {
       const settle = (result: { text: string; isError?: boolean; exitCode?: number }) => {
         if (settled) return
         settled = true
-        clearTimeout(timer)
+        if (timer !== undefined) clearTimeout(timer)
         ctx.signal.removeEventListener('abort', onAbort)
         tracked.dispose()
         resolvePromise(result)
@@ -203,14 +203,20 @@ export const powershellTool: ToolDef<PowerShellInput> = {
         stderr.push(d)
         ctx.onOutput?.('stderr', d)
       })
-      // Settle on the kill, not on 'close': at this point the command has
-      // already been terminated, and waiting for the pipes to drain would let
-      // a long-running child hold the tool call open past its timeout.
-      const timer = setTimeout(() => {
-        timedOut = true
-        kill()
-        settle({ text: `command timed out after ${timeoutMs}ms\n${capToolText(stdout.text() + stderr.text())}`, isError: true })
-      }, timeoutMs)
+      const timer = armForegroundWait({
+        runInBackground: input.run_in_background === true,
+        timeoutMs,
+        hasExited: () => child.exitCode !== null || child.signalCode !== null,
+        ...(ctx.promoteToBackground ? { promoteToBackground: ctx.promoteToBackground } : {}),
+        onDeadline: () => {
+          timedOut = true
+          kill()
+          // Settle on the kill, not on 'close': at this point the command has
+          // already been terminated, and waiting for the pipes to drain would let
+          // a long-running child hold the tool call open past its timeout.
+          settle({ text: `command timed out after ${timeoutMs}ms\n${capToolText(stdout.text() + stderr.text())}`, isError: true })
+        },
+      })
       ctx.signal.addEventListener('abort', onAbort, { once: true })
       child.on('error', (err) => {
         settle({ text: `failed to spawn: ${err.message}`, isError: true })

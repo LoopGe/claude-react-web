@@ -243,13 +243,49 @@ export interface PluginMemorySourceContribution {
 }
 
 /** A plugin-provided READ-ONLY memory store root. The plugin resolves the
- *  directory for a session cwd; the host owns the audit/read surface and never
- *  grants a write exemption inside it. */
+ *  directory for a session cwd; the memory provider's audit surface lists it
+ *  (or the host's fallback audit) and the host never grants a write exemption
+ *  inside it. */
 export interface PluginMemoryStoreContribution {
   /** Local id, e.g. `claude` → registered as `<pluginId>.claude`. */
   id: string
   title: LocalizedText
   description?: LocalizedText
+}
+
+/** A plugin that owns the session auto-memory loop (store/index, prompt
+ *  section, recall, consolidation). Singular per plugin; the handler registers
+ *  through `ctx.memoryProvider` and the host picks ONE active provider by
+ *  priority (lower wins, tie-break by plugin id). */
+export interface PluginMemoryProviderContribution {
+  /** Local id, e.g. `auto-memory` → registered as `<pluginId>.auto-memory`. */
+  id: string
+  title: LocalizedText
+  description?: LocalizedText
+  /** Lower wins when several enabled plugins register a provider. Default 1000. */
+  priority?: number
+}
+
+export interface PluginSessionSettingsProperty {
+  /** Plugin-local key inside the declaring plugin's session-settings map. */
+  key: string
+  type: 'boolean' | 'string' | 'enum'
+  title: LocalizedText
+  description?: LocalizedText
+  placeholder?: LocalizedText
+  default?: boolean | string
+  /** Allowed values for type `enum` (non-empty unique strings). */
+  enum?: string[]
+}
+
+/** A per-session settings section the host renders in Session Settings from a
+ *  plugin declaration. Values persist per session under the plugin id. */
+export interface PluginSessionSettingsContribution {
+  /** Local id, e.g. `memory` → `<pluginId>.memory`. */
+  id: string
+  title: LocalizedText
+  description?: LocalizedText
+  properties: PluginSessionSettingsProperty[]
 }
 
 /** A per-plugin configuration page rendered by the host inside the Plugin
@@ -325,6 +361,8 @@ export interface PluginContributions {
   transcriptImporters?: PluginTranscriptImporterContribution[]
   memorySources?: PluginMemorySourceContribution[]
   memoryStores?: PluginMemoryStoreContribution[]
+  memoryProvider?: PluginMemoryProviderContribution
+  sessionSettings?: PluginSessionSettingsContribution[]
   settingsPages?: PluginSettingsPageContribution[]
   toolServers?: PluginToolServerContribution[]
   contributionSources?: PluginContributionSourceContribution[]
@@ -349,6 +387,10 @@ export interface ResolvedPluginContributions {
   transcriptImporters: PluginTranscriptImporterContribution[]
   memorySources: PluginMemorySourceContribution[]
   memoryStores: PluginMemoryStoreContribution[]
+  /** Present only when the manifest declares `contributes.memoryProvider`;
+   *  `id` is qualified to `<pluginId>.<local>`. */
+  memoryProvider?: PluginMemoryProviderContribution
+  sessionSettings: PluginSessionSettingsContribution[]
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
   contributionSources: PluginContributionSourceContribution[]

@@ -9,9 +9,9 @@
 
 import type { SdkAgentPermissionMode } from './permission-modes.js'
 import type { TeamMessageOrigin } from './team.js'
+import type { PluginSessionSettingsMap } from './app-plugins/session-settings.js'
 import {
   firstPartyOverridesForCreate,
-  type SessionMemorySettings,
   type ThinkingSetting,
 } from './session-info.js'
 
@@ -143,7 +143,7 @@ export interface SessionSpawnSnapshot {
   fastMode?: boolean
   taskBudget?: { total: number }
   additionalDirectories?: string[]
-  memory?: SessionMemorySettings
+  pluginSettings?: PluginSessionSettingsMap
   mcpServerNames?: string[]
   enabledPlugins?: string[]
   firstPartyTools?: Record<string, boolean | null>
@@ -420,7 +420,7 @@ export interface AutomationCompositionSource {
   fastMode?: boolean
   taskBudget?: { total: number }
   additionalDirectories?: string[]
-  memory?: SessionMemorySettings
+  pluginSettings?: PluginSessionSettingsMap
   mcpServerNames?: string[]
   enabledPlugins?: string[]
   firstPartyTools?: Record<string, boolean | null>
@@ -453,7 +453,11 @@ export function sessionSpawnSnapshotFromSession(
   if (session.additionalDirectories !== undefined) {
     snapshot.additionalDirectories = [...session.additionalDirectories]
   }
-  if (session.memory !== undefined) snapshot.memory = { ...session.memory }
+  if (session.pluginSettings !== undefined) {
+    snapshot.pluginSettings = Object.fromEntries(
+      Object.entries(session.pluginSettings).map(([pluginId, settings]) => [pluginId, { ...settings }]),
+    )
+  }
   if (session.mcpServerNames !== undefined) snapshot.mcpServerNames = [...session.mcpServerNames]
   if (session.enabledPlugins !== undefined) snapshot.enabledPlugins = [...session.enabledPlugins]
   const firstParty = firstPartyOverridesForCreate(session)

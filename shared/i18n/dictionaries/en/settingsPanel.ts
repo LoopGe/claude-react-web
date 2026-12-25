@@ -4,23 +4,6 @@
 // `common` instead of being copied into both.
 
 export const en = {
-  'memory.fileAria': 'Memory file: {name}',
-  'memory.own': 'This app',
-  'memory.truncated':
-    'Preview truncated at 64 KB ({total} total) — open the file directly to read the rest.',
-  'memory.empty': '(empty file)',
-  'memory.loading': 'Loading memory files…',
-  'memory.noLiveSession': 'No live session — resume this session to inspect its memory store.',
-  'memory.noStore': 'This provider has no app-managed memory store.',
-  'memory.filesTitle': 'Files in this memory store',
-  'memory.offNote': 'Memory is off — existing files are still listed.',
-  'memory.indexTruncated': 'truncated',
-  'memory.noIndex': 'No {name} index yet.',
-  'memory.noTopics': 'No topic files yet.',
-  // Suffix only: the count is rendered on its own so 中文 keeps 3 行 的语序.
-  'memory.linesSuffix.one': 'line',
-  'memory.linesSuffix.other': 'lines',
-
   // ── Drawer shell ──
   'panel.title': 'Session settings',
 
@@ -47,25 +30,13 @@ export const en = {
     'API-side budget the model paces itself against. Applies on the next spawn (auto-recovery resume / fork / clear) — the running session is not affected.',
   'panel.live.nonePlaceholder': '(none)',
 
-  // ── General tab: memory ──
-  'panel.memory.title': 'Memory',
-  'panel.memory.descResume': 'Resume the session to change memory settings.',
-  'panel.memory.desc': 'Auto-memory directory and background consolidation for this session.',
-  'panel.memory.autoTitle': 'Auto-memory',
-  'panel.memory.autoHint':
-    "Lets the assistant read from and write to this project's auto-memory directory; recalled memories appear in the transcript.",
-  'panel.memory.notSetDefault': 'Not set (enabled by default).',
-  'panel.memory.isEnabled': 'Enabled.',
-  'panel.memory.isDisabled': 'Disabled.',
-  'panel.memory.resetDefault': 'Reset (use default)',
-  'panel.memory.dirTitle': 'Memory directory',
-  'panel.memory.dirHintPrefix': 'Overrides the default memory directory (supports',
-  'panel.memory.dirHintSuffix':
-    '). Ignored when pinned in project settings. Clearing the field restores the default.',
-  'panel.memory.dirPlaceholder': '<projects dir>/<this project>/memory/ (default)',
-  'panel.memory.dreamTitle': 'Background memory consolidation',
-  'panel.memory.dreamHint':
-    'Auto-dream: consolidates accumulated memories in the background so recall stays relevant.',
+  // ── General tab: plugin-declared session settings ──
+  'panel.pluginSettings.descResume': 'Resume the session to change these settings.',
+  'panel.pluginSettings.resetDefault': 'Reset (use default)',
+  'panel.pluginSettings.notSet': 'Not set (using default).',
+  'panel.pluginSettings.isEnabled': 'Enabled.',
+  'panel.pluginSettings.isDisabled': 'Disabled.',
+  'panel.pluginSettings.enumPlaceholder': 'Select…',
 
   // ── Appearance tab ──
   'panel.display.title': 'Display',
@@ -79,22 +50,6 @@ export const en = {
   'panel.display.pinnedTitle': 'Show pinned current question header',
   'panel.display.resetInherit': 'Reset (inherit global)',
 
-  // ── Context tab ──
-  'panel.context.title': 'Context usage',
-  'panel.context.desc': "Live usage of this session's context window.",
-  'panel.context.autoCompactOff': 'Auto-compact is off for this session (CLI-reported).',
-  'panel.context.autoCompactMarker': 'The marker shows when the conversation auto-compacts.',
-  'panel.context.autoCompactWhere':
-    "Set the auto-compact window on the New session form, or mid-session with the CLI's /autocompact command.",
-  'panel.context.compositionTitle': 'Context composition',
-  'panel.context.compositionDesc':
-    'Each turn sends the model the whole window: the system prompt (CLAUDE.md, environment info, tool schemas for built-in and MCP tools), discovered skills and agent definitions, memory files, and the conversation so far. The SDK keeps a buffer at the top of the window for auto-compact; whatever is left is free space.',
-  'panel.context.resumeHint': 'Resume the session to load the context breakdown.',
-  'panel.context.detailsTitle': 'Details',
-  'panel.context.detailsDesc': 'Per-agent token cost and the raw usage payload.',
-  'panel.context.agentsSummary': 'Agents: {count}, {tokens}',
-  'panel.context.detailed': 'Detailed breakdown',
-  'panel.context.detailedLoading': 'Detailed breakdown (loading…)',
   'panel.locked.native': 'This feature is not supported by the native provider.',
   'panel.context.loading': 'Loading breakdown…',
   'panel.context.mcpServers': 'MCP servers',
@@ -127,23 +82,6 @@ export const en = {
     "Couldn't refresh the skill token breakdown — showing last known numbers.",
   'panel.skills.loadFailed': "Couldn't load the skill token breakdown —",
   'panel.skills.listError': "Couldn't load the skill list — previews unavailable: {error}",
-
-  // ── Plugins tab ──
-  'panel.plugins.title': 'Plugins',
-  'panel.plugins.desc': 'Skills and agents bundled by the plugins connected to this session.',
-  'panel.plugins.reload': 'Reload plugins',
-  'panel.plugins.none': 'No plugins loaded',
-  'panel.plugins.followsMarketplace': 'Follows the marketplace enable state',
-  'panel.plugins.skillSuffix.one': 'skill',
-  'panel.plugins.skillSuffix.other': 'skills',
-  'panel.plugins.agentSuffix.one': 'agent',
-  'panel.plugins.agentSuffix.other': 'agents',
-  'panel.plugins.toolSuffix.one': 'tool',
-  'panel.plugins.toolSuffix.other': 'tools',
-  'panel.plugins.toggleFailed': "Couldn't toggle plugin: {error}",
-  'panel.marketplaceTitle': 'Marketplace',
-  'panel.marketplaceDesc': 'Browse and install plugins from registered marketplaces.',
-  'panel.browsePlugins': 'Browse plugins',
 
   // ── Tools tab ──
   'panel.tools.title': "Built-in tool surface",
@@ -193,15 +131,13 @@ export const en = {
   'panel.mcp.copy': 'Copy',
   'panel.mcp.runInTerminal': 'Run it in a terminal to see the actual error.',
   'panel.mcp.checkEndpoint': 'Check that this endpoint is reachable and its token is valid.',
+  'panel.mcp.toolSuffix.one': 'tool',
+  'panel.mcp.toolSuffix.other': 'tools',
 
-  // ── Shared card vocabulary (MCP + plugins + first-party) ──
+  // ── Shared card vocabulary (MCP + first-party) ──
   'panel.updating': 'updating',
   'panel.collapse': 'Collapse',
   'panel.expand': 'Expand',
-
-  // ── Marketplace overlay ──
-  'panel.marketplaceAria': 'Plugin Marketplace',
-  'panel.marketplaceHeading': 'Plugin Marketplace',
 
   // ── Session skill policy card ──
   'panel.skillOpt.inherit': 'Inherit (use global)',

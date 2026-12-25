@@ -12,7 +12,12 @@ import { isValidEffortId, type ReasoningEffortId } from '../shared/model-capabil
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
-import { coerceThinkingSetting, type ActiveWorktreeInfo, type SessionMemorySettings, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
+import { coerceThinkingSetting, type ActiveWorktreeInfo, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
+import {
+  SESSION_SETTING_STRING_MAX,
+  hasControlChars,
+  type PluginSessionSettingsMap,
+} from '../shared/app-plugins/session-settings.js'
 import { migrateLegacyGitToolsKey } from '../shared/first-party.js'
 import { isValidTeamMemberName, TEAM_LEAD_NAME } from '../shared/team.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
@@ -53,10 +58,10 @@ export interface SessionMeta {
    *  on re-spawn (resume / restart). Only the intent is persisted — the
    *  SDK's runtime fast_mode_state is re-reported after respawn. */
   fastMode?: boolean
-  /** Per-session auto-memory settings (enable / directory / auto-dream).
-   *  Re-applied to the SDK via applyFlagSettings on every re-spawn. The
-   *  whole object is undefined when no memory key has been pinned. */
-  memory?: SessionMemorySettings
+  /** Explicit per-session plugin settings (`contributes.sessionSettings`),
+   *  keyed by plugin id then property key. Legacy `memory` records are
+   *  migrated here on load (see `memory.claude-react-web`). */
+  pluginSettings?: PluginSessionSettingsMap
   /** User intent: reasoning effort level (an opaque model-declared id).
    *  Re-applied to the SDK on re-spawn (resume / restart / fork). */
   effortLevel?: ReasoningEffortId
@@ -181,7 +186,7 @@ export const SESSION_META_KEYS = [
   'title',
   'betas',
   'fastMode',
-  'memory',
+  'pluginSettings',
   'effortLevel',
   'thinking',
   'taskBudget',
@@ -288,7 +293,14 @@ export function parseSessionMeta(raw: unknown): SessionMeta | null {
       r.additionalDirectories,
     ),
     fastMode: typeof r.fastMode === 'boolean' ? r.fastMode : undefined,
-    memory: coerceMemory(r.memory),
+    pluginSettings: (() => {
+      const explicit = coercePluginSettings(r.pluginSettings)
+      const legacy = coerceLegacyMemory(r.memory)
+      if (!legacy) return explicit
+      const out: PluginSessionSettingsMap = { ...(explicit ?? {}) }
+      out[LEGACY_MEMORY_PLUGIN_ID] = { ...legacy, ...(out[LEGACY_MEMORY_PLUGIN_ID] ?? {}) }
+      return out
+    })(),
     effortLevel: isValidEffortId(r.effortLevel) ? r.effortLevel : undefined,
     thinking: coerceThinkingSetting(r.thinking),
     taskBudget: coerceTaskBudget(r.taskBudget),
@@ -366,19 +378,51 @@ function coerceHooks(raw: unknown): SessionHooksConfig | undefined {
   return result.ok ? result.value : undefined
 }
 
-/** Narrow untrusted JSON into SessionMemorySettings. Returns undefined
- *  when nothing usable remains — "all keys cleared" and "field absent"
- *  are the same state, so the wholesale upsert in writeStore can never
- *  resurrect a stale value. Exported for session-manager's snapshotMeta,
- *  which normalises the create-body `memory` through the same gate. */
-export function coerceMemory(raw: unknown): SessionMemorySettings | undefined {
+/** Built-in memory plugin id whose per-session settings receive the legacy
+ *  `SessionMeta.memory` keys on load. */
+const LEGACY_MEMORY_PLUGIN_ID = 'memory.claude-react-web'
+
+/** Narrow the legacy `SessionMeta.memory` object into the same boolean/string
+ *  setting shape `pluginSettings` stores. Undefined when nothing usable
+ *  remains. Migrated into `pluginSettings['memory.claude-react-web']` at load
+ *  so the persisted `memory` field disappears on the next save. */
+function coerceLegacyMemory(raw: unknown): Record<string, boolean | string> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const r = raw as Record<string, unknown>
-  const out: SessionMemorySettings = {}
+  const out: Record<string, boolean | string> = {}
   if (typeof r.autoMemoryEnabled === 'boolean') out.autoMemoryEnabled = r.autoMemoryEnabled
   if (typeof r.autoDreamEnabled === 'boolean') out.autoDreamEnabled = r.autoDreamEnabled
-  if (typeof r.autoMemoryDirectory === 'string' && r.autoMemoryDirectory.trim()) {
-    out.autoMemoryDirectory = r.autoMemoryDirectory.trim()
+  if (typeof r.autoMemoryDirectory === 'string') {
+    const dir = r.autoMemoryDirectory.trim()
+    if (dir && dir.length <= SESSION_SETTING_STRING_MAX && !hasControlChars(dir)) {
+      out.autoMemoryDirectory = dir
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** Narrow untrusted JSON into explicit per-session plugin settings. Only
+ *  boolean/string values survive; empty inner/outer maps collapse to
+ *  undefined so a wholesale upsert cannot resurrect cleared values. Exported
+ *  for session-manager's snapshotMeta. */
+export function coercePluginSettings(raw: unknown): PluginSessionSettingsMap | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: PluginSessionSettingsMap = {}
+  for (const [pluginId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!pluginId || !value || typeof value !== 'object' || Array.isArray(value)) continue
+    const inner: Record<string, boolean | string> = {}
+    for (const [key, setting] of Object.entries(value as Record<string, unknown>)) {
+      if (!key) continue
+      if (typeof setting === 'boolean') inner[key] = setting
+      else if (
+        typeof setting === 'string' &&
+        setting.length <= SESSION_SETTING_STRING_MAX &&
+        !hasControlChars(setting)
+      ) {
+        inner[key] = setting
+      }
+    }
+    if (Object.keys(inner).length > 0) out[pluginId] = inner
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -440,7 +484,7 @@ export type SessionMetaSnapshot = Pick<
   | 'title'
   | 'betas'
   | 'additionalDirectories'
-  | 'memory'
+  | 'pluginSettings'
   | 'effortLevel'
   | 'thinking'
   | 'taskBudget'
@@ -534,7 +578,7 @@ export function sessionMetaForSpawn(input: SessionSpawnMetaInput): SessionMetaLi
     title: existingMeta?.title ?? snapshot.title,
     betas: snapshot.betas,
     fastMode: existingMeta?.fastMode,
-    memory: existingMeta?.memory ?? snapshot.memory,
+    pluginSettings: existingMeta?.pluginSettings ?? snapshot.pluginSettings,
     effortLevel: snapshot.effortLevel,
     thinking: snapshot.thinking,
     taskBudget: snapshot.taskBudget,
@@ -600,10 +644,7 @@ export function sessionMetaFromOptions(opts: Options, provider: string): Session
       opts.cwd,
       (opts as { additionalDirectories?: unknown }).additionalDirectories,
     ),
-    // Memory passed at create time (app-level `memory` body field) is the
-    // session's initial memory intent; coerced through the same gate as
-    // persisted metadata.
-    memory: coerceMemory((opts as { memory?: unknown }).memory),
+    pluginSettings: coercePluginSettings((opts as { pluginSettings?: unknown }).pluginSettings),
     // Effort passed at create time (Options.effort) becomes the session's
     // initial effortLevel so a create-time choice persists like the others.
     effortLevel: opts.effort,

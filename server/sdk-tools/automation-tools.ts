@@ -68,14 +68,10 @@ const compositionSchema = z.object({
   fastMode: z.boolean().optional().describe('Enable fast mode on the new session.'),
   taskBudget: z.object({ total: z.number() }).optional().describe('API-side task budget in tokens.'),
   additionalDirectories: z.array(z.string()).optional().describe('Additional accessible directories.'),
-  memory: z
-    .object({
-      autoMemoryEnabled: z.boolean().optional(),
-      autoMemoryDirectory: z.string().optional(),
-      autoDreamEnabled: z.boolean().optional(),
-    })
+  pluginSettings: z
+    .record(z.string(), z.record(z.string(), z.union([z.boolean(), z.string()])))
     .optional()
-    .describe('Per-session auto-memory settings.'),
+    .describe('Per-session plugin settings keyed by plugin id, then property key.'),
   mcpServerNames: z.array(z.string()).optional().describe('MCP server names for the new session.'),
   enabledPlugins: z.array(z.string()).optional().describe('Plugin subset keys; undefined means all enabled.'),
   firstPartyTools: z

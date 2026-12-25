@@ -685,3 +685,142 @@ describe('validateManifest — session badges', () => {
     expect(warnings).toMatch(/sessionBadge id 'dup' is duplicated/)
   })
 })
+
+describe('validateManifest — memory provider and session settings', () => {
+  it('resolves a server-only memory provider and qualifies its id', () => {
+    const r = validateManifest({
+      ...base,
+      runtime: { service: 'dist/service.mjs' },
+      permissions: ['memory.provider'],
+      contributes: {
+        memoryProvider: {
+          id: 'auto-memory',
+          title: { en: 'Auto-memory', zh: '自动记忆' },
+          description: 'Learned memory',
+          priority: 100,
+        },
+      },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.memoryProvider).toEqual({
+      id: 'com.example.plugin.auto-memory',
+      title: { en: 'Auto-memory', zh: '自动记忆' },
+      description: 'Learned memory',
+      priority: 100,
+    })
+  })
+
+  it('requires runtime.service and memory.provider for a memory provider', () => {
+    const noPerm = validateManifest({
+      ...base,
+      runtime: { service: 'dist/service.mjs' },
+      permissions: [],
+      contributes: { memoryProvider: { id: 'auto-memory', title: 'Memory' } },
+    }, opts)
+    expect(noPerm.ok).toBe(false)
+    expect(noPerm.errors.join()).toContain("requires permission 'memory.provider'")
+
+    const noService = validateManifest({
+      ...base,
+      runtime: { client: 'dist/client.mjs' },
+      permissions: ['memory.provider'],
+      contributes: { memoryProvider: { id: 'auto-memory', title: 'Memory' } },
+    }, opts)
+    expect(noService.ok).toBe(false)
+    expect(noService.errors.join()).toContain('contributes.memoryProvider requires runtime.service')
+  })
+
+  it('drops a malformed memory provider with diagnostics', () => {
+    for (const bad of [
+      { id: 'Bad Id', title: 'Memory' },
+      { id: 'auto-memory', title: 'Memory', priority: -1 },
+      { id: 'auto-memory', title: 'Memory', priority: 'high' },
+    ]) {
+      const r = validateManifest({
+        ...base,
+        permissions: ['memory.provider'],
+        contributes: { memoryProvider: bad as never },
+      }, opts)
+      expect(r.ok).toBe(true)
+      expect(r.contributions?.memoryProvider).toBeUndefined()
+      expect(r.warnings.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('resolves sessionSettings sections and their properties', () => {
+    const r = validateManifest({
+      ...base,
+      runtime: { service: 'dist/service.mjs' },
+      contributes: {
+        sessionSettings: [{
+          id: 'memory',
+          title: { en: 'Memory', zh: '记忆' },
+          description: 'Per-session memory controls',
+          properties: [
+            { key: 'autoMemoryEnabled', type: 'boolean', title: 'Auto-memory', default: true },
+            { key: 'autoMemoryDirectory', type: 'string', title: 'Directory', placeholder: '~/memory' },
+            { key: 'mode', type: 'enum', title: 'Mode', enum: ['select', 'off'], default: 'select' },
+          ],
+        }],
+      },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.sessionSettings).toEqual([{
+      id: 'com.example.plugin.memory',
+      title: { en: 'Memory', zh: '记忆' },
+      description: 'Per-session memory controls',
+      properties: [
+        { key: 'autoMemoryEnabled', type: 'boolean', title: 'Auto-memory', default: true },
+        { key: 'autoMemoryDirectory', type: 'string', title: 'Directory', placeholder: '~/memory' },
+        { key: 'mode', type: 'enum', title: 'Mode', enum: ['select', 'off'], default: 'select' },
+      ],
+    }])
+  })
+
+  it('drops invalid sessionSettings properties with diagnostics', () => {
+    const r = validateManifest({
+      ...base,
+      runtime: { service: 'dist/service.mjs' },
+      contributes: {
+        sessionSettings: [{
+          id: 'memory',
+          title: 'Memory',
+          properties: [
+            { key: 'good', type: 'boolean', title: 'Good' },
+            { key: 'Bad Key', type: 'boolean', title: 'Bad key' },
+            { key: 'dup', type: 'boolean', title: 'One' },
+            { key: 'dup', type: 'string', title: 'Two' },
+            { key: 'badType', type: 'number', title: 'Bad type' },
+            { key: 'badDefault', type: 'boolean', title: 'Bad default', default: 'yes' },
+            { key: 'badEnum', type: 'enum', title: 'Bad enum', enum: [] },
+            { key: 'badEnumDefault', type: 'enum', title: 'Bad enum default', enum: ['a'], default: 'b' },
+          ] as never,
+        }],
+      },
+    }, opts)
+    expect(r.ok).toBe(true)
+    expect(r.contributions?.sessionSettings[0].properties.map((p) => p.key)).toEqual(['good', 'dup'])
+    expect(r.warnings.join()).toContain('property key must be a slug')
+    expect(r.warnings.join()).toContain("property 'dup' is duplicated")
+    expect(r.warnings.join()).toContain('unknown type')
+    expect(r.warnings.join()).toContain('default does not match type')
+    expect(r.warnings.join()).toContain('enum must be a non-empty array')
+    expect(r.warnings.join()).toContain('default is not one of its enum values')
+  })
+
+  it('rejects memoryProvider / sessionSettings on a v1 manifest', () => {
+    const r = validateManifest({
+      ...base,
+      manifestVersion: 1,
+      runtime: { service: 'dist/service.mjs' },
+      permissions: ['memory.provider'],
+      contributes: {
+        memoryProvider: { id: 'auto-memory', title: 'Memory' },
+        sessionSettings: [{ id: 'memory', title: 'Memory', properties: [] }],
+      },
+    }, opts)
+    expect(r.ok).toBe(false)
+    expect(r.errors.join()).toContain('contributes.memoryProvider requires manifestVersion 2')
+    expect(r.errors.join()).toContain('contributes.sessionSettings requires manifestVersion 2')
+  })
+})

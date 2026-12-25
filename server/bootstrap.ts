@@ -34,6 +34,7 @@ import { AppPluginManager } from './app-plugins/app-plugin-manager.js'
 import { migrateAppPluginState } from './app-plugins/migrate.js'
 import { resolveAppPluginHostId } from './app-plugins/host-paths.js'
 import { seedBuiltinMarketplace } from './app-plugins/builtin-marketplace.js'
+import { migrateLegacyMemoryConfig } from './app-plugins/memory-config-migration.js'
 import { enableDevMode, isDevRuntime } from './dev-mode.js'
 import { toolServerRegistry } from './tool-servers/registry.js'
 import { registerConfigToolServers } from './sdk-tools/config-tools.js'
@@ -156,6 +157,9 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   // instead of being recorded as seen while the live config missed it.
   let lastConfigRevision = await configRevision(stateDir)
   await loadConfig(stateDir)
+  await migrateLegacyMemoryConfig(stateDir).catch((err) => {
+    log.warn('legacy memory config migration failed:', err)
+  })
 
   const store = new SessionStore({ stateDir })
   const loaded = await store.load()
@@ -389,6 +393,10 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
   // so a rebuild never fires over an in-flight session-scoped plugin command.
   // Wired even when plugins are disabled — the registry is then empty (no blocker).
   sessionManager.setPluginInvocationProbe((id) => appPluginManager.hasInFlightInvocation(id))
+  sessionManager.setPluginSessionSettingsLookup((pluginId) =>
+    appPluginManager.getSessionSettingsContributions(pluginId),
+  )
+  sessionManager.setMemoryProviderConfigLookup((pluginId) => appPluginManager.getConfiguration(pluginId))
 
   // The single default workspace for this process, resolved once. Every
   // surface that advertises or applies a default — GET /api/config,

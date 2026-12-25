@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
-import type { SlashCommand, AgentInfo } from '../types'
+import type { SlashCommand } from '../types'
 
 // Cleanup is registered globally in src/test-setup.ts — do not re-add a
 // per-file afterEach(cleanup) (CLAUDE.md).
@@ -61,10 +61,6 @@ function mkCmd(name: string): SlashCommand {
   return { name, description: `desc-${name}`, argumentHint: '', aliases: [] }
 }
 
-function mkAgent(name: string): AgentInfo {
-  return { name, description: `desc-${name}` }
-}
-
 function emitCommandsChanged(sid: string, commands: SlashCommand[]) {
   const set = listeners.get(sid)
   if (set) for (const fn of set) fn({ kind: 'commands-changed', sessionId: sid, commands })
@@ -81,16 +77,13 @@ function flush(): Promise<void> {
 function cmdCalls(): number {
   return mockGet.mock.calls.filter((c) => String(c[0]).includes('/commands')).length
 }
-function agentCalls(): number {
-  return mockGet.mock.calls.filter((c) => String(c[0]).includes('/agents')).length
-}
 
 // ── Setup ───────────────────────────────────────────────────────────
 
 beforeEach(() => {
   vi.clearAllMocks()
   listeners.clear()
-  mockGet.mockResolvedValue({ commands: [], agents: [] })
+  mockGet.mockResolvedValue({ commands: [] })
 })
 
 afterEach(() => {
@@ -100,18 +93,16 @@ afterEach(() => {
 // ── Tests ───────────────────────────────────────────────────────────
 
 describe('useSessionCatalog', () => {
-  // 1. running mount fetches both; non-running fetches neither
-  it('fetches commands and agents on running mount', async () => {
+  // 1. running mount fetches commands; non-running fetches nothing
+  it('fetches commands on running mount', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return Promise.resolve({ commands: [mkCmd('help')] })
-      if (url.includes('/agents')) return Promise.resolve({ agents: [mkAgent('coder')] })
       return Promise.resolve({})
     })
     const { result } = renderHook(() => useSessionCatalog('s1', true))
     await waitFor(() => expect(result.current.commands).toHaveLength(1))
-    expect(result.current.agents).toHaveLength(1)
     expect(mockGet).toHaveBeenCalledWith('/sessions/s1/commands')
-    expect(mockGet).toHaveBeenCalledWith('/sessions/s1/agents')
+    expect(mockGet).toHaveBeenCalledTimes(1)
   })
 
   it('does not fetch on non-running mount', async () => {
@@ -126,13 +117,13 @@ describe('useSessionCatalog', () => {
       ({ sid, run }) => useSessionCatalog(sid, run),
       { initialProps: { sid: 's1', run: true } },
     )
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1))
     expect(result.current.commands).toEqual([])
     rerender({ sid: 's1', run: false })
     await flush()
     rerender({ sid: 's1', run: true })
     await flush()
-    expect(mockGet).toHaveBeenCalledTimes(2) // no additional fetch
+    expect(mockGet).toHaveBeenCalledTimes(1) // no additional fetch
   })
 
   // 3. session A→B shows B cache/[] immediately; A's late initial doesn't write B
@@ -142,7 +133,6 @@ describe('useSessionCatalog', () => {
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/s1/commands')) return aDeferred.promise
       if (url.includes('/s2/commands')) return bDeferred.promise
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result, rerender } = renderHook(
@@ -171,7 +161,6 @@ describe('useSessionCatalog', () => {
   it('old commands-changed listener retired after session switch', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return Promise.resolve({ commands: [] })
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result, rerender } = renderHook(
@@ -197,7 +186,6 @@ describe('useSessionCatalog', () => {
     const initialDeferred = deferred<{ commands: SlashCommand[] }>()
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return initialDeferred.promise
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result, rerender } = renderHook(
@@ -214,7 +202,6 @@ describe('useSessionCatalog', () => {
     const refetchDeferred = deferred<{ commands: SlashCommand[] }>()
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return refetchDeferred.promise
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     await act(async () => {
@@ -236,7 +223,6 @@ describe('useSessionCatalog', () => {
   it('non-running refresh clears cache, keeps items, zero GET; running re-GETs', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return Promise.resolve({ commands: [mkCmd('help')] })
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result, rerender } = renderHook(
@@ -258,7 +244,6 @@ describe('useSessionCatalog', () => {
     const refetchDeferred = deferred<{ commands: SlashCommand[] }>()
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return refetchDeferred.promise
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     rerender({ sid: 's1', run: true })
@@ -280,7 +265,6 @@ describe('useSessionCatalog', () => {
         cmdCallIdx++
         return cmdCallIdx === 1 ? initialDeferred.promise : refreshDeferred.promise
       }
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result } = renderHook(() => useSessionCatalog('s1', true))
@@ -311,7 +295,6 @@ describe('useSessionCatalog', () => {
         deferreds.push(d)
         return d.promise
       }
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result } = renderHook(() => useSessionCatalog('s1', true))
@@ -341,7 +324,6 @@ describe('useSessionCatalog', () => {
     const initialDeferred = deferred<{ commands: SlashCommand[] }>()
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return initialDeferred.promise
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result } = renderHook(() => useSessionCatalog('s1', true))
@@ -372,58 +354,12 @@ describe('useSessionCatalog', () => {
     rerender({ sid: 's1', run: true })
     await flush()
     expect(cmdCalls()).toBe(0) // cache hit
-    expect(agentCalls()).toBe(1) // agents cache miss → fetch
-  })
-
-  // 11. commands and agents resources are independent
-  it('commands and agents resources are independent', async () => {
-    mockGet.mockImplementation((url: string) => {
-      if (url.includes('/commands')) return Promise.resolve({ commands: [mkCmd('cmd1')] })
-      if (url.includes('/agents')) return Promise.resolve({ agents: [mkAgent('a1')] })
-      return Promise.resolve({})
-    })
-    const { result } = renderHook(() => useSessionCatalog('s1', true))
-    await waitFor(() => expect(result.current.commands).toEqual([mkCmd('cmd1')]))
-    await waitFor(() => expect(result.current.agents).toEqual([mkAgent('a1')]))
-    // refresh commands — only commands changes
-    const cmdRefresh = deferred<{ commands: SlashCommand[] }>()
-    mockGet.mockImplementation((url: string) => {
-      if (url.includes('/commands')) return cmdRefresh.promise
-      if (url.includes('/agents')) return Promise.resolve({ agents: [mkAgent('a1')] })
-      return Promise.resolve({})
-    })
-    act(() => result.current.refreshCommands())
-    await act(async () => {
-      cmdRefresh.resolve({ commands: [mkCmd('cmd2')] })
-      await Promise.resolve()
-    })
-    await waitFor(() => expect(result.current.commands).toEqual([mkCmd('cmd2')]))
-    expect(result.current.agents).toEqual([mkAgent('a1')]) // unchanged
-    // refresh agents — only agents changes
-    const agentRefresh = deferred<{ agents: AgentInfo[] }>()
-    mockGet.mockImplementation((url: string) => {
-      if (url.includes('/commands')) return Promise.resolve({ commands: [mkCmd('cmd2')] })
-      if (url.includes('/agents')) return agentRefresh.promise
-      return Promise.resolve({})
-    })
-    act(() => result.current.refreshAgents())
-    await act(async () => {
-      agentRefresh.resolve({ agents: [mkAgent('a2')] })
-      await Promise.resolve()
-    })
-    await waitFor(() => expect(result.current.agents).toEqual([mkAgent('a2')]))
-    expect(result.current.commands).toEqual([mkCmd('cmd2')]) // unchanged
-    // WS commands-changed — only commands updated
-    act(() => emitCommandsChanged('s1', [mkCmd('ws-cmd')]))
-    expect(result.current.commands).toEqual([mkCmd('ws-cmd')])
-    expect(result.current.agents).toEqual([mkAgent('a2')]) // unchanged
   })
 
   // 12. request failure keeps items, doesn't fill cache; subsequent refresh retries
   it('request failure keeps items; subsequent refresh retries successfully', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return Promise.resolve({ commands: [mkCmd('cmd1')] })
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result } = renderHook(() => useSessionCatalog('s1', true))
@@ -431,7 +367,6 @@ describe('useSessionCatalog', () => {
     // refresh — fails
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return Promise.reject(new Error('network'))
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     act(() => result.current.refreshCommands())
@@ -441,7 +376,6 @@ describe('useSessionCatalog', () => {
     const retryDeferred = deferred<{ commands: SlashCommand[] }>()
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return retryDeferred.promise
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     act(() => result.current.refreshCommands())
@@ -455,19 +389,16 @@ describe('useSessionCatalog', () => {
   // 13. unmount: deferred response produces no act warning or unhandled rejection
   it('unmount: deferred response produces no act warning or unhandled rejection', async () => {
     const cmdDeferred = deferred<{ commands: SlashCommand[] }>()
-    const agentDeferred = deferred<{ agents: AgentInfo[] }>()
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return cmdDeferred.promise
-      if (url.includes('/agents')) return agentDeferred.promise
       return Promise.resolve({})
     })
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { unmount } = renderHook(() => useSessionCatalog('s1', true))
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1))
     unmount()
     await act(async () => {
       cmdDeferred.resolve({ commands: [mkCmd('late')] })
-      agentDeferred.resolve({ agents: [mkAgent('late')] })
       await Promise.resolve()
     })
     const relevant = errorSpy.mock.calls
@@ -481,7 +412,6 @@ describe('useSessionCatalog', () => {
   it('refresh identity stable across state updates; changes on session/running', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return Promise.resolve({ commands: [mkCmd('cmd1')] })
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { result, rerender } = renderHook(
@@ -489,11 +419,9 @@ describe('useSessionCatalog', () => {
       { initialProps: { sid: 's1', run: true } },
     )
     const firstCmd = result.current.refreshCommands
-    const firstAgent = result.current.refreshAgents
     // initial fetch completes (items/cache/token change)
     await waitFor(() => expect(result.current.commands).toEqual([mkCmd('cmd1')]))
     expect(result.current.refreshCommands).toBe(firstCmd)
-    expect(result.current.refreshAgents).toBe(firstAgent)
     // refresh (token/cache change)
     await act(async () => {
       result.current.refreshCommands()
@@ -503,7 +431,6 @@ describe('useSessionCatalog', () => {
     // change running → new identity
     rerender({ sid: 's1', run: false })
     expect(result.current.refreshCommands).not.toBe(firstCmd)
-    expect(result.current.refreshAgents).not.toBe(firstAgent)
     // change session → new identity
     const afterRun = result.current.refreshCommands
     rerender({ sid: 's2', run: false })
@@ -514,7 +441,6 @@ describe('useSessionCatalog', () => {
   it('hook remount does not inherit previous instance cache', async () => {
     mockGet.mockImplementation((url: string) => {
       if (url.includes('/commands')) return Promise.resolve({ commands: [mkCmd('cmd1')] })
-      if (url.includes('/agents')) return Promise.resolve({ agents: [] })
       return Promise.resolve({})
     })
     const { unmount: unmount1 } = renderHook(() => useSessionCatalog('s1', true))

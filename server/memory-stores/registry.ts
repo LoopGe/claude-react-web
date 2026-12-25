@@ -1,13 +1,13 @@
 // Host registry of plugin-provided read-only memory stores.
 //
-// The native auto-memory port resolves its own writable store plus every
-// registered external store for the session cwd. Core only sees an opaque id,
-// the plugin manifest title and an absolute directory; it never learns which
-// vendor convention produced the path. The registry is process-wide (the
-// memorySourceRegistry precedent): the plugin pool registers into it, the
-// auto-memory port reads from it, and tests pass a fresh instance to either
-// side. Resolution is synchronous — the session spawn / memory-settings path
-// needs the roots without an await.
+// The host memory-loop adapter passes every registered external store for the
+// session cwd to the active memory provider and exposes existing directories
+// as read-only roots. Core only sees an opaque id, the plugin manifest title
+// and an absolute directory; it never learns which vendor convention produced
+// the path. The registry is process-wide (the memorySourceRegistry precedent):
+// the plugin pool registers into it, the host adapter reads from it, and tests
+// pass a fresh instance to either side. Resolution is synchronous — the session
+// spawn / memory-settings path needs the roots without an await.
 
 import { isAbsolute, resolve } from 'node:path'
 import { createLogger } from '../log.js'

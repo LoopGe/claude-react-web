@@ -2,9 +2,9 @@ import type { AgentMessage, AgentUserMessage } from '../agent-message.js'
 import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../history-reader.js'
 import type { SessionMeta } from '../persistence.js'
 import type { ResumableSession } from '../session-types.js'
-import type { ActiveWorktreeInfo, PluginLoadError, SessionMemorySettings, ThinkingSetting } from '../../shared/session-info.js'
+import type { ActiveWorktreeInfo, ThinkingSetting } from '../../shared/session-info.js'
 import type { SandboxStatus } from '../../shared/sandbox.js'
-import type { MemoryExternalStore, MemoryStoreSnapshot } from '../../shared/memory-store.js'
+import type { MemoryExternalStore } from '../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../shared/task-output.js'
 import type { ProviderProfile } from '../config.js'
 import type { StructuredRunRequest, StructuredRunResult } from '../../shared/structured.js'
@@ -32,6 +32,37 @@ export interface ProviderCompactSeed {
 
 export type { SupplementOutcome } from './steering-format.js'
 
+/** Per-session memory loop seam: the host adapter drives the active memory
+ *  provider; the native core only wires the loop at the turn start/end points. */
+export interface ProviderMemoryLoopPort {
+  ready(): Promise<void>
+  roots(): { ownDir: string; external: MemoryExternalStore[] } | null
+  section(signal: AbortSignal): Promise<string | null>
+  recall(input: {
+    queryText: string
+    readPaths: readonly string[]
+    signal: AbortSignal
+  }): Promise<{ text: string; entries: Array<{ path: string }> } | null>
+  turnSettled(): Promise<void> | void
+}
+
+export interface ProviderBackgroundAgentRequest {
+  prompt: string
+  systemSection?: string
+  tools: readonly string[]
+  extraRoots?: { read?: readonly string[]; write?: readonly string[] }
+  model?: 'session' | 'aux'
+  label: string
+  subagentType?: string
+  silentCompletion?: boolean
+  usageCaller?: 'dream' | 'pluginAi'
+}
+
+export interface ProviderBackgroundAgentHandle {
+  runId: string
+  settled: Promise<{ isError: boolean; text: string }>
+}
+
 export interface CreateSessionOptions {
   id: string
   provider?: string
@@ -55,9 +86,9 @@ export interface CreateSessionOptions {
    *  method, so it reaches a session only here at spawn. */
   taskBudget?: { total: number }
   fastMode?: boolean
-  /** Per-session auto-memory intent (SDK Settings keys applied post-spawn
-   *  via applyFlagSettings — the SDK has no spawn-time Options.memory). */
-  memory?: SessionMemorySettings
+  /** Plugin-backed memory loop (per-session host adapter). Absent = no memory
+   *  loop for this session (handle-only unit fixtures). */
+  memoryLoop?: ProviderMemoryLoopPort
 
   /** Effective per-session CLI debug intent (session override ?? global
    *  default). The provider reads this at spawn to decide whether to pass
@@ -138,11 +169,6 @@ export interface CreateSessionOptions {
       model: string
     }
   }) => Promise<boolean>
-  /** Native plugin-contribution load errors (e.g. an MCPB bundle refusal),
-   *  emitted after each plugin discovery commit. The manager folds them into
-   *  the session's pluginErrors surface (parity with the claude pump's
-   *  init-frame plugin_errors). The claude provider ignores it. */
-  onPluginErrors?: (errors: PluginLoadError[]) => void
   /** Provider-owned active worktree (EnterWorktree until ExitWorktree, plus
    *  the resume restore). Fired on real transitions; null = back in the
    *  launch checkout. The manager persists it as last-known and broadcasts a
@@ -376,22 +402,8 @@ export interface ProviderSessionHandle {
   getContextUsageRaw?(opts?: { includePrompt?: boolean }): Promise<unknown>
   /** Resolve one raw context reference to its bounded text/previews. */
   getContextUsagePart?(ref: unknown): Promise<unknown>
-  /** The provider's realpath-validated auto-memory roots (native auto-memory;
-   *  null until the spawn/settings seed settles). The permission broker's
-   *  memory-root exemption engages ONLY when this is non-null, so a directory
-   *  override the core's write-isolation guard rejected (symlink/junction aliases
-   *  included) never grants a silent write allowance. Providers without a
-   *  host-managed memory store omit it (the exemption stays inert). */
-  getAutoMemoryRoots?(): { ownDir: string; external: MemoryExternalStore[] } | null
-  /** Read-only audit snapshot of the host-managed auto-memory store (native).
-   *  Null when the roots never settled (a failed seed / no live session). The
-   *  settings panel renders it as a file list; there is no write counterpart. */
-  getMemoryStore?(): Promise<MemoryStoreSnapshot | null>
-  /** Bounded read of ONE topic file by bare filename under `source`'s root.
-   *  Null when the file is absent; a name with separators, an absolute path or
-   *  a non-`.md` suffix is a 400, and a realpath outside the root is also
-   *  refused before any bytes are returned. `bytes` is the real file size. */
-  readMemoryFileAudit?(source: 'own' | string, filename: string): Promise<{ content: string; truncated: boolean; bytes: number } | null>
+  /** Launch a plugin-initiated background nested agent in this session. */
+  launchBackgroundAgent?(req: ProviderBackgroundAgentRequest): Promise<ProviderBackgroundAgentHandle>
   /** Durable raw-user → skill-instruction pairs for compaction-only history
    *  projection. The manager anchors each canonical body to the original user
    *  UUID without exposing the instruction in UI history or search. */
@@ -481,11 +493,10 @@ export interface ProviderCapabilities {
   supportsResume: boolean
   supportsFork: boolean
   supportsPlugins: boolean
-  /** Selective plugin-SKILL discovery from `enabledPlugins` (the create-dialog
-   *  plugin picker). Distinct from supportsPlugins (plugins as agent
-   *  extensions): native has no plugin agent-extension runtime but consumes
-   *  enabledPlugins to narrow its plugin-skill catalog, so both providers
-   *  support this. */
+  /** Selective contribution-SKILL discovery from `enabledPlugins` (the
+   *  create-dialog plugin picker): the provider narrows its contribution-skill
+   *  catalog by the selection. Distinct from supportsPlugins (contribution
+   *  sources / plugin descriptors). */
   supportsPluginSkills: boolean
   supportsFastMode: boolean
   supportsEffortLevel: boolean
@@ -519,10 +530,6 @@ export interface ProviderCapabilities {
    *  agent-frontmatter sources and the layer-2 events without a native trigger
    *  are called out in the panel, not gated out of it. */
   supportsHooks: boolean
-  /** Auto-memory settings (the flag-settings memory layer). Both providers
-   *  accept the memory keys in applyFlagSettings; native validates the directory
-   *  override through its auto-memory port's realpath resolve. */
-  supportsMemory: boolean
   /** Background tasks survive a server restart. False for native: its workers
    *  die with the process, so the host owns both halves on hydrate — non-terminal
    *  records become 'stopped', and an equivalent reminder is queued as startup
@@ -542,12 +549,6 @@ export interface ProviderCapabilities {
    *  error/withdrawal. When false (claude), attachments are inline base64 and
    *  leases release immediately after dispatch. */
   persistentAttachmentRefs: boolean
-  /** Learned memory lives in the host-managed stateDir store (native): the
-   *  manager resolves its containment roots (`Session.memoryRoots`) so the
-   *  permission broker can exempt memory writes/reads and the dream's
-   *  session-log reads. When false (claude), the CLI manages its own memory in
-   *  its config dir and the host resolves no roots (the exemption stays inert). */
-  hostAutoMemoryStore: boolean
 }
 
 export interface ListResumableOptions {

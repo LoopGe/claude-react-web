@@ -33,6 +33,7 @@ import {
   sessionSpawnSnapshotFromSession,
   type AutomationExecutionStatus,
   type AutomationPromptTarget,
+  type AutomationDenialKind,
   type AutomationRunRecord,
   type AutomationTrigger,
   type AutomationUpdateInput,
@@ -405,11 +406,30 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
     }
   }
 
+  const denialKindLabel = (kind: AutomationDenialKind): string => {
+    switch (kind) {
+      case 'permission':
+        return t('history.denialKind.permission')
+      case 'question':
+        return t('history.denialKind.question')
+      case 'plan-review':
+        return t('history.denialKind.planReview')
+      case 'sandbox-escalation':
+        return t('history.denialKind.sandboxEscalation')
+      case 'elicitation':
+        return t('history.denialKind.elicitation')
+      case 'dialog':
+        return t('history.denialKind.dialog')
+      case 'plugin-approval':
+        return t('history.denialKind.pluginApproval')
+    }
+  }
+
   const triggerSummary = (record: AutomationView): string => {
     const tr = record.trigger
-    if (tr.type === 'at') return t('once', { at: tr.at })
-    if (tr.type === 'every') return t('every', { every: tr.every })
-    return t('cron', { cron: tr.cron })
+    if (tr.type === 'at') return t('trigger.once', { at: tr.at })
+    if (tr.type === 'every') return t('trigger.every', { every: tr.every })
+    return t('trigger.cron', { cron: tr.cron })
   }
 
   const outcomeLabel = (outcome: string | undefined): string => {
@@ -442,12 +462,12 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
     const target = record.action.target
     if (target.kind === 'new-session') {
       return target.title
-        ? t('targetNewSessionTitled', { title: target.title })
-        : t('targetNewSession')
+        ? t('target.newSessionTitled', { title: target.title })
+        : t('target.newSession')
     }
     const session = sessionById.get(target.sessionId)
-    if (!session) return t('targetUnknown')
-    return session.title || t('targetSession', { id: session.id })
+    if (!session) return t('target.unknown')
+    return session.title || t('target.session', { id: session.id })
   }
 
   const compositionSummary = (() => {
@@ -463,7 +483,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
   const executionLabel = (status: AutomationExecutionStatus): string => {
     switch (status) {
       case 'not-started':
-        return t('exec.not-started')
+        return t('exec.notStarted')
       case 'dispatched':
         return t('exec.dispatched')
       case 'running':
@@ -667,7 +687,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
                         {entry.denials.map((denial, idx) => (
                           <li key={`${denial.at}:${idx}`} className="automations-history-denial">
                             <span className="automations-badge automations-badge-denied">
-                              {t(`history.denialKind.${denial.kind}`)}
+                              {denialKindLabel(denial.kind)}
                             </span>
                             {denial.toolName && <span>{denial.toolName}</span>}
                             {denial.serverName && <span>{denial.serverName}</span>}
@@ -725,7 +745,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
               className={`btn automations-trigger-tab${form.targetKind === kind ? ' active' : ''}`}
               onClick={() => selectTargetKind(kind)}
             >
-              {kind === 'session' ? t('form.targetKind.session') : t('form.targetKind.new-session')}
+              {kind === 'session' ? t('form.targetKind.session') : t('form.targetKind.newSession')}
             </button>
           ))}
         </div>
@@ -902,7 +922,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
                 checked={form.clearExpires}
                 onChange={(e) => setForm({ ...form, clearExpires: e.target.checked })}
               />
-              <span>{t('expiresAt', { time: new Date(editingRecord.expiresAt).toLocaleString() })}</span>
+              <span>{t('schedule.expiresAt', { time: new Date(editingRecord.expiresAt).toLocaleString() })}</span>
             </label>
           )}
         </label>
@@ -938,7 +958,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
         <button type="button" className="btn" onClick={closeForm}>
           {t('action.cancel')}
         </button>
-        <button type="submit" className="btn btn-primary" disabled={saving} aria-label={saving ? t('loading') : undefined}>
+        <button type="submit" className="btn btn-primary" disabled={saving} aria-label={saving ? t('list.loading') : undefined}>
           {editingRecord ? t('action.save') : t('action.create')}
         </button>
       </div>
@@ -949,7 +969,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
     <>
       <div className="automations-toolbar">
         {!api.loading && (
-          <span className="automations-hint">{t('subtitle')}</span>
+          <span className="automations-hint">{t('header.subtitle')}</span>
         )}
         <span className="automations-toolbar-spacer" />
         <HoverHint label={t('action.retry')} side="top">
@@ -964,23 +984,23 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
         </HoverHint>
         <button type="button" className="btn btn-primary automations-new-btn" onClick={openCreate}>
           <IconPlus size={14} />
-          {t('new')}
+          {t('header.new')}
         </button>
       </div>
       {api.error && (
         <div className="automations-error" role="alert">
-          <span>{api.error.includes('disabled') ? t('disabled') : t('error.failed', { error: api.error })}</span>
+          <span>{api.error.includes('disabled') ? t('list.disabled') : t('error.failed', { error: api.error })}</span>
           <button type="button" className="btn automations-error-dismiss" onClick={api.clearError}>
             {t('error.dismiss')}
           </button>
         </div>
       )}
       {api.loading ? (
-        <div className="automations-empty">{t('loading')}</div>
+        <div className="automations-empty">{t('list.loading')}</div>
       ) : api.automations.length === 0 ? (
         <div className="automations-empty">
-          <div>{t('empty')}</div>
-          <div className="automations-hint">{t('emptyHint')}</div>
+          <div>{t('list.empty')}</div>
+          <div className="automations-hint">{t('list.emptyHint')}</div>
         </div>
       ) : (
         <div className="automations-list">
@@ -998,7 +1018,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
                 <div className="automations-meta">
                   <span>{triggerSummary(record)}</span>
                   <span className="automations-sep">·</span>
-                  <span>{t('timezone', { tz: record.tz })}</span>
+                  <span>{t('trigger.timezone', { tz: record.tz })}</span>
                   <span className="automations-sep">·</span>
                   <span>{targetLabel(record)}</span>
                 </div>
@@ -1007,26 +1027,26 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
                     {record.status === 'active' && record.nextDueAt !== undefined
                       ? `${t('col.next')}: ${
                           record.nextDueAt <= api.now
-                            ? t('overdue')
-                            : `${new Date(record.nextDueAt).toLocaleString()} (${t('dueIn', {
+                            ? t('schedule.overdue')
+                            : `${new Date(record.nextDueAt).toLocaleString()} (${t('schedule.dueIn', {
                                 duration: formatDuration(record.nextDueAt - api.now),
                               })})`
                         }`
-                      : `${t('col.next')}: ${t('never')}`}
+                      : `${t('col.next')}: ${t('schedule.never')}`}
                   </span>
                   {record.lastOutcome && (
                     <>
                       <span className="automations-sep">·</span>
                       <span title={record.lastOutput ?? ''}>
                         {record.lastOutput
-                          ? t('lastRunOutput', {
+                          ? t('schedule.lastRunOutput', {
                               outcome: outcomeLabel(record.lastOutcome),
-                              time: record.lastRunAt !== undefined ? new Date(record.lastRunAt).toLocaleString() : t('never'),
+                              time: record.lastRunAt !== undefined ? new Date(record.lastRunAt).toLocaleString() : t('schedule.never'),
                               output: record.lastOutput,
                             })
-                          : t('lastRun', {
+                          : t('schedule.lastRun', {
                               outcome: outcomeLabel(record.lastOutcome),
-                              time: record.lastRunAt !== undefined ? new Date(record.lastRunAt).toLocaleString() : t('never'),
+                              time: record.lastRunAt !== undefined ? new Date(record.lastRunAt).toLocaleString() : t('schedule.never'),
                             })}
                       </span>
                     </>
@@ -1034,20 +1054,20 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
                   {record.expiresAt !== undefined && (
                     <>
                       <span className="automations-sep">·</span>
-                      <span>{t('expiresAt', { time: new Date(record.expiresAt).toLocaleString() })}</span>
+                      <span>{t('schedule.expiresAt', { time: new Date(record.expiresAt).toLocaleString() })}</span>
                     </>
                   )}
                   {record.maxRuns !== undefined && (
                     <>
                       <span className="automations-sep">·</span>
-                      <span>{t('maxRunsLabel', { count: record.maxRuns })}</span>
+                      <span>{t('schedule.maxRunsLabel', { count: record.maxRuns })}</span>
                     </>
                   )}
                   {record.lastSessionId !== undefined && record.action.target.kind === 'new-session' && (
                     <>
                       <span className="automations-sep">·</span>
                       <span title={record.lastSessionId}>
-                        {t('lastSession', { id: record.lastSessionId.slice(0, 8) })}
+                        {t('target.lastSession', { id: record.lastSessionId.slice(0, 8) })}
                       </span>
                     </>
                   )}
@@ -1056,7 +1076,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
               <div className="automations-row-actions">
                 {confirmDeleteId === record.id ? (
                   <>
-                    <span className="automations-hint">{t('deleteConfirm', { name: record.name })}</span>
+                    <span className="automations-hint">{t('confirm.delete', { name: record.name })}</span>
                     <button
                       type="button"
                       className="btn btn-danger"
@@ -1154,13 +1174,13 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
   return (
     <Overlay
       variant="modal"
-      ariaLabel={t('title')}
+      ariaLabel={t('header.title')}
       cardClassName="automations-modal"
       open={open}
       onClose={onClose}
     >
       <div className="modal-header">
-        <h3>{t('title')}</h3>
+        <h3>{t('header.title')}</h3>
         <button
           type="button"
           className="btn btn-icon"

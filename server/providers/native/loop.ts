@@ -28,6 +28,7 @@ import type { WireStreamRequest } from './wire/protocol.js'
 import type { FrameContext } from './vocabulary/frame-context.js'
 import type { NativeTaskManager } from './task-manager.js'
 import type { ToolDef, ToolOutcome } from './tools/types.js'
+import { executeToolBatch, executionModeOf, type PreparedCall } from './tool-batch.js'
 import type { NativeSandboxExecution } from './sandbox-types.js'
 import { withoutSandboxEscalationFields, type PermissionEvidence, type SandboxBoundary, type SandboxEscalationGrant } from '../../../shared/sandbox-escalation.js'
 import type { HookDecision, HookEvent } from './hooks/types.js'
@@ -100,6 +101,10 @@ export interface LoopDeps {
   /** Maximum number of model API rounds for this prompt. A final-round
    *  tool_use receives a synthetic error result instead of being executed. */
   maxTurns?: number
+  /** Maximum concurrency-safe tool calls of one assistant message that may
+   *  overlap (DSH `maxParallelToolCalls`). Exclusive calls are barriers and
+   *  never overlap. Default `DEFAULT_MAX_PARALLEL_TOOL_CALLS` (10). */
+  maxParallelToolCalls?: number
   /** Live per-turn facts shared with the session's settlement path (see
    *  TurnStats). Absent for nested runners (structured runs / subagents),
    *  which emit no terminal result and never need an abort settlement. */
@@ -228,6 +233,12 @@ export interface LoopDeps {
    *  rewake Stop hook checks it and terminates instead of re-waking forever.
    *  Absent/false = an ordinary user turn (fresh guard). */
   initialStopHookActive?: boolean
+  /** Teammate identity for the TeammateIdle seam. Present ONLY on an enabled
+   *  teammate session's main turn (teammateName = the member's unique slug,
+   *  teamName = the team root session id); lead, non-team, disabled-team and
+   *  nested Agent/Task turns leave it absent/null, so TeammateIdle never
+   *  dispatches for them. */
+  teammateIdle?: { teammateName: string; teamName: string } | null
 }
 
 /** Per-round facts shared by the beforeRound / recoverRound hooks. `round` is
@@ -334,6 +345,10 @@ export async function runTurn(
   if (deps.maxTurns !== undefined && (!Number.isInteger(deps.maxTurns) || deps.maxTurns <= 0)) {
     throw new Error('maxTurns must be a positive integer')
   }
+  if (deps.maxParallelToolCalls !== undefined
+    && (!Number.isInteger(deps.maxParallelToolCalls) || deps.maxParallelToolCalls <= 0)) {
+    throw new Error('maxParallelToolCalls must be a positive integer')
+  }
   const ctx = frameCtx
   const toolByName = new Map(deps.tools.map((t) => [t.name, t]))
   const appendHistory = (...messages: RequestMessage[]): void => {
@@ -369,6 +384,7 @@ export async function runTurn(
   // A wake turn seeds the guard true (RS §4.4 stopHookActive notification fact).
   let stopHookActive = deps.initialStopHookActive === true
   let stopBlockCount = 0
+  let idleBlockCount = 0
   const initialMessages = Array.isArray(turnInput) ? turnInput : [turnInput]
   appendHistory(...initialMessages)
   deps.onInitialMessagesOwned?.()
@@ -563,6 +579,7 @@ export async function runTurn(
       // API round; additionalContext is the non-error feedback continuation
       // channel (same capped path). An aborted turn is an interrupt, not a
       // model stop — no Stop dispatch (the CLI cancels its stop hooks on abort).
+      let stopAllowsIdle = true
       if (deps.dispatchHook && !deps.suppressStopHook && !signal.aborted) {
         const stopDecision = await deps.dispatchHook('Stop', {
           session_id: ctx.sessionId,
@@ -575,8 +592,11 @@ export async function runTurn(
         // when the merged action is block. The engine merge is sticky-false —
         // any hook's continue:false wins and a later continue:true cannot
         // resurrect continuation (the CLI's preventContinuation short-circuit) —
-        // and the seam consumes that merged fact.
-        if (stopDecision.continue !== false) {
+        // and the seam consumes that merged fact. A Stop hook that forbids
+        // continuation also suppresses the TeammateIdle idle seam for this stop.
+        if (stopDecision.continue === false) {
+          stopAllowsIdle = false
+        } else {
           const feedback: string[] = []
           if (stopDecision.action === 'block') {
             const reason = stopDecision.block?.reason ?? ''
@@ -609,272 +629,68 @@ export async function runTurn(
           }
         }
       }
+      // TeammateIdle seam: a teammate about to go idle dispatches TeammateIdle
+      // only after the Stop hooks allowed the turn to end (CLI parity: it runs
+      // after Stop hooks pass). Exit-2 / block feedback or additionalContext
+      // continues the turn exactly like Stop feedback and shares the same
+      // forced-continuation cap, so a hook cannot loop the teammate forever.
+      // No dispatch for a nested run (no teammateIdle identity + suppressStopHook),
+      // an aborted turn, or a maxTurns-capped round.
+      if (stopAllowsIdle && deps.teammateIdle && deps.dispatchHook && !deps.suppressStopHook && !signal.aborted && !capped) {
+        const idleDecision = await deps.dispatchHook('TeammateIdle', {
+          session_id: ctx.sessionId,
+          cwd: liveCwd(deps),
+          hook_event_name: 'TeammateIdle',
+          teammate_name: deps.teammateIdle.teammateName,
+          team_name: deps.teammateIdle.teamName,
+        }, { signal, hasContext: true })
+        // continue:false overrides exit-2 here too (RS §2.3 parity): the
+        // teammate goes idle without a feedback continuation.
+        if (idleDecision.continue !== false) {
+          const feedback: string[] = []
+          if (idleDecision.action === 'block') {
+            const reason = idleDecision.block?.reason ?? ''
+            feedback.push(reason.trim() !== '' ? reason : 'TeammateIdle hook blocked the teammate from going idle.')
+          }
+          for (const context of idleDecision.additionalContext) {
+            if (context.trim() !== '') feedback.push(context)
+          }
+          if (feedback.length > 0) {
+            stopBlockCount++
+            idleBlockCount++
+            stopHookActive = true
+            if (stopBlockCount > STOP_BLOCK_CAP) {
+              deps.emit({
+                type: 'informational',
+                text: `A TeammateIdle hook blocked the teammate from going idle ${idleBlockCount} consecutive times — overriding and ending turn. `
+                  + 'For TeammateIdle hooks, return success when the teammate is allowed to go idle.',
+                sessionId: ctx.sessionId,
+                uuid: ctx.uuid(),
+                parentToolUseId: ctx.parentToolUseId ?? null,
+              })
+              break
+            }
+            appendHistory({ role: 'user', content: [{ type: 'text', text: feedback.join('\n') }] })
+            continue
+          }
+        }
+      }
       break
     }
-    const results: NeutralToolResult[] = []
-    // Hook feedback accumulated across this round's calls — PreToolUse /
-    // PostToolUse / PostToolUseFailure additionalContext plus the post-tool
-    // exit-2 block reasons; it is injected into the conversation after the tool
-    // results (below) so the next model round sees it. Collected regardless of
-    // each call's allow/deny outcome.
-    const hookContext: string[] = []
-    if (capped) {
-      isError = true
-      finalText = textOf(blocks)
-      for (const call of toolCalls) {
-        results.push({
-          callId: call.id,
-          content: [{ type: 'text', text: `max turns reached (${deps.maxTurns}); tool not executed` }],
-          isError: true,
-        })
-      }
-    }
-    for (const call of toolCalls.slice(results.length)) {
-      // Abort during a previous tool's execution (or its permission): do NOT
-      // run any further tool — an already-aborted signal would park the
-      // permission request forever. Results gathered so far still get their
-      // tool_result frames and history push below.
-      if (signal.aborted) break
-      if (deps.turnStats) deps.turnStats.phase = 'tools'
-      const tool = toolByName.get(call.name)
-      const input = parseToolInput(call.arguments)
-      if (!tool) {
-        results.push({ callId: call.id, content: [{ type: 'text', text: `unknown tool: ${call.name}` }], isError: true })
-        continue
-      }
-      // The tool's sandbox boundary: shared by the PreToolUse hook-allow
-      // control-field handling and the permission evidence below.
-      const boundary: SandboxBoundary = tool.sandboxed ? 'process' : tool.sandboxEscalation === 'operation' ? 'write-fence' : 'none'
-      // PreToolUse hook seam (RS §5): dispatch BEFORE the permission request.
-      // allow/deny short-circuit canUseTool; ask/defer/no-decision enter the
-      // normal permission flow. A denied/blocked tool is never run.
-      // Alias parity (T2 carry-forward): the engine matches the literal
-      // tool_name; Agent/Task/Explore alias normalization belongs to the
-      // matcher seam and is deferred — a matcher naming only one alias does
-      // not yet fire on its siblings.
-      let effectiveInput = input
-      let hookAllow = false
-      let hookDenyMessage: string | undefined
-      if (deps.dispatchHook) {
-        const hookDecision = await deps.dispatchHook('PreToolUse', {
-          session_id: ctx.sessionId,
-          cwd: liveCwd(deps),
-          hook_event_name: 'PreToolUse',
-          tool_name: call.name,
-          tool_input: input,
-          tool_use_id: call.id,
-          ...(deps.agent ? { agent_id: deps.agent.id, agent_type: deps.agent.type } : {}),
-        }, { signal, hasContext: true })
-        for (const context of hookDecision.additionalContext) {
-          if (context.trim() !== '') hookContext.push(context)
-        }
-        if (hookDecision.action === 'block') {
-          hookDenyMessage = hookDecision.block?.reason ?? 'blocked by hook'
-        } else if (hookDecision.action === 'deny') {
-          hookDenyMessage = hookDecision.permission?.message ?? 'denied by hook'
-        } else if (hookDecision.action === 'allow') {
-          const updated = hookDecision.permission?.updatedInput
-          if (updated !== undefined) {
-            const refusal = updatedInputRefusal(tool, updated)
-            if (refusal !== null) hookDenyMessage = refusal
-            else effectiveInput = updated
-          }
-          if (hookDenyMessage === undefined) hookAllow = true
-        }
-        // ask / defer / continue → the normal permission flow below.
-      }
-      if (hookDenyMessage !== undefined) {
-        results.push({ callId: call.id, content: [{ type: 'text', text: hookDenyMessage }], isError: true })
-        continue
-      }
-      let toolInput: Record<string, unknown>
-      let sandboxEscalation: SandboxEscalationGrant | undefined
-      if (hookAllow) {
-        // Hook allow never grants escalation; control fields must not reach
-        // an escalation-capable tool. Other tools' same-named inputs are
-        // ordinary input and pass through.
-        toolInput = boundary !== 'none' ? withoutSandboxEscalationFields(effectiveInput) : effectiveInput
-      } else {
-        const evidence: PermissionEvidence = {
-          ...(tool.readOnlyHint === true ? { readOnlyHint: true } : {}),
-          cwd: liveCwd(deps),
-          writableRoots: deps.extraRoots?.()?.write,
-          boundary,
-        }
-        const decision = await deps.requestPermission(call.name, effectiveInput, call.id, signal, evidence)
-        if (!decision.allowed) {
-          // The broker resolves an ANSWERED AskUserQuestion as a marked denial:
-          // the message IS the tool's output, not a permission error. Only that
-          // explicit marker qualifies — aborts, session-close denials and
-          // ordinary permission denials stay errors for every tool.
-          results.push({
-            callId: call.id,
-            content: [{ type: 'text', text: decision.message ?? 'permission denied' }],
-            isError: !(call.name === 'AskUserQuestion' && decision.questionResult === true),
-          })
-          // interrupt:true aborts the turn (RS §5): stop the batch, no recovery
-          // round. The remaining calls get synthetic 'aborted' results below.
-          if (decision.interrupt) {
-            interruptTurn = true
-            break
-          }
-          continue
-        }
-        toolInput = decision.input
-        sandboxEscalation = decision.sandboxEscalation
-      }
-      let text: string
-      let resultContent: NeutralToolResult['content'] | undefined
-      let runFailed = false
-      // The throw-vs-return fact that routes the post-tool hook (RS §12.1).
-      // Distinct from `runFailed`, which is ALSO true for a soft isError normal
-      // return — only a genuine throw sets this.
-      let toolThrew = false
-      // Execution wall-clock starts here — after hook and permission resolution,
-      // so waiting on the user's approval is not counted as tool time.
-      const startedAt = Date.now()
-      try {
-        // Pre-execution input validation. A backgroundable tool's describe()
-        // reads the input BEFORE run() validates, so malformed input must be
-        // rejected here — before runForeground registers/detaches a record —
-        // to surface as a clean error tool result, not a backgrounded record
-        // that injects undefined completion fields. A throw lands in the catch
-        // below (error tool result + PostToolUseFailure), registering nothing.
-        tool.validate?.(toolInput as never)
-        const execute = (taskSignal: AbortSignal) => {
-          const cwd = liveCwd(deps)
-          const extraRoots = deps.extraRoots?.()
-          return tool.run(toolInput as never, {
-            cwd,
-            signal: taskSignal,
-            toolUseId: call.id,
-            historyKey: ctx.parentToolUseId ?? 'main',
-            extraRoots,
-            // The sandbox resolves against the same cwd/roots this call's file
-            // tools receive; a nested run therefore gets its narrower roots.
-            // An approved process-tool escalation runs this one call unconfined.
-            sandbox: tool.sandboxed && !sandboxEscalation ? deps.sandbox?.({ cwd, extraRoots }) : undefined,
-            // Execution-only grant for this call: process tools skip confine(),
-            // file tools widen their path fence. Never read from input.
-            ...(sandboxEscalation ? { sandboxEscalation } : {}),
-            // Live tail tap: the task manager keeps the bounded ring. Shell /
-            // monitor are the only tools that call it, and both are
-            // backgroundable, so `runForeground` has already registered the
-            // record by the time the first byte arrives.
-            onOutput: (channel, chunk) => deps.tasks.pushOutput(call.id, channel, chunk),
-            ...(deps.assertWriteAllowed ? { assertWriteAllowed: deps.assertWriteAllowed } : {}),
-          })
-        }
-        const backgroundable = tool.backgroundable
-        let outcome: ToolOutcome
-        if (backgroundable) {
-          const running = deps.tasks.runForeground({
-            toolUseId: call.id,
-            taskType: backgroundable.taskType,
-            description: backgroundable.describe(toolInput),
-            subagentType: backgroundable.subagentType?.(toolInput),
-            launchAcknowledgement: backgroundable.launchAcknowledgement?.(toolInput as never, call.id),
-          }, execute, signal, ctx.parentToolUseId ?? undefined)
-          // Model-initiated backgrounding: runForeground registers the record
-          // synchronously, so detaching here — BEFORE awaiting the loop
-          // promise — resolves it with the launch acknowledgement while the run
-          // continues on the task's own controller.
-          if (backgroundable.shouldBackground?.(toolInput)) deps.tasks.background(call.id)
-          outcome = await running
-        } else {
-          outcome = await execute(signal)
-        }
-        text = outcome.text
-        // Tools already emit neutral vocabulary content (text blocks + file
-        // occurrences keeping their full resolved attachment), so it travels
-        // into the tool-result message unchanged.
-        resultContent = outcome.content
-        runFailed = outcome.isError ?? false
-      } catch (err) {
-        text = err instanceof Error ? err.message : String(err)
-        runFailed = true
-        toolThrew = true
-      }
-      const completedAt = Date.now()
-      // A successful first-party filesystem call can reveal nested instruction
-      // files (AGENTS.md in a descendant directory). Record the touch now; the
-      // next round's instruction drain reconciles it (step-end commit, DSH).
-      if (!toolThrew && !runFailed && (call.name === 'Read' || call.name === 'Write' || call.name === 'Edit')) {
-        const touched = toolInput.file_path
-        if (typeof touched === 'string' && touched.trim() !== '') deps.onToolTouch?.(touched.trim())
-      }
-      // PostToolUse / PostToolUseFailure seam (RS §12.1). Routing is by
-      // THROW-vs-RETURN only: a normal return — even one whose result carries a
-      // soft isError — dispatches PostToolUse; a thrown error dispatches
-      // PostToolUseFailure. The result's is_error flag is never consulted. The
-      // MCP adapter normalizes MCP isError:true into a throw (CLI `ys` parity),
-      // so MCP errors reach Failure through this same throw fact. Dispatched
-      // after the try/catch so a hook-engine failure can never be misread as a
-      // tool throw (one unified decision point, not two scattered dispatches).
-      let postClassifierContext: string | undefined
-      if (deps.dispatchHook) {
-        const event = toolThrew ? 'PostToolUseFailure' : 'PostToolUse'
-        const postDecision = await deps.dispatchHook(event, {
-          session_id: ctx.sessionId,
-          cwd: liveCwd(deps),
-          hook_event_name: event,
-          tool_name: call.name,
-          tool_input: toolInput,
-          tool_use_id: call.id,
-          ...(toolThrew ? { error: text } : { tool_response: text }),
-          ...(deps.agent ? { agent_id: deps.agent.id, agent_type: deps.agent.type } : {}),
-        }, { signal, hasContext: true })
-        for (const context of postDecision.additionalContext) {
-          if (context.trim() !== '') hookContext.push(context)
-        }
-        // exit-2 / decision block: the tool already ran (or already failed), so
-        // its result stands; the block stderr is fed to the model as next-round
-        // feedback (RS §3 "stderr immediately to the model"), not a replacement.
-        if (postDecision.action === 'block' && postDecision.block && postDecision.block.reason.trim() !== '') {
-          hookContext.push(postDecision.block.reason)
-        }
-        // PostToolUse rewrite (RS §3 / §4.9): the engine merged the rewrites
-        // last-write-wins across hooks. updatedToolOutput replaces the output of
-        // ANY tool; updatedMCPToolOutput is the MCP-only fallback. CLI precedence:
-        // updatedToolOutput wins when present, else updatedMCPToolOutput for an
-        // MCP tool (the mcp__ name prefix, the CLI's `fh` marker), else nothing —
-        // a non-MCP tool ignores updatedMCPToolOutput. A thrown failure's result
-        // is never rewritten (a soft isError normal return IS).
-        if (!toolThrew) {
-          const isMcpTool = call.name.startsWith('mcp__')
-          const rewrite = postDecision.updatedToolOutput !== undefined
-            ? postDecision.updatedToolOutput
-            : isMcpTool ? postDecision.updatedMCPToolOutput : undefined
-          if (rewrite !== undefined) {
-            resultContent = [{ type: 'text', text: rewrite }]
-          }
-        }
-        // The classifier assertion accompanies the result (RS §3); preserve it
-        // on the durable record. It is never model-facing — not a delivery
-        // channel (SDK PostToolUseHookSpecificOutput.classifierContext).
-        postClassifierContext = postDecision.classifierContext
-      }
-      results.push({
-        callId: call.id,
-        content: resultContent ?? [{ type: 'text', text }],
-        isError: runFailed,
-        timing: { startedAt, completedAt },
-        ...(postClassifierContext !== undefined ? { classifierContext: postClassifierContext } : {}),
-      })
-    }
-    // An abort mid-response leaves tool_use blocks unanswered. The API
-    // requires every tool_use to be matched by a tool_result in the next user
-    // message, so skipped calls get a synthetic error result — otherwise the
-    // turn after the interrupt would fail on invalid history.
-    for (const call of toolCalls.slice(results.length)) {
-      results.push({ callId: call.id, content: [{ type: 'text', text: 'aborted' }], isError: true })
-    }
-    // tool_result frames are built with the caller's frameCtx, so they carry
-    // the REAL session id. Persistence and the UI share one minted UUID; the
-    // live frame carries text plus image references (no internal file blocks,
-    // no image bytes — the full canonical content also travels the persistence
-    // path + history).
-    for (const result of results) {
+    // ── Tool batch: DSH-style scheduler (tool-batch.ts) ───────────────────
+    // Ordered prepare (PreToolUse hook, permission) and ordered result commit
+    // stay sequential; concurrency-safe tool bodies overlap in a bounded pool
+    // while exclusive calls (writes, shell, interactive, team mutations) run
+    // alone as ordering barriers. Results commit in model order even when
+    // parallel bodies settle out of order, so persistence, live frames, and the
+    // next request's tool_result blocks stay aligned with the tool_use order.
+    const callContexts: string[][] = toolCalls.map(() => [])
+    // Commit one settled result: durable log event, live tool_result frame, and
+    // model history, all sharing the same minted UUID. Called strictly in model
+    // order by executeToolBatch's contiguous-prefix commit, so disk replay and
+    // live rendering keep the same identity and order even when parallel bodies
+    // settle out of order.
+    const commitToolResult = (result: NeutralToolResult): void => {
       const uuid = ctx.uuid()
       const callId = brandString<'ToolCallId'>(result.callId)
       const historyMessage = createToolResultMessage({ callId, content: result.content, isError: result.isError })
@@ -915,11 +731,286 @@ export async function runTurn(
       deps.emit(liveFrame)
       appendHistory(historyMessage)
     }
+    // Ordered pre-execute for one call: tool lookup, PreToolUse hook, and the
+    // permission gate (DSH `prepare`). May await — the batch fills its pool one
+    // prepared call at a time, so prompts and pre-hooks stay model-ordered.
+    // Returns either a settled result (unknown tool, hook deny, permission
+    // denial, or a permission interrupt) or the body to dispatch.
+    const prepareToolCall = async (index: number): Promise<PreparedCall<NeutralToolResult>> => {
+      const call = toolCalls[index]!
+      const contexts = callContexts[index]!
+      const tool = toolByName.get(call.name)
+      const input = parseToolInput(call.arguments)
+      if (!tool) {
+        return { kind: 'result', result: { callId: call.id, content: [{ type: 'text', text: `unknown tool: ${call.name}` }], isError: true } }
+      }
+      // The tool's sandbox boundary: shared by the PreToolUse hook-allow
+      // control-field handling and the permission evidence below.
+      const boundary: SandboxBoundary = tool.sandboxed ? 'process' : tool.sandboxEscalation === 'operation' ? 'write-fence' : 'none'
+      // PreToolUse hook seam (RS §5): dispatch BEFORE the permission request.
+      // allow/deny short-circuit canUseTool; ask/defer/no-decision enter the
+      // normal permission flow. A denied/blocked tool is never run.
+      // Alias parity (T2 carry-forward): the engine matches the literal
+      // tool_name; Agent/Task/Explore alias normalization belongs to the
+      // matcher seam and is deferred — a matcher naming only one alias does
+      // not yet fire on its siblings.
+      let effectiveInput = input
+      let hookAllow = false
+      let hookDenyMessage: string | undefined
+      if (deps.dispatchHook) {
+        const hookDecision = await deps.dispatchHook('PreToolUse', {
+          session_id: ctx.sessionId,
+          cwd: liveCwd(deps),
+          hook_event_name: 'PreToolUse',
+          tool_name: call.name,
+          tool_input: input,
+          tool_use_id: call.id,
+          ...(deps.agent ? { agent_id: deps.agent.id, agent_type: deps.agent.type } : {}),
+        }, { signal, hasContext: true })
+        for (const context of hookDecision.additionalContext) {
+          if (context.trim() !== '') contexts.push(context)
+        }
+        if (hookDecision.action === 'block') {
+          hookDenyMessage = hookDecision.block?.reason ?? 'blocked by hook'
+        } else if (hookDecision.action === 'deny') {
+          hookDenyMessage = hookDecision.permission?.message ?? 'denied by hook'
+        } else if (hookDecision.action === 'allow') {
+          const updated = hookDecision.permission?.updatedInput
+          if (updated !== undefined) {
+            const refusal = updatedInputRefusal(tool, updated)
+            if (refusal !== null) hookDenyMessage = refusal
+            else effectiveInput = updated
+          }
+          if (hookDenyMessage === undefined) hookAllow = true
+        }
+        // ask / defer / continue → the normal permission flow below.
+      }
+      if (hookDenyMessage !== undefined) {
+        return { kind: 'result', result: { callId: call.id, content: [{ type: 'text', text: hookDenyMessage }], isError: true } }
+      }
+      let resolvedInput: Record<string, unknown>
+      let sandboxEscalation: SandboxEscalationGrant | undefined
+      if (hookAllow) {
+        // Hook allow never grants escalation; control fields must not reach
+        // an escalation-capable tool. Other tools' same-named inputs are
+        // ordinary input and pass through.
+        resolvedInput = boundary !== 'none' ? withoutSandboxEscalationFields(effectiveInput) : effectiveInput
+      } else {
+        const evidence: PermissionEvidence = {
+          ...(tool.readOnlyHint === true ? { readOnlyHint: true } : {}),
+          cwd: liveCwd(deps),
+          writableRoots: deps.extraRoots?.()?.write,
+          boundary,
+        }
+        const decision = await deps.requestPermission(call.name, effectiveInput, call.id, signal, evidence)
+        if (!decision.allowed) {
+          // The broker resolves an ANSWERED AskUserQuestion as a marked denial:
+          // the message IS the tool's output, not a permission error. Only that
+          // explicit marker qualifies — aborts, session-close denials and
+          // ordinary permission denials stay errors for every tool.
+          const result: NeutralToolResult = {
+            callId: call.id,
+            content: [{ type: 'text', text: decision.message ?? 'permission denied' }],
+            isError: !(call.name === 'AskUserQuestion' && decision.questionResult === true),
+          }
+          // interrupt:true aborts the turn (RS §5): stop replenishing the
+          // batch, no recovery round. The remaining calls get synthetic
+          // 'aborted' results after the started bodies settle.
+          if (decision.interrupt) {
+            interruptTurn = true
+            return { kind: 'result', result, stop: true }
+          }
+          return { kind: 'result', result }
+        }
+        resolvedInput = decision.input
+        sandboxEscalation = decision.sandboxEscalation
+      }
+      const resolvedEscalation = sandboxEscalation
+      return {
+        kind: 'dispatch',
+        run: async () => {
+          let text: string
+          let resultContent: NeutralToolResult['content'] | undefined
+          let runFailed = false
+          // The throw-vs-return fact that routes the post-tool hook (RS §12.1).
+          // Distinct from `runFailed`, which is ALSO true for a soft isError normal
+          // return — only a genuine throw sets this.
+          let toolThrew = false
+          // Execution wall-clock starts here — after hook and permission resolution,
+          // so waiting on the user's approval is not counted as tool time.
+          const startedAt = Date.now()
+          try {
+            // Pre-execution input validation. A backgroundable tool's describe()
+            // reads the input BEFORE run() validates, so malformed input must be
+            // rejected here — before runForeground registers/detaches a record —
+            // to surface as a clean error tool result, not a backgrounded record
+            // that injects undefined completion fields. A throw lands in the catch
+            // below (error tool result + PostToolUseFailure), registering nothing.
+            tool.validate?.(resolvedInput as never)
+            const execute = (taskSignal: AbortSignal) => {
+              const cwd = liveCwd(deps)
+              const extraRoots = deps.extraRoots?.()
+              return tool.run(resolvedInput as never, {
+                cwd,
+                signal: taskSignal,
+                toolUseId: call.id,
+                historyKey: ctx.parentToolUseId ?? 'main',
+                extraRoots,
+                // The sandbox resolves against the same cwd/roots this call's file
+                // tools receive; a nested run therefore gets its narrower roots.
+                // An approved process-tool escalation runs this one call unconfined.
+                sandbox: tool.sandboxed && !resolvedEscalation ? deps.sandbox?.({ cwd, extraRoots }) : undefined,
+                // Execution-only grant for this call: process tools skip confine(),
+                // file tools widen their path fence. Never read from input.
+                ...(resolvedEscalation ? { sandboxEscalation: resolvedEscalation } : {}),
+                // Live tail tap: the task manager keeps the bounded ring. Shell /
+                // monitor are the only tools that call it, and both are
+                // backgroundable, so `runForeground` has already registered the
+                // record by the time the first byte arrives.
+                onOutput: (channel, chunk) => deps.tasks.pushOutput(call.id, channel, chunk),
+                // Foreground-deadline promotion: a backgroundable shell tool whose
+                // wait budget expires asks the manager to detach instead of killing
+                // the command. The manager owns the record; a tool with no record
+                // (direct run) gets false and keeps its own deadline kill.
+                promoteToBackground: (timeoutMs) => deps.tasks.promote(call.id, timeoutMs),
+                ...(deps.assertWriteAllowed ? { assertWriteAllowed: deps.assertWriteAllowed } : {}),
+              })
+            }
+            const backgroundable = tool.backgroundable
+            let outcome: ToolOutcome
+            if (backgroundable) {
+              const running = deps.tasks.runForeground({
+                toolUseId: call.id,
+                taskType: backgroundable.taskType,
+                description: backgroundable.describe(resolvedInput),
+                subagentType: backgroundable.subagentType?.(resolvedInput),
+                launchAcknowledgement: backgroundable.launchAcknowledgement?.(resolvedInput as never, call.id),
+              }, execute, signal, ctx.parentToolUseId ?? undefined)
+              // Model-initiated backgrounding: runForeground registers the record
+              // synchronously, so detaching here — BEFORE awaiting the loop
+              // promise — resolves it with the launch acknowledgement while the run
+              // continues on the task's own controller.
+              if (backgroundable.shouldBackground?.(resolvedInput)) deps.tasks.background(call.id)
+              outcome = await running
+            } else {
+              outcome = await execute(signal)
+            }
+            text = outcome.text
+            // Tools already emit neutral vocabulary content (text blocks + file
+            // occurrences keeping their full resolved attachment), so it travels
+            // into the tool-result message unchanged.
+            resultContent = outcome.content
+            runFailed = outcome.isError ?? false
+          } catch (err) {
+            text = err instanceof Error ? err.message : String(err)
+            runFailed = true
+            toolThrew = true
+          }
+          const completedAt = Date.now()
+          // A successful first-party filesystem call can reveal nested instruction
+          // files (AGENTS.md in a descendant directory). Record the touch now; the
+          // next round's instruction drain reconciles it (step-end commit, DSH).
+          if (!toolThrew && !runFailed && (call.name === 'Read' || call.name === 'Write' || call.name === 'Edit')) {
+            const touched = resolvedInput.file_path
+            if (typeof touched === 'string' && touched.trim() !== '') deps.onToolTouch?.(touched.trim())
+          }
+          // PostToolUse / PostToolUseFailure seam (RS §12.1). Routing is by
+          // THROW-vs-RETURN only: a normal return — even one whose result carries a
+          // soft isError — dispatches PostToolUse; a thrown error dispatches
+          // PostToolUseFailure. The result's is_error flag is never consulted. The
+          // MCP adapter normalizes MCP isError:true into a throw (CLI `ys` parity),
+          // so MCP errors reach Failure through this same throw fact. Dispatched
+          // after the try/catch so a hook-engine failure can never be misread as a
+          // tool throw (one unified decision point, not two scattered dispatches).
+          let postClassifierContext: string | undefined
+          if (deps.dispatchHook) {
+            const event = toolThrew ? 'PostToolUseFailure' : 'PostToolUse'
+            const postDecision = await deps.dispatchHook(event, {
+              session_id: ctx.sessionId,
+              cwd: liveCwd(deps),
+              hook_event_name: event,
+              tool_name: call.name,
+              tool_input: resolvedInput,
+              tool_use_id: call.id,
+              ...(toolThrew ? { error: text } : { tool_response: text }),
+              ...(deps.agent ? { agent_id: deps.agent.id, agent_type: deps.agent.type } : {}),
+            }, { signal, hasContext: true })
+            for (const context of postDecision.additionalContext) {
+              if (context.trim() !== '') contexts.push(context)
+            }
+            // exit-2 / decision block: the tool already ran (or already failed), so
+            // its result stands; the block stderr is fed to the model as next-round
+            // feedback (RS §3 "stderr immediately to the model"), not a replacement.
+            if (postDecision.action === 'block' && postDecision.block && postDecision.block.reason.trim() !== '') {
+              contexts.push(postDecision.block.reason)
+            }
+            // PostToolUse rewrite (RS §3 / §4.9): the engine merged the rewrites
+            // last-write-wins across hooks. updatedToolOutput replaces the output of
+            // ANY tool; updatedMCPToolOutput is the MCP-only fallback. CLI precedence:
+            // updatedToolOutput wins when present, else updatedMCPToolOutput for an
+            // MCP tool (the mcp__ name prefix, the CLI's `fh` marker), else nothing —
+            // a non-MCP tool ignores updatedMCPToolOutput. A thrown failure's result
+            // is never rewritten (a soft isError normal return IS).
+            if (!toolThrew) {
+              const isMcpTool = call.name.startsWith('mcp__')
+              const rewrite = postDecision.updatedToolOutput !== undefined
+                ? postDecision.updatedToolOutput
+                : isMcpTool ? postDecision.updatedMCPToolOutput : undefined
+              if (rewrite !== undefined) {
+                resultContent = [{ type: 'text', text: rewrite }]
+              }
+            }
+            // The classifier assertion accompanies the result (RS §3); preserve it
+            // on the durable record. It is never model-facing — not a delivery
+            // channel (SDK PostToolUseHookSpecificOutput.classifierContext).
+            postClassifierContext = postDecision.classifierContext
+          }
+          return {
+            callId: call.id,
+            content: resultContent ?? [{ type: 'text', text }],
+            isError: runFailed,
+            timing: { startedAt, completedAt },
+            ...(postClassifierContext !== undefined ? { classifierContext: postClassifierContext } : {}),
+          }
+        },
+      }
+    }
+    if (capped) {
+      isError = true
+      finalText = textOf(blocks)
+      for (const call of toolCalls) {
+        commitToolResult({
+          callId: call.id,
+          content: [{ type: 'text', text: `max turns reached (${deps.maxTurns}); tool not executed` }],
+          isError: true,
+        })
+      }
+    } else if (toolCalls.length > 0) {
+      if (deps.turnStats) deps.turnStats.phase = 'tools'
+      await executeToolBatch<NeutralToolResult>({
+        count: toolCalls.length,
+        signal,
+        ...(deps.maxParallelToolCalls !== undefined ? { maxParallelToolCalls: deps.maxParallelToolCalls } : {}),
+        modeOf: (index) => {
+          const call = toolCalls[index]!
+          return executionModeOf(toolByName.get(call.name), parseToolInput(call.arguments))
+        },
+        prepare: (index) => prepareToolCall(index),
+        commit: (_index, result) => commitToolResult(result),
+        skip: (index) => ({
+          callId: toolCalls[index]!.id,
+          content: [{ type: 'text', text: 'aborted' }],
+          isError: true,
+        }),
+      })
+    }
     // The round's collected hook feedback (PreToolUse / PostToolUse /
     // PostToolUseFailure additionalContext + post-tool exit-2 block reasons)
     // joins the conversation after the tool results (the same pre-request
     // boundary as steering supplements), so the next model round sees it. One
-    // user message carries the round's collected context.
+    // user message carries the round's collected context, flattened in model
+    // order (each call's pre-context before its post-context).
+    const hookContext = callContexts.flat()
     if (hookContext.length > 0) {
       appendHistory({ role: 'user', content: [{ type: 'text', text: hookContext.join('\n') }] })
     }

@@ -12,9 +12,6 @@ export const CLAUDE_REACT_WEB_NAME = 'claude-react-web'
 /** The file `GET /config` and `PUT /config` read and write. */
 export const CONFIG_FILE_NAME = 'config.json'
 
-/** The auto-memory index file the session memory list stats. */
-export const MEMORY_INDEX_NAME = 'MEMORY.md'
-
 /** The file every skill folder must contain. */
 export const SKILL_FILE_NAME = 'SKILL.md'
 
@@ -40,17 +37,8 @@ export const ANTHROPIC_TOKEN_PLACEHOLDER = 'sk-ant-...'
 /** Sort-order glyph on the model list's A→Z button. */
 export const SORT_AZ_GLYPH = 'A→Z'
 
-/** Pseudo-plugin name the CLI uses for its own bundled skills/agents. */
-export const BUILTIN_PLUGIN_NAME = 'Built-in'
-
 /** The SDK callback every permission mode is enforced through. */
 export const CAN_USE_TOOL_CALLBACK = 'canUseTool'
-
-/** Home-directory shorthand the memory-directory field accepts. */
-export const TILDE_HOME_DIR = '~/'
-
-/** Placeholder for an unset per-session memory directory. */
-export const MEMORY_DIR_PLACEHOLDER = '<projects dir>/<this project>/memory/ (default)'
 
 /** Placeholders that illustrate the tool-name grammar in the Tools tab. */
 export const TOOLS_ALLOWED_PLACEHOLDER = 'Edit, Read'

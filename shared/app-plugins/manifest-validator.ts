@@ -27,6 +27,9 @@ import type {
   PluginTranscriptImporterContribution,
   PluginMemorySourceContribution,
   PluginMemoryStoreContribution,
+  PluginMemoryProviderContribution,
+  PluginSessionSettingsContribution,
+  PluginSessionSettingsProperty,
   PluginToolServerContribution,
   PluginWidgetContribution,
   PluginContributionSourceContribution,
@@ -86,9 +89,9 @@ const ACTION_LOCATIONS = new Set(['chat.header', 'chat.composer', 'sidebar.foote
 const WIDGET_LOCATIONS = new Set(['global.bottomLeft'])
 const WIDGET_KINDS = new Set(['stat-grid'])
 const PANEL_LOCATIONS = new Set(['chat.overlay', 'session.side'])
-const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'sessionBadges', 'transcriptImporters', 'memorySources', 'memoryStores', 'settingsPages', 'contributionSources'] as const
+const V2_CONTRIBUTION_KEYS = ['panels', 'headerChips', 'sessionBadges', 'transcriptImporters', 'memorySources', 'memoryStores', 'memoryProvider', 'sessionSettings', 'settingsPages', 'contributionSources'] as const
 /** V2 points that run server-side only; they do not need a client module. */
-const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['sessionBadges', 'transcriptImporters', 'memorySources', 'memoryStores', 'contributionSources'])
+const SERVER_ONLY_V2_CONTRIBUTION_KEYS = new Set<string>(['sessionBadges', 'transcriptImporters', 'memorySources', 'memoryStores', 'memoryProvider', 'sessionSettings', 'contributionSources'])
 const TRANSCRIPT_ROOT_SET = new Set<string>(TRANSCRIPT_ROOT_IDS)
 
 /** Validate a parsed manifest object. Never throws — bad shapes produce
@@ -202,7 +205,8 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     // instead of silently resolving UI nothing will ever render.
     for (const key of V2_CONTRIBUTION_KEYS) {
       const list = (contributes as PluginContributions)[key]
-      if (Array.isArray(list) && list.length > 0) {
+      const declared = Array.isArray(list) ? list.length > 0 : list !== undefined
+      if (declared) {
         errors.push(`contributes.${key} requires manifestVersion 2`)
       }
     }
@@ -271,6 +275,16 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     if (typeof service !== 'string') errors.push('contributes.memoryStores requires runtime.service')
     if (!hasPermission(permissions, 'memory.files.read')) {
       errors.push("contributes.memoryStores requires permission 'memory.files.read'")
+    }
+  }
+
+  // The memory provider owns the session memory loop: a service entry and the
+  // role permission are mandatory.
+  const declaredMemoryProvider = (contributes as PluginContributions | undefined)?.memoryProvider
+  if (declaredMemoryProvider !== undefined) {
+    if (typeof service !== 'string') errors.push('contributes.memoryProvider requires runtime.service')
+    if (!hasPermission(permissions, 'memory.provider')) {
+      errors.push("contributes.memoryProvider requires permission 'memory.provider'")
     }
   }
 
@@ -366,10 +380,12 @@ function packageContributions(c: ContributionResolution): ResolvedPluginContribu
     transcriptImporters: c.transcriptImporters,
     memorySources: c.memorySources,
     memoryStores: c.memoryStores,
+    sessionSettings: c.sessionSettings,
     settingsPages: c.settingsPages,
     toolServers: c.toolServers,
     contributionSources: c.contributionSources,
     ...(c.connector !== undefined ? { connector: c.connector } : {}),
+    ...(c.memoryProvider !== undefined ? { memoryProvider: c.memoryProvider } : {}),
     diagnostics: c.diagnostics,
   }
 }
@@ -390,6 +406,8 @@ interface ContributionResolution {
   transcriptImporters: PluginTranscriptImporterContribution[]
   memorySources: PluginMemorySourceContribution[]
   memoryStores: PluginMemoryStoreContribution[]
+  memoryProvider?: PluginMemoryProviderContribution
+  sessionSettings: PluginSessionSettingsContribution[]
   settingsPages: PluginSettingsPageContribution[]
   toolServers: PluginToolServerContribution[]
   contributionSources: PluginContributionSourceContribution[]
@@ -428,6 +446,8 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
   const toolServers: PluginToolServerContribution[] = []
   const contributionSources: PluginContributionSourceContribution[] = []
   let connector: PluginConnectorContribution | undefined
+  let memoryProvider: PluginMemoryProviderContribution | undefined
+  const sessionSettings: PluginSessionSettingsContribution[] = []
   const panelLocalIds = new Set<string>()
 
   const seenIds = new Set<string>()
@@ -858,6 +878,130 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     }
   }
 
+  const rawMemoryProvider = c.memoryProvider as Partial<PluginMemoryProviderContribution> | undefined
+  if (rawMemoryProvider !== undefined) {
+    if (!rawMemoryProvider || typeof rawMemoryProvider !== 'object' || Array.isArray(rawMemoryProvider)) {
+      diagnostics.push('memoryProvider must be an object')
+    } else if (!isLocalContributionId(rawMemoryProvider.id)) {
+      diagnostics.push(`memoryProvider id must be a lowercase slug (got ${JSON.stringify(rawMemoryProvider.id)})`)
+    } else if (!checkLabel(rawMemoryProvider.title, 'memoryProvider title is required')) {
+      // checkLabel recorded the diagnostic.
+    } else if (
+      rawMemoryProvider.description !== undefined &&
+      !checkLabel(rawMemoryProvider.description, 'memoryProvider description must be a string or language map')
+    ) {
+      // checkLabel recorded the diagnostic.
+    } else if (
+      rawMemoryProvider.priority !== undefined &&
+      (typeof rawMemoryProvider.priority !== 'number' || !Number.isFinite(rawMemoryProvider.priority) || rawMemoryProvider.priority < 0)
+    ) {
+      diagnostics.push('memoryProvider priority must be a non-negative number')
+    } else {
+      memoryProvider = {
+        id: qualify(rawMemoryProvider.id),
+        title: rawMemoryProvider.title!,
+        ...(rawMemoryProvider.description !== undefined ? { description: rawMemoryProvider.description } : {}),
+        ...(rawMemoryProvider.priority !== undefined ? { priority: rawMemoryProvider.priority } : {}),
+      }
+    }
+  }
+
+  if (c.sessionSettings !== undefined && !Array.isArray(c.sessionSettings)) {
+    diagnostics.push('sessionSettings must be an array')
+  }
+  const seenSessionSettingsIds = new Set<string>()
+  for (const section of Array.isArray(c.sessionSettings) ? c.sessionSettings : []) {
+    if (!section || typeof section !== 'object' || Array.isArray(section)) {
+      diagnostics.push('sessionSettings entry must be an object')
+      continue
+    }
+    if (!isLocalContributionId(section.id)) {
+      diagnostics.push(`sessionSettings id must be a lowercase slug (got ${JSON.stringify(section.id)})`)
+      continue
+    }
+    if (seenSessionSettingsIds.has(section.id)) {
+      diagnostics.push(`sessionSettings id '${section.id}' is duplicated`)
+      continue
+    }
+    if (!checkLabel(section.title, `sessionSettings '${section.id}' title is required`)) continue
+    if (
+      section.description !== undefined &&
+      !checkLabel(section.description, `sessionSettings '${section.id}' description must be a string or language map`)
+    ) {
+      continue
+    }
+    if (!Array.isArray(section.properties)) {
+      diagnostics.push(`sessionSettings '${section.id}' properties must be an array`)
+      continue
+    }
+    const properties: PluginSessionSettingsProperty[] = []
+    const seenKeys = new Set<string>()
+    for (const prop of section.properties) {
+      if (!prop || typeof prop !== 'object' || Array.isArray(prop)) {
+        diagnostics.push(`sessionSettings '${section.id}' property must be an object`)
+        continue
+      }
+      const p = prop as Partial<PluginSessionSettingsProperty>
+      if (typeof p.key !== 'string' || !/^[a-zA-Z][a-zA-Z0-9._-]*$/.test(p.key)) {
+        diagnostics.push(`sessionSettings '${section.id}' property key must be a slug`)
+        continue
+      }
+      const key = p.key
+      if (seenKeys.has(key)) {
+        diagnostics.push(`sessionSettings '${section.id}' property '${key}' is duplicated`)
+        continue
+      }
+      if (p.type !== 'boolean' && p.type !== 'string' && p.type !== 'enum') {
+        diagnostics.push(`sessionSettings '${section.id}' property '${key}' has unknown type ${JSON.stringify(p.type)}`)
+        continue
+      }
+      if (!checkLabel(p.title, `sessionSettings '${section.id}' property '${key}' title is required`)) continue
+      if (p.description !== undefined && !checkLabel(p.description, `sessionSettings '${section.id}' property '${key}' description must be a string or language map`)) continue
+      if (p.placeholder !== undefined && !checkLabel(p.placeholder, `sessionSettings '${section.id}' property '${key}' placeholder must be a string or language map`)) continue
+      let enumValues: string[] | undefined
+      if (p.type === 'enum') {
+        const rawEnum = p.enum
+        if (
+          !Array.isArray(rawEnum) ||
+          rawEnum.length === 0 ||
+          rawEnum.some((value) => typeof value !== 'string' || value.length === 0) ||
+          new Set(rawEnum).size !== rawEnum.length
+        ) {
+          diagnostics.push(`sessionSettings '${section.id}' property '${key}' enum must be a non-empty array of unique strings`)
+          continue
+        }
+        enumValues = [...rawEnum]
+      }
+      if (p.default !== undefined) {
+        if (p.type === 'boolean' ? typeof p.default !== 'boolean' : typeof p.default !== 'string') {
+          diagnostics.push(`sessionSettings '${section.id}' property '${key}' default does not match type '${p.type}'`)
+          continue
+        }
+        if (p.type === 'enum' && !enumValues!.includes(p.default as string)) {
+          diagnostics.push(`sessionSettings '${section.id}' property '${key}' default is not one of its enum values`)
+          continue
+        }
+      }
+      seenKeys.add(key)
+      properties.push({
+        key,
+        type: p.type,
+        title: p.title!,
+        ...(p.description !== undefined ? { description: p.description } : {}),
+        ...(p.placeholder !== undefined ? { placeholder: p.placeholder } : {}),
+        ...(p.default !== undefined ? { default: p.default } : {}),
+        ...(enumValues !== undefined ? { enum: enumValues } : {}),
+      })
+    }
+    seenSessionSettingsIds.add(section.id)
+    sessionSettings.push({
+      id: qualify(section.id),
+      title: section.title,
+      ...(section.description !== undefined ? { description: section.description } : {}),
+      properties,
+    })
+  }
+
   return {
     commands,
     contextMenus,
@@ -872,10 +1016,12 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     transcriptImporters,
     memorySources,
     memoryStores,
+    sessionSettings,
     settingsPages,
     toolServers,
     contributionSources,
     ...(connector !== undefined ? { connector } : {}),
+    ...(memoryProvider !== undefined ? { memoryProvider } : {}),
     diagnostics,
   }
 }

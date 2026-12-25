@@ -2,8 +2,7 @@
 // (native/ports.ts). This module lives OUTSIDE native/ on purpose: it is the
 // only place that wraps the host service modules (config, anthropic-api,
 // mcp-config, attachment stores, skills, history-reader, subagent-transcripts,
-// the CLAUDE.md memory reader, the auto-memory store) into the neutral port
-// interfaces.
+// the CLAUDE.md memory reader) into the neutral port interfaces.
 // default-providers.ts constructs the ports and injects them via
 // NativeProvider opts; tests use makeNativePorts().
 
@@ -25,12 +24,11 @@ import { createMemoryReader } from './native-host-memory.js'
 import { createHostMemoryPort } from '../memory-sources/registry.js'
 import { resolveUserInstructionRoots, type UserInstructionRoot } from '../instructions/user-roots.js'
 import { loadSettingsFileHooks } from './native-settings-hooks.js'
-import { createAutoMemoryPort, resolveMemoryRoots } from './native-host-auto-memory.js'
 import { SandboxService, createLocalSandboxProvider } from '../sandbox/index.js'
 import type { UploadStore } from '../upload-store.js'
 import type { AuxUsageTracker } from '../aux-usage.js'
 import { resolveNativeStateDir } from './native/session-log/paths.js'
-import type { NativeAutoMemoryPort, NativeConfigPort, NativeContributionPort, NativeHostPorts, NativeMemoryPort, NativeSandboxPort, NativeWorktreePort } from './native/ports.js'
+import type { NativeConfigPort, NativeContributionPort, NativeHostPorts, NativeMemoryPort, NativeSandboxPort, NativeWorktreePort } from './native/ports.js'
 import { digestOfImageRef } from '../../shared/image-attachment.js'
 import { AttachmentStoreError } from '../../shared/attachment-store-error.js'
 import { existsSync, promises as fs } from 'node:fs'
@@ -69,9 +67,6 @@ export interface NativeHostPortsDeps {
   /** Fixed user-global instruction roots override (tests); absent =
    *  `<stateDir>/AGENTS.md` + `~/.agents/AGENTS.md`. */
   userRoots?: readonly UserInstructionRoot[]
-  /** Auto-memory port override (tests inject fixture-backed ports); absent =
-   *  the real host port over the resolved stateDir. */
-  autoMemory?: NativeAutoMemoryPort
   /** Host auxiliary-usage tracker. Absent in unit fixtures: the native core
    *  then records nothing (the port is omitted). */
   auxUsage?: AuxUsageTracker
@@ -116,8 +111,6 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
     get nativeAutoCompactOverflowRetries() { return config.nativeAutoCompactOverflowRetries },
     get maxOutputTokens() { return config.maxOutputTokens },
     get nativeDefaultContextWindow() { return config.nativeDefaultContextWindow },
-    get nativeDreamAfterMs() { return config.nativeDreamAfterMs },
-    get nativeDreamSessionCount() { return config.nativeDreamSessionCount },
     get workspaceInstructions() { return getWorkspaceInstructions() },
     get skillCatalogDescriptionMaxLength() { return config.skillCatalogDescriptionMaxLength },
     get modelList() { return config.modelList },
@@ -232,7 +225,6 @@ export function createNativeHostPorts(deps: NativeHostPortsDeps = {}): NativeHos
       config: getWorkspaceInstructions,
       userRoots,
     }),
-    autoMemory: deps.autoMemory ?? createAutoMemoryPort({ stateDir }),
     worktree: createWorktreePort(),
     sandbox: new SandboxService({ mode: () => config.sandbox.mode, provider: createLocalSandboxProvider() }),
   }
@@ -329,15 +321,10 @@ export function createWorktreePort(): NativeWorktreePort {
 /** Test entry point: builds the real host adapters for a test provider.
  *  Pass the same stateDir/uploadStore the provider itself receives so the
  *  ports stay consistent with its wiring; bare `makeNativePorts()` gives a
- *  config/aux/transcript-only setup for handle-only unit sessions. Memory
- *  and autoMemory default to EMPTY stubs here — never the real host readers —
- *  so test ports stay hermetic on machines with a real ~/.claude/CLAUDE.md or
- *  memory store; inject deps.memory / deps.autoMemory for fixture-backed
- *  chains. The autoMemory stub's resolve is the lexical root computation
- *  only (it never creates directories) and its dream methods are no-ops, but
- *  listSessionsTouchedSince keeps the REAL scan over the resolved stateDir:
- *  dream tests seed session logs into their test stateDir and read them back
- *  through this surface. */
+ *  config/aux/transcript-only setup for handle-only unit sessions. Instruction
+ *  memory defaults to an EMPTY stub here — never the real host reader — so
+ *  test ports stay hermetic on machines with a real ~/.claude/CLAUDE.md;
+ *  inject deps.memory for fixture-backed chains. */
 export function makeNativePorts(deps: NativeHostPortsDeps = {}): NativeHostPorts {
   const ports = createNativeHostPorts(deps)
   return {
@@ -347,21 +334,5 @@ export function makeNativePorts(deps: NativeHostPortsDeps = {}): NativeHostPorts
     // workspace-write).
     sandbox: deps.sandbox ?? new SandboxService({ mode: 'off' }),
     ...(deps.memory ? {} : { memory: { read: async () => ({ files: [], isGitRepo: false }) } }),
-    ...(deps.autoMemory ? {} : {
-      autoMemory: {
-        ...ports.autoMemory,
-        resolve: async (cwd, override) => {
-          const roots = resolveMemoryRoots(cwd, resolveNativeStateDir(deps.stateDir), override)
-          return { ownDir: roots.own, external: [] }
-        },
-        listCandidates: async () => [],
-        readIndex: async () => null,
-        readMemoryFile: async () => ({ content: '', truncated: false, bytes: 0 }),
-        readStore: async (roots) => ({ ownDir: roots.ownDir, externalStores: roots.external, index: null, files: [] }),
-        readDreamState: async () => ({}),
-        claimDream: async () => false,
-        releaseDream: async () => {},
-      },
-    }),
   }
 }

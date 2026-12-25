@@ -4,7 +4,7 @@
 // Rendered through a portal on <body> — see the `createPortal` call below for
 // why that is load-bearing, not cosmetic.
 
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { SlashCommand } from '../types'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
@@ -12,7 +12,6 @@ import { useT } from '../i18n/useT'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { PANEL_SELECTOR, markPortaledSurface } from '../theme'
-import { pluginTagOf } from '../utils/text'
 import { clamp } from '../utils/clamp'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
 
@@ -41,46 +40,9 @@ function matches(cmd: SlashCommand, query: string): boolean {
   return cmd.aliases?.some((a) => a.toLowerCase().startsWith(q)) ?? false
 }
 
-interface CommandGroup {
-  plugin: string | null
-  commands: SlashCommand[]
-}
-
-/** Split commands into groups by plugin. A command marked `builtin` by the SDK
- *  is Claude Code's own; otherwise the SDK encodes the owning plugin as a
- *  leading "(plugin)" tag in the description (names are bare, with no
- *  "plugin:" prefix), and a missing tag also means built-in. */
-function groupCommands(commands: SlashCommand[]): CommandGroup[] {
-  const map = new Map<string, SlashCommand[]>()
-  for (const cmd of commands) {
-    const key = cmd.builtin === true ? '__builtin__' : pluginTagOf(cmd.description) ?? '__builtin__'
-    if (!map.has(key)) map.set(key, [])
-    map.get(key)!.push(cmd)
-  }
-  const groups: CommandGroup[] = []
-  // Named plugin groups first, then built-in
-  for (const [key, cmds] of map) {
-    if (key !== '__builtin__') groups.push({ plugin: key, commands: cmds })
-  }
-  const builtin = map.get('__builtin__')
-  if (builtin?.length) groups.push({ plugin: null, commands: builtin })
-  return groups
-}
-
-/** The flat render order of the picker (named plugin groups first, then
- *  built-in commands). groupCommands REGROUPES — the flat sequence differs
- *  from the source array whenever a plugin command follows a built-in one —
- *  so the keyboard-selected index must be resolved against THIS order, not
- *  the source array, or Enter/Tab inserts the wrong command. */
-// eslint-disable-next-line react-refresh/only-export-components -- the picker's render order is defined by groupCommands in THIS file; splitting it into a util would divorce the mapping from the order it must mirror
-export function pickerFlatCommands(commands: SlashCommand[]): SlashCommand[] {
-  return groupCommands(commands).flatMap((g) => g.commands)
-}
-
 export function CommandPicker({ commands, query, selectedIndex, anchorRef, onSelect, onClose }: Props) {
   const t = useT('chat')
   const filtered = commands.filter((c) => matches(c, query))
-  const groups = useMemo(() => groupCommands(filtered), [filtered])
   const rootRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const listContentRef = useRef<HTMLDivElement>(null)
@@ -173,9 +135,6 @@ export function CommandPicker({ commands, query, selectedIndex, anchorRef, onSel
     activeRef.current?.scrollIntoView({ block: 'nearest' })
   }, [idx])
 
-  // Flatten groups for keyboard navigation index mapping.
-  let flatIdx = 0
-
   // Portal to <body>, like the app's other floating surfaces. Load-bearing: the
   // layout effect above writes VIEWPORT coordinates into left/top, and a panel
   // takes over as this element's containing block whenever it carries
@@ -191,32 +150,26 @@ export function CommandPicker({ commands, query, selectedIndex, anchorRef, onSel
           {filtered.length === 0 ? (
             <div className="cmd-picker-empty">{t('composer.commands.empty')}</div>
           ) : (
-            groups.map((group) => (
-              <div key={group.plugin ?? '__builtin__'}>
-                {group.plugin && <div className="cmd-picker-group-header">{group.plugin}</div>}
-                {group.commands.map((cmd) => {
-                  const i = flatIdx++
-                  const isActive = i === idx
-                  return (
-                    <button
-                      key={cmd.name}
-                      ref={isActive ? activeRef : undefined}
-                      className={`cmd-picker-item${isActive ? ' active' : ''}`}
-                      role="option"
-                      aria-selected={isActive}
-                      onMouseDown={(e) => {
-                        e.preventDefault()
-                        onSelect(cmd)
-                      }}
-                    >
-                      <span className="cmd-picker-name">/{cmd.name}</span>
-                      {cmd.argumentHint && <span className="cmd-picker-args">{cmd.argumentHint}</span>}
-                      {cmd.description && <span className="cmd-picker-desc">{cmd.description}</span>}
-                    </button>
-                  )
-                })}
-              </div>
-            ))
+            filtered.map((cmd, i) => {
+              const isActive = i === idx
+              return (
+                <button
+                  key={cmd.name}
+                  ref={isActive ? activeRef : undefined}
+                  className={`cmd-picker-item${isActive ? ' active' : ''}`}
+                  role="option"
+                  aria-selected={isActive}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    onSelect(cmd)
+                  }}
+                >
+                  <span className="cmd-picker-name">/{cmd.name}</span>
+                  {cmd.argumentHint && <span className="cmd-picker-args">{cmd.argumentHint}</span>}
+                  {cmd.description && <span className="cmd-picker-desc">{cmd.description}</span>}
+                </button>
+              )
+            })
           )}
         </div>
       </div>

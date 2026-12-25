@@ -16,7 +16,6 @@ const caps = {
   supportsTaskOutputStream: false,
   supportsPlugins: true,
   supportsHooks: false,
-  supportsMemory: true,
   supportsPluginSkills: true,
   supportsSteering: true,
 } as unknown as ProviderCapabilities
@@ -48,7 +47,6 @@ function fullMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
     title: 'Session one',
     betas: ['context-1m'],
     fastMode: true,
-    memory: { autoMemoryEnabled: true },
     effortLevel: 'high',
     thinking: { type: 'adaptive' },
     taskBudget: { total: 1000 },
@@ -91,7 +89,6 @@ function liveOverlay(overrides: Partial<SessionLiveOverlay> = {}): SessionLiveOv
     fastModeSupported: true,
     sandbox: { enabled: true, mode: 'workspace-write' } as unknown as SessionInfo['sandbox'],
     compacting: true,
-    pluginErrors: [{ plugin: 'x@m', type: 'path-not-found', message: 'missing' }],
     effortOptions: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
     effortDefault: 'high',
     thinkingSupported: true,
@@ -115,8 +112,8 @@ describe('SessionInfo projection', () => {
   it('classifies every SessionInfo key and keeps base fields identical live vs dormant', () => {
     const declared: Record<SessionInfoSource, number> = { base: 0, live: 0 }
     for (const source of Object.values(SESSION_INFO_SOURCE)) declared[source]++
-    expect(declared.base + declared.live).toBe(68)
-    expect(Object.keys(SESSION_INFO_SOURCE)).toHaveLength(68)
+    expect(declared.base + declared.live).toBe(66)
+    expect(Object.keys(SESSION_INFO_SOURCE)).toHaveLength(66)
 
     const ctx = makeContext()
     const meta = fullMeta()
@@ -163,7 +160,6 @@ describe('SessionInfo projection', () => {
       fastModeSupported: true,
       sandbox: { enabled: true, mode: 'workspace-write' },
       compacting: true,
-      pluginErrors: [{ plugin: 'x@m', type: 'path-not-found', message: 'missing' }],
       effortOptions: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
       effortDefault: 'high',
       thinkingSupported: true,
@@ -207,7 +203,6 @@ describe('SessionInfo projection', () => {
     expect(info.taskOutputStreamSupported).toBe(false)
     expect(info.pluginsSupported).toBe(true)
     expect(info.hooksSupported).toBe(false)
-    expect(info.memorySupported).toBe(true)
     expect(info.pluginSkillsSupported).toBe(true)
     expect(info.profileId).toBeUndefined()
   })

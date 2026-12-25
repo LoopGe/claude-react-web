@@ -12,6 +12,7 @@ import type { TranscriptDetailMode } from './transcript-detail.js'
 import type { SandboxStatus } from './sandbox.js'
 import type { SessionTeamInfo } from './team.js'
 import type { EffortOption, ReasoningEffortId } from './model-capability.js'
+import type { PluginSessionSettingsMap } from './app-plugins/session-settings.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -56,18 +57,6 @@ export interface SessionRecap {
    *  stays closed when that generation completes, and only a NEW
    *  generation's fresh stamp reopens it. */
   generatedAt?: number
-}
-
-/** Per-session auto-memory intent (SDK Settings.autoMemoryEnabled /
- *  autoMemoryDirectory / autoDreamEnabled). Applied via
- *  Query.applyFlagSettings and re-applied on every re-spawn. A key that
- *  is undefined means "not set" (inherit the project/SDK default); the
- *  whole object is undefined when no memory setting has been pinned.
- *  Persisted via SessionMeta so it survives resume / fork / clear. */
-export interface SessionMemorySettings {
-  autoMemoryEnabled?: boolean
-  autoMemoryDirectory?: string
-  autoDreamEnabled?: boolean
 }
 
 /** Runtime display mode for extended thinking (SDK ThinkingConfig.display /
@@ -135,23 +124,6 @@ export function parseTaskBudgetInput(s: string): { total: number } | undefined |
   const n = Math.round(Number(trimmed))
   if (!Number.isFinite(n) || n <= 0) return null
   return { total: n }
-}
-
-/** One plugin that failed to load at CLI startup (SDK `system/init`
- *  `plugin_errors` entry, SDK 0.3.295). Shape mirrors the SDK fields; the
- *  client renders `plugin` / `type` / `message` defensively. */
-export interface PluginLoadError {
-  /** `name@marketplace`, or the positional `inline[N]` / `synced[N]` tag
-   *  for a directory entry that failed before it had a name. */
-  plugin: string
-  /** Failure category from an open set — unknown values render as generic
-   *  failures. */
-  type: string
-  /** CLI-authored display text. */
-  message: string
-  /** Source path of the entry, present only when it did not load at all
-   *  (--plugin-dir / SDK `plugins` / synced directory / .zip). */
-  path?: string
 }
 
 /** Worktree isolation metadata. Present (and `cwd` = the worktree path)
@@ -239,8 +211,10 @@ export interface SessionInfoBase<PM = string> {
   /** User intent: whether fast mode is requested for this session.
    *  Persisted; survives resume/restart. */
   fastMode?: boolean
-  /** Per-session auto-memory settings; see SessionMemorySettings. */
-  memory?: SessionMemorySettings
+  /** Explicit per-session plugin settings (`contributes.sessionSettings`),
+   *  keyed by plugin id then property key. Unset keys fall back to the schema
+   *  default. */
+  pluginSettings?: PluginSessionSettingsMap
 
   /** SDK-reported runtime fast-mode state. 'cooldown' means fast mode is
    *  rate-limited and temporarily inactive. Not persisted (the SDK
@@ -260,18 +234,6 @@ export interface SessionInfoBase<PM = string> {
    *  context window is being compressed mid-turn. Not persisted; the SDK
    *  re-reports it via `system/status` after respawn. */
   compacting?: boolean
-  /** One plugin load failure reported by the CLI on `system/init`
-   *  (SDK 0.3.295 `plugin_errors`). `plugin` is `name@marketplace` or the
-   *  positional `inline[N]` / `synced[N]` tag for an entry that failed before
-   *  it had a name; `type` is a category from an open set (path-not-found,
-   *  dependency-unsatisfied, …) — treat unknown values as generic failures;
-   *  `message` is CLI-authored display text; `path` is present only when the
-   *  entry failed to load at all. A plugin that did not load is ABSENT from
-   *  the SDK's `plugins[]`, so this list is the only signal that something
-   *  was requested but never arrived. Not persisted — the CLI re-reports it
-   *  on every init frame; the server keeps the latest frame's value
-   *  (absent key → empty) so a respawn self-heals. */
-  pluginErrors?: PluginLoadError[]
   /** User intent: reasoning effort level (an opaque model-declared id).
    *  Undefined means no explicit level was chosen; the model's resolved
    *  `effortDefault` applies when one exists. Persisted. */
@@ -306,8 +268,7 @@ export interface SessionInfoBase<PM = string> {
    *  registry on every projection. */
   taskOutputStreamSupported?: boolean
   /** Locked-feature capability booleans, each mirroring its
-   *  ProviderCapabilities flag for this session's provider (plugins, hooks,
-   *  auto-memory). Three-state like taskControlSupported:
+   *  ProviderCapabilities flag for this session's provider. Three-state:
    *  undefined on legacy frames retains the full surface (gate with
    *  `!== false`); explicit false means the provider lacks the feature and the
    *  surface shows-but-disables with a locked-feature note. Not persisted —
@@ -315,14 +276,11 @@ export interface SessionInfoBase<PM = string> {
    *  projection. */
   pluginsSupported?: boolean
   hooksSupported?: boolean
-  memorySupported?: boolean
-  /** Whether this session's provider supports selective plugin-SKILL
-   *  discovery from enabledPlugins (the create-dialog plugin picker).
-   *  Distinct from pluginsSupported (plugins as agent extensions, locked on
-   *  native): native consumes enabledPlugins to narrow its plugin-skill
-   *  catalog, so both providers support this. Three-state like the
-   *  locked-feature booleans: undefined on legacy frames retains the
-   *  Claude-compatible UI (gate with `!== false`). Not persisted — re-derived
+  /** Whether this session's provider supports selective contribution-SKILL
+   *  discovery from enabledPlugins (the create-dialog plugin picker): the
+   *  provider narrows its contribution-skill catalog by the selection.
+   *  Three-state like the capability booleans: undefined on legacy frames
+   *  retains the full UI (gate with `!== false`). Not persisted — re-derived
    *  from the provider registry on every live and dormant projection. */
   pluginSkillsSupported?: boolean
   /** Whether the embedded terminal is available on this server (the

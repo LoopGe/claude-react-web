@@ -3,11 +3,11 @@ import { contrast, luminance, parseBlocks, readCss } from './contrast-test-utils
 
 // Guard for the inactive status-dot ink: every --plugin-inactive token must
 // carry at least 3:1 WCAG contrast (1.4.11, non-text UI) against every
-// background it can render on. The dots appear in SettingsPanel's PluginCard,
-// GlobalSettingsModal's McpCard and MarketplaceTab, so the relevant surfaces
-// are the theme's --bg / --bg-elev / --bg-elev-2 — including per-skin
-// overrides (glow, anthropic, soft-hc, hc), which is why the test collects
-// bg hexes from the whole file rather than just the two base theme blocks.
+// background it can render on. The ink appears on the status dots in Plugin
+// Center's MCP servers pane (McpServersPane), so the relevant surfaces are
+// the theme's --bg / --bg-elev / --bg-elev-2 — including per-skin overrides
+// (glow, anthropic, soft-hc, hc), which is why the test collects bg hexes
+// from the whole file rather than just the two base theme blocks.
 //
 // Theme polarity is derived from the selector the token is defined in (a
 // `data-theme="light"` block is light), NOT from the ink's own lightness —

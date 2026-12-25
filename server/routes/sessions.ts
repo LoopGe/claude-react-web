@@ -42,8 +42,10 @@ import { fetchMentionCandidates, type PluginMentionHost } from '../plugin-mentio
 import type { PresetResolver } from '../preset-resolver.js'
 import type { PresetStore } from '../preset-store.js'
 import {
+  TEAM_PERMISSION_REASON_MAX,
+  TEAM_SHUTDOWN_REASON_MAX,
   TEAM_TASK_UPDATE_ACTIONS,
-  isTeamWriteScopesMode,
+  isTeamMemberPermissionMode,
   type TeamTaskCreateInput,
   type TeamTaskUpdateAction,
   type TeamTaskUpdateInput,
@@ -61,12 +63,16 @@ function parseTeamTaskCreateBody(body: Record<string, unknown>): TeamTaskCreateI
   if (body.owner !== undefined && typeof body.owner !== 'string') return 'owner must be a string'
   if (body.blockedBy !== undefined && !isStringArray(body.blockedBy)) return 'blockedBy must be an array of strings'
   if (body.writeScopes !== undefined && !isStringArray(body.writeScopes)) return 'writeScopes must be an array of strings'
+  if (body.acceptanceCriteria !== undefined && !isStringArray(body.acceptanceCriteria)) {
+    return 'acceptanceCriteria must be an array of strings'
+  }
   return {
     subject: body.subject,
     ...(body.description !== undefined ? { description: body.description as string } : {}),
     ...(body.owner !== undefined ? { owner: body.owner as string } : {}),
     ...(body.blockedBy !== undefined ? { blockedBy: body.blockedBy as string[] } : {}),
     ...(body.writeScopes !== undefined ? { writeScopes: body.writeScopes as string[] } : {}),
+    ...(body.acceptanceCriteria !== undefined ? { acceptanceCriteria: body.acceptanceCriteria as string[] } : {}),
   }
 }
 
@@ -82,6 +88,10 @@ function parseTeamTaskUpdateBody(taskId: string, body: Record<string, unknown>):
   if (body.subject !== undefined && typeof body.subject !== 'string') return 'subject must be a string'
   if (body.description !== undefined && typeof body.description !== 'string') return 'description must be a string'
   if (body.writeScopes !== undefined && !isStringArray(body.writeScopes)) return 'writeScopes must be an array of strings'
+  if (body.acceptanceCriteria !== undefined && !isStringArray(body.acceptanceCriteria)) {
+    return 'acceptanceCriteria must be an array of strings'
+  }
+  if (body.feedback !== undefined && typeof body.feedback !== 'string') return 'feedback must be a string'
   if (body.blockedBy !== undefined && !isStringArray(body.blockedBy)) return 'blockedBy must be an array of strings'
   if (body.owner !== undefined && body.owner !== null && typeof body.owner !== 'string') {
     return 'owner must be a string or null'
@@ -93,6 +103,8 @@ function parseTeamTaskUpdateBody(taskId: string, body: Record<string, unknown>):
     ...(body.subject !== undefined ? { subject: body.subject as string } : {}),
     ...(body.description !== undefined ? { description: body.description as string } : {}),
     ...(body.writeScopes !== undefined ? { writeScopes: body.writeScopes as string[] } : {}),
+    ...(body.acceptanceCriteria !== undefined ? { acceptanceCriteria: body.acceptanceCriteria as string[] } : {}),
+    ...(body.feedback !== undefined ? { feedback: body.feedback as string } : {}),
     ...(body.blockedBy !== undefined ? { blockedBy: body.blockedBy as string[] } : {}),
     ...(body.owner !== undefined ? { owner: body.owner as string | null } : {}),
   }
@@ -190,7 +202,7 @@ const CREATE_BODY_FIELDS = new Set([
   'betas', 'additionalDirectories', 'effort', 'effortLevel', 'thinking',
   'fallbackModel', 'maxTurns', 'maxBudgetUsd', 'taskBudget',
   'tools', 'allowedTools', 'disallowedTools', 'toolAliases', 'toolConfig',
-  'includePartialMessages', 'includeHookEvents', 'settings', 'memory',
+  'includePartialMessages', 'includeHookEvents', 'settings',
   'cliDebug', 'firstPartyTools',
   'showPinnedUserMessage', 'autoRecap', 'transcriptDetail', 'pinned',
   'mcpServers', 'enabledMcpServers', 'enabledPlugins',
@@ -325,30 +337,6 @@ function narrowCreateBody(body: Record<string, unknown>): { ok: true; value: Rec
   // documented variants; anything else is a 400 instead of reaching the CLI.
   if (rest.thinking !== undefined && rest.thinking !== null && coerceThinkingSetting(rest.thinking) === undefined) {
     return { ok: false, error: "thinking must be {type:'adaptive'} | {type:'disabled'} | {type:'enabled', budgetTokens?: number}" }
-  }
-  // App-level `memory` field (auto-memory intent — NOT an SDK Options key;
-  // snapshotMeta captures it onto the session and the provider re-applies it
-  // via applyFlagSettings). Strict validation: this is our own surface, so
-  // unknown keys are rejected rather than ignored.
-  if (rest.memory !== undefined && rest.memory !== null) {
-    const m = rest.memory as Record<string, unknown>
-    if (typeof m !== 'object' || Array.isArray(m)) {
-      return { ok: false, error: 'memory must be { autoMemoryEnabled?: boolean, autoMemoryDirectory?: string, autoDreamEnabled?: boolean }' }
-    }
-    const known = new Set(['autoMemoryEnabled', 'autoMemoryDirectory', 'autoDreamEnabled'])
-    for (const key of Object.keys(m)) {
-      if (!known.has(key)) {
-        return { ok: false, error: `memory.${key} is not a recognized memory setting` }
-      }
-    }
-    for (const key of ['autoMemoryEnabled', 'autoDreamEnabled']) {
-      if (m[key] !== undefined && typeof m[key] !== 'boolean') {
-        return { ok: false, error: `memory.${key} must be a boolean` }
-      }
-    }
-    if (m.autoMemoryDirectory !== undefined && (typeof m.autoMemoryDirectory !== 'string' || !m.autoMemoryDirectory.trim())) {
-      return { ok: false, error: 'memory.autoMemoryDirectory must be a non-empty string' }
-    }
   }
   // App-level `firstPartyTools` map (per-first-party-server enable/disable
   // chosen at create time — NOT an SDK Options key; snapshotMeta ignores it
@@ -1482,77 +1470,15 @@ export function buildSessionRouter(
     return c.json({ part })
   })
 
-  // Set per-session auto-memory options (enable / directory / auto-dream).
-  // Body keys are optional; a `null` value clears a key back to its
-  // project/SDK default (forwards as null to applyFlagSettings). Persisted
-  // on the session so it survives resume / fork / clear / restart. No
-  // filesystem validation of autoMemoryDirectory: `~/`-prefixed paths can't
-  // be probed meaningfully from the server, the dir is created on demand,
-  // and the SDK silently ignores it when projectSettings pins one.
-  app.post('/sessions/:id/memory', async (c) => {
-    const body = await safeJson<{
-      autoMemoryEnabled?: boolean | null
-      autoMemoryDirectory?: string | null
-      autoDreamEnabled?: boolean | null
-    }>(c.req)
-    const partial: Parameters<SessionManager['setMemorySettings']>[1] = {}
-    for (const key of ['autoMemoryEnabled', 'autoDreamEnabled'] as const) {
-      if (body && Object.prototype.hasOwnProperty.call(body, key)) {
-        const v = body[key]
-        if (v !== null && typeof v !== 'boolean') {
-          return c.json({ error: `${key} must be a boolean or null` }, 400)
-        }
-        partial[key] = v
-      }
-    }
-    if (body && Object.prototype.hasOwnProperty.call(body, 'autoMemoryDirectory')) {
-      const v = body.autoMemoryDirectory
-      if (v !== null && typeof v !== 'string') {
-        return c.json({ error: 'autoMemoryDirectory must be a string or null' }, 400)
-      }
-      if (typeof v === 'string' && /[\0\n\r]/.test(v)) {
-        return c.json({ error: 'autoMemoryDirectory contains invalid characters' }, 400)
-      }
-      partial.autoMemoryDirectory = v
-    }
-    const info = await sm.setMemorySettings(c.req.param('id'), partial)
+  // Generic per-session plugin settings (`contributes.sessionSettings`). Body
+  // is a partial patch `{ key: value | null }`; `null` clears a key back to the
+  // schema default. Validated against the plugin's declared schema and (when
+  // wired) the active memory provider's resolve before persisting.
+  app.post('/sessions/:id/plugin-settings/:pluginId', async (c) => {
+    const body = await safeJson<Record<string, unknown>>(c.req)
+    const info = await sm.setPluginSessionSettings(c.req.param('id'), c.req.param('pluginId'), body)
     return c.json({ session: info })
   })
-
-  // Read-only memory audit (session Settings → Memory list). GETs never mirror
-  // settings or mutate state: the store is described as it is on disk.
-  app.get('/sessions/:id/memory', async (c) => {
-    const store = await sm.getMemoryStore(c.req.param('id'))
-    return c.json(store)
-  })
-
-  // One topic file by BARE filename. The route validates the name before it
-  // reaches the handle (the same grammar the core re-checks), so a separator,
-  // absolute path or non-.md suffix is a 400 and an absent file a 404.
-  app.get('/sessions/:id/memory/file', async (c) => {
-    const source = c.req.query('source')
-    const rawName = c.req.query('name')
-    if (typeof source !== 'string' || source.trim() === '' || source.length > 200) {
-      return c.json({ error: 'source is required' }, 400)
-    }
-    if (!rawName) return c.json({ error: 'name is required' }, 400)
-    // Decode ONCE before validating: `%2F` must not slip an encoded separator
-    // past the filename grammar and reach the store. A malformed escape is a
-    // 400 like any other bad name.
-    let name: string
-    try {
-      name = decodeURIComponent(rawName)
-    } catch {
-      return c.json({ error: 'name is not valid percent-encoding' }, 400)
-    }
-    if (!/^[^/\\\0]+\.md$/.test(name)) {
-      return c.json({ error: 'name must be a single .md filename' }, 400)
-    }
-    const file = await sm.readMemoryFile(c.req.param('id'), source, name)
-    if (!file) return c.json({ error: 'memory file not found' }, 404)
-    return c.json(file)
-  })
-
 
   // Session usage — main-conversation per-model totals + auxiliary aggregate
   // (live-session control read).
@@ -1619,18 +1545,15 @@ export function buildSessionRouter(
     return c.json({ session, team: await sm.getTeamSnapshot(id) })
   })
 
-  // Team settings: switch writeScopes between advisory hints and enforced
-  // Write/Edit/NotebookEdit checks for teammates.
+  // Team settings: partial patch over writeScopesMode / autoClaim /
+  // staleReminders (the legacy writeScopes-only body still works). Validation
+  // (known keys, at least one field, value types) is owned by
+  // TeamService.updateSettings (TeamError -> 400 TEAM_SETTINGS_INVALID) and it
+  // enforces lead-only access.
   app.patch('/sessions/:id/team/settings', async (c) => {
     const id = c.req.param('id')
-    const body = await safeJson<{ writeScopesMode?: unknown }>(c.req)
-    if (!isTeamWriteScopesMode(body.writeScopesMode)) {
-      return c.json(
-        { error: 'writeScopesMode must be "advisory" or "enforced"', code: 'TEAM_SETTINGS_INVALID' },
-        400,
-      )
-    }
-    const team = await sm.setTeamWriteScopesModeAsUser(id, body.writeScopesMode)
+    const body = await safeJson<unknown>(c.req)
+    const team = await sm.setTeamSettingsAsUser(id, body)
     return c.json({ team })
   })
 
@@ -1687,6 +1610,124 @@ export function buildSessionRouter(
       ...(body.steer === true ? { steer: true } : {}),
     })
     return c.json({ message, team: await sm.getTeamSnapshot(id) })
+  })
+
+  // Worktree delivery loop for worktree-isolated teammates: derived status
+  // (ahead/behind, dirty, diff summary, merged, conflict preview), lead-side
+  // merge into the lead's current workspace, and discard/cleanup of the
+  // worktree + branch. Read-only status answers the empty shape for a plain
+  // session or a disabled team; `:id` resolves to the team root via
+  // teamRootOfSession inside SessionManager.
+  app.get('/sessions/:id/team/worktrees', async (c) => {
+    return c.json(await sm.teamWorktreeStatusAsUser(c.req.param('id')))
+  })
+
+  app.post('/sessions/:id/team/worktrees/:memberId/merge', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ commitUncommitted?: unknown; message?: unknown }>(c.req)
+    if (body.commitUncommitted !== undefined && typeof body.commitUncommitted !== 'boolean') {
+      return c.json({ error: 'commitUncommitted must be a boolean', code: 'TEAM_WORKTREE_INVALID' }, 400)
+    }
+    if (body.message !== undefined && typeof body.message !== 'string') {
+      return c.json({ error: 'message must be a string', code: 'TEAM_WORKTREE_INVALID' }, 400)
+    }
+    return c.json(await sm.mergeTeamWorktreeAsUser(id, memberId, {
+      ...(body.commitUncommitted !== undefined ? { commitUncommitted: body.commitUncommitted } : {}),
+      ...(body.message !== undefined ? { message: body.message } : {}),
+    }))
+  })
+
+  app.post('/sessions/:id/team/worktrees/:memberId/discard', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ confirm?: unknown }>(c.req)
+    if (body.confirm !== true) {
+      return c.json(
+        { error: 'confirm must be true to discard a teammate worktree', code: 'TEAM_WORKTREE_CONFIRM_REQUIRED' },
+        400,
+      )
+    }
+    return c.json(await sm.discardTeamWorktreeAsUser(id, memberId, { confirm: true }))
+  })
+
+  // Lead-side team lifecycle: request a graceful shutdown of one teammate, or
+  // disband the whole team (removes every member + the team store, keeps the
+  // lead session). `:id` resolves to the team root; `:memberId` must be a
+  // current member of that team. TeamService owns the state machine, confirm
+  // semantics and reason bounds; malformed bodies are 400.
+  app.post('/sessions/:id/team/members/:memberId/shutdown-request', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ reason?: unknown }>(c.req)
+    if (body.reason !== undefined) {
+      if (typeof body.reason !== 'string' || body.reason.trim().length > TEAM_SHUTDOWN_REASON_MAX) {
+        return c.json(
+          {
+            error: `reason must be a string of at most ${TEAM_SHUTDOWN_REASON_MAX} characters`,
+            code: 'TEAM_SHUTDOWN_INVALID',
+          },
+          400,
+        )
+      }
+    }
+    return c.json(await sm.requestTeamShutdownAsUser(id, memberId, {
+      ...(body.reason !== undefined ? { reason: body.reason as string } : {}),
+    }))
+  })
+
+  app.post('/sessions/:id/team/disband', async (c) => {
+    const id = c.req.param('id')
+    const body = await safeJson<{ confirm?: unknown }>(c.req)
+    if (body.confirm !== true) {
+      return c.json(
+        { error: 'confirm must be true to disband the team', code: 'TEAM_DISBAND_CONFIRM_REQUIRED' },
+        400,
+      )
+    }
+    return c.json(await sm.disbandTeamAsUser(id))
+  })
+
+  // Phase C-2 permission collaboration: the user is the only decider. Direct
+  // mode switch for one teammate (not capped by the lead's mode), plus
+  // approve/reject for a lead proposal. No model tool can approve or reject.
+  app.post('/sessions/:id/team/members/:memberId/permission-mode', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<{ mode?: unknown }>(c.req)
+    if (!isTeamMemberPermissionMode(body.mode)) {
+      return c.json(
+        { error: 'mode must be "default", "auto" or "bypassPermissions"', code: 'TEAM_PERMISSION_INVALID' },
+        400,
+      )
+    }
+    return c.json(await sm.setTeamMemberPermissionModeAsUser(id, memberId, body.mode))
+  })
+
+  app.post('/sessions/:id/team/permission-requests/:requestId/approve', async (c) => {
+    const id = c.req.param('id')
+    const requestId = c.req.param('requestId')
+    return c.json(await sm.approveTeamPermissionRequestAsUser(id, requestId))
+  })
+
+  app.post('/sessions/:id/team/permission-requests/:requestId/reject', async (c) => {
+    const id = c.req.param('id')
+    const requestId = c.req.param('requestId')
+    const body = await safeJson<{ reason?: unknown }>(c.req)
+    if (body.reason !== undefined) {
+      if (typeof body.reason !== 'string' || body.reason.trim().length > TEAM_PERMISSION_REASON_MAX) {
+        return c.json(
+          {
+            error: `reason must be a string of at most ${TEAM_PERMISSION_REASON_MAX} characters`,
+            code: 'TEAM_PERMISSION_INVALID',
+          },
+          400,
+        )
+      }
+    }
+    return c.json(await sm.rejectTeamPermissionRequestAsUser(id, requestId, {
+      ...(body.reason !== undefined ? { reason: body.reason as string } : {}),
+    }))
   })
 
   // Structured diff from a snapshot anchor to the current capture.

@@ -22,6 +22,7 @@ import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
 import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'
 import type { PluginMemorySourceHandler } from '../../../shared/memory-sources.js'
+import type { PluginMemoryProviderHandler } from '../../../shared/app-plugins/memory-provider.js'
 import type { PluginContributionSource } from '../../../shared/session-contributions/types.js'
 import type { PluginDialogsService } from '../../../shared/app-plugins/plugin-approval.js'
 import type {
@@ -195,10 +196,17 @@ export interface PluginCtx extends PluginEffectHost {
   }
   /** Register a read-only memory store declared in `contributes.memoryStores`
    *  (needs `memory.files.read`). `resolve(cwd)` returns an absolute directory
-   *  or null; the host owns the audit/read surface. The lease is released when
-   *  the plugin deactivates. */
+   *  or null; the host passes it to the active memory provider and keeps only
+   *  a read-only exemption. The lease is released when the plugin deactivates. */
   memoryStores: {
     register(localId: string, handler: { resolve(cwd: string): string | null }): { dispose(): void }
+  }
+  /** Register the memory provider declared in `contributes.memoryProvider`
+   *  (needs `memory.provider`). At most one provider per plugin; the host
+   *  activates ONE registered provider by priority and calls its callbacks for
+   *  live sessions. The lease is released on deactivate. */
+  memoryProvider: {
+    register(localId: string, handler: PluginMemoryProviderHandler): { dispose(): void }
   }
   /** Register session-contribution sources declared in
    *  `contributes.contributionSources` (needs `agent.contributions`). Source

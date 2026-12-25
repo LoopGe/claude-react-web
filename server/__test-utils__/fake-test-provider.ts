@@ -294,12 +294,10 @@ const CAPABILITIES: ProviderCapabilities = {
   supportsTaskOutputStream: false,
   supportsSteering: true,
   supportsHooks: true,
-  supportsMemory: true,
   tasksSurviveRestart: true,
   interleavedSubagentHistory: false,
   hostDrivenAutoCompact: false,
   persistentAttachmentRefs: false,
-  hostAutoMemoryStore: false,
 }
 
 export interface FakeTestProviderOptions {
@@ -347,10 +345,6 @@ export class FakeTestProvider implements AgentProvider {
     const abortController = new AbortController()
     options.abortController = abortController
     const q = createMockQuery(input.iterable as AsyncIterable<unknown>, options)
-    // The auto-memory intent is an app-level create-body field the provider
-    // re-applies post-spawn through the flag-settings layer (spawn-time values
-    // are never null — nulls only arrive via the live route).
-    if (opts.memory) void q.applyFlagSettings({ ...opts.memory })
     return new FakeTestHandle(q, input, abortController)
   }
 

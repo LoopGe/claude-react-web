@@ -45,7 +45,7 @@ import type { Session } from '../../../session-types.js'
 import type { NativeSession } from '../native-session.js'
 import type { HookDecision, HookEvent } from './types.js'
 import type { HookDispatchContext } from './engine.js'
-import { liveSessionOf, transcriptOf } from '../../../__test-utils__/session.js'
+import { liveSessionOf, transcriptOf, usageCompactionOf } from '../../../__test-utils__/session.js'
 
 const tempDirs: string[] = []
 
@@ -105,15 +105,13 @@ interface Pressure {
 }
 
 const callAutoCompact = (session: Session, pressure?: Pressure | null) =>
-  (sm as unknown as { maybeAutoCompact(session: Session, pressure?: Pressure | null): Promise<void> })
-    .maybeAutoCompact(session, pressure)
+  usageCompactionOf(sm).maybeAutoCompact(session, pressure)
 
 const callManualCompact = (session: Session, instructions?: string) => {
   // Mimic the spawn binding: record the request, then drive the consumer that
   // reads it (defer-consume: the consumer clears the field only when it starts).
   session.runtime.compaction.manualCompactRequest = { instructions }
-  return (sm as unknown as { runManualCompact(session: Session): Promise<void> })
-    .runManualCompact(session)
+  return usageCompactionOf(sm).runManualCompact(session)
 }
 
 // Pressure that crosses a 50-token threshold (90/100) — fires the compact.
@@ -236,15 +234,15 @@ describe('PreCompact host seam (manager, pre-summarization)', () => {
     live.services.handle.compactInPlace = vi.fn(async () => {})
     live.runtime.compaction.manualCompactRequest = { instructions: 'keep X' }
     live.runtime.turn.pendingTurns = 1 // phaseOf reads working — the idle gate must skip
-    const consume = (sm as unknown as { runManualCompact(session: Session): Promise<void> }).runManualCompact
+    const compaction = usageCompactionOf(sm)
 
-    await consume.call(sm, live)
+    await compaction.runManualCompact(live)
     // Skipped, NOT consumed: the request survives for the next settle.
     expect(live.runtime.compaction.manualCompactRequest).toEqual({ instructions: 'keep X' })
     expect(summarizeForCompact).not.toHaveBeenCalled()
 
     live.runtime.turn.pendingTurns = 0 // idle now
-    await consume.call(sm, live)
+    await compaction.runManualCompact(live)
     expect(live.runtime.compaction.manualCompactRequest).toBeUndefined() // consumed at start
     expect(vi.mocked(summarizeForCompact).mock.calls[0][2]?.customInstructions).toBe('keep X')
   })

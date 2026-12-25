@@ -57,7 +57,7 @@ import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { sameCwd } from './cwd-equality.js'
 import { HttpError } from './errors.js'
 import { createLogger } from './log.js'
-import { coerceMemory, coerceTaskBudget } from './session-meta.js'
+import { coercePluginSettings, coerceTaskBudget } from './session-meta.js'
 import type { PresetResolver } from './preset-resolver.js'
 import type { PresetStore } from './preset-store.js'
 import {
@@ -129,7 +129,7 @@ const COMPOSITION_KEYS = new Set([
   'fastMode',
   'taskBudget',
   'additionalDirectories',
-  'memory',
+  'pluginSettings',
   'mcpServerNames',
   'enabledPlugins',
   'firstPartyTools',
@@ -822,36 +822,26 @@ export class AutomationService {
       if (normalized !== undefined) comp.additionalDirectories = normalized
     }
 
-    if (rawComp.memory !== undefined && rawComp.memory !== null) {
-      const m = rawComp.memory
-      if (!isPlainObject(m)) {
-        throw new HttpError(
-          400,
-          'composition.memory must be { autoMemoryEnabled?: boolean, autoMemoryDirectory?: string, autoDreamEnabled?: boolean }',
-        )
+    if (rawComp.pluginSettings !== undefined && rawComp.pluginSettings !== null) {
+      const ps = rawComp.pluginSettings
+      if (!isPlainObject(ps)) {
+        throw new HttpError(400, 'composition.pluginSettings must be an object keyed by plugin id')
       }
-      const known = new Set(['autoMemoryEnabled', 'autoMemoryDirectory', 'autoDreamEnabled'])
-      for (const key of Object.keys(m)) {
-        if (!known.has(key)) {
-          throw new HttpError(400, `composition.memory.${key} is not a recognized memory setting`)
+      for (const [pluginId, settings] of Object.entries(ps)) {
+        if (!pluginId || !isPlainObject(settings)) {
+          throw new HttpError(400, `composition.pluginSettings.${pluginId || '(empty)'} must be an object`)
+        }
+        for (const [key, value] of Object.entries(settings)) {
+          if (!key || (typeof value !== 'boolean' && typeof value !== 'string')) {
+            throw new HttpError(
+              400,
+              `composition.pluginSettings.${pluginId}.${key} must be a boolean or string`,
+            )
+          }
         }
       }
-      for (const key of ['autoMemoryEnabled', 'autoDreamEnabled']) {
-        const value = m[key]
-        if (value !== undefined && typeof value !== 'boolean') {
-          throw new HttpError(400, `composition.memory.${key} must be a boolean`)
-        }
-      }
-      if (m.autoMemoryDirectory !== undefined) {
-        if (typeof m.autoMemoryDirectory !== 'string' || !m.autoMemoryDirectory.trim()) {
-          throw new HttpError(400, 'composition.memory.autoMemoryDirectory must be a non-empty string')
-        }
-        if (/[\0\n\r]/.test(m.autoMemoryDirectory)) {
-          throw new HttpError(400, 'composition.memory.autoMemoryDirectory contains invalid characters')
-        }
-      }
-      const memory = coerceMemory(m)
-      if (memory !== undefined) comp.memory = memory
+      const pluginSettings = coercePluginSettings(ps)
+      if (pluginSettings !== undefined) comp.pluginSettings = pluginSettings
     }
 
     const mcpServerNames = readStringArrayField(rawComp, 'mcpServerNames', 'composition.mcpServerNames')

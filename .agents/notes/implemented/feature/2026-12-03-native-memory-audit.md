@@ -13,6 +13,8 @@ un-auditable learned-memory store cannot be trusted or corrected.
 
 ## Decision
 
+Superseded by [auto-memory as a bundled App Plugin](../architecture/2026-12-18-auto-memory-as-plugin.md): the audit list now lives on the bundled `memory` App Plugin's `session.side` page (`plugins/memory/`), over a `sessionRpc` command rather than host `/sessions/:id/memory` routes.
+
 A strictly read-only projection across the existing layers — no new write
 path, no new event, no settings mirroring:
 

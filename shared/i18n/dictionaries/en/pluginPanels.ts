@@ -121,6 +121,14 @@ export const en = {
   'claudePlugins.remove': 'Remove',
   'claudePlugins.loadingPlugins': 'Loading plugins…',
   'claudePlugins.noPlugins': 'No plugins in this marketplace.',
+  'memory.title': 'Memory',
+  'memory.refresh': 'Refresh',
+  'memory.loading': 'Loading…',
+  'memory.noFiles': 'No memory files.',
+  'memory.fileNotFound': 'File not found.',
+  'memory.truncated': 'truncated',
+  'memory.indexMissing': 'MEMORY.md — missing',
+  'memory.indexStats': 'MEMORY.md — {lines} lines · {bytes}',
 } as const
 
 export type PluginPanelKey = keyof typeof en

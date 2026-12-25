@@ -14,6 +14,8 @@ with the recall prefilter and the missing memory-audit surface.
 
 ## Decision
 
+Superseded by [auto-memory as a bundled App Plugin](../architecture/2026-12-18-auto-memory-as-plugin.md): the index refresh now lives in the bundled `memory` App Plugin (`plugins/memory/`), behind the host's neutral memory-loop seam.
+
 `NativeSession.refreshAutoMemorySnapshot()` runs at the head of every main user
 turn (top of `runMemoryRecall`, which is already gated to main user turns — wake
 / compact-control / subagent paths never reach it). It reads `MEMORY.md` through

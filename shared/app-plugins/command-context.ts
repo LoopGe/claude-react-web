@@ -11,6 +11,8 @@
 
 // ── Shared envelope ──────────────────────────────────────────────────
 
+import type { PluginSessionSettingValue } from './session-settings.js'
+
 export type PluginCommandContext =
   | GlobalCommandContext
   | SessionCommandContext
@@ -44,6 +46,9 @@ export interface SessionCommandContext extends BaseCommandContext {
   sessionId: string
   /** Coarse session metadata only — never the transcript. */
   session: { provider: string; cwd: string; model?: string }
+  /** Host-filled effective `contributes.sessionSettings` values for the
+   *  invoking plugin (schema defaults + the session's explicit overrides). */
+  sessionSettings?: Record<string, PluginSessionSettingValue>
 }
 
 export interface MessageCommandContext extends BaseCommandContext {

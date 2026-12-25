@@ -1,13 +1,13 @@
-// Auto-memory audit wire + port shape (one source of truth for both sides).
+// Memory store audit shape shared by the bundled memory plugin and the host.
 //
-// The session Settings → Memory panel lists what the auto-memory store actually
-// contains: the MEMORY.md index stats and one entry per topic file, with the
-// source root (this app's writable store or a plugin-provided read-only store),
-// frontmatter type and size. Reads are strictly bounded and read-only — there
-// is no write route behind this surface.
+// A memory provider lists what its store actually contains: the MEMORY.md
+// index stats and one entry per topic file, with the source root (the
+// provider's writable store or a plugin-provided read-only store), frontmatter
+// type and size. Reads are strictly bounded and read-only.
 //
 // External stores are contributed by App Plugins (`contributes.memoryStores`);
-// core only knows their opaque id, display title and resolved directory.
+// the host and the memory plugin know them only by opaque id, display title
+// and resolved directory.
 
 import type { LocalizedText } from './app-plugins/localized-text.js'
 
@@ -50,13 +50,7 @@ export interface MemoryStoreSnapshot {
   files: MemoryFileEntry[]
 }
 
-/** GET /sessions/:id/memory. `dormant` = no live session handle (resume to
- *  inspect); `unsupported` = the provider has no host-managed memory store. */
-export type MemoryStoreResponse =
-  | ({ available: true } & MemoryStoreSnapshot)
-  | { available: false; reason: 'dormant' | 'unsupported' }
-
-/** GET /sessions/:id/memory/file?source=own|<storeId>&name=<filename>. */
+/** One audit file read (bounded, read-only). */
 export interface MemoryFileResponse {
   source: 'own' | string
   name: string

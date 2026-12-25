@@ -115,4 +115,12 @@ export const zh: Record<PluginPanelKey, string> = {
   'claudePlugins.remove': '移除',
   'claudePlugins.loadingPlugins': '正在加载插件…',
   'claudePlugins.noPlugins': '此市场中没有插件。',
+  'memory.title': '记忆',
+  'memory.refresh': '刷新',
+  'memory.loading': '加载中…',
+  'memory.noFiles': '暂无记忆文件。',
+  'memory.fileNotFound': '未找到文件。',
+  'memory.truncated': '已截断',
+  'memory.indexMissing': 'MEMORY.md — 缺失',
+  'memory.indexStats': 'MEMORY.md — {lines} 行 · {bytes}',
 }

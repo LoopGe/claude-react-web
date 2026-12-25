@@ -341,15 +341,11 @@ export class NativeSkillCatalog {
     for (const entry of this.entries) {
       if (this.stateOf(entry, policy) === 'off') continue
       if (entry.record.userInvocable === false) continue
-      // Plugin-scope commands carry a leading `(plugin) ` tag so the picker
-      // groups them by owning plugin (`pluginTagOf`). The model-facing listing
-      // (`sectionFor`) stays plain — the tag is a user-surface affordance only.
-      const description = entry.record.scope === 'plugin'
-        ? `(${entry.record.plugin}) ${entry.record.description}`
-        : entry.record.description
+      // The composed `plugin:skill` name carries the ownership; the
+      // description stays plain everywhere (command row, model listing).
       out.push({
         name: entry.record.name,
-        description,
+        description: entry.record.description,
         argumentHint: entry.record.argumentHint ?? '',
       })
     }

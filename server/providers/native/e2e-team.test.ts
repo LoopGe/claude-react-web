@@ -50,9 +50,15 @@ function toolUseTurn(id: string, name: string, input: Record<string, unknown>): 
 
 const TEAM_TOOL_NAMES = [
   'team_spawn', 'team_member_update', 'team_remove_member', 'team_list_agents', 'team_send_message',
-  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'team_report',
+  'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
+  'team_shutdown_response', 'team_disband', 'team_wait', 'team_permission_request',
 ]
-const TEAM_LEAD_ONLY_TOOL_NAMES = ['team_spawn', 'team_member_update', 'team_remove_member']
+const TEAM_LEAD_ONLY_TOOL_NAMES = [
+  'team_spawn', 'team_member_update', 'team_remove_member',
+  'team_worktree_status', 'team_worktree_merge', 'team_worktree_discard',
+  'team_disband', 'team_wait', 'team_permission_request',
+]
 
 const managers: SessionManager[] = []
 const dirs: string[] = []
@@ -166,12 +172,23 @@ describe('native Agent Team e2e', () => {
     expect(names).toEqual(expect.arrayContaining(
       TEAM_TOOL_NAMES.filter((n) => !TEAM_LEAD_ONLY_TOOL_NAMES.includes(n)),
     ))
+    expect(names).toContain('team_shutdown_response')
     for (const leadOnly of TEAM_LEAD_ONLY_TOOL_NAMES) expect(names).not.toContain(leadOnly)
     expect(req.system).toContain('# Agent Team')
     expect(req.system).toContain('You are teammate "worker"')
     expect(req.system).toContain('cannot manage members')
+    expect(req.system).toContain('team_shutdown_response')
     expect(req.system).not.toContain('team_member_update')
     expect(req.system).not.toContain('team_remove_member')
+    expect(req.system).not.toContain('team_disband')
+    expect(req.system).not.toContain('team_worktree_status')
+    expect(req.system).not.toContain('team_worktree_merge')
+    expect(req.system).not.toContain('team_worktree_discard')
+    expect(req.system).not.toContain('team_wait')
+    expect(req.system).not.toContain('team_permission_request')
+    expect(req.system).toContain('members cannot request permissions themselves')
+    expect(req.system).not.toContain('Auto-claim is ON')
+    expect(req.system).not.toContain('Stale reminders are ON')
     await vi.waitFor(() => expect(fx.sm.get(sessionId).phase).toBe('idle'))
 
     // Nested Agent/Task runs and the subagent prompt never see Team surfaces.
@@ -214,7 +231,7 @@ describe('native Agent Team e2e', () => {
     await fx.sm.createTeamTaskAsUser(lead.id, {
       subject: 'scoped work', owner: 'worker', writeScopes: ['allowed/**'],
     })
-    await fx.sm.setTeamWriteScopesModeAsUser(lead.id, 'enforced')
+    await fx.sm.setTeamSettingsAsUser(lead.id, { writeScopesMode: 'enforced' })
 
     const allowedFile = join(fx.dir, 'allowed', 'ok.txt')
     const blockedFile = join(fx.dir, 'blocked', 'no.txt')

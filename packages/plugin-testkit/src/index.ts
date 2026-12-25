@@ -257,6 +257,7 @@ export function createTestPluginContext(options: {
     transcripts: { register: () => ({ dispose: () => {} }) },
     memory: { register: () => ({ dispose: () => {} }) },
     memoryStores: { register: () => ({ dispose: () => {} }) },
+    memoryProvider: { register: () => ({ dispose: () => {} }) },
     contributions: {
       register: (familyId: string, source: PluginContributionSource) => {
         registeredContributionSources.push({ familyId, source })

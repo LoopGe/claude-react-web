@@ -1,21 +1,6 @@
 import type { SettingsPanelKey } from '../en/settingsPanel'
 
 export const zh = {
-  'memory.fileAria': '记忆文件：{name}',
-  'memory.own': '本应用',
-  'memory.truncated': '预览已在 64 KB 处截断（共 {total}）—— 请直接打开文件查看其余内容。',
-  'memory.empty': '（空文件）',
-  'memory.loading': '正在读取记忆文件…',
-  'memory.noLiveSession': '没有活动会话 —— 恢复该会话后才能查看它的记忆存储。',
-  'memory.noStore': '当前提供方没有本应用托管的记忆存储。',
-  'memory.filesTitle': '这个记忆存储中的文件',
-  'memory.offNote': '记忆功能已关闭 —— 已有文件仍会列出。',
-  'memory.indexTruncated': '已截断',
-  'memory.noIndex': '还没有 {name} 索引。',
-  'memory.noTopics': '还没有主题文件。',
-  'memory.linesSuffix.one': '行',
-  'memory.linesSuffix.other': '行',
-
   'panel.title': '会话设置',
 
   'panel.session.title': '会话',
@@ -38,22 +23,13 @@ export const zh = {
     'API 侧的预算，模型据此自我调节节奏。在下次启动（自动恢复续运行 / 分叉 / 清空）时生效——正在运行的会话不受影响。',
   'panel.live.nonePlaceholder': '（无）',
 
-  'panel.memory.title': '记忆',
-  'panel.memory.descResume': '恢复会话后才能更改记忆设置。',
-  'panel.memory.desc': '本会话的自动记忆目录与后台整合设置。',
-  'panel.memory.autoTitle': '自动记忆',
-  'panel.memory.autoHint':
-    '允许助手读写本项目的自动记忆目录；被回忆起来的记忆会出现在转录中。',
-  'panel.memory.notSetDefault': '未设置（默认开启）。',
-  'panel.memory.isEnabled': '已启用。',
-  'panel.memory.isDisabled': '已关闭。',
-  'panel.memory.resetDefault': '重置（使用默认）',
-  'panel.memory.dirTitle': '记忆目录',
-  'panel.memory.dirHintPrefix': '覆盖默认的记忆目录（支持',
-  'panel.memory.dirHintSuffix': '）。项目设置中锁定该值时忽略此项。清空输入框可恢复默认。',
-  'panel.memory.dirPlaceholder': '<projects 目录>/<本项目>/memory/（默认）',
-  'panel.memory.dreamTitle': '后台记忆整合',
-  'panel.memory.dreamHint': 'Auto-dream：在后台整合累积的记忆，让回忆保持相关。',
+  // ── General tab: plugin-declared session settings ──
+  'panel.pluginSettings.descResume': '恢复会话后才能更改这些设置。',
+  'panel.pluginSettings.resetDefault': '重置（使用默认）',
+  'panel.pluginSettings.notSet': '未设置（使用默认）。',
+  'panel.pluginSettings.isEnabled': '已启用。',
+  'panel.pluginSettings.isDisabled': '已关闭。',
+  'panel.pluginSettings.enumPlaceholder': '请选择…',
 
   'panel.display.title': '显示',
   'panel.display.desc': '对全局默认值的按会话覆盖。重置即恢复继承。',
@@ -64,21 +40,6 @@ export const zh = {
   'panel.display.pinnedTitle': '在顶部固定当前提问',
   'panel.display.resetInherit': '重置（继承全局）',
 
-  'panel.context.title': '上下文用量',
-  'panel.context.desc': '本会话上下文窗口的实时用量。',
-  'panel.context.autoCompactOff': '本会话已关闭自动压缩（由 CLI 报告）。',
-  'panel.context.autoCompactMarker': '标记位置表示对话会在何处自动压缩。',
-  'panel.context.autoCompactWhere':
-    '自动压缩窗口可在新建会话表单中设置，也可在会话中用 CLI 的 /autocompact 命令调整。',
-  'panel.context.compositionTitle': '上下文构成',
-  'panel.context.compositionDesc':
-    '每一轮都会把整个窗口发给模型：系统提示（CLAUDE.md、环境信息、内置与 MCP 工具的工具定义）、已发现的技能与代理定义、记忆文件，以及到目前为止的对话。SDK 会在窗口顶部留一段缓冲区供自动压缩使用，剩下的是可用空间。',
-  'panel.context.resumeHint': '恢复会话后才能加载上下文明细。',
-  'panel.context.detailsTitle': '详情',
-  'panel.context.detailsDesc': '各代理的 token 开销与原始用量数据。',
-  'panel.context.agentsSummary': '代理：{count} 个，{tokens}',
-  'panel.context.detailed': '详细构成',
-  'panel.context.detailedLoading': '详细构成（加载中…）',
   'panel.locked.native': '原生 provider 不支持此功能。',
   'panel.context.loading': '正在加载构成…',
   'panel.context.mcpServers': 'MCP 服务器',
@@ -108,22 +69,6 @@ export const zh = {
   'panel.skills.refreshFailed': '无法刷新技能 token 明细——显示上次已知的数字。',
   'panel.skills.loadFailed': '无法加载技能 token 明细——',
   'panel.skills.listError': '无法加载技能列表——预览不可用：{error}',
-
-  'panel.plugins.title': '插件',
-  'panel.plugins.desc': '本会话所连接插件打包的技能与代理。',
-  'panel.plugins.reload': '重新加载插件',
-  'panel.plugins.none': '没有已加载的插件',
-  'panel.plugins.followsMarketplace': '跟随插件市场的启用状态',
-  'panel.plugins.skillSuffix.one': '个技能',
-  'panel.plugins.skillSuffix.other': '个技能',
-  'panel.plugins.agentSuffix.one': '个代理',
-  'panel.plugins.agentSuffix.other': '个代理',
-  'panel.plugins.toolSuffix.one': '个工具',
-  'panel.plugins.toolSuffix.other': '个工具',
-  'panel.plugins.toggleFailed': '无法切换插件状态：{error}',
-  'panel.marketplaceTitle': '插件市场',
-  'panel.marketplaceDesc': '浏览并从已注册的插件市场安装插件。',
-  'panel.browsePlugins': '浏览插件',
 
   // ── 工具页签 ──
   'panel.tools.title': '内置工具面',
@@ -171,13 +116,12 @@ export const zh = {
   'panel.mcp.copy': '复制',
   'panel.mcp.runInTerminal': '在终端里执行它即可看到真正的错误。',
   'panel.mcp.checkEndpoint': '请确认该端点可达且令牌有效。',
+  'panel.mcp.toolSuffix.one': '个工具',
+  'panel.mcp.toolSuffix.other': '个工具',
 
   'panel.updating': '更新中',
   'panel.collapse': '折叠',
   'panel.expand': '展开',
-
-  'panel.marketplaceAria': '插件市场',
-  'panel.marketplaceHeading': '插件市场',
 
   'panel.skillOpt.inherit': '继承（使用全局）',
   'panel.skillOpt.inheritDesc': '跟随“设置 → 技能”中的服务端策略。',

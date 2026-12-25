@@ -1764,3 +1764,322 @@ describe('runTurn — per-round hooks and overflow recovery', () => {
     expect(recoverRound).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('runTurn — tool batch concurrency (DSH-style scheduler)', () => {
+  /** A concurrency-safe tool whose body waits on a per-label gate. */
+  function parallelTool(
+    name: string,
+    started: string[],
+    gates: Record<string, ReturnType<typeof deferred<string>>>,
+  ): ToolDef<{ label: string }> {
+    return {
+      name,
+      description: 'd',
+      guidance: 'g',
+      promptOrder: 1,
+      schema: {},
+      isConcurrencySafe: () => true,
+      async run(input) {
+        started.push(input.label)
+        return { text: await gates[input.label]!.promise }
+      },
+    }
+  }
+
+  it('runs concurrency-safe calls of one round in parallel and commits results in model order', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Slow', '{"label":"a"}'), ...toolUseBlock(1, 't2', 'Slow', '{"label":"b"}'), deltaStop('tool_use')],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const gates = { a: deferred<string>(), b: deferred<string>() }
+    const started: string[] = []
+    const emitted: NativeLoopFrame[] = []
+    const history: RequestMessage[] = []
+    const running = runTurn(
+      baseDeps({ stream: s.stream.bind(s), tools: [parallelTool('Slow', started, gates)], emit: (f) => emitted.push(f) }),
+      defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
+    )
+    // Both tool bodies start before either settles.
+    await vi.waitFor(() => expect(started).toEqual(['a', 'b']))
+    // The later call settles first: nothing commits until the earlier one settles.
+    gates.b.resolve('B')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(toolResultsOf(emitted)).toHaveLength(0)
+    gates.a.resolve('A')
+    const res = await running
+    expect(res.finalText).toBe('done')
+    const results = toolResultsOf(emitted)
+    expect(results.map((r) => r.toolCallId)).toEqual(['t1', 't2'])
+    expect(results.map((r) => (r.content[0] as { text: string }).text)).toEqual(['A', 'B'])
+    expect(history.filter((m) => m.role === 'tool')).toHaveLength(2)
+    // The next request carries the tool_result blocks in model order.
+    expect(wireToolResults(s.calls[1]).map((r) => r.tool_use_id)).toEqual(['t1', 't2'])
+  })
+
+  it('keeps an exclusive call as a barrier between parallel calls', async () => {
+    const gates = {
+      Read: deferred<string>(),
+      Grep: deferred<string>(),
+      Write: deferred<string>(),
+      Glob: deferred<string>(),
+    }
+    const started: string[] = []
+    const exclusive: ToolDef<{ label: string }> = {
+      name: 'Write',
+      description: 'd',
+      guidance: 'g',
+      promptOrder: 1,
+      schema: {},
+      async run(input) {
+        started.push(input.label)
+        return { text: await gates[input.label as keyof typeof gates].promise }
+      },
+    }
+    const s = scriptedStreamer([
+      [
+        startStop,
+        ...toolUseBlock(0, 't1', 'Read', '{"label":"Read"}'),
+        ...toolUseBlock(1, 't2', 'Grep', '{"label":"Grep"}'),
+        ...toolUseBlock(2, 't3', 'Write', '{"label":"Write"}'),
+        ...toolUseBlock(3, 't4', 'Glob', '{"label":"Glob"}'),
+        deltaStop('tool_use'),
+      ],
+      [startStop, ...textBlock(0, 'ok'), deltaStop('end_turn')],
+    ])
+    const emitted: NativeLoopFrame[] = []
+    const running = runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [
+          parallelTool('Read', started, gates),
+          parallelTool('Grep', started, gates),
+          exclusive,
+          parallelTool('Glob', started, gates),
+        ],
+        emit: (f) => emitted.push(f),
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    await vi.waitFor(() => expect(started).toEqual(['Read', 'Grep']))
+    // The exclusive call waits for the whole parallel pool, even after Grep settles.
+    gates.Grep.resolve('g')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(started).toEqual(['Read', 'Grep'])
+    gates.Read.resolve('r')
+    await vi.waitFor(() => expect(started).toEqual(['Read', 'Grep', 'Write']))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // The call after the barrier waits for the exclusive call to settle.
+    expect(started).toEqual(['Read', 'Grep', 'Write'])
+    gates.Write.resolve('w')
+    await vi.waitFor(() => expect(started).toEqual(['Read', 'Grep', 'Write', 'Glob']))
+    gates.Glob.resolve('g2')
+    await running
+    expect(toolResultsOf(emitted).map((r) => r.toolCallId)).toEqual(['t1', 't2', 't3', 't4'])
+  })
+
+  it('asks permission for parallel calls sequentially in model order, then runs them together', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Slow', '{"label":"a"}'), ...toolUseBlock(1, 't2', 'Slow', '{"label":"b"}'), deltaStop('tool_use')],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const gates = { a: deferred<string>(), b: deferred<string>() }
+    const started: string[] = []
+    const permOrder: string[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
+    const emitted: NativeLoopFrame[] = []
+    const requestPermission = async (_name: string, input: Record<string, unknown>, _id: string, _sig: AbortSignal) => {
+      const label = String(input.label)
+      permOrder.push(label)
+      if (label === 'a') await firstGate
+      return { allowed: true, input }
+    }
+    const running = runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [parallelTool('Slow', started, gates)],
+        emit: (f) => emitted.push(f),
+        requestPermission,
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    await vi.waitFor(() => expect(permOrder).toEqual(['a']))
+    expect(started).toEqual([])
+    releaseFirst()
+    await vi.waitFor(() => expect(permOrder).toEqual(['a', 'b']))
+    await vi.waitFor(() => expect(started).toEqual(['a', 'b']))
+    gates.a.resolve('A')
+    gates.b.resolve('B')
+    await running
+    expect(toolResultsOf(emitted).map((r) => r.toolCallId)).toEqual(['t1', 't2'])
+  })
+
+  it('keeps a parallel sibling running when one call is denied', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Slow', '{"label":"a"}'), ...toolUseBlock(1, 't2', 'Slow', '{"label":"b"}'), deltaStop('tool_use')],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const gates = { a: deferred<string>(), b: deferred<string>() }
+    const started: string[] = []
+    const emitted: NativeLoopFrame[] = []
+    const requestPermission = async (_name: string, input: Record<string, unknown>) =>
+      input.label === 'b'
+        ? { allowed: false, input, message: 'nope' }
+        : { allowed: true, input }
+    const running = runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [parallelTool('Slow', started, gates)],
+        emit: (f) => emitted.push(f),
+        requestPermission,
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    await vi.waitFor(() => expect(started).toEqual(['a']))
+    gates.a.resolve('A')
+    await running
+    const results = toolResultsOf(emitted)
+    expect(results.map((r) => [r.toolCallId, r.isError])).toEqual([['t1', false], ['t2', true]])
+  })
+
+  it('stops the batch after a permission interrupt and answers every tool_use', async () => {
+    const s = scriptedStreamer([
+      [
+        startStop,
+        ...toolUseBlock(0, 't1', 'Slow', '{"label":"a"}'),
+        ...toolUseBlock(1, 't2', 'Slow', '{"label":"b"}'),
+        ...toolUseBlock(2, 't3', 'Slow', '{"label":"c"}'),
+        deltaStop('tool_use'),
+      ],
+    ])
+    const gates = { a: deferred<string>(), b: deferred<string>() }
+    const started: string[] = []
+    const emitted: NativeLoopFrame[] = []
+    const requestPermission = async (_name: string, input: Record<string, unknown>) =>
+      input.label === 'b'
+        ? { allowed: false, input, message: 'stop now', interrupt: true }
+        : { allowed: true, input }
+    const running = runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [parallelTool('Slow', started, gates)],
+        emit: (f) => emitted.push(f),
+        requestPermission,
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    await vi.waitFor(() => expect(started).toEqual(['a']))
+    gates.a.resolve('A')
+    const res = await running
+    expect(res.isError).toBe(true)
+    const results = toolResultsOf(emitted)
+    expect(results.map((r) => r.toolCallId)).toEqual(['t1', 't2', 't3'])
+    expect(results.map((r) => r.isError)).toEqual([false, true, true])
+    // The call after the interrupting denial never starts.
+    expect(started).toEqual(['a'])
+  })
+
+  it('aborts in-flight parallel calls and synthesizes the unstarted ones', async () => {
+    const ac = new AbortController()
+    const gates = { a: deferred<string>(), b: deferred<string>(), c: deferred<string>() }
+    const started: string[] = []
+    const s = scriptedStreamer([
+      [
+        startStop,
+        ...toolUseBlock(0, 't1', 'Slow', '{"label":"a"}'),
+        ...toolUseBlock(1, 't2', 'Slow', '{"label":"b"}'),
+        ...toolUseBlock(2, 't3', 'Slow', '{"label":"c"}'),
+        deltaStop('tool_use'),
+      ],
+      [startStop, ...textBlock(0, 'after'), deltaStop('end_turn')],
+    ])
+    const emitted: NativeLoopFrame[] = []
+    const running = runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [parallelTool('Slow', started, gates)],
+        emit: (f) => emitted.push(f),
+        maxParallelToolCalls: 2,
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', ac.signal,
+    )
+    await vi.waitFor(() => expect(started).toEqual(['a', 'b']))
+    ac.abort()
+    // Settle out of order: results still commit in model order.
+    gates.b.resolve('B')
+    gates.a.resolve('A')
+    await running
+    const results = toolResultsOf(emitted)
+    expect(results.map((r) => r.toolCallId)).toEqual(['t1', 't2', 't3'])
+    expect(results.map((r) => r.isError)).toEqual([false, false, true])
+    expect((results[2].content[0] as { text: string }).text).toBe('aborted')
+    expect(started).toEqual(['a', 'b'])
+  })
+
+  it('flattens hook feedback in model order when parallel calls settle out of order', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Slow', '{"label":"a"}'), ...toolUseBlock(1, 't2', 'Slow', '{"label":"b"}'), deltaStop('tool_use')],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const gates = { a: deferred<string>(), b: deferred<string>() }
+    const started: string[] = []
+    const emitted: NativeLoopFrame[] = []
+    const history: RequestMessage[] = []
+    const dispatchHook = async (event: string, input: Record<string, unknown>) => {
+      const label = (input.tool_input as { label?: string } | undefined)?.label ?? ''
+      return { action: 'continue' as const, additionalContext: [`${event}:${label}`] }
+    }
+    const running = runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [parallelTool('Slow', started, gates)],
+        emit: (f) => emitted.push(f),
+        dispatchHook,
+      }),
+      defaultFrameContext('sess-1'), history, userText('hi'), 'm1', new AbortController().signal,
+    )
+    await vi.waitFor(() => expect(started).toEqual(['a', 'b']))
+    gates.b.resolve('B')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    gates.a.resolve('A')
+    await running
+    const hookMessages = history.filter((m) => m.role === 'user' && JSON.stringify(m.content).includes('PreToolUse:'))
+    expect(hookMessages).toHaveLength(1)
+    expect((hookMessages[0]!.content[0] as { text: string }).text).toBe(
+      ['PreToolUse:a', 'PostToolUse:a', 'PreToolUse:b', 'PostToolUse:b'].join('\n'),
+    )
+  })
+
+  it('serializes by model order when maxParallelToolCalls is 1', async () => {
+    const s = scriptedStreamer([
+      [startStop, ...toolUseBlock(0, 't1', 'Slow', '{"label":"a"}'), ...toolUseBlock(1, 't2', 'Slow', '{"label":"b"}'), deltaStop('tool_use')],
+      [startStop, ...textBlock(0, 'done'), deltaStop('end_turn')],
+    ])
+    const gates = { a: deferred<string>(), b: deferred<string>() }
+    const started: string[] = []
+    const emitted: NativeLoopFrame[] = []
+    const running = runTurn(
+      baseDeps({
+        stream: s.stream.bind(s),
+        tools: [parallelTool('Slow', started, gates)],
+        emit: (f) => emitted.push(f),
+        maxParallelToolCalls: 1,
+      }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )
+    await vi.waitFor(() => expect(started).toEqual(['a']))
+    gates.a.resolve('A')
+    await vi.waitFor(() => expect(started).toEqual(['a', 'b']))
+    gates.b.resolve('B')
+    await running
+    expect(toolResultsOf(emitted).map((r) => r.toolCallId)).toEqual(['t1', 't2'])
+  })
+
+  it('rejects a non-positive maxParallelToolCalls', async () => {
+    const stream = async function* (): AsyncIterable<CanonicalEvent> { /* never reached */ }
+    await expect(runTurn(
+      baseDeps({ stream, maxParallelToolCalls: 0 }),
+      defaultFrameContext('sess-1'), [], userText('hi'), 'm1', new AbortController().signal,
+    )).rejects.toThrow('maxParallelToolCalls must be a positive integer')
+  })
+})

@@ -53,7 +53,10 @@ function session(overrides: Partial<SessionInfo> & { id: string }): SessionInfo 
   } as SessionInfo
 }
 
-const EMPTY: TeamSnapshot = { rootId: 'lead-1', rev: 0, enabled: false, writeScopesMode: 'advisory', tasks: [], messages: [] }
+const EMPTY: TeamSnapshot = {
+  rootId: 'lead-1', rev: 0, enabled: false, writeScopesMode: 'advisory',
+  autoClaim: false, staleReminders: false, tasks: [], messages: [],
+}
 
 beforeEach(() => {
   mocks.hub.listeners.clear()
@@ -81,6 +84,8 @@ describe('TeamPage', () => {
         rev: 1,
         enabled: true,
         writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [{
           id: 'task-1', subject: 'Audit parser', description: '', status: 'in_progress',
           owner: 'worker', createdBy: 'lead', blockedBy: [], writeScopes: [],
@@ -121,7 +126,21 @@ describe('TeamPage', () => {
       worktree: { mainRepoPath: '/repo', branch: 'crw/abc12345', baseSha: 'deadbeef', path: '/wt/worker' },
       team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
     })
-    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 3 })
+    mocks.api.get.mockImplementation(async (url: string) => {
+      if (url === '/sessions/lead-1/team/worktrees') {
+        return {
+          target: { sessionId: 'lead-1', cwd: '/repo', branch: 'main', headSha: 'abcdef1234567', dirty: false },
+          worktrees: [{
+            memberId: 'member-1', name: 'worker', branch: 'crw/abc12345', path: '/wt/worker',
+            baseSha: 'deadbeef', headSha: '1234567890abcdef', ahead: 2, behind: 0, merged: false,
+            available: true, known: true, worktreeExists: true, dirty: null,
+            diff: { files: 2, insertions: 10, deletions: 3 },
+            files: [], filesTruncated: false, conflicts: null, busy: true,
+          }],
+        }
+      }
+      return { ...EMPTY, enabled: true, rev: 3 }
+    })
     const onSelectSession = vi.fn()
     renderPage(<TeamPage session={lead} sessions={[lead, worker]} onSelectSession={onSelectSession} />)
 
@@ -134,6 +153,9 @@ describe('TeamPage', () => {
     expect(workerRow.querySelector('.session-item-perm-badge')?.getAttribute('aria-label')).toBe('2 approvals pending')
     fireEvent.click(workerRow)
     expect(onSelectSession).toHaveBeenCalledWith('member-1')
+    // The worktree delivery card mounts between the members and tasks cards.
+    expect(await screen.findByRole('heading', { name: 'Worktrees' })).toBeTruthy()
+    expect(mocks.api.get).toHaveBeenCalledWith('/sessions/lead-1/team/worktrees')
   })
 
   it('shows Back to lead for a member session, hides the toggle, and applies live team-snapshot frames', async () => {
@@ -163,6 +185,9 @@ describe('TeamPage', () => {
         rootId: 'lead-1',
         rev: 2,
         enabled: true,
+        writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [{
           id: 'task-7', subject: 'Live task', description: '', status: 'pending', createdBy: 'lead',
           blockedBy: ['task-6'], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -238,6 +263,8 @@ describe('TeamPage', () => {
         rev: 5,
         enabled: true,
         writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [{
           id: 'task-5', subject: 'Live task', description: '', status: 'pending', createdBy: 'lead',
           blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -253,6 +280,8 @@ describe('TeamPage', () => {
         rev: 2,
         enabled: true,
         writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [{
           id: 'task-2', subject: 'Stale task', description: '', status: 'pending', createdBy: 'lead',
           blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -265,7 +294,8 @@ describe('TeamPage', () => {
 
     act(() => {
       mocks.hub.emit({
-        kind: 'team-snapshot', rootId: 'lead-1', rev: 0, enabled: true, writeScopesMode: 'advisory', tasks: [], messages: [],
+        kind: 'team-snapshot', rootId: 'lead-1', rev: 0, enabled: true, writeScopesMode: 'advisory',
+        autoClaim: false, staleReminders: false, tasks: [], messages: [],
         failure: 'team store has an invalid schema',
       })
     })
@@ -728,12 +758,132 @@ describe('TeamPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
       '/sessions/lead-1/team/tasks/task-1',
-      { action: 'reassign', owner: 'worker', expectedRevision: 1 },
+      { action: 'edit', owner: 'worker', expectedRevision: 1 },
     ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
       '/sessions/lead-1/team/messages',
       { to: 'worker', text: 'Task “Ship” (task-1) has been assigned to you. Claim it and start working.' },
     ))
+  })
+
+  it('edits dependencies and owner together in one atomic PATCH', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const prereq = {
+      id: 'task-1', subject: 'Prereq', description: '', status: 'completed' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const task = {
+      id: 'task-2', subject: 'Dependent', description: '', status: 'pending' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const edited = { ...task, blockedBy: ['task-1'], owner: 'worker', revision: 2 }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [prereq, task] }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockResolvedValueOnce({
+      task: edited,
+      team: { ...initial, rev: 2, tasks: [prereq, edited] },
+    })
+    mocks.api.post.mockResolvedValue({
+      message: { seq: 1, kind: 'message', from: 'lead', to: 'worker', text: 'x', createdAt: 1, delivered: true },
+      team: { ...initial, rev: 3, tasks: [prereq, edited], messages: [] },
+    })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-2' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /task-1 · Prereq/ }))
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'worker' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-2',
+      { action: 'edit', blockedBy: ['task-1'], owner: 'worker', expectedRevision: 1 },
+    ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/messages',
+      expect.objectContaining({ to: 'worker' }),
+    ))
+  })
+
+  it('omits owner from the edit PATCH and skips the assignment notice when the owner is unchanged', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Old', description: '', status: 'in_progress' as const, owner: 'worker', createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const edited = { ...task, subject: 'New', revision: 2 }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockResolvedValueOnce({ task: edited, team: { ...initial, rev: 2, tasks: [edited] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    expect(screen.queryByRole('checkbox', { name: /Notify worker after saving/ })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'New' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      { action: 'edit', subject: 'New', description: '', writeScopes: [], expectedRevision: 1 },
+    ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
+    expect(mocks.api.post).not.toHaveBeenCalled()
+  })
+
+  it('keeps the editor open and skips the notice when the edit PATCH fails', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Ship', description: '', status: 'pending' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockRejectedValueOnce(Object.assign(new Error('stale'), {
+      code: 'TEAM_TASK_STALE_REVISION',
+      status: 409,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'worker' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'This task changed elsewhere. Your change was not applied; the board was refreshed.',
+    )
+    // The editor stays open and no assignment notice is sent.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy()
+    expect((screen.getByLabelText('Subject') as HTMLInputElement).value).toBe('Ship')
+    expect(mocks.api.post).not.toHaveBeenCalled()
   })
 
   it('stops a working teammate and lists the sleep hint through the member menu', async () => {
@@ -1080,6 +1230,61 @@ describe('TeamPage', () => {
     expect(container.querySelectorAll('.team-member-stats')).toHaveLength(4)
   })
 
+  it('shows a per-member composition readout only for fields that differ from the lead', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      model: 'm-lead',
+      permissionMode: 'auto',
+      agent: 'scribe',
+      effortLevel: 'high',
+      effortOptions: [{ id: 'high', name: 'High' }],
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const inheritor = session({
+      id: 'member-1',
+      title: 'inheritor',
+      model: 'm-lead',
+      permissionMode: 'auto',
+      agent: 'scribe',
+      effortLevel: 'high',
+      team: { rootId: 'lead-1', name: 'inheritor', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const reviewer = session({
+      id: 'member-2',
+      title: 'auditor',
+      model: 'm-strong',
+      permissionMode: 'default',
+      agent: 'reviewer',
+      effortLevel: 'max',
+      effortOptions: [{ id: 'max', name: 'Max' }],
+      team: { rootId: 'lead-1', name: 'auditor', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const cleared = session({
+      id: 'member-3',
+      title: 'plain',
+      model: 'm-lead',
+      permissionMode: 'auto',
+      team: { rootId: 'lead-1', name: 'plain', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const snapshot: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    mocks.api.get.mockImplementation(async (url: string) => {
+      if (url === '/sessions/lead-1/team') return snapshot
+      if (url.includes('/stats')) return { stats: null }
+      return { pending: [] }
+    })
+    const { container } = renderPage(
+      <TeamPage session={lead} sessions={[lead, inheritor, reviewer, cleared]} />,
+    )
+    await waitFor(() => expect(container.querySelectorAll('.team-member-config')).toHaveLength(2))
+    const configs = container.querySelectorAll('.team-member-config')
+    // Sorted by member name: auditor, then plain (cleared persona + effort).
+    expect(configs[0]!.textContent).toBe('reviewer · m-strong · Always ask · Max')
+    expect(configs[0]!.getAttribute('title')).toBe('reviewer · m-strong · Always ask · Max')
+    expect(configs[1]!.textContent).toBe('no agent · Default')
+    expect(configs[1]!.getAttribute('title')).toBe('no agent · Default')
+  })
+
   it('caches stats, coalesces activity refetches, prunes removed members, and refreshes on rev/focus', async () => {
     const base = Date.now()
     const lead = session({
@@ -1139,6 +1344,8 @@ describe('TeamPage', () => {
         rev: 2,
         enabled: true,
         writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
         tasks: [],
         messages: [],
       })
@@ -1165,5 +1372,882 @@ describe('TeamPage', () => {
     rerender(wrap(<TeamPage session={lead} sessions={[lead, moved]} />))
     await waitFor(() => expect(hitsOf('/sessions/member-1/stats')).toBe(5), { timeout: 2000 })
     expect(await screen.findByText(/^2 turns · 200 tok · active 0s · last active /)).toBeTruthy()
+  })
+
+  it('shows pending_review cadence in filters and actions and hides verify controls in the member view', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const queued = {
+      id: 'task-0', subject: 'Queued', description: '', status: 'pending' as const, createdBy: 'lead',
+      blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const review = {
+      id: 'task-1', subject: 'Review me', description: '', status: 'pending_review' as const, owner: 'worker',
+      createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 3,
+    }
+    const snap: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [queued, review] }
+    mocks.api.get.mockResolvedValue(snap)
+    const { unmount } = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    expect(await screen.findByText('task-1 · pending review · owner worker')).toBeTruthy()
+    expect(screen.getByText('Queued')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'pending review 1' }) as HTMLButtonElement).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(screen.getByRole('button', { name: 'pending review 1' }))
+    expect(screen.queryByText('Queued')).toBeNull()
+    expect(screen.getByText('Review me')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Request changes' })).toBeTruthy()
+    // pending_review cannot be claimed or completed; edit/cancel/delete stay.
+    expect(screen.queryByRole('button', { name: 'Claim' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Complete' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'All 2' }))
+    expect(await screen.findByText('Queued')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for task-1' }))
+    expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Cancel task' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Release' })).toBeNull()
+    // Edit stays available, but reassigning a pending-review task is locked.
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+    const ownerSelect = screen.getByLabelText('Owner') as HTMLSelectElement
+    expect(ownerSelect.disabled).toBe(true)
+    expect(ownerSelect.getAttribute('title')).toBe('A task waiting for review cannot be reassigned.')
+    expect(screen.getByRole('button', { name: 'Cancel task' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy()
+    unmount()
+
+    renderPage(<TeamPage session={worker} sessions={[lead, worker]} />)
+    expect(await screen.findByText('Viewing as teammate “worker”.')).toBeTruthy()
+    expect(screen.getByText('task-1 · pending review · owner worker')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Request changes' })).toBeNull()
+  })
+
+  it('creates and edits acceptance criteria and saves a combined edit atomically', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const created = {
+      id: 'task-1', subject: 'Ship it', description: '', status: 'pending' as const, owner: 'lead',
+      createdBy: 'lead', blockedBy: [], writeScopes: [], acceptanceCriteria: ['Tests pass', 'No regressions'],
+      createdAt: 1, updatedAt: 1, revision: 1,
+    }
+    const edited = {
+      ...created,
+      subject: 'Ship it now',
+      acceptanceCriteria: ['Tests pass', 'Docs updated'],
+      owner: 'worker',
+      revision: 2,
+    }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockImplementation(async (url: string) => {
+      if (url.endsWith('/team/tasks')) return { task: created, team: { ...initial, rev: 2, tasks: [created] } }
+      if (url.endsWith('/team/messages')) {
+        return {
+          message: { seq: 1, kind: 'message', from: 'lead', to: 'worker', text: 'x', createdAt: 1, delivered: true },
+          team: { ...initial, rev: 3, tasks: [edited], messages: [] },
+        }
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+    mocks.api.patch.mockResolvedValueOnce({ task: edited, team: { ...initial, rev: 3, tasks: [edited] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Ship it' } })
+    fireEvent.change(screen.getByLabelText('Acceptance criteria'), { target: { value: 'Tests pass\nNo regressions' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create task' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks',
+      expect.objectContaining({ subject: 'Ship it', acceptanceCriteria: ['Tests pass', 'No regressions'] }),
+    ))
+    expect(await screen.findByText('Tests pass')).toBeTruthy()
+    expect(screen.getByText('No regressions')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for task-1' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    const criteriaInput = screen.getByLabelText('Acceptance criteria') as HTMLTextAreaElement
+    expect(criteriaInput.value).toBe('Tests pass\nNo regressions')
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Ship it now' } })
+    fireEvent.change(criteriaInput, { target: { value: 'Tests pass\nDocs updated' } })
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'worker' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    // Subject + acceptance criteria + owner travel in ONE atomic edit PATCH.
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      {
+        action: 'edit',
+        subject: 'Ship it now',
+        description: '',
+        writeScopes: [],
+        acceptanceCriteria: ['Tests pass', 'Docs updated'],
+        owner: 'worker',
+        expectedRevision: 1,
+      },
+    ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('Docs updated')).toBeTruthy()
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/messages',
+      expect.objectContaining({ to: 'worker' }),
+    ))
+  })
+
+  it('renders structured report outcome, summary, evidence, blocker and question', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const at = Date.now() - 5 * 60_000
+    const tasks = [
+      {
+        id: 'task-1', subject: 'Parser fix', description: '', status: 'pending_review' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], acceptanceCriteria: ['Tests pass'],
+        createdAt: 1, updatedAt: 1, revision: 2,
+        report: {
+          outcome: 'done' as const,
+          summary: 'Fixed the parser edge case.',
+          evidence: {
+            files: ['src/parser.ts', 'src/parser.test.ts'],
+            tests: [{ command: 'npm test', ok: true }, { command: 'npm run lint', ok: false }],
+            commit: 'abc1234',
+            branch: 'crw/fix-parser',
+          },
+          by: 'worker',
+          at,
+        },
+      },
+      {
+        id: 'task-2', subject: 'Blocked job', description: '', status: 'in_progress' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 2,
+        report: { outcome: 'blocked' as const, summary: 'Need a token.', blocker: 'Missing API key', by: 'worker', at },
+      },
+      {
+        id: 'task-3', subject: 'Open question', description: '', status: 'in_progress' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 2,
+        report: { outcome: 'question' as const, summary: 'Which endpoint?', question: 'Use v1 or v2?', by: 'worker', at },
+      },
+    ]
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1, tasks } satisfies TeamSnapshot)
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    expect(await screen.findByText('Fixed the parser edge case.')).toBeTruthy()
+    expect(screen.getAllByText('Report')).toHaveLength(3)
+    expect(screen.getByText('done')).toBeTruthy()
+    expect(screen.getByText('blocked')).toBeTruthy()
+    expect(screen.getByText('question')).toBeTruthy()
+    expect(screen.getAllByText('reported by worker · 5m ago')).toHaveLength(3)
+    expect(screen.getByText('src/parser.ts, src/parser.test.ts')).toBeTruthy()
+    const passed = screen.getByText('npm test')
+    expect(passed.tagName).toBe('CODE')
+    expect(passed.closest('li')?.getAttribute('title')).toBe('passed')
+    const failed = screen.getByText('npm run lint')
+    expect(failed.closest('li')?.getAttribute('title')).toBe('failed')
+    expect(screen.getByText('✓')).toBeTruthy()
+    expect(screen.getByText('✗')).toBeTruthy()
+    expect(screen.getByText('abc1234')).toBeTruthy()
+    expect(screen.getByText('crw/fix-parser')).toBeTruthy()
+    expect(screen.getByText('Blocker')).toBeTruthy()
+    expect(screen.getByText('Missing API key')).toBeTruthy()
+    expect(screen.getByText('Question')).toBeTruthy()
+    expect(screen.getByText('Use v1 or v2?')).toBeTruthy()
+    expect(screen.getAllByText('Acceptance criteria')).toHaveLength(1)
+  })
+
+  it('renders accepted and changes-requested verification records', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const at = Date.now() - 2 * 60_000
+    const tasks = [
+      {
+        id: 'task-1', subject: 'Accepted work', description: '', status: 'completed' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 3,
+        verification: { decision: 'accepted' as const, by: 'lead', at },
+      },
+      {
+        id: 'task-2', subject: 'Rework', description: '', status: 'in_progress' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 4,
+        verification: { decision: 'changes_requested' as const, feedback: 'Add edge-case tests', by: 'lead', at },
+      },
+    ]
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1, tasks } satisfies TeamSnapshot)
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    expect(await screen.findByText('Rework')).toBeTruthy()
+    expect(screen.getByText('Changes requested')).toBeTruthy()
+    expect(screen.getByText('Add edge-case tests')).toBeTruthy()
+    expect(screen.getByText('verified by lead · 2m ago')).toBeTruthy()
+    expect(screen.queryByText('Accepted work')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Completed 1/ }))
+    expect(await screen.findByText('Accepted work')).toBeTruthy()
+    expect(screen.getByText('Accepted')).toBeTruthy()
+    expect(screen.getAllByText('Verification')).toHaveLength(2)
+    expect(screen.getAllByText('verified by lead · 2m ago')).toHaveLength(2)
+  })
+
+  it('accepts a pending-review task with CAS from the lead view', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Review me', description: '', status: 'pending_review' as const, owner: 'worker',
+      createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 3,
+    }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    const accepted = {
+      ...task, status: 'completed' as const, revision: 4,
+      verification: { decision: 'accepted' as const, by: 'lead', at: Date.now() },
+    }
+    mocks.api.patch.mockResolvedValue({ task: accepted, team: { ...initial, rev: 2, tasks: [accepted] } })
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      { action: 'accept', expectedRevision: 3 },
+    ))
+    expect(await screen.findByRole('button', { name: /Completed 1/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
+    // The accepted task moves to the collapsed completed group with its verdict.
+    expect(screen.queryByText('Accepted')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Completed 1/ }))
+    expect(await screen.findByText('Accepted')).toBeTruthy()
+  })
+
+  it('requires non-empty feedback to request changes and cancels cleanly', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const task = {
+      id: 'task-1', subject: 'Review me', description: '', status: 'pending_review' as const, owner: 'worker',
+      createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: 1, updatedAt: 1, revision: 3,
+    }
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1, tasks: [task] }
+    mocks.api.get.mockResolvedValue(initial)
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Request changes' }))
+    const feedback = await screen.findByLabelText('Feedback') as HTMLTextAreaElement
+    expect(feedback.getAttribute('placeholder')).toBe('Tell the teammate what needs to change (required)')
+    const send = screen.getByRole('button', { name: 'Send feedback' }) as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    fireEvent.change(feedback, { target: { value: '   ' } })
+    expect(send.disabled).toBe(true)
+    fireEvent.change(feedback, { target: { value: 'Fix the failing test' } })
+    expect(send.disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Feedback')).toBeNull()
+    expect(mocks.api.patch).not.toHaveBeenCalled()
+
+    const reworked = {
+      ...task, status: 'in_progress' as const, revision: 4,
+      verification: { decision: 'changes_requested' as const, feedback: 'Fix the failing test', by: 'lead', at: Date.now() },
+    }
+    mocks.api.patch.mockResolvedValueOnce({ task: reworked, team: { ...initial, rev: 2, tasks: [reworked] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }))
+    fireEvent.change(await screen.findByLabelText('Feedback'), { target: { value: 'Fix the failing test' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send feedback' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/tasks/task-1',
+      { action: 'request_changes', feedback: 'Fix the failing test', expectedRevision: 3 },
+    ))
+    expect(await screen.findByText('Changes requested')).toBeTruthy()
+    expect(screen.getByText('Fix the failing test')).toBeTruthy()
+    expect(screen.queryByLabelText('Feedback')).toBeNull()
+  })
+
+  it('shows pending and approved shutdown badges from the latest active request and ignores rejected ones', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const closer = session({
+      id: 'member-2',
+      title: 'closer',
+      team: { rootId: 'lead-1', name: 'closer', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const stayed = session({
+      id: 'member-3',
+      title: 'stayed',
+      team: { rootId: 'lead-1', name: 'stayed', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const snap: TeamSnapshot = {
+      ...EMPTY,
+      enabled: true,
+      rev: 2,
+      shutdownRequests: [
+        { id: 'shutdown-aaaaaaaa', memberId: 'member-1', memberName: 'worker', state: 'pending', reason: 'Old reason', requestedAt: 1 },
+        { id: 'shutdown-bbbbbbbb', memberId: 'member-1', memberName: 'worker', state: 'pending', reason: 'Wrap up docs', requestedAt: 5 },
+        { id: 'shutdown-cccccccc', memberId: 'member-2', memberName: 'closer', state: 'approved', reason: 'Done', requestedAt: 2, respondedAt: 3 },
+        { id: 'shutdown-dddddddd', memberId: 'member-3', memberName: 'stayed', state: 'rejected', reason: 'x', responseReason: 'Still needed', requestedAt: 4, respondedAt: 6 },
+      ],
+    }
+    mocks.api.get.mockResolvedValue(snap)
+    renderPage(<TeamPage session={lead} sessions={[lead, worker, closer, stayed]} />)
+
+    const requested = await screen.findByText('shutdown requested')
+    expect(requested.getAttribute('title')).toBe('Wrap up docs')
+    expect(requested.closest('li')?.textContent).toContain('worker')
+    const approved = screen.getByText('shutdown approved')
+    expect(approved.closest('li')?.textContent).toContain('closer')
+    const stayedRow = screen.getByRole('button', { name: 'Open stayed' }).closest('li')!
+    expect(stayedRow.querySelector('.team-shutdown-badge')).toBeNull()
+  })
+
+  it('requests shutdown from the member menu with an optional reason and allows re-requesting', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const firstRequest = {
+      id: 'shutdown-aaaaaaaa', memberId: 'member-1', memberName: 'worker', state: 'pending' as const, requestedAt: 10,
+    }
+    const secondRequest = { ...firstRequest, id: 'shutdown-bbbbbbbb', reason: 'Wrap up', requestedAt: 20 }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post
+      .mockResolvedValueOnce({ request: firstRequest, team: { ...initial, rev: 2, shutdownRequests: [firstRequest] } })
+      .mockResolvedValueOnce({ request: secondRequest, team: { ...initial, rev: 3, shutdownRequests: [secondRequest] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    const reasonInput = await screen.findByLabelText('Reason (optional)')
+    expect(reasonInput.getAttribute('placeholder')).toBe('Tell the teammate why you are wrapping up (optional)')
+    fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenNthCalledWith(
+      1,
+      '/sessions/lead-1/team/members/member-1/shutdown-request',
+      {},
+    ))
+    expect(await screen.findByText('shutdown requested')).toBeTruthy()
+    expect(screen.queryByLabelText('Reason (optional)')).toBeNull()
+
+    // A pending request can be re-requested with a reason; whitespace is trimmed.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    fireEvent.change(await screen.findByLabelText('Reason (optional)'), { target: { value: '  Wrap up  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenNthCalledWith(
+      2,
+      '/sessions/lead-1/team/members/member-1/shutdown-request',
+      { reason: 'Wrap up' },
+    ))
+    await waitFor(() => expect(screen.queryByLabelText('Reason (optional)')).toBeNull())
+  })
+
+  it('shows a localized inline error when the shutdown request fails and keeps the panel open', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('nope'), {
+      code: 'TEAM_SHUTDOWN_INVALID',
+      status: 400,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    fireEvent.change(await screen.findByLabelText('Reason (optional)'), { target: { value: 'bye' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send request' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'The shutdown request was invalid.')
+    expect(screen.getByLabelText('Reason (optional)')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Send request' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('disbands the team through an inline two-step confirmation', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 4 }
+    const disbanded: TeamSnapshot = { ...EMPTY, enabled: false, rev: 5 }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockResolvedValue({ session: { ...lead, team: undefined }, team: disbanded })
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    expect(await screen.findByRole('button', { name: 'Disband team' })).toBeTruthy()
+    // Pausing Team mode is explained in the mode card while the team is live.
+    expect(screen.getByText('Turning Team mode off pauses/archives this team: teammates, tasks and messages are kept, and you can re-enable it at any time.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Disband team' }))
+    expect(screen.getByText('Disband this team?')).toBeTruthy()
+    expect(screen.getByText('Deletes all teammate sessions (worktree directories are removed; git branches are kept), clears the task board, messages and team store. The lead session stays.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText('Disband this team?')).toBeNull()
+    expect(mocks.api.post).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disband team' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disband' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/disband',
+      { confirm: true },
+    ))
+    expect(await screen.findByRole('button', { name: 'Enable Team mode' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Disband team' })).toBeNull()
+  })
+
+  it('shows a localized disband error and keeps the confirmation open', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('boom'), {
+      code: 'TEAM_DISBAND_FAILED',
+      status: 500,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Disband team' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disband' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Could not disband the team: boom')
+    expect(screen.getByText('Disband this team?')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Confirm disband' })).toBeTruthy()
+  })
+
+  it('hides disband in the member view and disabled team, disables shutdown requests, and explains pausing', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    // Disabled team: no disband control, no pause hint, shutdown request disabled.
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: false, rev: 1 })
+    const disabled = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    expect(await screen.findByRole('button', { name: 'Enable Team mode' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Disband team' })).toBeNull()
+    expect(screen.queryByText(/pauses\/archives/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    const disabledItem = await screen.findByRole('menuitem', { name: 'Request shutdown' }) as HTMLButtonElement
+    expect(disabledItem.disabled).toBe(true)
+    disabled.unmount()
+
+    // Member view: lead-only controls disappear, shutdown request stays disabled.
+    mocks.api.get.mockReset()
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 2 })
+    renderPage(<TeamPage session={worker} sessions={[lead, worker]} />)
+    expect(await screen.findByText('Viewing as teammate “worker”.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Disband team' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    const memberItem = await screen.findByRole('menuitem', { name: 'Request shutdown' }) as HTMLButtonElement
+    expect(memberItem.disabled).toBe(true)
+  })
+
+  it('toggles auto-claim and stale reminders through the partial settings patch', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 2 })
+    let resolveAuto!: (value: { team: TeamSnapshot }) => void
+    mocks.api.patch.mockImplementationOnce(() => new Promise((resolve) => { resolveAuto = resolve }))
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Team settings' }))
+    const autoClaim = screen.getByRole('checkbox', { name: 'Auto-claim ready tasks for idle teammates' }) as HTMLInputElement
+    const staleReminders = screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement
+    expect(autoClaim.checked).toBe(false)
+    expect(staleReminders.checked).toBe(false)
+    expect(screen.getByText(/Idle teammates automatically claim/)).toBeTruthy()
+    expect(screen.getByText(/Sends the lead one deduplicated board notice/)).toBeTruthy()
+
+    fireEvent.click(autoClaim)
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/settings',
+      { autoClaim: true },
+    ))
+    // Busy while the PATCH is in flight: the sibling toggles are disabled.
+    expect((screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement).disabled).toBe(true)
+    await act(async () => {
+      resolveAuto({ team: { ...EMPTY, enabled: true, rev: 3, autoClaim: true } })
+    })
+    await waitFor(() => expect(
+      (screen.getByRole('checkbox', { name: 'Auto-claim ready tasks for idle teammates' }) as HTMLInputElement).checked,
+    ).toBe(true))
+    expect((screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement).disabled).toBe(false)
+
+    mocks.api.patch.mockResolvedValueOnce({
+      team: { ...EMPTY, enabled: true, rev: 4, autoClaim: true, staleReminders: true },
+    })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenLastCalledWith(
+      '/sessions/lead-1/team/settings',
+      { staleReminders: true },
+    ))
+    await waitFor(() => expect(
+      (screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement).checked,
+    ).toBe(true))
+  })
+
+  it('disables the auto-claim and stale-reminder toggles when the store is corrupt', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, failure: 'team store has an invalid schema' })
+    renderPage(<TeamPage session={lead} sessions={[lead]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Team settings' }))
+    expect((screen.getByRole('checkbox', { name: 'Auto-claim ready tasks for idle teammates' }) as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Remind the lead about stale tasks' }) as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('shows stale badges with age and reason tooltips for each stale reason', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    // Dormant/slept owner: inactive, so an old in-progress task is stale.
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      running: false,
+      slept: true,
+      phase: 'dormant',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const now = Date.now()
+    const old = now - 20 * 60_000 - 10_000
+    const tasks = [
+      {
+        id: 'task-1', subject: 'Nobody claimed', description: '', status: 'pending' as const, createdBy: 'lead',
+        blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-2', subject: 'Owner sleeping', description: '', status: 'pending' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-3', subject: 'No progress', description: '', status: 'in_progress' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-4', subject: 'Waiting review', description: '', status: 'pending_review' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+    ]
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1, tasks } satisfies TeamSnapshot)
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    const unclaimed = await screen.findByText('stale: unclaimed (20 min)')
+    expect(unclaimed.getAttribute('title')).toBe('Stale task: unclaimed for 20 min')
+    expect(unclaimed.closest('li')?.textContent).toContain('Nobody claimed')
+    const notStarted = screen.getByText('stale: not started (20 min)')
+    expect(notStarted.getAttribute('title')).toBe('Stale task: not started for 20 min')
+    expect(notStarted.closest('li')?.textContent).toContain('Owner sleeping')
+    const noProgress = screen.getByText('stale: no progress (20 min)')
+    expect(noProgress.getAttribute('title')).toBe('Stale task: no progress for 20 min')
+    expect(noProgress.closest('li')?.textContent).toContain('No progress')
+    const awaiting = screen.getByText('stale: awaiting review (20 min)')
+    expect(awaiting.getAttribute('title')).toBe('Stale task: awaiting review for 20 min')
+    expect(awaiting.closest('li')?.textContent).toContain('Waiting review')
+  })
+
+  it('shows no stale badge for fresh, active-owned, lead-owned, completed or cancelled tasks', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const idle = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const active = session({
+      id: 'member-2',
+      title: 'rusher',
+      working: true,
+      phase: 'working',
+      team: { rootId: 'lead-1', name: 'rusher', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const now = Date.now()
+    const old = now - 20 * 60_000 - 10_000
+    const fresh = now - 5 * 60_000
+    const tasks = [
+      {
+        id: 'task-1', subject: 'Fresh task', description: '', status: 'pending' as const, createdBy: 'lead',
+        blockedBy: [], writeScopes: [], createdAt: fresh, updatedAt: fresh, revision: 1,
+      },
+      {
+        id: 'task-2', subject: 'Active work', description: '', status: 'in_progress' as const, owner: 'rusher',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-3', subject: 'Lead task', description: '', status: 'pending' as const, owner: 'lead',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-4', subject: 'Finished task', description: '', status: 'completed' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+      {
+        id: 'task-5', subject: 'Dropped task', description: '', status: 'cancelled' as const, owner: 'worker',
+        createdBy: 'lead', blockedBy: [], writeScopes: [], createdAt: old, updatedAt: old, revision: 1,
+      },
+    ]
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1, tasks } satisfies TeamSnapshot)
+    renderPage(<TeamPage session={lead} sessions={[lead, idle, active]} />)
+
+    expect(await screen.findByText('Active work')).toBeTruthy()
+    expect(screen.getByText('Fresh task')).toBeTruthy()
+    expect(screen.getByText('Lead task')).toBeTruthy()
+    expect(screen.queryByText(/^stale:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Completed 1 · Cancelled 1/ }))
+    expect(await screen.findByText('Finished task')).toBeTruthy()
+    expect(screen.getByText('Dropped task')).toBeTruthy()
+    expect(screen.queryByText(/^stale:/)).toBeNull()
+  })
+
+  it('opens the change-permission-mode panel from the member menu, maps legacy modes and posts the chosen mode', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      permissionMode: 'acceptEdits',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const msg = {
+      seq: 1, kind: 'message' as const, from: 'worker', to: 'lead', text: 'Mode updated', createdAt: 1, delivered: true,
+    }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.post.mockResolvedValue({ session: worker, team: { ...initial, rev: 2, messages: [msg] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    const select = await screen.findByLabelText('Permission mode for worker') as HTMLSelectElement
+    // Legacy acceptEdits maps to the nearest canonical preset (auto).
+    expect(select.value).toBe('auto')
+    expect([...select.options].map((option) => option.value)).toEqual(['default', 'auto', 'bypassPermissions'])
+    expect(screen.getByText('Current: Ask when needed. The change applies to the teammate immediately.')).toBeTruthy()
+
+    // Cancel closes the panel without a POST.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+    expect(mocks.api.post).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    fireEvent.change(await screen.findByLabelText('Permission mode for worker'), { target: { value: 'bypassPermissions' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mode' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1/permission-mode',
+      { mode: 'bypassPermissions' },
+    ))
+    // Returned team snapshot is merged and the panel closes.
+    expect(await screen.findByText('Mode updated')).toBeTruthy()
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+  })
+
+  it('defaults the permission-mode select to ask and disables the action for terminated members or the member view', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const gone = session({
+      id: 'member-2',
+      title: 'gone',
+      running: false,
+      terminated: true,
+      phase: 'terminated',
+      team: { rootId: 'lead-1', name: 'gone', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    const leadView = renderPage(<TeamPage session={lead} sessions={[lead, worker, gone]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    expect((await screen.findByLabelText('Permission mode for worker') as HTMLSelectElement).value).toBe('default')
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for gone' }))
+    const goneItem = await screen.findByRole('menuitem', { name: 'Change permission mode' }) as HTMLButtonElement
+    expect(goneItem.disabled).toBe(true)
+    leadView.unmount()
+
+    mocks.api.get.mockReset()
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 2 })
+    renderPage(<TeamPage session={worker} sessions={[lead, worker]} />)
+    expect(await screen.findByText('Viewing as teammate “worker”.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    const memberItem = await screen.findByRole('menuitem', { name: 'Change permission mode' }) as HTMLButtonElement
+    expect(memberItem.disabled).toBe(true)
+  })
+
+  it('shows localized errors when changing a member permission mode fails', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('pinned'), {
+      code: 'TEAM_PERMISSION_PINNED',
+      status: 409,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mode' }))
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'This teammate’s permission mode is pinned by its agent preset; change or clear the agent first.',
+    )
+    expect(screen.getByLabelText('Permission mode for worker')).toBeTruthy()
+
+    mocks.api.post.mockRejectedValueOnce(Object.assign(new Error('bad'), {
+      code: 'TEAM_PERMISSION_INVALID',
+      status: 400,
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mode' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('The permission request was invalid.'))
+    expect(screen.getByLabelText('Permission mode for worker')).toBeTruthy()
+  })
+
+  it('keeps the permission-mode panel mutually exclusive with the shutdown and rename panels', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    expect(await screen.findByLabelText('Permission mode for worker')).toBeTruthy()
+
+    // Opening the member menu closes the inline panel.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    expect(await screen.findByLabelText('Reason (optional)')).toBeTruthy()
+
+    // Switching to the permission panel closes the shutdown panel.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    expect(await screen.findByLabelText('Permission mode for worker')).toBeTruthy()
+    expect(screen.queryByLabelText('Reason (optional)')).toBeNull()
+
+    // Switching to rename closes the permission panel too.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    expect(await screen.findByLabelText('Teammate name')).toBeTruthy()
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+  })
+
+  it('passes snapshot permission requests to the approvals card for inline decisions', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({
+      ...EMPTY,
+      enabled: true,
+      rev: 1,
+      permissionRequests: [{
+        id: 'perm-aaaaaaaa',
+        kind: 'permission_mode',
+        memberId: 'member-1',
+        memberName: 'worker',
+        permissionMode: 'auto',
+        reason: 'Run tests unattended',
+        state: 'pending',
+        requestedAt: 1,
+      }],
+    } satisfies TeamSnapshot)
+    mocks.api.post.mockResolvedValue({ ok: true })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    expect(await screen.findByText('Set permission mode to Ask when needed')).toBeTruthy()
+    expect(screen.getByText('Run tests unattended')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/permission-requests/perm-aaaaaaaa/approve',
+      {},
+    ))
+    await waitFor(() => expect(screen.queryByText('Set permission mode to Ask when needed')).toBeNull())
   })
 })

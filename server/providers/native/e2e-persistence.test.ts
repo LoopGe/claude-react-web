@@ -29,7 +29,7 @@ import type { NativeLogEvent } from './session-log/format.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 import type { CanonicalEvent } from './canonical.js'
 import type { Session } from '../../session-types.js'
-import { liveSessionOf, liveSessionMaybeOf } from '../../__test-utils__/session.js'
+import { liveSessionOf, liveSessionMaybeOf, usageCompactionOf } from '../../__test-utils__/session.js'
 
 // T6 read-side shrink: a v3 log exposes no live legacy read view. Reconstruct
 // the legacy shape from the canonical neutral baseline via the pinned compat
@@ -391,8 +391,7 @@ describe('native provider persistence through SessionManager', () => {
 
     // An idle re-check (the same call the trigger makes) must not compact a
     // second time without a new turn.
-    await (sm as unknown as { maybeAutoCompact(x: unknown): Promise<void> })
-      .maybeAutoCompact(s as unknown)
+    await usageCompactionOf(sm).maybeAutoCompact(s as Session)
     expect(vi.mocked(summarizeForCompact)).toHaveBeenCalledTimes(1)
     expect(s.runtime.transcript.history.filter((m) => (m as { subtype?: string }).subtype === 'compact_boundary')).toHaveLength(1)
   }, 20000)

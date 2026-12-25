@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.7.0'
+export const PLUGIN_API_VERSION = '2.8.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -19,6 +19,7 @@ export type AppPluginPermission =
   | 'sessions.transcript.read'
   | 'sessions.transcript.import'
   | 'memory.files.read'
+  | 'memory.provider'
   | 'messages.selectedText'
   | 'git.read'
   | 'git.write'
@@ -140,6 +141,39 @@ export interface PluginMemoryStoreContribution {
   description?: string
 }
 
+/** A plugin that owns the session auto-memory loop (since 2.8.0). Singular per
+ *  plugin; the host activates ONE registered provider by priority (lower wins,
+ *  tie-break by plugin id) and reports the others as shadowed. */
+export interface PluginMemoryProviderContribution {
+  /** Local id, qualified by the host to `<pluginId>.<id>`. */
+  id: string
+  title: PluginLocalizedText
+  description?: PluginLocalizedText
+  /** Lower wins when several enabled plugins register a provider. Default 1000. */
+  priority?: number
+}
+
+export interface PluginSessionSettingsProperty {
+  /** Plugin-local key inside the declaring plugin's session-settings map. */
+  key: string
+  type: 'boolean' | 'string' | 'enum'
+  title: PluginLocalizedText
+  description?: PluginLocalizedText
+  placeholder?: PluginLocalizedText
+  default?: boolean | string
+  /** Allowed values for type `enum`. */
+  enum?: string[]
+}
+
+/** A per-session settings section the host renders in Session Settings. */
+export interface PluginSessionSettingsContribution {
+  /** Local id, qualified by the host to `<pluginId>.<id>`. */
+  id: string
+  title: PluginLocalizedText
+  description?: PluginLocalizedText
+  properties: PluginSessionSettingsProperty[]
+}
+
 /** A declared family of session-contribution sources. Registration requires
  *  the `agent.contributions` permission; the host takes trust, priority and
  *  the kind allowlist from this declaration. */
@@ -204,6 +238,8 @@ export interface PluginContributions {
   toolServers?: PluginToolServerContribution[]
   settingsPages?: PluginSettingsPageContribution[]
   memoryStores?: PluginMemoryStoreContribution[]
+  memoryProvider?: PluginMemoryProviderContribution
+  sessionSettings?: PluginSessionSettingsContribution[]
   contributionSources?: PluginContributionSourceContribution[]
   widgets?: PluginWidgetContribution[]
   connector?: PluginConnectorContribution
@@ -259,6 +295,9 @@ export interface SessionCommandContext extends BaseCommandContext {
   source: 'session'
   sessionId: string
   session: { provider: string; cwd: string; model?: string }
+  /** Host-filled effective `contributes.sessionSettings` values for the
+   *  invoking plugin (schema defaults + the session's explicit overrides). */
+  sessionSettings?: Record<string, boolean | string>
 }
 export interface MessageCommandContext extends BaseCommandContext {
   source: 'message'
@@ -728,6 +767,102 @@ export type PluginSessionSubscribeResult =
   | { ok: true; unsubscribe(): void }
   | { ok: false; error: string }
 
+// ── Memory provider service (since 2.8.0) ────────────────────────────
+
+export interface PluginMemoryProviderExternalStore {
+  id: string
+  title: PluginLocalizedText
+  dir: string
+}
+
+export interface PluginMemoryProviderResolveInput {
+  sessionId: string
+  cwd: string
+  /** Effective per-session settings (schema defaults merged with overrides). */
+  settings: Record<string, unknown>
+  externalStores: PluginMemoryProviderExternalStore[]
+  sessionLogsDir: string
+}
+
+export interface PluginMemoryProviderRoots {
+  ownDir: string
+  readRoots?: string[]
+}
+
+export interface PluginMemoryProviderRootsView {
+  ownDir: string
+  externalStores: PluginMemoryProviderExternalStore[]
+  readRoots: string[]
+}
+
+export interface PluginMemoryProviderSessionContext {
+  sessionId: string
+  cwd: string
+  settings: Record<string, unknown>
+  roots: PluginMemoryProviderRootsView
+  state: Record<string, unknown>
+}
+
+export interface PluginMemoryProviderAuxRequest {
+  purpose: string
+  system: string
+  userContent: string
+  maxTokens?: number
+  signal?: AbortSignal
+}
+
+export interface PluginMemoryProviderAux {
+  request(req: PluginMemoryProviderAuxRequest): Promise<string>
+}
+
+export interface PluginMemoryProviderSectionInput extends PluginMemoryProviderSessionContext {
+  signal: AbortSignal
+}
+
+export interface PluginMemoryProviderRecallInput extends PluginMemoryProviderSessionContext {
+  queryText: string
+  readPaths: readonly string[]
+  aux: PluginMemoryProviderAux
+  signal: AbortSignal
+}
+
+export interface PluginMemoryProviderRecallResult {
+  text: string
+  entries: Array<{ path: string }>
+}
+
+export interface PluginMemoryProviderSubagentRequest {
+  prompt: string
+  systemSection?: string
+  tools: string[]
+  extraRoots?: { read?: string[]; write?: string[] }
+  model?: 'session' | 'aux'
+  label: string
+  subagentType?: string
+  silentCompletion?: boolean
+}
+
+export interface PluginMemoryProviderSubagentHandle {
+  runId: string
+  settled: Promise<{ isError: boolean; text: string }>
+}
+
+export interface PluginMemoryProviderTurnEndInput extends PluginMemoryProviderSessionContext {
+  config: Record<string, unknown>
+  launchSubagent(req: PluginMemoryProviderSubagentRequest): Promise<PluginMemoryProviderSubagentHandle>
+}
+
+export interface PluginMemoryProviderHandler {
+  resolve(
+    input: PluginMemoryProviderResolveInput,
+  ): PluginMemoryProviderRoots | null | Promise<PluginMemoryProviderRoots | null>
+  section(input: PluginMemoryProviderSectionInput): string | null | Promise<string | null>
+  recall(
+    input: PluginMemoryProviderRecallInput,
+  ): PluginMemoryProviderRecallResult | null | Promise<PluginMemoryProviderRecallResult | null>
+  turnEnd(input: PluginMemoryProviderTurnEndInput): void | Promise<void>
+}
+
 export interface PluginCtx extends PluginEffectHost {
   readonly pluginId: string
   readonly dataDir: string
@@ -821,9 +956,17 @@ export interface PluginCtx extends PluginEffectHost {
   }
   /** Read-only memory stores declared in `contributes.memoryStores` (needs
    *  `memory.files.read`). `resolve(cwd)` returns an absolute directory or
-   *  null; the host owns the audit/read surface. */
+   *  null; the host passes it to the active memory provider and keeps only a
+   *  read-only exemption. */
   memoryStores: {
     register(localId: string, handler: { resolve(cwd: string): string | null }): { dispose(): void }
+  }
+  /** Register the memory provider declared in `contributes.memoryProvider`
+   *  (needs `memory.provider`). At most one provider per plugin; the host
+   *  activates one registered provider by priority and calls its callbacks for
+   *  live sessions. The lease is released on deactivate. */
+  memoryProvider: {
+    register(localId: string, handler: PluginMemoryProviderHandler): { dispose(): void }
   }
   /** Register session-contribution sources declared in
    *  `contributes.contributionSources` (needs `agent.contributions`). The

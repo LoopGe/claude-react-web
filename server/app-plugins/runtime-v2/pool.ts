@@ -16,9 +16,11 @@ import { buildHostToolContext } from './host-tool-context.js'
 import { createTranscriptsService } from './transcripts.js'
 import { createMemoryService } from './memory.js'
 import { createMemoryStoresService } from './memory-stores.js'
+import { createMemoryProviderService } from './memory-provider.js'
 import { createContributionService } from './contributions.js'
 import { memorySourceRegistry, type MemorySourceRegistry } from '../../memory-sources/registry.js'
 import { memoryStoreRegistry, type MemoryStoreRegistry } from '../../memory-stores/registry.js'
+import { memoryProviderRegistry, type MemoryProviderRegistry } from '../../memory-providers/registry.js'
 import { sessionContributionRegistry, type ContributionRegistry } from '../../session-contributions/registry.js'
 import { InProcessPluginRuntime } from './runner.js'
 import { toolServerRegistry, defineTool } from '../../tool-servers/registry.js'
@@ -65,6 +67,8 @@ export interface RuntimePoolOptions {
   memorySources?: MemorySourceRegistry
   /** Defaults to the process-wide memory-store registry. */
   memoryStores?: MemoryStoreRegistry
+  /** Defaults to the process-wide memory-provider registry. */
+  memoryProviders?: MemoryProviderRegistry
   /** Defaults to the process-wide session-contribution registry. */
   sessionContributions?: ContributionRegistry
   /** Host-managed MCP registry backing `ctx.mcpServers` (connector plugins). */
@@ -290,6 +294,15 @@ export class InProcessRuntimePool {
         registry: this.opts.memoryStores ?? memoryStoreRegistry,
         checker,
       })
+      const declaredMemoryProvider = manifest.contributes?.memoryProvider !== undefined
+        ? resolvePluginContributions(record.id, manifest.contributes ?? {}, process.platform === 'win32').memoryProvider
+        : undefined
+      const memoryProvider: ReturnType<typeof createMemoryProviderService> = createMemoryProviderService({
+        pluginId: record.id,
+        declared: declaredMemoryProvider,
+        registry: this.opts.memoryProviders ?? memoryProviderRegistry,
+        checker,
+      })
       const runtime = new InProcessPluginRuntime({
         pluginId: record.id,
         servicePath,
@@ -386,6 +399,15 @@ export class InProcessRuntimePool {
                 return { dispose() {} }
               }
               return memoryStores.register(localId, handler)
+            },
+          },
+          memoryProvider: {
+            register(localId, handler) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] memory provider '${localId}' registered after teardown; ignored`)
+                return { dispose() {} }
+              }
+              return memoryProvider.register(localId, handler)
             },
           },
           mcpServers: {
@@ -549,6 +571,7 @@ export class InProcessRuntimePool {
           transcripts.dispose()
           memory.dispose()
           memoryStores.dispose()
+          memoryProvider.dispose()
           contributions.dispose()
         },
       })

@@ -202,6 +202,11 @@ export async function composeSessionContributions(
 
   snapshot.commands.sort((a, b) => `${a.namespace}:${a.name}`.localeCompare(`${b.namespace}:${b.name}`))
   snapshot.agents.sort((a, b) => `${a.namespace}:${a.definition.name}`.localeCompare(`${b.namespace}:${b.definition.name}`))
+  // The errors field is the diagnostic record for callers/tests; log each one
+  // so source failures stay visible now that no session UI renders them.
+  for (const error of snapshot.errors) {
+    log.warn(`contribution error [${error.sourceId}] (${error.kind}): ${error.detail}`)
+  }
   return snapshot
 }
 

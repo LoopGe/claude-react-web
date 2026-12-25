@@ -33,13 +33,18 @@ import { pluginDirInClone } from './marketplace-parser.js'
 import { InProcessRuntimePool } from './runtime-v2/pool.js'
 import { PluginRuntimeError } from './runtime-v2/types.js'
 import { ConfigurationStore } from './configuration-store.js'
+import { memoryProviderRegistry, type MemoryProviderRegistry } from '../memory-providers/registry.js'
 import { diffPermissions, normalisePermissions, type NormalisedPermission, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
 import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceMode, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
 import type { DesiredPlugin, DesiredSource } from '../../shared/app-plugins/desired.js'
 import { isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
-import type { ResolvedPluginContributions } from '../../shared/app-plugins/contributions.js'
-import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
+import type { ResolvedPluginContributions, PluginSessionSettingsContribution } from '../../shared/app-plugins/contributions.js'
+import type { PluginCommandContext, SessionCommandContext } from '../../shared/app-plugins/command-context.js'
+import {
+  effectivePluginSessionSettings,
+  type PluginSessionSettingValue,
+} from '../../shared/app-plugins/session-settings.js'
 import type { PluginCommandResult, PluginCommandErrorCode } from '../../shared/app-plugins/command-result.js'
 import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/rpc-protocol.js'
 import type { PluginMentionSourceContribution } from '../../shared/app-plugins/mention-sources.js'
@@ -57,6 +62,7 @@ const log = createLogger('app-plugins')
  *  later release still gets its first pass on an existing install. */
 const DEFAULT_INSTALLED_BUNDLED = [
   { id: 'claude-plugins.claude-react-web', pluginName: 'claude-plugins' },
+  { id: 'memory.claude-react-web', pluginName: 'memory' },
 ] as const
 const DEFAULTS_MARKER = 'default-installed.json'
 /** A marker written before the marker tracked ids covered exactly these. */
@@ -98,6 +104,9 @@ export interface AppPluginManagerOptions {
   managedMcpRegistry?: ManagedMcpRegistry
   /** Host connector-account registry fed by connector plugins' registrations. */
   connectorAccounts?: ConnectorAccountRegistry
+  /** Memory-provider registry backing `ctx.memoryProvider` and the shadowed
+   *  diagnostics. Defaults to the process-wide instance when omitted. */
+  memoryProviders?: MemoryProviderRegistry
   /** Non-interactive vendor CLI command timeout (default 30 s). */
   cliCommandTimeoutMs?: number
   /** Pinned upstream skill download configuration. */
@@ -156,6 +165,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
   private readonly operationLockWaitMs: number
   readonly disabled: boolean
   private readonly sm: SessionManager
+  private readonly memoryProviders: MemoryProviderRegistry
   private readonly marketplaceStore?: AppPluginMarketplaceStore
   private readonly pluginStore: PluginStore
   private readonly contributions = new ContributionRegistry()
@@ -183,6 +193,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.disabled = !!opts.disabled
     this.operationLockWaitMs = opts.operationLockWaitMs ?? 30_000
     this.sm = opts.sm
+    this.memoryProviders = opts.memoryProviders ?? memoryProviderRegistry
     this.marketplaceStore = opts.marketplaceStore
     this.pluginStore = new PluginStore(this.stateDir)
     this.pmV2 = new InProcessRuntimePool({
@@ -190,6 +201,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       host: this.store.host,
       sm: opts.sm,
       sessionContributions: opts.sessionContributions,
+      memoryProviders: this.memoryProviders,
       managedMcpRegistry: opts.managedMcpRegistry,
       connectorAccounts: opts.connectorAccounts,
       sessionBadges: this.sessionBadges,
@@ -805,6 +817,44 @@ export class AppPluginManager implements AppPluginBroadcaster {
     return this.store.get(id)
   }
 
+  /** Manifest-declared session-settings sections for one enabled plugin, or
+   *  null when the plugin is unknown/disabled or declares none. Used by
+   *  SessionManager to validate plugin-settings writes. */
+  getSessionSettingsContributions(pluginId: string): readonly PluginSessionSettingsContribution[] | null {
+    const record = this.getRecord(pluginId)
+    if (!record || !record.enabled) return null
+    if (this.memoryProviderSettingsSuppressed(record)) return null
+    const sections = this.resolveContributions(record)?.sessionSettings ?? []
+    return sections.length > 0 ? sections : null
+  }
+
+  /** A plugin that contributes a memory provider owns session settings only
+   *  while its provider is the single active (permission-allowed) one. A
+   *  shadowed, revoked or not-yet-active provider's settings are hidden from
+   *  Session Settings (editing them would have no effect). */
+  private memoryProviderSettingsSuppressed(record: AppPluginRecord): boolean {
+    const manifest = record.manifest as PluginManifest | undefined
+    if (manifest?.contributes?.memoryProvider === undefined) return false
+    const active = this.memoryProviders.active()
+    if (!active || active.pluginId !== record.id) return true
+    try {
+      active.assertAllowed()
+    } catch {
+      return true
+    }
+    return false
+  }
+
+  /** Effective per-session settings for one plugin (schema defaults overlaid
+   *  with the session's validated explicit overrides). Attached to
+   *  SessionCommandContext so a plugin's session RPC sees its own settings. */
+  getEffectiveSessionSettings(sessionId: string, pluginId: string): Record<string, PluginSessionSettingValue> {
+    const sections = this.getSessionSettingsContributions(pluginId)
+    if (!sections) return {}
+    const explicit = this.sm.getPluginSettings(sessionId)?.[pluginId]
+    return effectivePluginSessionSettings(sections, explicit)
+  }
+
   /** Coarse session metadata for the client-safe session RPC bridge. Returns
    *  null for an unknown session or one without a cwd — both are unroutable
    *  (the plugin's trace/service state is keyed by a real workspace). */
@@ -1164,6 +1214,12 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // collide across tabs and orphan an in-flight command's controller.
     const invocationId = randomUUID()
     const context = { ...req.context, invocationId } as PluginCommandContext
+    if (context.source === 'session') {
+      ;(context as SessionCommandContext).sessionSettings = this.getEffectiveSessionSettings(
+        context.sessionId,
+        req.pluginId,
+      )
+    }
     const sessionId = 'sessionId' in context ? (context as { sessionId?: string }).sessionId : undefined
 
     const controller = new AbortController()
@@ -1557,12 +1613,19 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // holds ENABLED plugins, but the client info must show contributions for
     // disabled/incompatible plugins too (so the UI can preview what enabling
     // would add).
-    const resolved = this.resolveContributions(record) ?? emptyContributions()
+    const resolvedRaw = this.resolveContributions(record) ?? emptyContributions()
+    const resolved = this.memoryProviderSettingsSuppressed(record)
+      ? { ...resolvedRaw, sessionSettings: [] }
+      : resolvedRaw
     // Add the host-side runtime diagnostics collected by the transcript
-    // importer registry. Static manifest diagnostics are already attached by
-    // resolvePluginContributions; this is the "root unavailable / scan failed"
-    // half shown on the same plugin card.
-    const runtimeDiagnostics = this.transcriptDiagnostics(record.id)
+    // importer registry and the memory-provider registry (shadowed providers).
+    // Static manifest diagnostics are already attached by
+    // resolvePluginContributions; this is the runtime half shown on the same
+    // plugin card.
+    const runtimeDiagnostics = [
+      ...this.transcriptDiagnostics(record.id),
+      ...this.memoryProviders.diagnosticsForPlugin(record.id),
+    ]
     const contributions = runtimeDiagnostics.length > 0
       ? { ...resolved, diagnostics: [...resolved.diagnostics, ...runtimeDiagnostics] }
       : resolved
@@ -1649,6 +1712,7 @@ function emptyContributions(): ResolvedPluginContributions {
     transcriptImporters: [],
     memorySources: [],
     memoryStores: [],
+    sessionSettings: [],
     settingsPages: [],
     toolServers: [],
     contributionSources: [],

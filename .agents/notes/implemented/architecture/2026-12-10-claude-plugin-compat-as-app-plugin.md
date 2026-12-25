@@ -109,6 +109,21 @@ These are documented gaps, not marketplace/memory knowledge leaking back into
 core: core names Claude only where it still talks to the CLI's files on the
 user's behalf.
 
+On 2026-12-24 the last Claude-plugin-specific core UI surface was removed: the
+session-settings Plugins tab (`PluginCard`, `pluginGroups`, the vendored `Plugin`
+shape, `pluginTagOf` description-tag detection, the `(plugin) ` description
+prefix native skill rows emitted, and the `CommandPicker` plugin grouping) is
+gone. It had been a dead Claude-SDK shape on native — `reloadPlugins` returns
+`{ skills }`, and native qualifies contributed names as `namespace:name` instead
+of tagging descriptions — so every skill and agent fell into one "Built-in"
+group. Global marketplace management stays in the `claude-plugins` Plugin Center
+settings page, creation-time per-session selection stays in `NewSessionDialog`
+over the generic `/contribution-sources` catalog, and the neutral contribution
+registry, catalog routes, and `enabledPlugins` selection tokens stay. This
+supersedes the settings plugins-tab gate recorded in the
+[native capability gating projection](../feature/2026-11-26-native-gating-projection.md)
+and the [native default flip](../feature/2026-11-27-native-default-flip.md).
+
 ## Alternatives considered
 
 **Keep compatibility in core but hide it behind a setting.** Rejected: the
