@@ -90,7 +90,7 @@ export class AiBroker {
     // cross-profile misroute this scoping exists to prevent (the other aux
     // call sites throw here too). Only a session-less call uses the host
     // config's default model.
-    const model = opts.model ?? target?.model ?? (target ? '' : serverConfig.defaultModel ?? 'claude-sonnet-5')
+    const model = opts.model ?? target?.model ?? (target ? '' : serverConfig.defaultModel || 'claude-sonnet-5')
     if (!model) throw new Error(`no model resolved for session ${opts.sessionId} — it has none and its profile serves none`)
     const maxTokens = Math.min(opts.maxTokens ?? 1024, MAX_TOKENS_CAP)
 
