@@ -17,6 +17,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
  * animating from 0×0. The layout effect re-places every render because tab
  * churn (a status dot appearing, a rename, a badge) can resize the active tab
  * without resizing its container; the observers cover pure geometry changes.
+ * The ACTIVE ITEM is observed too, not just the container: an in-tab child
+ * (the team attention badge clearing when the page is opened) can re-render on
+ * its own and shrink the active tab while the container stays the same width
+ * and this hook's owner never re-renders.
  */
 export function useSlidingLens<T extends HTMLElement>(
   containerRef: RefObject<T | null>,
@@ -25,13 +29,24 @@ export function useSlidingLens<T extends HTMLElement>(
   insetY = 0,
 ) {
   const lensRef = useRef<HTMLSpanElement | null>(null)
+  const roRef = useRef<ResizeObserver | null>(null)
+  const observedRef = useRef<HTMLElement | null>(null)
   const [ready, setReady] = useState(false)
+
+  const track = useCallback((active: HTMLElement | null) => {
+    const ro = roRef.current
+    if (!ro || observedRef.current === active) return
+    if (observedRef.current) ro.unobserve(observedRef.current)
+    observedRef.current = active
+    if (active) ro.observe(active)
+  }, [])
 
   const place = useCallback(() => {
     const container = containerRef.current
     const lens = lensRef.current
     if (!container || !lens) return
     const active = container.querySelector<HTMLElement>(activeSelector)
+    track(active)
     if (!active) {
       lens.style.opacity = '0'
       return
@@ -48,7 +63,7 @@ export function useSlidingLens<T extends HTMLElement>(
     lens.style.height = `${height}px`
     lens.style.opacity = '1'
     setReady(true)
-  }, [activeSelector, containerRef, insetX, insetY])
+  }, [activeSelector, containerRef, insetX, insetY, track])
 
   // No dep array on purpose: this is a measurement pass, not a side effect
   // keyed to a value. The browser runs it after the DOM commits and before
@@ -62,10 +77,17 @@ export function useSlidingLens<T extends HTMLElement>(
     const container = containerRef.current
     if (!container) return
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null
+    roRef.current = ro
+    observedRef.current = null
     ro?.observe(container)
     window.addEventListener('resize', place)
+    // Attach the active-item observation now (the layout effect above ran
+    // before the observer existed, so it could not register it).
+    place()
     return () => {
       ro?.disconnect()
+      roRef.current = null
+      observedRef.current = null
       window.removeEventListener('resize', place)
     }
     // `ready` flips once the first placement lands; a container that mounts
