@@ -86,6 +86,13 @@ const xterm = vi.hoisted(() => {
     onSelectionChange() {
       return { dispose() {} }
     }
+    attachCustomKeyEventHandler(_cb: (e: unknown) => boolean) {}
+    hasSelection() {
+      return false
+    }
+    getSelection() {
+      return ''
+    }
     scrollToBottom() {}
   }
   class MockFitAddon {
@@ -110,6 +117,9 @@ const xterm = vi.hoisted(() => {
 vi.mock('@xterm/xterm', () => ({ Terminal: xterm.MockTerminal }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: xterm.MockFitAddon }))
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
+vi.mock('../../hooks/useToast', () => ({
+  useToast: () => ({ error: () => {}, success: () => {}, info: () => {}, show: () => {}, dismiss: () => {} }),
+}))
 
 // ── mock channel ──────────────────────────────────────────────────────
 function state(over: Partial<TerminalState> = {}): TerminalState {

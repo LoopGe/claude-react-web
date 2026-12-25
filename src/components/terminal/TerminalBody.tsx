@@ -26,12 +26,18 @@
 // ResizeObserver. Theme is read from computed CSS variables (both themes) and
 // re-read when the root's theme/skin/accent attributes change.
 
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalChannel } from '../../hooks/useTerminalChannel'
+import { writeClipboard } from '../../hooks/useCopy'
+import { useToast } from '../../hooks/useToast'
+import { useT } from '../../i18n/useT'
+import { isMacClient } from '../../utils/client-platform'
 import { TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_SCROLLBACK } from '../../../shared/terminal.js'
+import { resolveTerminalClipboardIntent } from './terminal-clipboard'
+import { TerminalContextMenu, type TerminalMenuState } from './TerminalContextMenu'
 
 /** Map the app's --term-* tokens (terminal.css, defined in both themes) onto
  *  xterm's ITheme. bg/fg/cursor/selection alias the live app tokens, so the
@@ -83,6 +89,58 @@ export function TerminalBody({ channel, visible }: TerminalBodyProps) {
   useLayoutEffect(() => {
     channelRef.current = channel
   })
+  const toast = useToast()
+  const tRuntime = useT('runtime')
+  const requireTerm = useCallback((): Terminal => {
+    const term = termRef.current
+    if (!term) throw new Error('terminal clipboard action without a mounted xterm')
+    return term
+  }, [])
+  // Right-click menu position + selection snapshot (null = closed). Rare
+  // state: live output never touches it, so the output isolation holds.
+  const [menu, setMenu] = useState<TerminalMenuState | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
+  // Keyboard Ctrl+C and the menu share one copy path so both toast a blocked
+  // write the same way.
+  const copySelection = useCallback(
+    (text: string) => {
+      requireTerm().focus()
+      void writeClipboard(text).then((ok) => {
+        if (!ok) toast.error(tRuntime('copy.failed'))
+      })
+    },
+    [requireTerm, toast, tRuntime],
+  )
+  // The mount-once key handler closes over this ref; tRuntime changes with the
+  // locale, so read the latest callback instead of the mount-time closure.
+  const copySelectionRef = useRef(copySelection)
+  useLayoutEffect(() => {
+    copySelectionRef.current = copySelection
+  })
+  // Runs after the paste action's async clipboard read, which can resolve
+  // after the body unmounted — a missing xterm here is a no-op, not an error.
+  const refocus = useCallback(() => {
+    termRef.current?.focus()
+  }, [])
+  // Menu paste: read the clipboard, then hand the text to xterm's own paste
+  // path (newline normalization + bracketed paste mode; the textarea is
+  // cleared, no direct channel.input needed). The catch covers ONLY readText —
+  // a throw from paste itself is a programmer error and must surface.
+  const pasteFromClipboard = useCallback(async () => {
+    let raw: string | null = null
+    try {
+      raw = await navigator.clipboard.readText()
+    } catch {
+      toast.error(tRuntime('terminal.pasteFailed'))
+    }
+    if (raw) requireTerm().paste(raw)
+    refocus()
+  }, [requireTerm, refocus, toast, tRuntime])
+  const selectAll = useCallback(() => {
+    const term = requireTerm()
+    term.selectAll()
+    term.focus()
+  }, [requireTerm])
 
   // Mount once: create xterm, wire IO + observers. Empty deps — this must NOT
   // re-run on open/close or channel transitions (that would remount xterm).
@@ -100,6 +158,19 @@ export function TerminalBody({ channel, visible }: TerminalBodyProps) {
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(container)
+    // Clipboard shortcuts: xterm turns Ctrl/Cmd+C/V into PTY control bytes and
+    // preventDefaults them, so neither copy nor paste ever reaches the browser.
+    // Returning false here hands the key to the clipboard path instead: copy
+    // writes the selection through the app's single clipboard writer, paste
+    // lets the native paste event reach xterm's own paste listener.
+    const isMac = isMacClient()
+    term.attachCustomKeyEventHandler((event) => {
+      const hasSelection = term.hasSelection()
+      const intent = resolveTerminalClipboardIntent(event, hasSelection, isMac)
+      if (!intent) return true
+      if (intent === 'copy' && hasSelection) copySelectionRef.current(term.getSelection())
+      return false
+    })
     termRef.current = term
     fitRef.current = fit
 
@@ -142,6 +213,29 @@ export function TerminalBody({ channel, visible }: TerminalBodyProps) {
     const dataDisposable = term.onData((data) => channelRef.current.input(data))
     const resizeDisposable = term.onResize(({ cols, rows }) => channelRef.current.resize(cols, rows))
 
+    // Right-click: CAPTURE phase on the container stops xterm's own
+    // contextmenu handler (which would stuff the selection into the hidden
+    // textarea and pop the browser's native menu — none at all under
+    // Electron) before it runs; the app's ContextMenu replaces it.
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      setMenu({
+        x: event.clientX,
+        y: event.clientY,
+        hasSelection: term.hasSelection(),
+        selection: term.getSelection(),
+      })
+    }
+    container.addEventListener('contextmenu', onContextMenu, true)
+    // Firefox binds xterm's right-click handler to button-2 mousedown instead
+    // of contextmenu; stop that mousedown before it reaches the xterm element.
+    // Left-button mousedown is untouched so drag selection still works.
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.button === 2) event.stopPropagation()
+    }
+    container.addEventListener('mousedown', onMouseDown, true)
+
     const resizeObserver = new ResizeObserver(fitNow)
     resizeObserver.observe(container)
 
@@ -160,6 +254,8 @@ export function TerminalBody({ channel, visible }: TerminalBodyProps) {
       offOutput()
       dataDisposable.dispose()
       resizeDisposable.dispose()
+      container.removeEventListener('contextmenu', onContextMenu, true)
+      container.removeEventListener('mousedown', onMouseDown, true)
       resizeObserver.disconnect()
       themeObserver.disconnect()
       term.dispose()
@@ -169,6 +265,11 @@ export function TerminalBody({ channel, visible }: TerminalBodyProps) {
     }
   }, [])
 
+  // Hiding closes any open menu — it portals to <body>, so it would otherwise
+  // outlive the display:none overlay. Render-phase adjustment for a prop
+  // change (the effect-based alternative cascades an extra render).
+  if (!visible && menu) setMenu(null)
+
   // Reveal: focus the terminal and refit (a hidden container stood down).
   useEffect(() => {
     if (!visible) return
@@ -176,5 +277,21 @@ export function TerminalBody({ channel, visible }: TerminalBodyProps) {
     fitNowRef.current()
   }, [visible])
 
-  return <div className="terminal-body" ref={containerRef} />
+  return (
+    <>
+      <div className="terminal-body" ref={containerRef} />
+      {menu && (
+        <TerminalContextMenu
+          {...menu}
+          // Live lifecycle fact, not the open-time snapshot: the shell can
+          // exit while the menu sits open.
+          canPaste={channel.state?.status === 'running'}
+          onClose={closeMenu}
+          onCopy={copySelection}
+          onPaste={() => void pasteFromClipboard()}
+          onSelectAll={selectAll}
+        />
+      )}
+    </>
+  )
 }

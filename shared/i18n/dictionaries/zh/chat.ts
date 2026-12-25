@@ -926,6 +926,9 @@ export const zh = {
   'terminal.previousRestored': '已恢复上一会话的历史。',
   'terminal.idle': '没有运行中的终端。',
   'terminal.new': '新建终端',
+  'terminal.menu.copy': '复制',
+  'terminal.menu.paste': '粘贴',
+  'terminal.menu.selectAll': '全选',
 
   // ── 性能跟踪按钮（仅开发环境）──
   'devTrace.groupAria': '性能跟踪',

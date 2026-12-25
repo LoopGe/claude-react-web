@@ -965,6 +965,9 @@ export const en = {
   'terminal.previousRestored': 'Previous session history restored.',
   'terminal.idle': 'No terminal running.',
   'terminal.new': 'New terminal',
+  'terminal.menu.copy': 'Copy',
+  'terminal.menu.paste': 'Paste',
+  'terminal.menu.selectAll': 'Select all',
 
   // ── Performance trace button (dev-only) ──
   'devTrace.groupAria': 'Performance trace',

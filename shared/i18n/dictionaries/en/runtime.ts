@@ -83,6 +83,9 @@ export const en = {
   'composer.copyFailed': 'Copy failed — use Ctrl+C instead.',
   'composer.pasteFailed': 'Paste failed — use Ctrl+V instead.',
 
+  // Terminal clipboard failures (copy failures reuse the global `copy.failed`)
+  'terminal.pasteFailed': 'Paste failed — use Ctrl+V instead.',
+
   // Profile switcher
   'profile.loadSessionsFailed': "Couldn't load sessions: {message}",
   'profile.switchFailed': "Couldn't switch profile: {message}",

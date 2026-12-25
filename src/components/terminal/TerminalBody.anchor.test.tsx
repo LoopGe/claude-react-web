@@ -46,6 +46,13 @@ const xterm = vi.hoisted(() => {
     onResize(_cb: (s: { cols: number; rows: number }) => void) {
       return { dispose() {} }
     }
+    attachCustomKeyEventHandler(_cb: (e: unknown) => boolean) {}
+    hasSelection() {
+      return false
+    }
+    getSelection() {
+      return ''
+    }
   }
   class MockFitAddon {
     static dims: { cols: number; rows: number } | undefined
@@ -62,6 +69,9 @@ const xterm = vi.hoisted(() => {
 vi.mock('@xterm/xterm', () => ({ Terminal: xterm.MockTerminal }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: xterm.MockFitAddon }))
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
+vi.mock('../../hooks/useToast', () => ({
+  useToast: () => ({ error: () => {}, success: () => {}, info: () => {}, show: () => {}, dismiss: () => {} }),
+}))
 
 // ── mock hub (same seam as useTerminalChannel.test.ts) ────────────────
 const sessionListeners = new Map<string, Set<WsHubListener>>()

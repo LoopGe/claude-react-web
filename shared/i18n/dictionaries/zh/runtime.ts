@@ -75,6 +75,8 @@ export const zh = {
   'composer.copyFailed': '复制失败——请改用 Ctrl+C。',
   'composer.pasteFailed': '粘贴失败——请改用 Ctrl+V。',
 
+  'terminal.pasteFailed': '粘贴失败——请改用 Ctrl+V。',
+
   'profile.loadSessionsFailed': '无法加载会话：{message}',
   'profile.switchFailed': '无法切换配置档：{message}',
   'profile.busySessions.one': '{count} 个忙碌会话将在下次重启时切换',
