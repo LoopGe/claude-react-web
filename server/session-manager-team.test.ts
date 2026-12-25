@@ -87,14 +87,14 @@ function teamFrames(sm: SessionManager, id: string): TeamHistoryFrame[] {
   return out
 }
 
-const GIT_ENV = {
-  ...process.env,
+const GIT_CONFIG_ENV = {
   GIT_CONFIG_COUNT: '4',
   GIT_CONFIG_KEY_0: 'user.email', GIT_CONFIG_VALUE_0: 'test@example.com',
   GIT_CONFIG_KEY_1: 'user.name', GIT_CONFIG_VALUE_1: 'Tester',
   GIT_CONFIG_KEY_2: 'commit.gpgsign', GIT_CONFIG_VALUE_2: 'false',
   GIT_CONFIG_KEY_3: 'core.autocrlf', GIT_CONFIG_VALUE_3: 'false',
 }
+const GIT_ENV = { ...process.env, ...GIT_CONFIG_ENV }
 
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' }).trim()
@@ -154,6 +154,26 @@ describe('SessionManager Agent Team lifecycle', () => {
   afterEach(async () => {
     await sm.shutdown()
     rmRf(dir)
+  })
+
+  // Production git invocations (worktree merges) inherit process.env; give
+  // them a commit identity too so the suite doesn't depend on a global git
+  // config that CI runners don't have.
+  let savedGitEnv: Record<string, string | undefined> | undefined
+  beforeEach(() => {
+    savedGitEnv = {}
+    for (const [key, value] of Object.entries(GIT_CONFIG_ENV)) {
+      savedGitEnv[key] = process.env[key]
+      process.env[key] = value
+    }
+  })
+  afterEach(() => {
+    if (!savedGitEnv) return
+    for (const [key, value] of Object.entries(savedGitEnv)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    savedGitEnv = undefined
   })
 
   it('toggles Team mode on a live session, persists the binding, and survives reload', async () => {
