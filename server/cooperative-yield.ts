@@ -60,4 +60,12 @@ export class SliceBudget {
     this.count = 0
     this.startedAt = this.now()
   }
+
+  /** Call after awaiting external input with the measured wait. A wait at
+   *  least as long as the time budget is idle time, not work: the event loop
+   *  already got its turn during the wait, so reset the slice instead of
+   *  paying a spurious yield before the next item is processed. */
+  resetAfterWait(waitMs: number): void {
+    if (waitMs >= this.maxMs) this.reset()
+  }
 }
