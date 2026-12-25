@@ -81,10 +81,8 @@ export async function* parseSseStream(body: ReadableStream<Uint8Array>, opts?: S
   let dataLines: string[] = []
   try {
     for (;;) {
-      const waitStartedAt = Date.now()
       const { done, value } = await reader.read()
       if (done || value === undefined) break
-      sliceBudget.resetAfterWait(Date.now() - waitStartedAt)
       buffer += decoder.decode(value, { stream: true })
       // Events completed by this chunk, after optional delta coalescing. They
       // are yielded before the next read() so a stream that pauses never has

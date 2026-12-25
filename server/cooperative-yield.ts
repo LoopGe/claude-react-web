@@ -3,9 +3,9 @@
 // `await Promise.resolve()` only drains microtasks; a turn loop, an SSE parser
 // and a pump exchanging already-resolved promises can therefore spin through a
 // whole buffered stream before timers, I/O or another session's HTTP callback
-// gets a macrotask. SliceBudget bounds each slice by item count and elapsed
-// time, then yields a real macrotask (`setImmediate` on Node, `setTimeout(0)`
-// in DOM-only test/bundle contexts).
+// gets a macrotask. SliceBudget bounds each slice by item count (and, when a
+// caller opts in, elapsed work time), then yields a real macrotask
+// (`setImmediate` on Node, `setTimeout(0)` in DOM-only test/bundle contexts).
 
 export function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => {
@@ -21,7 +21,10 @@ export function yieldToEventLoop(): Promise<void> {
 }
 
 export interface SliceBudgetOptions {
-  /** Yield once the current slice has run for at least this many ms. */
+  /** Optional wall-clock cap for the slice. Defaults to item-count only:
+   *  async loops often include idle input waits in wall time, so count is the
+   *  reliable fair-scheduling bound unless every iteration is synchronous
+   *  CPU-bound work. */
   maxMs?: number
   /** Yield once this many `beforeWork()` calls happened in the slice. */
   maxItems?: number
@@ -39,7 +42,7 @@ export class SliceBudget {
   private count = 0
 
   constructor(options: SliceBudgetOptions = {}) {
-    this.maxMs = options.maxMs ?? 6
+    this.maxMs = options.maxMs ?? Number.POSITIVE_INFINITY
     this.maxItems = options.maxItems ?? 64
     this.yieldFn = options.yieldFn ?? yieldToEventLoop
     this.now = options.now ?? (() => performance.now())
@@ -59,13 +62,5 @@ export class SliceBudget {
   reset(): void {
     this.count = 0
     this.startedAt = this.now()
-  }
-
-  /** Call after awaiting external input with the measured wait. A wait at
-   *  least as long as the time budget is idle time, not work: the event loop
-   *  already got its turn during the wait, so reset the slice instead of
-   *  paying a spurious yield before the next item is processed. */
-  resetAfterWait(waitMs: number): void {
-    if (waitMs >= this.maxMs) this.reset()
   }
 }

@@ -1607,11 +1607,9 @@ export class SessionConnection {
     // macrotask before continuing. Order within the channel is preserved.
     const sliceBudget = new SliceBudget()
     while (!isStopped()) {
-      const waitStartedAt = Date.now()
+      await sliceBudget.beforeWork()
       const r = await iter.next()
       if (r.done || isStopped()) return
-      sliceBudget.resetAfterWait(Date.now() - waitStartedAt)
-      await sliceBudget.beforeWork()
       const pending = emit(r.value)
       if (pending) await pending
     }

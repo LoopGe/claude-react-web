@@ -471,11 +471,7 @@ export async function runTurn(
     let requestStartedAt = Date.now()
     let firstTokenAt: number | null = null
     let yieldedAny = false
-    // for-await hides the transport wait inside the iterator, so a wall-clock
-    // slice here would count network idle time and yield once per token even
-    // on a calm paced stream. Bound slices by item count only; each item is
-    // lightweight incremental processing.
-    const streamBudget = new SliceBudget({ maxMs: Number.POSITIVE_INFINITY })
+    const streamBudget = new SliceBudget()
     try {
       for await (const ev of deps.stream({
         model, system: deps.system, tools: deps.tools, messages: history, signal,

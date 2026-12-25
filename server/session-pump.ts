@@ -501,7 +501,6 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         // session's first turn).
         if (session.runtime.misc.bootStartedAt === undefined) session.runtime.misc.bootStartedAt = Date.now()
         log.debug(`[session ${session.meta.id}] pump awaiting iter.next() for msg #${msgCount + 1}`)
-        const waitStartedAt = Date.now()
         const step: IteratorResult<SDKMessage> = await Promise.race([iter.next(), abortPromise])
         if (step.done) {
           // When the loop exits (normally or via abort signal), explicitly
@@ -511,7 +510,6 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
           try { await iter.return?.() } catch { /* subprocess already dead — ignore */ }
           break
         }
-        sliceBudget.resetAfterWait(Date.now() - waitStartedAt)
         await sliceBudget.beforeWork()
         // Arrival cadence: gap between consecutive iter.next() resolutions
         // (= processing time of the previous message + any wait). During a

@@ -38,31 +38,14 @@ describe('SliceBudget', () => {
     expect(yieldFn).toHaveBeenCalledTimes(1)
   })
 
-  it('resetAfterWait treats a long wait as idle time and does not yield', async () => {
+  it('defaults to item-count only so idle waits between items do not yield', async () => {
     let now = 0
     const yieldFn = vi.fn(async () => {})
-    const budget = new SliceBudget({ maxItems: 100, maxMs: 5, yieldFn, now: () => now })
+    const budget = new SliceBudget({ maxItems: 100, yieldFn, now: () => now })
     await budget.beforeWork()
-    now = 100 // long idle wait before the next item
-    budget.resetAfterWait(100)
+    now = 1_000_000
     await budget.beforeWork()
     expect(yieldFn).not.toHaveBeenCalled()
-    // A short wait still counts toward the slice budget.
-    now = 106
-    await budget.beforeWork()
-    expect(yieldFn).toHaveBeenCalledTimes(1)
-  })
-
-  it('resetAfterWait ignores waits below the time budget', async () => {
-    let now = 0
-    const yieldFn = vi.fn(async () => {})
-    const budget = new SliceBudget({ maxItems: 100, maxMs: 5, yieldFn, now: () => now })
-    now = 3
-    budget.resetAfterWait(3)
-    await budget.beforeWork()
-    now = 6
-    await budget.beforeWork()
-    expect(yieldFn).toHaveBeenCalledTimes(1)
   })
 })
 
