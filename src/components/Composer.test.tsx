@@ -309,11 +309,11 @@ describe('Composer', () => {
     }
   })
 
-  it('Enter confirms the command that is actually highlighted, not the source-array one', () => {
+  it('Enter confirms the command that is actually highlighted', () => {
     Element.prototype.scrollIntoView = vi.fn()
     const commands: SlashCommand[] = [
       { name: 'clear', description: 'Clear chat', argumentHint: '' },
-      { name: 'research', description: '(skills) Deep research', argumentHint: '' },
+      { name: 'research', description: 'Deep research', argumentHint: '' },
       { name: 'usage', description: 'Show usage', argumentHint: '' },
     ]
     const setInput = vi.fn()
@@ -328,15 +328,14 @@ describe('Composer', () => {
     setEditorText(editor, '/')
     expect(document.querySelector('.cmd-picker')).not.toBeNull()
 
-    // Pick the second rendered item. Rendered order is [research, clear,
-    // usage] (plugin group first), so index 1 = "clear".
+    // The picker renders the catalog flat, so index 1 = "research".
     fireEvent.keyDown(editor, { key: 'ArrowDown' })
     const active = document.querySelector<HTMLButtonElement>('.cmd-picker-item.active')
-    expect(active?.textContent).toContain('clear')
+    expect(active?.textContent).toContain('research')
 
     fireEvent.keyDown(editor, { key: 'Enter' })
-    // The inserted command is the highlighted one, not source-array index 1.
-    expect(setInput).toHaveBeenLastCalledWith('/clear ')
+    // The inserted command is the highlighted one.
+    expect(setInput).toHaveBeenLastCalledWith('/research ')
   })
 
   it('wraps ArrowUp from the first candidate to the bottom, and ArrowDown from the bottom to the top', () => {

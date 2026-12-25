@@ -110,7 +110,7 @@ SUPERSEDES the create-dialog picker lock of the
 [native capability gating projection](2026-11-26-native-gating-projection.md)
 and resolves its open `enabledPlugins` submit-path follow-up. The settings
 plugins tab lock (`pluginsSupported`) STANDS — native plugin agent extensions
-remain unimplemented.
+remain unimplemented (later superseded — the tab was deleted; see Related).
 
 ### Structured runs follow the default; the panel omits the budget
 
@@ -222,8 +222,8 @@ hiding). `shared/provider-capabilities.test.ts` +
 `server/providers/provider-capabilities-pin.test.ts` pin the six-feature
 roster and the 12-case agreement with the real literals;
 `server/session-manager.test.ts` pins the `pluginSkillsSupported` projection
-live and dormant. `SettingsPanel.test.tsx`'s existing native-lock pins guard
-the settings plugins tab (untouched).
+live and dormant. `SettingsPanel.test.tsx`'s native-lock pins guarded the
+settings plugins tab (since deleted — see Related).
 
 ## Related
 
@@ -239,3 +239,7 @@ the settings plugins tab (untouched).
   pre-create capability map is deleted, and persistence remaps stored `claude`
   → `native` with lazy adopt-on-resume. The `defaultProvider` getter + override
   seam and the `pluginSkillsSupported` projection stand.
+- [Claude plugin compatibility as an App Plugin](../architecture/2026-12-10-claude-plugin-compat-as-app-plugin.md)
+  (follow-up, 2026-12-24) — the settings plugins tab was deleted from core, so
+  the tab's `pluginsSupported` lock and the "lock stands" clause above are
+  superseded; the projection still ships and the rest of this record stands.

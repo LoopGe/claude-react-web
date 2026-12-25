@@ -2,7 +2,7 @@ import type { AgentMessage, AgentUserMessage } from '../agent-message.js'
 import type { HistoryEntry, HistoryPage, HistoryReadResult } from '../history-reader.js'
 import type { SessionMeta } from '../persistence.js'
 import type { ResumableSession } from '../session-types.js'
-import type { ActiveWorktreeInfo, PluginLoadError, ThinkingSetting } from '../../shared/session-info.js'
+import type { ActiveWorktreeInfo, ThinkingSetting } from '../../shared/session-info.js'
 import type { SandboxStatus } from '../../shared/sandbox.js'
 import type { MemoryExternalStore } from '../../shared/memory-store.js'
 import type { TaskOutputDelta } from '../../shared/task-output.js'
@@ -169,11 +169,6 @@ export interface CreateSessionOptions {
       model: string
     }
   }) => Promise<boolean>
-  /** Native plugin-contribution load errors (e.g. an MCPB bundle refusal),
-   *  emitted after each plugin discovery commit. The manager folds them into
-   *  the session's pluginErrors surface (parity with the claude pump's
-   *  init-frame plugin_errors). The claude provider ignores it. */
-  onPluginErrors?: (errors: PluginLoadError[]) => void
   /** Provider-owned active worktree (EnterWorktree until ExitWorktree, plus
    *  the resume restore). Fired on real transitions; null = back in the
    *  launch checkout. The manager persists it as last-known and broadcasts a
@@ -499,11 +494,10 @@ export interface ProviderCapabilities {
   supportsResume: boolean
   supportsFork: boolean
   supportsPlugins: boolean
-  /** Selective plugin-SKILL discovery from `enabledPlugins` (the create-dialog
-   *  plugin picker). Distinct from supportsPlugins (plugins as agent
-   *  extensions): native has no plugin agent-extension runtime but consumes
-   *  enabledPlugins to narrow its plugin-skill catalog, so both providers
-   *  support this. */
+  /** Selective contribution-SKILL discovery from `enabledPlugins` (the
+   *  create-dialog plugin picker): the provider narrows its contribution-skill
+   *  catalog by the selection. Distinct from supportsPlugins (contribution
+   *  sources / plugin descriptors). */
   supportsPluginSkills: boolean
   supportsFastMode: boolean
   supportsEffortLevel: boolean

@@ -150,30 +150,13 @@ export interface NewSessionForm {
  *  backward-compatible client imports. */
 export type { ModelInfo } from '../shared/model-info'
 
-/** A slash command exposed by the SDK (e.g. /help, /clear). */
+/** A slash command exposed by the session catalog (e.g. /init, /review, a
+ *  custom command, or a skill row). */
 export interface SlashCommand {
   name: string
   description: string
   argumentHint: string
   aliases?: string[]
-  /** SDK: true when the command is Claude Code's own; absent for user,
-   *  project, plugin or MCP commands. Authoritative built-in marker — prefer
-   *  it over parsing the "(plugin)" tag out of the description. */
-  builtin?: boolean
-}
-
-/** A plugin loaded by the SDK. */
-export interface Plugin {
-  name: string
-  path: string
-  source?: string
-}
-
-/** An agent exposed by the SDK. */
-export interface AgentInfo {
-  name: string
-  description: string
-  model?: string
 }
 
 /** Per-skill token usage from context-usage. */

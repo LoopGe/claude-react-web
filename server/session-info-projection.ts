@@ -100,7 +100,6 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   fastModeState: 'live',
   fastModeSupported: 'live',
   compacting: 'live',
-  pluginErrors: 'live',
   effortOptions: 'live',
   effortDefault: 'live',
   thinkingSupported: 'live',
@@ -136,7 +135,6 @@ export interface SessionLiveOverlay {
   fastModeSupported?: SessionInfo['fastModeSupported']
   sandbox?: SessionInfo['sandbox']
   compacting?: SessionInfo['compacting']
-  pluginErrors?: SessionInfo['pluginErrors']
   effortOptions?: SessionInfo['effortOptions']
   effortDefault?: SessionInfo['effortDefault']
   thinkingSupported?: SessionInfo['thinkingSupported']
@@ -214,9 +212,9 @@ function baseSessionInfo(
     // reads to show-but-disable surfaces the provider cannot honor.
     pluginsSupported: caps.supportsPlugins,
     hooksSupported: caps.supportsHooks,
-    // Plugin-skill discovery is distinct from plugin agent extensions
-    // (pluginsSupported): native consumes enabledPlugins to narrow its
-    // plugin-skill catalog.
+    // Contribution-skill discovery is distinct from contribution-source
+    // support (pluginsSupported): the provider consumes enabledPlugins to
+    // narrow its contribution-skill catalog.
     pluginSkillsSupported: caps.supportsPluginSkills,
     // Host property (the cached node-pty probe), not a provider one — the
     // same value for every session, live or dormant.

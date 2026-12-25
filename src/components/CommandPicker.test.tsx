@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
-import { CommandPicker, pickerFlatCommands } from './CommandPicker'
+import { CommandPicker } from './CommandPicker'
 import { expectPortaledToBody } from './portal-test-utils'
 import type { SlashCommand } from '../types'
 
@@ -42,15 +42,17 @@ describe('CommandPicker', () => {
     expect(document.querySelector('.cmd-picker')).toBeNull()
   })
 
-  it('honours the SDK builtin marker over a plugin-looking description tag', () => {
+  it('keeps the catalog order for the keyboard index', () => {
+    // The picker renders commands flat in catalog order, so the highlighted
+    // index maps 1:1 onto the source array (Enter/Tab inserts the row shown).
     const mixed: SlashCommand[] = [
-      { name: 'a', description: '(myplugin) do a', argumentHint: '' },
-      { name: 'b', description: '(myplugin) do b', argumentHint: '', builtin: true },
-      { name: 'c', description: '(myplugin) do c', argumentHint: '' },
+      { name: 'a', description: 'do a', argumentHint: '' },
+      { name: 'b', description: 'do b', argumentHint: '' },
+      { name: 'c', description: 'do c', argumentHint: '' },
     ]
-    // builtin commands go to the trailing built-in group; plugin commands
-    // keep the tag-derived grouping.
-    expect(pickerFlatCommands(mixed).map((c) => c.name)).toEqual(['a', 'c', 'b'])
+    renderPicker({ commands: mixed })
+    const names = [...document.querySelectorAll('.cmd-picker-name')].map((el) => el.textContent)
+    expect(names).toEqual(['/a', '/b', '/c'])
   })
 
   it('glues the bottom edge above the anchor so height growth does not teleport', () => {

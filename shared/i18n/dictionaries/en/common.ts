@@ -139,7 +139,6 @@ export const en = {
   'tab.mcpServers': 'MCP Servers',
   'tab.marketplace': 'Marketplace',
   'tab.appPlugins': 'App Plugins',
-  'tab.plugins': 'Plugins',
   'tab.system': 'System',
   'tab.logs': 'Logs',
   'tab.about': 'About',

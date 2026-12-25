@@ -13,7 +13,7 @@ import type { McpConfigStore } from './mcp-config.js'
 import type { ManagedMcpRegistry } from './mcp/managed-registry.js'
 import type { ContributionRegistry } from './session-contributions/registry.js'
 import type { AgentStoreReadSurface } from '../shared/agent-definitions.js'
-import type { PluginLoadError, SessionInfoBase } from '../shared/session-info.js'
+import type { SessionInfoBase } from '../shared/session-info.js'
 import type { ProviderRegistry } from './providers/registry.js'
 import type { ProviderSessionHandle } from './providers/types.js'
 import type { FileCopy } from './snapshot/capture.js'
@@ -495,13 +495,6 @@ export interface SessionCapabilityState {
    *  undefined = no model set yet → UI shows the chip; false = hide it.
    *  Recomputed at spawn and on every model switch, like effortOptions. */
   fastModeSupported?: boolean
-  /** Plugin load failures reported by the CLI on `system/init` (SDK 0.3.295
-   *  `plugin_errors`). Latest-wins per init frame — the key is omitted when
-   *  the load was clean, so an init frame without it CLEARS the list. Not
-   *  persisted; a respawn starts from a fresh Session object (undefined) and
-   *  the next init frame repopulates. See PluginLoadError in
-   *  shared/session-info.ts for the shape. */
-  pluginErrors?: PluginLoadError[]
   /** Reasoning levels the CURRENT model offers, with display names, and its
    *  default level. Resolved from the spawn profile's declaration/catalog at
    *  spawn / model-change; not persisted. Empty hides the effort control. */

@@ -5,7 +5,7 @@ import { ToastProvider } from './ToastProvider'
 import { SettingsPanel } from './SettingsPanel'
 import { PluginRegistryContext } from '../app-plugins/plugin-registry-context'
 import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state'
-import type { SessionInfo, SlashCommand } from '../types'
+import type { SessionInfo } from '../types'
 import { DEFAULT_GLOBAL_PREFS } from '../types/config'
 import { mkSkillRecord } from '../test-utils/skill-fixtures'
 
@@ -41,9 +41,7 @@ function renderPanel(opts: {
   session?: SessionInfo
   globalPrefs?: Record<string, unknown>
   /** Tab to deep-link into. Defaults to 'mcp' (the historical callers). */
-  tab?: 'general' | 'appearance' | 'mcp' | 'skills' | 'plugins' | 'hooks' | 'usage'
-  /** Plugin-tab tests feed a command so a plugin group renders. */
-  commands?: SlashCommand[]
+  tab?: 'general' | 'appearance' | 'mcp' | 'skills' | 'hooks' | 'usage'
   /** Optional plugin registry entries (e.g. session-settings contributions). */
   plugins?: AppPluginClientInfo[]
 }) {
@@ -54,7 +52,6 @@ function renderPanel(opts: {
       <div className="settings-overlay">
         <SettingsPanel
           session={opts.session ?? mkSession()}
-          commands={opts.commands}
           globalPrefs={
             {
               ...DEFAULT_GLOBAL_PREFS,
@@ -730,22 +727,23 @@ describe('SettingsPanel grouped tab nav', () => {
     const { container } = renderPanel({ tab: 'mcp' })
     expect(activeGroup(container)).toBe('Integrations')
     expect(activeLeaf(container)).toBe('MCP Servers')
+    expect(leafBtns(container).map((b) => b.textContent)).toEqual(['MCP Servers'])
   })
 
   it('clicking a group lands on its first leaf and remembers the last visited leaf', async () => {
     const { container } = renderPanel({ tab: 'general' })
 
-    clickBtn(() => groupBtns(container), 'Integrations')
-    await waitFor(() => expect(activeLeaf(container)).toBe('MCP Servers'))
+    clickBtn(() => groupBtns(container), 'Behavior')
+    await waitFor(() => expect(activeLeaf(container)).toBe('Skills'))
 
-    clickBtn(() => leafBtns(container), 'Plugins')
-    await waitFor(() => expect(activeLeaf(container)).toBe('Plugins'))
+    clickBtn(() => leafBtns(container), 'Hooks')
+    await waitFor(() => expect(activeLeaf(container)).toBe('Hooks'))
 
     // Away and back: the group reopens on the leaf last visited in it.
     clickBtn(() => groupBtns(container), 'General')
     await waitFor(() => expect(activeLeaf(container)).toBe('General'))
-    clickBtn(() => groupBtns(container), 'Integrations')
-    await waitFor(() => expect(activeLeaf(container)).toBe('Plugins'))
+    clickBtn(() => groupBtns(container), 'Behavior')
+    await waitFor(() => expect(activeLeaf(container)).toBe('Hooks'))
   })
 
   it('a fresh nonce in tabRequest switches to the requested tab even while mounted', async () => {
@@ -896,93 +894,9 @@ describe('SettingsPanel General tab — plugin-declared session settings', () =>
   })
 })
 
-describe('SettingsPanel plugins tab — per-session enabled state', () => {
-  /** A command tagged `(plugA)` / `(plugB)` groups it under that plugin —
-   *  the tag must ALSO appear in the reloadPlugins response (pluginNames),
-   *  else keyFor() classifies it built-in. */
-  const taggedCommand = (plugin: string) => ({
-    name: `skill-${plugin}`,
-    description: `(${plugin}) A bundled skill`,
-    argumentHint: '',
-  }) as unknown as SlashCommand
-
-  const renderPluginsTab = (session: SessionInfo) => {
-    const panel = renderPanel({
-      session,
-      tab: 'plugins',
-      commands: [taggedCommand('plugA'), taggedCommand('plugB')],
-    })
-    const dotEl = (cardName: string) =>
-      [...panel.container.querySelectorAll('.settings-card')]
-        .find((el) => el.querySelector('.settings-card-name')?.textContent === cardName)
-        ?.querySelector<HTMLElement>('.settings-card-dot')
-    return {
-      ...panel,
-      // Cards only exist once the reload POST has landed (it supplies the
-      // plugin name→meta map).
-      open: async () => {
-        const reload = [...panel.container.querySelectorAll('button')].find(
-          (b) => b.textContent === 'Reload plugins',
-        )!
-        fireEvent.click(reload)
-        await waitFor(() => expect(panel.container.textContent).toContain('plugA'))
-      },
-      dotVar: (cardName: string) => dotEl(cardName)?.style.getPropertyValue('--dot'),
-      dotFollows: (cardName: string) => dotEl(cardName)?.hasAttribute('data-follow') ?? false,
-    }
-  }
-
-  beforeEach(() => {
-    vi.clearAllMocks()
-    ;(api.get as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/mcp-status')) return Promise.resolve({ mcp: [] })
-      if (url.endsWith('/tools')) return Promise.resolve({ tools: [] })
-      if (url === '/mcp-config') return Promise.resolve({ servers: [] })
-      if (url === '/profiles') return Promise.resolve({ profiles: [] })
-      if (url === '/config') return Promise.resolve({ models: [] })
-      return Promise.resolve({})
-    })
-    ;(api.post as ReturnType<typeof vi.fn>).mockImplementation((url: string) => {
-      if (url.endsWith('/contribution-sources/reload')) {
-        return Promise.resolve({
-          result: {
-            plugins: [
-              { name: 'plugA', path: '/fake/plugA' },
-              { name: 'plugB', path: '/fake/plugB' },
-            ],
-          },
-        })
-      }
-      return Promise.resolve({})
-    })
-  })
-
-  it('derives the initial dot from the materialized session subset (plugA pinned on, plugB off)', async () => {
-    const view = renderPluginsTab(
-      { id: 's1', running: true, terminated: false, enabledPlugins: ['plugA@mp1'] } as unknown as SessionInfo,
-    )
-    await view.open()
-    expect(view.dotVar('plugA')).toBe('var(--plugin-active)')
-    expect(view.dotFollows('plugA')).toBe(false)
-    expect(view.dotVar('plugB')).toBe('var(--plugin-inactive)')
-    expect(view.dotFollows('plugB')).toBe(false)
-  })
-
-  it('renders an undefined subset as the hollow follows-marketplace dot, not a state claim', async () => {
-    // The unpinned session follows the marketplace toggle — its live state is
-    // not observable client-side (the global ripple applies live without
-    // materializing), so the dot must assert nothing.
-    const view = renderPluginsTab({ id: 's1', running: true, terminated: false } as unknown as SessionInfo)
-    await view.open()
-    expect(view.dotFollows('plugA')).toBe(true)
-    expect(view.dotFollows('plugB')).toBe(true)
-  })
-})
-
 describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () => {
-  // The projected native frame: plugins supported (the T6 capability flip) and
-  // hooks supported (the engine runs the session-scoped config plus plugin
-  // sources). The gate convention is
+  // The projected native frame: hooks supported (the engine runs the
+  // session-scoped config plus plugin sources). The gate convention is
   // `!== false`, so a legacy frame (booleans undefined) stays claude-compatible
   // — pinned in its own tests below.
   const nativeSession = {
@@ -990,7 +904,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     provider: 'native',
     running: true,
     terminated: false,
-    pluginsSupported: true,
     hooksSupported: true,
   } as unknown as SessionInfo
   const claudeSession = {
@@ -998,12 +911,9 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
     provider: 'claude',
     running: true,
     terminated: false,
-    pluginsSupported: true,
     hooksSupported: true,
   } as unknown as SessionInfo
 
-  const leaves = (container: HTMLElement) =>
-    [...container.querySelectorAll<HTMLButtonElement>('.settings-tab-leaves button')].map((b) => b.textContent)
   const notice = (container: HTMLElement) => container.querySelector('.locked-feature-notice')
 
   beforeEach(() => {
@@ -1019,68 +929,6 @@ describe('SettingsPanel locked-feature gates (native vs claude vs legacy)', () =
       return Promise.resolve({})
     })
     ;(api.post as ReturnType<typeof vi.fn>).mockResolvedValue({})
-  })
-
-  // ── Plugins tab: show-but-locked (the leaf is no longer hidden) ──
-
-  it('keeps the Plugins leaf visible for a native session', async () => {
-    const { container } = renderPanel({ session: nativeSession, tab: 'mcp' })
-    await waitFor(() => expect(container.querySelector('.settings-tab-leaves')).not.toBeNull())
-    expect(leaves(container)).toEqual(['MCP Servers', 'Plugins'])
-  })
-
-  it('keeps the Plugins leaf for a claude session', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'mcp' })
-    await waitFor(() => expect(container.querySelector('.settings-tab-leaves')).not.toBeNull())
-    expect(leaves(container)).toEqual(['MCP Servers', 'Plugins'])
-  })
-
-  it('a Plugins deep link on a plugins-locked frame lands on the locked tab with the notice and never reloads plugins', async () => {
-    // Native projects pluginsSupported: true now; the lock gate itself is
-    // exercised on a frame whose plugins boolean is false (the `!== false`
-    // convention, same as the single-false-boolean test below).
-    const session = { ...nativeSession, pluginsSupported: false } as SessionInfo
-    const { container } = renderPanel({ session, tab: 'plugins' })
-    await waitFor(() =>
-      expect(container.querySelector('.settings-tab-leaves .active')?.textContent).toBe('Plugins'),
-    )
-    expect(notice(container)?.textContent).toContain('not supported by the native provider')
-    // No dead controls behind the notice: the reload/browse actions are gone.
-    expect(container.textContent).not.toContain('Reload plugins')
-    expect(container.textContent).not.toContain('Browse plugins')
-    // Let the deferred auto-reload effect (setTimeout 0) run if it were armed.
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)) })
-    const reloadCalls = (api.post as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) =>
-      String(url).endsWith('/plugins/reload'),
-    )
-    expect(reloadCalls).toHaveLength(0)
-  })
-
-  it('clicking the Plugins leaf on a plugins-locked frame shows the locked notice', async () => {
-    const session = { ...nativeSession, pluginsSupported: false } as SessionInfo
-    const { container } = renderPanel({ session, tab: 'mcp' })
-    await waitFor(() => expect(container.querySelector('.settings-tab-leaves')).not.toBeNull())
-    const pluginsLeaf = [...container.querySelectorAll<HTMLButtonElement>('.settings-tab-leaves button')]
-      .find((b) => b.textContent === 'Plugins')!
-    fireEvent.click(pluginsLeaf)
-    await waitFor(() => expect(notice(container)).not.toBeNull())
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)) })
-    const reloadCalls = (api.post as ReturnType<typeof vi.fn>).mock.calls.filter(([url]) =>
-      String(url).endsWith('/plugins/reload'),
-    )
-    expect(reloadCalls).toHaveLength(0)
-  })
-
-  it('native plugins tab renders the live panel, no notice (the T6 capability flip)', async () => {
-    const { container } = renderPanel({ session: nativeSession, tab: 'plugins' })
-    await waitFor(() => expect(container.textContent).toContain('Reload plugins'))
-    expect(notice(container)).toBeNull()
-  })
-
-  it('claude plugins tab renders the live panel, no notice', async () => {
-    const { container } = renderPanel({ session: claudeSession, tab: 'plugins' })
-    await waitFor(() => expect(container.textContent).toContain('Reload plugins'))
-    expect(notice(container)).toBeNull()
   })
 
   // ── Hooks tab ──

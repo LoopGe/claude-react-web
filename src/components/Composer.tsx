@@ -25,7 +25,7 @@ import { RichPromptInput, type RichPromptHandle } from './RichPromptInput'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { PromptSuggestions } from './PromptSuggestions'
 import type { PastedImage, SlashCommand, SessionInfo } from '../types'
-import { CommandPicker, pickerFlatCommands } from './CommandPicker'
+import { CommandPicker } from './CommandPicker'
 import { atWordBefore } from './richPromptCaret'
 import { formatFileMention } from '../../shared/file-mention'
 import { formatSessionMention } from '../../shared/session-mention'
@@ -474,23 +474,16 @@ export const Composer = memo(function Composer({
     )
   }, [commands, pickerQuery])
 
-  /** The picker's rendered flat order — CommandPicker regroups plugin
-   *  commands to the top, so the flat sequence differs from filteredCommands
-   *  when a plugin command follows a built-in one. The confirmed index must
-   *  resolve against THIS, or Enter/Tab inserts the command at the source
-   *  array index instead of the highlighted one. */
-  const pickerCommands = useMemo(() => pickerFlatCommands(filteredCommands), [filteredCommands])
-
   /** Replace the current "/xxx" token with the confirmed command name. */
   const confirmPicker = useCallback(() => {
-    const cmd = pickerCommands[pickerIndex]
+    const cmd = filteredCommands[pickerIndex]
     if (!cmd) return
     // RichPromptHandle.replaceSlashWord does the splice and caret restore.
     const h = editorRef.current as unknown as RichPromptHandle | null
     if (!h) return
     h.replaceSlashWord('/' + cmd.name + ' ')
     setPickerOpen(false)
-  }, [pickerIndex, pickerCommands])
+  }, [pickerIndex, filteredCommands])
 
   // ---- @ file/folder picker: search, flat order, settle/drill/dismiss ----
   const fileSearch = useFileSearch(sessionId ?? null, atQuery, atPickerOpen)
@@ -1538,7 +1531,7 @@ export const Composer = memo(function Composer({
                 if (e.key === 'ArrowUp' && !e.ctrlKey && !e.metaKey) {
                   e.preventDefault()
                   setPickerIndex((i) => {
-                    const n = pickerCommands.length
+                    const n = filteredCommands.length
                     if (n <= 1) return 0
                     return i > 0 ? i - 1 : n - 1
                   })
@@ -1547,7 +1540,7 @@ export const Composer = memo(function Composer({
                 if (e.key === 'ArrowDown' && !e.ctrlKey && !e.metaKey) {
                   e.preventDefault()
                   setPickerIndex((i) => {
-                    const n = pickerCommands.length
+                    const n = filteredCommands.length
                     if (n <= 1) return 0
                     return i < n - 1 ? i + 1 : 0
                   })

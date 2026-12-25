@@ -1,14 +1,16 @@
-// Session catalog — commands + agents fetched per session, with race-guarded
-// initial fetch, manual refresh, and commands-changed WS updates.
+// Session catalog — commands fetched per session, with race-guarded initial
+// fetch, manual refresh, and commands-changed WS updates.
 //
-// Extracts the two highly similar catalog-fetch blocks that were inlined in
-// Chat.tsx into a single generic `useCatalogResource`, adding operation tokens
-// so that late REST responses from a previous session, running state, or
-// refresh can never overwrite the current visible list or cache.
+// Extracts the catalog-fetch block that was inlined in Chat.tsx into
+// `useCatalogResource`, adding operation tokens so that late REST responses
+// from a previous session, running state, or refresh can never overwrite the
+// current visible list or cache.
 //
-// Design (see docs/superpowers/specs/2026-11-03-session-catalog-design.md):
-// - Each resource owns a session-tagged React state:
-//     { sessionId, running, token, cache: ReadonlyMap, items: T[] }
+// Design (see docs/superpowers/specs/2026-11-03-session-catalog-design.md;
+// the spec's second agents resource was removed with the session-settings
+// Plugins tab):
+// - The commands resource owns a session-tagged React state:
+//     { sessionId, running, token, cache: ReadonlyMap, items: SlashCommand[] }
 // - session/running drift is corrected via render-time state adjustment
 //   (React's "storing previous render info" pattern) + a fresh token.
 // - initial fetch fires only when running + cache miss; cache hit adopts.
@@ -24,47 +26,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './useApi'
 import { useWsHub } from './useWsHub'
-import type { SlashCommand, AgentInfo } from '../types'
+import type { SlashCommand } from '../types'
 
 export interface SessionCatalog {
   commands: SlashCommand[]
-  agents: AgentInfo[]
   refreshCommands: () => void
-  refreshAgents: () => void
 }
 
-interface CatalogResourceState<T> {
+interface CatalogResourceState {
   sessionId: string
   running: boolean
   token: symbol
-  cache: ReadonlyMap<string, T[]>
-  items: T[]
+  cache: ReadonlyMap<string, SlashCommand[]>
+  items: SlashCommand[]
 }
 
-interface CatalogResourceConfig<T> {
+interface CatalogResourceConfig {
   sessionId: string
   running: boolean
-  path: 'commands' | 'agents'
-  select: (response: unknown) => T[]
+  path: 'commands'
+  select: (response: unknown) => SlashCommand[]
 }
 
-interface CatalogResource<T> {
-  items: T[]
+interface CatalogResource {
+  items: SlashCommand[]
   refresh: () => void
-  replaceFromFrame: (items: T[]) => void
+  replaceFromFrame: (items: SlashCommand[]) => void
 }
 
-function useCatalogResource<T>(cfg: CatalogResourceConfig<T>): CatalogResource<T> {
+function useCatalogResource(cfg: CatalogResourceConfig): CatalogResource {
   // Stable select — captured once via useState's lazy initializer so inline
   // closures from the parent don't churn effect/callback identities. Unlike a
   // ref, this doesn't read a mutable value during render (react-hooks/refs).
   const [select] = useState(() => cfg.select)
 
-  const [state, setState] = useState<CatalogResourceState<T>>(() => ({
+  const [state, setState] = useState<CatalogResourceState>(() => ({
     sessionId: cfg.sessionId,
     running: cfg.running,
     token: Symbol('init'),
-    cache: new Map<string, T[]>(),
+    cache: new Map<string, SlashCommand[]>(),
     items: [],
   }))
 
@@ -181,7 +181,7 @@ function useCatalogResource<T>(cfg: CatalogResourceConfig<T>): CatalogResource<T
   // cache+items, preserve running. Does NOT check running so the authoritative
   // full-list event updates even when the session is non-running.
   const replaceFromFrame = useCallback(
-    (items: T[]) => {
+    (items: SlashCommand[]) => {
       const capturedSession = cfg.sessionId
       const token = Symbol('frame')
       setState((prev) => {
@@ -200,26 +200,17 @@ function useCatalogResource<T>(cfg: CatalogResourceConfig<T>): CatalogResource<T
 export function useSessionCatalog(sessionId: string, running: boolean): SessionCatalog {
   const hub = useWsHub()
 
-  const commands = useCatalogResource<SlashCommand>({
+  const commands = useCatalogResource({
     sessionId,
     running,
     path: 'commands',
     select: (r) => (r as { commands?: SlashCommand[] }).commands ?? [],
   })
 
-  const agents = useCatalogResource<AgentInfo>({
-    sessionId,
-    running,
-    path: 'agents',
-    select: (r) => (r as { agents?: AgentInfo[] }).agents ?? [],
-  })
-
-  // Only commands subscribes to WS; agents has no live event.
   // The listener is re-registered when sessionId changes (replaceFromFrame
   // identity changes on session switch), tearing down the old session's
   // listener so stale frames can't reach the new session.
   const { items: commandItems, refresh: refreshCommands, replaceFromFrame: replaceCommandsFromFrame } = commands
-  const { items: agentItems, refresh: refreshAgents } = agents
   useEffect(() => {
     return hub.addSessionListener(sessionId, (frame) => {
       if (typeof frame !== 'object' || frame === null) return
@@ -232,8 +223,6 @@ export function useSessionCatalog(sessionId: string, running: boolean): SessionC
 
   return {
     commands: commandItems,
-    agents: agentItems,
     refreshCommands,
-    refreshAgents,
   }
 }

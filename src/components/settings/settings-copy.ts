@@ -37,9 +37,6 @@ export const ANTHROPIC_TOKEN_PLACEHOLDER = 'sk-ant-...'
 /** Sort-order glyph on the model list's A→Z button. */
 export const SORT_AZ_GLYPH = 'A→Z'
 
-/** Pseudo-plugin name the CLI uses for its own bundled skills/agents. */
-export const BUILTIN_PLUGIN_NAME = 'Built-in'
-
 /** The SDK callback every permission mode is enforced through. */
 export const CAN_USE_TOOL_CALLBACK = 'canUseTool'
 

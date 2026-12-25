@@ -48,7 +48,7 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   field, `memoryAccess?: () => MemoryRoots | null` (provided by the host
   memory-loop adapter for the permission broker; never persisted). `SessionRuntime`
   contains `channels`, `tasks`, `dispatch`, plus `capabilities`
-  (`fastModeState`, `fastModeSupported`, `pluginErrors`, `effortLevels`,
+  (`fastModeState`, `fastModeSupported`, `effortLevels`,
   `thinkingSupported`, `firstPartyErrors`, `firstPartyRevision`, `spawnProfile`),
   `turn` (`pumpTask`, `running`, `pendingTurns`, `clearing`, `workingSince`,
   `turnActive`, `autoInterruptedAt`, `lastTurnSummary`, `lastAssistantUuid`,

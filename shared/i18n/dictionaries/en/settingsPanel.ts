@@ -83,23 +83,6 @@ export const en = {
   'panel.skills.loadFailed': "Couldn't load the skill token breakdown —",
   'panel.skills.listError': "Couldn't load the skill list — previews unavailable: {error}",
 
-  // ── Plugins tab ──
-  'panel.plugins.title': 'Plugins',
-  'panel.plugins.desc': 'Skills and agents bundled by the plugins connected to this session.',
-  'panel.plugins.reload': 'Reload plugins',
-  'panel.plugins.none': 'No plugins loaded',
-  'panel.plugins.followsMarketplace': 'Follows the marketplace enable state',
-  'panel.plugins.skillSuffix.one': 'skill',
-  'panel.plugins.skillSuffix.other': 'skills',
-  'panel.plugins.agentSuffix.one': 'agent',
-  'panel.plugins.agentSuffix.other': 'agents',
-  'panel.plugins.toolSuffix.one': 'tool',
-  'panel.plugins.toolSuffix.other': 'tools',
-  'panel.plugins.toggleFailed': "Couldn't toggle plugin: {error}",
-  'panel.marketplaceTitle': 'Marketplace',
-  'panel.marketplaceDesc': 'Browse and install plugins from registered marketplaces.',
-  'panel.browsePlugins': 'Browse plugins',
-
   // ── Tools tab ──
   'panel.tools.title': "Built-in tool surface",
   'panel.tools.desc': "Restrict which built-in tools this session sees. Applies the next time this session is cleared or forked (spawn-time — the SDK has no runtime setting for it), and resets if the session is unloaded and re-adopted from disk.",
@@ -148,15 +131,13 @@ export const en = {
   'panel.mcp.copy': 'Copy',
   'panel.mcp.runInTerminal': 'Run it in a terminal to see the actual error.',
   'panel.mcp.checkEndpoint': 'Check that this endpoint is reachable and its token is valid.',
+  'panel.mcp.toolSuffix.one': 'tool',
+  'panel.mcp.toolSuffix.other': 'tools',
 
-  // ── Shared card vocabulary (MCP + plugins + first-party) ──
+  // ── Shared card vocabulary (MCP + first-party) ──
   'panel.updating': 'updating',
   'panel.collapse': 'Collapse',
   'panel.expand': 'Expand',
-
-  // ── Marketplace overlay ──
-  'panel.marketplaceAria': 'Plugin Marketplace',
-  'panel.marketplaceHeading': 'Plugin Marketplace',
 
   // ── Session skill policy card ──
   'panel.skillOpt.inherit': 'Inherit (use global)',

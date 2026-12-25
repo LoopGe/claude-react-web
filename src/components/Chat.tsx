@@ -904,19 +904,16 @@ export const Chat = memo(function Chat({
    *  monotonic, so the sum is a valid signal. */
   const effectiveComposerFocusSignal = composerFocusSignal + (externalComposerFocusSignal ?? 0)
 
-  // Slash commands + agents are fetched per session and cached by the shared
-  // catalog hook (race-guarded initial fetch, manual refresh, and
-  // commands-changed WS updates; see useSessionCatalog). Plugin reload
-  // invalidates the cache via refreshCommands/refreshAgents.
-  const { commands, agents, refreshCommands, refreshAgents } = useSessionCatalog(session.id, session.running)
+  // Slash commands are fetched per session and cached by the shared catalog
+  // hook (race-guarded initial fetch, manual refresh, and commands-changed WS
+  // updates; see useSessionCatalog).
+  const { commands, refreshCommands } = useSessionCatalog(session.id, session.running)
   // Local commands (e.g. /resume, /mcp) merged in ONLY for the Composer's "/"
   // picker, so they're discoverable. They're handled in-app by send()'s
   // matchLocalCommand check. The SDK may ALSO advertise a same-name command
   // (Claude Code ships a built-in /mcp): local wins, so we drop any SDK entry
   // whose name collides ?otherwise the picker shows duplicates and React
-  // warns on the duplicate `key={cmd.name}`. Deliberately NOT passed to
-  // SettingsPanel (which uses the raw `commands` for the skills/plugins
-  // catalog — a client command doesn't belong there).
+  // warns on the duplicate `key={cmd.name}`.
   const tChat = useT('chat')
   const tNav = useT('nav')
   const mergedCommands = useMemo<SlashCommand[]>(() => {
@@ -2355,11 +2352,8 @@ export const Chat = memo(function Chat({
       globalPrefs={globalPrefs}
       onClose={onClose}
       onSessionUpdate={onSessionUpdate}
-      commands={commands}
-      agents={agents}
       contextUsage={contextUsage}
       tabRequest={settingsTabRequest}
-      onPluginsReloaded={() => { refreshCommands(); refreshAgents() }}
       onSkillsReloaded={() => { refreshCommands() }}
     />
   )

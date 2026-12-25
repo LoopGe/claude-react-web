@@ -1021,13 +1021,6 @@
   font-size: var(--fs-sm);
   text-align: center;
 }
-.cmd-picker-group-header {
-  padding: var(--space-1-5) var(--space-2-5) var(--space-0-5);
-  font-size: var(--fs-2xs);
-  font-weight: var(--fw-semibold);
-  color: var(--fg-muted);
-  user-select: none;
-}
 /* @file/@folder picker — the lazy sibling of .cmd-picker, anchored above the
    composer editor. Same fixed-portal coordinate contract (see
    floating-surface-anchor.test.ts) and the same theme tokens, so it tracks

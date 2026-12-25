@@ -41,7 +41,6 @@ export const en = {
   'settings.mcpReconnected': 'Reconnected MCP server "{name}"',
   'settings.mcpReconnectUnconfirmed': 'Reconnect did not restore MCP server "{name}"',
   'settings.mcpReconnectRequested': 'Reconnect requested for MCP server "{name}"',
-  'settings.pluginsReloadFailed': "Couldn't reload plugins: {message}",
   'settings.skillsReloadFailed': "Couldn't reload skills: {message}",
   'settings.mcpAdded': 'Added MCP server "{name}"',
   'settings.mcpAddFailed': "Couldn't add MCP: {message}",

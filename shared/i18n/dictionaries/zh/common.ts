@@ -109,7 +109,6 @@ export const zh = {
   'tab.mcpServers': 'MCP 服务器',
   'tab.marketplace': '插件市场',
   'tab.appPlugins': '应用插件',
-  'tab.plugins': '插件',
   'tab.system': '系统',
   'tab.logs': '日志',
   'tab.about': '关于',

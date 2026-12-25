@@ -25,7 +25,6 @@ import { patchSessionMeta, touchSessionMeta } from './session-meta.js'
 const LAUNCH_ACK_RE = /^async agent launched successfully/i
 import { createLogger } from './log.js'
 import type { HookRunRecord, HookRuntimeEvent, HookRunStatus } from '../shared/hooks.js'
-import type { PluginLoadError } from '../shared/session-info.js'
 import type { CliNotification } from '../shared/ws-protocol.js'
 import { isEmptyResultFrame, localCommandOf } from '../shared/results.js'
 import { summarizeTurnResult } from '../shared/turn-summary.js'
@@ -147,45 +146,6 @@ function commandsChanged(msg: SDKMessage): SlashCommand[] | undefined {
 export function fastModeStateOf(msg: SDKMessage): FastModeState | undefined {
   const fms = (msg as { fast_mode_state?: unknown }).fast_mode_state
   return fms === 'off' || fms === 'cooldown' || fms === 'on' ? fms : undefined
-}
-
-/** Narrow the plugin load errors off a `system/init` frame (SDK 0.3.295
- *  `plugin_errors`). Returns undefined for any non-init frame so callers can
- *  detect a no-op; returns an EMPTY ARRAY when the key is absent on a real
- *  init frame — the SDK omits the key on a clean load (and from CLIs that
- *  predate it), which the pump folds as "no known errors". Entries are
- *  narrowed defensively: plugin/type/message must be strings; path passes
- *  through only when well-typed; malformed entries are dropped rather than
- *  poisoning the list. Pure — exported for tests. */
-export function pluginErrorsOf(msg: SDKMessage): PluginLoadError[] | undefined {
-  const raw = msg as { type?: unknown; subtype?: unknown; plugin_errors?: unknown }
-  if (raw.type !== 'system' || raw.subtype !== 'init') return undefined
-  if (!Array.isArray(raw.plugin_errors)) return []
-  const errs: PluginLoadError[] = []
-  for (const e of raw.plugin_errors) {
-    if (typeof e !== 'object' || e === null) continue
-    const p = e as { plugin?: unknown; type?: unknown; message?: unknown; path?: unknown }
-    if (typeof p.plugin !== 'string' || typeof p.message !== 'string') continue
-    errs.push({
-      plugin: p.plugin,
-      type: typeof p.type === 'string' ? p.type : 'generic-error',
-      message: p.message,
-      ...(typeof p.path === 'string' ? { path: p.path } : {}),
-    })
-  }
-  return errs
-}
-
-/** Structural equality for the pluginErrors latest-wins fold — an init frame
- *  re-emitting the same list (fresh arrays each frame) must not spam a
- *  session-update broadcast per turn. */
-export function pluginErrorsEqual(a: PluginLoadError[] | undefined, b: PluginLoadError[]): boolean {
-  if (a === undefined) return b.length === 0
-  if (a.length !== b.length) return false
-  return a.every((x, i) =>
-    x.plugin === b[i].plugin && x.type === b[i].type
-    && x.message === b[i].message && x.path === b[i].path,
-  )
 }
 
 /** Extract the CLI's authoritative session state from a
@@ -760,32 +720,6 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
               deps.seedContextUsage(session)
             } catch (err) {
               log.warn(`[${session.meta.id}] seedContextUsage threw:`, err)
-            }
-          }
-        }
-        // Plugin load failures (SDK 0.3.295 `plugin_errors`, on EVERY
-        // system/init frame — init re-emits each turn). Latest-wins: the key
-        // is omitted on a clean load, so a frame without it clears the list.
-        // Session-update broadcast mirrors fastModeState/compacting above so
-        // the SettingsPanel plugins tab reflects reality without polling.
-        // Not part of the gated first-init block — reloadPlugins() can fix a
-        // broken load mid-session and the NEXT turn's init must be able to
-        // report the cleaner state.
-        {
-          // Native surfaces plugin errors through the onPluginErrors callback
-          // (the discovery commit), NOT init frames — its init frame never
-          // carries plugin_errors, so pluginErrorsOf would read [] and clear
-          // the callback's state on every init/respawn. Single writer per
-          // provider: the claude pump folds init frames; native's callback owns
-          // its own field.
-          if (session.meta.provider !== 'native') {
-            const errs = pluginErrorsOf(msg)
-            if (errs !== undefined && !pluginErrorsEqual(session.runtime.capabilities.pluginErrors, errs)) {
-              if (errs.length > 0) {
-                log.warn(`[${session.meta.id}] plugin load errors: ${errs.map((e) => `${e.plugin} (${e.type}): ${e.message}`).join('; ')}`)
-              }
-              session.runtime.capabilities.pluginErrors = errs
-              deps.broadcastInfo?.(session)
             }
           }
         }

@@ -70,22 +70,6 @@ export const zh = {
   'panel.skills.loadFailed': '无法加载技能 token 明细——',
   'panel.skills.listError': '无法加载技能列表——预览不可用：{error}',
 
-  'panel.plugins.title': '插件',
-  'panel.plugins.desc': '本会话所连接插件打包的技能与代理。',
-  'panel.plugins.reload': '重新加载插件',
-  'panel.plugins.none': '没有已加载的插件',
-  'panel.plugins.followsMarketplace': '跟随插件市场的启用状态',
-  'panel.plugins.skillSuffix.one': '个技能',
-  'panel.plugins.skillSuffix.other': '个技能',
-  'panel.plugins.agentSuffix.one': '个代理',
-  'panel.plugins.agentSuffix.other': '个代理',
-  'panel.plugins.toolSuffix.one': '个工具',
-  'panel.plugins.toolSuffix.other': '个工具',
-  'panel.plugins.toggleFailed': '无法切换插件状态：{error}',
-  'panel.marketplaceTitle': '插件市场',
-  'panel.marketplaceDesc': '浏览并从已注册的插件市场安装插件。',
-  'panel.browsePlugins': '浏览插件',
-
   // ── 工具页签 ──
   'panel.tools.title': '内置工具面',
   'panel.tools.desc': '限制本会话可见的内置工具。改动在下次清空会话或分叉时生效（spawn 阶段生效——SDK 没有对应运行时开关），会话被卸载并从磁盘重新接管后会重置。',
@@ -132,13 +116,12 @@ export const zh = {
   'panel.mcp.copy': '复制',
   'panel.mcp.runInTerminal': '在终端里执行它即可看到真正的错误。',
   'panel.mcp.checkEndpoint': '请确认该端点可达且令牌有效。',
+  'panel.mcp.toolSuffix.one': '个工具',
+  'panel.mcp.toolSuffix.other': '个工具',
 
   'panel.updating': '更新中',
   'panel.collapse': '折叠',
   'panel.expand': '展开',
-
-  'panel.marketplaceAria': '插件市场',
-  'panel.marketplaceHeading': '插件市场',
 
   'panel.skillOpt.inherit': '继承（使用全局）',
   'panel.skillOpt.inheritDesc': '跟随“设置 → 技能”中的服务端策略。',

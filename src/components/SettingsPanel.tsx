@@ -14,7 +14,7 @@ import { useToast, apiErrorToastOpts } from '../hooks/useToast'
 import { parseTaskBudgetInput } from '../../shared/session-info'
 import { useSessionUsage } from '../hooks/useSessionUsage'
 import { useModelOptions } from '../hooks/useModelOptions'
-import type { AgentInfo, McpServerConfigMeta, McpServerStatus, PermissionMode, Plugin, SessionInfo, SessionSkillOverride, SkillFrontmatter, SlashCommand } from '../types'
+import type { McpServerConfigMeta, McpServerStatus, PermissionMode, SessionInfo, SessionSkillOverride, SkillFrontmatter } from '../types'
 import {
   PERMISSION_PRESETS,
   canonicalModeForPreset,
@@ -48,7 +48,7 @@ import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
 import { useT } from '../i18n/useT'
 import type { TFunction } from '../i18n/useT'
-import { BUILTIN_PLUGIN_NAME, CAN_USE_TOOL_CALLBACK } from './settings/settings-copy'
+import { CAN_USE_TOOL_CALLBACK } from './settings/settings-copy'
 import { Switch } from './Switch'
 import { SettingsRow } from './SettingsRow'
 import { SkillPreviewModal } from './settings/SkillPreviewModal'
@@ -63,13 +63,12 @@ const McpInstaller = lazy(() =>
   import('./McpInstaller').then((m) => ({ default: m.McpInstaller })),
 )
 import { formatTokens } from '../utils/format'
-import { pluginTagOf } from '../utils/text'
 import type { ContextUsage } from '../types/context-usage'
 import { Checkbox, Radio } from './ui/FormControls'
 
 // Session-scoped leaves only. Agent definitions and server performance
 // metrics are app-wide and live in GlobalSettingsModal.
-type SettingsTab = 'general' | 'appearance' | 'skills' | 'hooks' | 'plugins' | 'mcp' | 'usage' | 'tools' | 'diagnostics'
+type SettingsTab = 'general' | 'appearance' | 'skills' | 'hooks' | 'mcp' | 'usage' | 'tools' | 'diagnostics'
 
 // Two-level nav grouping (see SettingsTabNav). The tab state stays a flat
 // leaf key; grouping is purely presentational, so the tabRequest deep link
@@ -86,8 +85,6 @@ interface Props {
   globalPrefs: GlobalPrefs
   onClose: () => void
   onSessionUpdate: (s: SessionInfo) => void
-  commands?: SlashCommand[]
-  agents?: AgentInfo[]
   /** Live context-usage pushed over the WebSocket (the "lite" shape from
    *  session-pump.ts: totalTokens/maxTokens/rawMaxTokens/percentage/model).
    *  Combined with the detailed fetch for the Skills tab — see
@@ -97,14 +94,13 @@ interface Props {
    *  nonce changes on every request so the switch re-applies even when the
    *  panel is already mounted on another tab. */
   tabRequest?: { tab: SettingsTab; nonce: number } | null
-  onPluginsReloaded?: () => void
   onSkillsReloaded?: () => void
 }
 
 // --- SettingsPanel component -------------------------------------------------
 
 
-export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs, onClose, onSessionUpdate, commands = [], agents = [], contextUsage, tabRequest, onPluginsReloaded, onSkillsReloaded }: Props) {
+export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs, onClose, onSessionUpdate, contextUsage, tabRequest, onSkillsReloaded }: Props) {
   const modelOptions = useModelOptions(session.id, true, session.profileId)
   // Stable per-instance prefix for label/control id linkage. SettingsPanel
   // mounts once per Chat panel (up to 3), so ids must not collide across
@@ -168,7 +164,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // The previous in-panel `err` state and the inline success banner have
   // been removed in favour of right-bottom toasts.
   const toast = useToast()
-  const [reloadedPlugins, setReloadedPlugins] = useState<Plugin[]>([])
   // Per-server optimistic state for MCP toggle (Disable/Enable). The SDK's
   // mcp-status control read is flaky and may not reflect a toggle promptly,
   // so we flip the card status locally on click and reconcile against the
@@ -188,12 +183,9 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       return rest
     })
   }, [])
-  // One-shot guard so opening the Plugins tab auto-loads the plugin list
-  // exactly once per mount (the panel remounts per session via key=).
-  const pluginsAutoLoadedRef = useRef(false)
   // Active tab. Mirrors the global settings modal's tabbed layout so the
   // session panel reads as one long scroll no more — each concern is its
-  // own tab (General controls, Plugins, MCP servers).
+  // own tab (General controls, MCP servers).
   const [tab, setTab] = useState<SettingsTab>('general')
   const t = useT('settingsPanel')
   const tSettings = useT('settings')
@@ -224,7 +216,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       label: t('tab.integrations'),
       tabs: [
         { key: 'mcp', label: t('tab.mcpServers') },
-        { key: 'plugins', label: t('tab.plugins') },
       ],
     },
     {
@@ -240,7 +231,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // projected from the provider registry into SessionInfo. `!== false` keeps
   // legacy frames (booleans undefined) claude-compatible; explicit false
   // shows the surface locked with a LockedFeatureNotice instead of hiding it.
-  const pluginsSupported = session.pluginsSupported !== false
   const hooksSupported = session.hooksSupported !== false
 
   // Effective UI prefs: a per-session override wins, else the global default.
@@ -451,8 +441,7 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // Opening the Skills tab IS the request for the breakdown. The one-shot
   // guard above makes this idempotent. Deferred through setTimeout so the
   // synchronous setLoadingUsage inside loadDetailedUsage never runs during
-  // the effect body (react-hooks/set-state-in-effect — same shape as the
-  // plugins auto-load effect below).
+  // the effect body (react-hooks/set-state-in-effect).
   useEffect(() => {
     if (tab !== 'skills') return
     if (!session.running || session.terminated) return
@@ -683,22 +672,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     }
   }
 
-  const [reloadingPlugins, setReloadingPlugins] = useState(false)
-  const reloadPlugins = async () => {
-    if (reloadingPlugins) return
-    setReloadingPlugins(true)
-    try {
-      const res = await api.post<{ result: { plugins?: Plugin[] } }>(`/sessions/${session.id}/contribution-sources/reload`)
-      if (res.result?.plugins) setReloadedPlugins(res.result.plugins)
-      await refreshMcp()
-      onPluginsReloaded?.()
-    } catch (e) {
-      toast.error(tRuntime('settings.pluginsReloadFailed', { message: (e as Error).message }))
-    } finally {
-      setReloadingPlugins(false)
-    }
-  }
-
   const [reloadingSkills, setReloadingSkills] = useState(false)
   const reloadSkills = async () => {
     if (reloadingSkills) return
@@ -839,27 +812,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     }
   }
 
-  // Auto-load the plugin list the first time the Plugins tab is opened. The
-  // reload response carries the plugin NAMES the grouping logic needs to
-  // associate skills/agents with their owning plugin (the description's
-  // "(plugin)" tag is matched against these names) — without it everything
-  // falls back to "Built-in". Fires once per mount; the panel remounts per
-  // session, so a new session re-loads. Skipped if a manual reload already
-  // populated the list.
-  useEffect(() => {
-    if (!pluginsSupported) return
-    if (tab !== 'plugins') return
-    if (pluginsAutoLoadedRef.current) return
-    if (!session.running || session.terminated) return
-    pluginsAutoLoadedRef.current = true
-    // Defer out of the synchronous effect body — reloadPlugins() awaits an
-    // HTTP round-trip before any setState, so the state update never happens
-    // during this effect's render pass.
-    const t = setTimeout(() => { void reloadPlugins() }, 0)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pluginsSupported, tab, session.running, session.terminated])
-
   const handleMcpInstallerSave = () => {
     setShowMcpInstaller(false)
     setMcpInstallerEdit(undefined)
@@ -868,60 +820,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       .catch(() => { /* ignore */ })
     void refreshMcp()
   }
-
-  // Derive plugin groups. The SDK does NOT namespace plugin commands as
-  // `plugin:command` — it returns bare skill names and encodes the owning
-  // plugin as a leading `(pluginName)` tag in the description (e.g.
-  // "(skills) Use this skill…"). We associate a command/agent with a plugin
-  // when that tag matches a name from the reloadPlugins response; everything
-  // else is genuinely built-in (core CLI commands, core agents).
-  const pluginGroups = useMemo(() => {
-    const groups = new Map<string, { plugin: Plugin | undefined; commands: SlashCommand[]; agents: AgentInfo[] }>()
-    const pluginMeta = new Map(reloadedPlugins.map((p) => [p.name, p]))
-    const pluginNames = new Set(reloadedPlugins.map((p) => p.name))
-    // Per-group seen-sets guard against residual SDK duplicates (the same
-    // skill surfacing twice — see the dedupe note in mp-store).
-    const seenCommands = new Map<string, Set<string>>()
-    const seenAgents = new Map<string, Set<string>>()
-
-    const keyFor = (description: string | undefined): string => {
-      const tag = pluginTagOf(description)
-      return tag && pluginNames.has(tag) ? tag : '__builtin__'
-    }
-    const ensure = (key: string) => {
-      if (!groups.has(key)) {
-        groups.set(key, { plugin: pluginMeta.get(key), commands: [], agents: [] })
-        seenCommands.set(key, new Set())
-        seenAgents.set(key, new Set())
-      }
-      return groups.get(key)!
-    }
-
-    for (const cmd of commands) {
-      // SDK `builtin` marker is authoritative; fall back to the "(plugin)"
-      // description tag only when it's absent.
-      const key = cmd.builtin === true ? '__builtin__' : keyFor(cmd.description)
-      ensure(key)
-      if (seenCommands.get(key)!.has(cmd.name)) continue
-      seenCommands.get(key)!.add(cmd.name)
-      groups.get(key)!.commands.push(cmd)
-    }
-    for (const agent of agents) {
-      const key = keyFor(agent.description)
-      ensure(key)
-      if (seenAgents.get(key)!.has(agent.name)) continue
-      seenAgents.get(key)!.add(agent.name)
-      groups.get(key)!.agents.push(agent)
-    }
-    // Move built-in group to end
-    const result = [...groups.entries()]
-    const builtinIdx = result.findIndex(([k]) => k === '__builtin__')
-    if (builtinIdx >= 0) {
-      const [builtin] = result.splice(builtinIdx, 1)
-      result.push(builtin)
-    }
-    return result
-  }, [commands, agents, reloadedPlugins])
 
   const panelBodyRef = useRef<HTMLDivElement | null>(null)
   const setPanelBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
@@ -934,10 +832,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     loadingUsage,
     modelOptions.models.length,
     mcp.length,
-    commands.length,
-    agents.length,
-    pluginGroups.length,
-    reloadedPlugins.length,
     detailedUsage ? 'detailed' : 'summary',
     usage?.totalTokens ?? 0,
     sessionUsage.loading ? 'usage-loading' : sessionUsage.data ? 'usage-loaded' : 'usage-empty',
@@ -974,9 +868,8 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
 
       {/* Tab bar — two-level nav (group pills over leaf tabs), sharing the
           leaf styling with the global settings modal for visual consistency.
-          The module-level SESSION_TAB_GROUPS is fully static: a stable
-          identity keeps the memoized nav from re-diffing on WS-driven
-          re-renders. Locked tabs (native plugins/hooks) stay selectable and
+          The memoized sessionTabGroups re-diffs only on locale change. Locked
+          tabs (e.g. hooks when the provider lacks support) stay selectable and
           render a LockedFeatureNotice panel — no leaf is hidden. */}
       <SettingsTabNav groups={sessionTabGroups} active={tab} onSelect={switchTab} />
 
@@ -1318,67 +1211,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             <LockedFeatureNotice />
           </div>
         )
-      )}
-
-      {tab === 'plugins' && (
-      pluginsSupported ? (
-      <div className="settings-stack">
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <div className="settings-group-head-row">
-            <h4>{t('panel.plugins.title')}</h4>
-            <div className="settings-section-head-actions">
-              <button className="btn btn-sm" onClick={reloadPlugins} disabled={busy || session.terminated || reloadingPlugins}>
-                {reloadingPlugins ? <IconLoader size={12} className="settings-card-spin" /> : t('panel.plugins.reload')}
-              </button>
-            </div>
-          </div>
-          <span className="settings-group-desc">{t('panel.plugins.desc')}</span>
-        </div>
-        <div className="settings-group-body settings-carded-group-body">
-          {/* Plugin load failures the CLI reported on this session's latest
-              system/init frame (SDK 0.3.295 `plugin_errors`). A plugin that
-              did not load at all is absent from the loaded-plugins list
-              below, so this card is the only place its absence is explained.
-              Empty list = clean load — render nothing. */}
-          {(session.pluginErrors?.length ?? 0) > 0 && (
-            <div className="plugin-errors-note" role="alert">
-              {session.pluginErrors!.map((e, i) => (
-                <div key={`${e.plugin}-${i}`} className="plugin-error-row">
-                  <span className="plugin-error-name">{e.plugin}</span>
-                  <span className="plugin-error-type">{e.type}</span>
-                  <span className="plugin-error-message">{e.message}</span>
-                  {e.path && <span className="plugin-error-path">{e.path}</span>}
-                </div>
-              ))}
-            </div>
-          )}
-          {pluginGroups.length === 0 && !commands.length && (
-            <div className="settings-note">{t('panel.plugins.none')}</div>
-          )}
-          {pluginGroups.map(([key, group]) => (
-            <PluginCard
-              key={key}
-              name={key === '__builtin__' ? BUILTIN_PLUGIN_NAME : key}
-              plugin={group.plugin}
-              commands={group.commands}
-              agents={group.agents}
-              sessionId={session.id}
-              sessionEnabledPlugins={session.enabledPlugins}
-              disabled={busy || session.terminated}
-            />
-          ))}
-        </div>
-      </section>
-      </div>
-      ) : (
-        /* Locked: the leaf stays visible and selectable; the panel explains
-           the lock instead of offering reload/browse actions that would 501.
-           The auto-load effect is gated on the same flag, so no reload fires. */
-        <div className="settings-stack">
-          <LockedFeatureNotice />
-        </div>
-      )
       )}
 
       {tab === 'mcp' && (
@@ -1761,141 +1593,6 @@ function SessionSkillPolicyCard({
   )
 }
 
-function PluginCard({
-  name,
-  plugin,
-  commands,
-  agents,
-  sessionId,
-  sessionEnabledPlugins,
-  disabled,
-}: {
-  name: string
-  plugin?: Plugin
-  commands: SlashCommand[]
-  agents: AgentInfo[]
-  sessionId?: string
-  /** The session's materialized plugin subset (SessionInfo.enabledPlugins).
-   *  Undefined = spawn contract "all enabled" → every loaded plugin starts
-   *  enabled; an explicit array is the durable per-session truth recorded by
-   *  the server's materialized toggle (the SDK offers no state read-back).
-   *  Key match is by `${name}@` prefix — compound keys are
-   *  `<plugin>@<marketplace>`, and a trailing `@` can't false-positive on a
-   *  different plugin name. */
-  sessionEnabledPlugins?: string[]
-  disabled?: boolean
-}) {
-  const [expanded, setExpanded] = useState(false)
-  // Initial state derives from the materialized subset when present; after a
-  // toggle the optimistic local state stays the source of truth until this
-  // card remounts (tab re-entry) and re-derives from the session's subset.
-  const [enabled, setEnabled] = useState<boolean>(() =>
-    sessionEnabledPlugins === undefined
-      ? true
-      : sessionEnabledPlugins.some((k) => k === name || k.startsWith(`${name}@`)),
-  )
-  const [toggling, setToggling] = useState(false)
-  const toast = useToast()
-  const t = useT('settingsPanel')
-
-  const toggle = async () => {
-    if (!sessionId || name === BUILTIN_PLUGIN_NAME || toggling) return
-    const next = !enabled
-    // Optimistically flip the dot + label so the user sees the change
-    // instantly — the SDK doesn't expose authoritative state to reconcile
-    // against, so local state is the source of truth (ephemeral by design).
-    setEnabled(next)
-    setToggling(true)
-    try {
-      await api.post(`/sessions/${sessionId}/contribution-sources/${encodeURIComponent(name)}/toggle`, { enabled: next })
-    } catch (e) {
-      setEnabled(!next) // rollback
-      toast.error(t('panel.plugins.toggleFailed', { error: (e as Error).message }))
-    } finally {
-      setToggling(false)
-    }
-  }
-
-  const isBuiltin = name === BUILTIN_PLUGIN_NAME
-  // Undefined subset = the session follows the marketplace toggle (its live
-  // state is NOT observable client-side — the global ripple applies live
-  // without materializing). A filled dot would claim on/off either way, so
-  // the follow state renders as a hollow ring that asserts nothing.
-  const followGlobal = !isBuiltin && sessionEnabledPlugins === undefined
-  const dotColor = isBuiltin || enabled ? 'var(--plugin-active)' : 'var(--plugin-inactive)'
-
-  return (
-    <div className="settings-card">
-      <div className="settings-card-head">
-        <HoverHint
-          label={t('panel.plugins.followsMarketplace')}
-          side="top"
-          disabled={!followGlobal}
-        >
-          <span
-            className="settings-card-dot"
-            style={{ '--dot': dotColor } as CSSProperties}
-            data-follow={followGlobal || undefined}
-          />
-        </HoverHint>
-        <span className="settings-card-name">{name}</span>
-        {plugin?.source && (
-          <span className="settings-card-badge">{plugin.source}</span>
-        )}
-        <span className="settings-card-meta">
-          {commands.length} {t.plural('panel.plugins.skillSuffix', commands.length)}
-          {agents.length > 0 && `, ${agents.length} ${t.plural('panel.plugins.agentSuffix', agents.length)}`}
-        </span>
-        {!isBuiltin && sessionId && (
-          toggling ? (
-            <span className="settings-card-pending" aria-label={t('panel.updating')}>
-              <IconLoader size={12} className="settings-card-spin" />
-            </span>
-          ) : (
-            <button
-              className="btn btn-xs"
-              onClick={toggle}
-              disabled={disabled}
-            >
-              {enabled ? t('panel.mcp.disable') : t('panel.mcp.enable')}
-            </button>
-          )
-        )}
-        {(commands.length > 0 || agents.length > 0) && (
-          <button className="btn btn-xs" onClick={() => setExpanded(!expanded)} aria-label={expanded ? t('panel.collapse') : t('panel.expand')} aria-expanded={expanded}>
-            {expanded ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
-          </button>
-        )}
-      </div>
-      {plugin?.path && (
-        <div className="settings-card-path">{plugin.path}</div>
-      )}
-      <AnimatedCollapse open={expanded}>
-        <div className="settings-card-body">
-          {commands.length > 0 && (
-            <div className="settings-card-grouplabel">{t('tab.skills')}</div>
-          )}
-          {commands.map((cmd) => (
-            <div key={cmd.name} className="settings-card-item">
-              <code>/{cmd.name}</code>
-              <span className="settings-card-desc">{cmd.description}</span>
-            </div>
-          ))}
-          {agents.length > 0 && (
-            <div className="settings-card-grouplabel spaced">{t('tab.agents')}</div>
-          )}
-          {agents.map((agent) => (
-            <div key={agent.name} className="settings-card-item">
-              <code>{agent.name}</code>
-              <span className="settings-card-desc">{agent.description}</span>
-            </div>
-          ))}
-        </div>
-      </AnimatedCollapse>
-    </div>
-  )
-}
-
 // Map MCP server status to existing semantic theme tokens. Keeps light/dark
 // parity (CLAUDE.md forbids hardcoded hex in components — every colour must
 // resolve via a CSS variable defined in both :root and [data-theme="light"]).
@@ -2018,7 +1715,7 @@ export function McpServerCard({
           )}
         </span>
         {server.tools && (
-          <span className="settings-card-meta">{server.tools.length} {t.plural('panel.plugins.toolSuffix', server.tools.length)}</span>
+          <span className="settings-card-meta">{server.tools.length} {t.plural('panel.mcp.toolSuffix', server.tools.length)}</span>
         )}
         {canReconnect && (
           <button className="btn btn-xs" onClick={() => onReconnect(server.name)} disabled={inert}>

@@ -90,7 +90,6 @@ import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { createAsyncSubscription } from './async-subscription.js'
 import {
   pump as pumpSession,
-  pluginErrorsEqual,
   type PumpDeps,
 } from './session-pump.js'
 import {
@@ -3599,15 +3598,6 @@ export class SessionManager {
       // this callback, so a landed compaction returns true and the loop
       // continues/retries against the compacted history.
       compactDuringTurn: (req) => this.usageCompaction.compactDuringTurn(id, req),
-      // Native plugin-contribution errors (e.g. an MCPB bundle refusal) reach
-      // the same pluginErrors surface the claude pump folds from init frames.
-      onPluginErrors: (errors) => {
-        const s = this.sessions.get(id)
-        if (s && !pluginErrorsEqual(s.runtime.capabilities.pluginErrors, errors)) {
-          s.runtime.capabilities.pluginErrors = errors.length > 0 ? errors : undefined
-          this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-        }
-      },
       onActiveWorktree: (worktree) => this.applyActiveWorktree(id, worktree),
       onElicitation: fullOpts.onElicitation as ((...args: unknown[]) => Promise<unknown>) | undefined,
       // Atomic pair: the SDK requires onUserDialog whenever
@@ -9535,7 +9525,6 @@ export class SessionManager {
       fastModeSupported: s.runtime.capabilities.fastModeSupported,
       sandbox: s.services.handle.getSandboxStatus?.(),
       compacting: s.runtime.compaction.compacting,
-      pluginErrors: s.runtime.capabilities.pluginErrors,
       effortOptions: s.runtime.capabilities.effortOptions,
       effortDefault: s.runtime.capabilities.effortDefault,
       thinkingSupported: s.runtime.capabilities.thinkingSupported,
@@ -10423,13 +10412,6 @@ export class SessionManager {
         // respawn must re-bind it or a recovered native session loses in-turn
         // pressure compaction and overflow recovery.
         compactDuringTurn: (req) => this.usageCompaction.compactDuringTurn(session.meta.id, req),
-        onPluginErrors: (errors) => {
-          const s = this.sessions.get(session.meta.id)
-          if (s && !pluginErrorsEqual(s.runtime.capabilities.pluginErrors, errors)) {
-            s.runtime.capabilities.pluginErrors = errors.length > 0 ? errors : undefined
-            this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-          }
-        },
         onActiveWorktree: (worktree) => this.applyActiveWorktree(session.meta.id, worktree),
         systemPromptAppend: nativeSystemPromptAppend(session.meta.parentId),
         teamPort: this.teamToolPort,

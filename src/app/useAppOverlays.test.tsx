@@ -239,10 +239,10 @@ describe('useAppOverlays — openSettingsTab deep-link', () => {
     expect(result.current.settingsTabRequest!.nonce).toBeGreaterThan(1)
 
     // A third call for a different session updates sessionId too.
-    act(() => result.current.openSettingsTab('s2', 'plugins'))
+    act(() => result.current.openSettingsTab('s2', 'hooks'))
     expect(result.current.settingsTabRequest).toEqual({
       sessionId: 's2',
-      tab: 'plugins',
+      tab: 'hooks',
       nonce: 3,
     })
   })

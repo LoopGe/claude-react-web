@@ -223,3 +223,9 @@ supported by the native provider." The core capability → `SessionInfo` → UI
 projection stands (chiefly account now); the sandbox server vertical (route /
 `setSandbox` / validator / persisted `SessionMeta.sandbox` / `supportsSandbox`)
 stays dormant pending a separate wire-format decision.
+
+The settings plugins tab itself was later deleted from core — see
+[Claude plugin compatibility as an App Plugin](../architecture/2026-12-10-claude-plugin-compat-as-app-plugin.md).
+The tab's `pluginsSupported` lock and its tab-navigation pins are gone; the
+projection still ships (the server gates plugin descriptors on
+`pluginsSupported`), and the rest of this record stands.
