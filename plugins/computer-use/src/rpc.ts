@@ -25,6 +25,22 @@ export function createComputerUseRpc(service: ComputerUseService): PluginCommand
       case 'sessionApps':
         data = await service.sessionApps(rpc.sessionId)
         break
+      case 'preview':
+        data = service.preview(rpc.sessionId, params.captureId)
+        break
+      case 'rules':
+        data = service.listRules(rpc.sessionId)
+        break
+      case 'setRule':
+        data = service.setRule(rpc.sessionId, {
+          selector: params.selector,
+          intervalMs: params.intervalMs,
+          ttlMs: params.ttlMs,
+        })
+        break
+      case 'deleteRule':
+        data = { ok: true, changed: service.deleteRule(rpc.sessionId, requireString(params, 'ruleId')) }
+        break
       case 'revokeSession':
         data = {
           ok: true,

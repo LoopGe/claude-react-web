@@ -441,6 +441,9 @@ var CuaHelperClient = class {
     const osBuild = requirePositiveNumberField(hello, "osBuild", "osBuild");
     const capabilities = requireRecordField(hello, "capabilities", "capabilities");
     const limits = requireRecordField(hello, "limits", "limits");
+    const captureBackends = asRecord(capabilities.captureBackends);
+    const metadata = asRecord(capabilities.metadata);
+    const environment = asRecord(hello.environment);
     return {
       protocol,
       name,
@@ -453,8 +456,31 @@ var CuaHelperClient = class {
         uia: requireBooleanField(capabilities, "uia", "capabilities.uia"),
         capture: requireStringField(capabilities, "capture", "capabilities.capture"),
         input: requireStringField(capabilities, "input", "capabilities.input"),
-        ...typeof capabilities.windowMetadata === "boolean" ? { windowMetadata: capabilities.windowMetadata } : {}
+        ...typeof capabilities.windowMetadata === "boolean" ? { windowMetadata: capabilities.windowMetadata } : {},
+        ...typeof captureBackends?.wgc === "boolean" || typeof captureBackends?.printWindow === "boolean" ? {
+          captureBackends: {
+            ...typeof captureBackends.wgc === "boolean" ? { wgc: captureBackends.wgc } : {},
+            ...typeof captureBackends.printWindow === "boolean" ? { printWindow: captureBackends.printWindow } : {}
+          }
+        } : {},
+        ...Array.isArray(capabilities.uiaPatterns) ? { uiaPatterns: capabilities.uiaPatterns.filter((item) => typeof item === "string") } : {},
+        ...typeof capabilities.inputForegroundOnly === "boolean" ? { inputForegroundOnly: capabilities.inputForegroundOnly } : {},
+        ...typeof metadata?.aumid === "boolean" || typeof metadata?.packageFamily === "boolean" || typeof metadata?.ownerWindow === "boolean" ? {
+          metadata: {
+            ...typeof metadata.aumid === "boolean" ? { aumid: metadata.aumid } : {},
+            ...typeof metadata.packageFamily === "boolean" ? { packageFamily: metadata.packageFamily } : {},
+            ...typeof metadata.ownerWindow === "boolean" ? { ownerWindow: metadata.ownerWindow } : {}
+          }
+        } : {}
       },
+      ...environment ? {
+        environment: {
+          ...typeof environment.sessionId === "number" && Number.isFinite(environment.sessionId) ? { sessionId: environment.sessionId } : {},
+          ...typeof environment.integrity === "string" ? { integrity: environment.integrity } : {},
+          ...typeof environment.elevated === "boolean" ? { elevated: environment.elevated } : {},
+          ...typeof environment.interactiveDesktop === "boolean" ? { interactiveDesktop: environment.interactiveDesktop } : {}
+        }
+      } : {},
       limits: {
         maxRequestBytes: requirePositiveNumberField(limits, "maxRequestBytes", "limits.maxRequestBytes"),
         maxResponseBytes: requirePositiveNumberField(limits, "maxResponseBytes", "limits.maxResponseBytes"),
@@ -1576,9 +1602,224 @@ function abortReason(reason) {
   return new CuaHelperError("APP_ACCESS_REVOKED", "Application access was revoked.");
 }
 
+// plugins/computer-use/src/query.ts
+var WINDOW_FIELDS = /* @__PURE__ */ new Set([
+  "windowId",
+  "title",
+  "className",
+  "pid",
+  "processName",
+  "executablePath",
+  "aumid",
+  "packageFamilyName",
+  "ownerWindowId",
+  "minimized",
+  "maximized",
+  "foreground",
+  "elevated",
+  "integrity",
+  "bounds.x",
+  "bounds.y",
+  "bounds.width",
+  "bounds.height"
+]);
+var ELEMENT_FIELDS = /* @__PURE__ */ new Set([
+  "elementId",
+  "parentId",
+  "role",
+  "name",
+  "value",
+  "automationId",
+  "className",
+  "enabled",
+  "focused",
+  "password",
+  "offscreen",
+  "patterns",
+  "bounds.x",
+  "bounds.y",
+  "bounds.width",
+  "bounds.height"
+]);
+var OPS = /* @__PURE__ */ new Set(["eq", "ne", "in", "contains", "startsWith", "matches"]);
+var DETAILS = /* @__PURE__ */ new Set(["minimal", "default", "full"]);
+var MAX_SELECTOR_LIMIT = 2e3;
+var QueryError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "QueryError";
+  }
+};
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function isScalar(value) {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+}
+function normalizeCondition(raw, fields, index) {
+  if (!isPlainObject(raw)) throw new QueryError(`where[${index}] must be an object`);
+  const field = raw.field;
+  if (typeof field !== "string" || !fields.has(field)) {
+    throw new QueryError(`where[${index}].field must be one of: ${[...fields].join(", ")}`);
+  }
+  const op = raw.op;
+  if (typeof op !== "string" || !OPS.has(op)) {
+    throw new QueryError(`where[${index}].op must be one of: ${[...OPS].join(", ")}`);
+  }
+  const value = raw.value;
+  if (op === "in") {
+    if (!Array.isArray(value) || value.some((item) => !isScalar(item))) {
+      throw new QueryError(`where[${index}].value must be an array of strings, numbers, or booleans for 'in'`);
+    }
+    return { field, op, value: value.slice(0, 200) };
+  }
+  if (op === "matches") {
+    if (typeof value !== "string" || value.length === 0 || value.length > 256) {
+      throw new QueryError(`where[${index}].value must be a non-empty pattern (max 256 chars) for 'matches'`);
+    }
+    try {
+      new RegExp(value, "i");
+    } catch {
+      throw new QueryError(`where[${index}].value is not a valid regular expression`);
+    }
+    return { field, op, value };
+  }
+  if (!isScalar(value)) throw new QueryError(`where[${index}].value must be a string, number, or boolean`);
+  return { field, op, value };
+}
+function normalizeSelector(raw, fields, maxLimit = MAX_SELECTOR_LIMIT) {
+  if (!isPlainObject(raw)) throw new QueryError("selector must be an object");
+  const allowedKeys = /* @__PURE__ */ new Set(["where", "orderBy", "limit", "offset"]);
+  for (const key of Object.keys(raw)) {
+    if (!allowedKeys.has(key)) throw new QueryError(`unknown selector key '${key}'`);
+  }
+  const selector = {};
+  if (raw.where !== void 0) {
+    if (!Array.isArray(raw.where) || raw.where.length > 32) {
+      throw new QueryError("where must be an array of at most 32 conditions");
+    }
+    if (raw.where.length > 0) {
+      selector.where = raw.where.map((condition, index) => normalizeCondition(condition, fields, index));
+    }
+  }
+  if (raw.orderBy !== void 0) {
+    if (!isPlainObject(raw.orderBy)) throw new QueryError("orderBy must be an object");
+    const field = raw.orderBy.field;
+    if (typeof field !== "string" || !fields.has(field)) {
+      throw new QueryError(`orderBy.field must be one of: ${[...fields].join(", ")}`);
+    }
+    if (raw.orderBy.desc !== void 0 && typeof raw.orderBy.desc !== "boolean") {
+      throw new QueryError("orderBy.desc must be a boolean");
+    }
+    selector.orderBy = { field, ...raw.orderBy.desc === true ? { desc: true } : {} };
+  }
+  for (const key of ["limit", "offset"]) {
+    const value = raw[key];
+    if (value === void 0) continue;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      throw new QueryError(`${key} must be a non-negative integer`);
+    }
+    selector[key] = key === "limit" ? Math.min(value, maxLimit) : Math.min(value, 1e6);
+  }
+  return selector;
+}
+function normalizeProjection(raw) {
+  const projection = {};
+  if (raw.fields !== void 0) {
+    if (!Array.isArray(raw.fields) || raw.fields.some((field) => typeof field !== "string")) {
+      throw new QueryError("fields must be an array of field names");
+    }
+    const unique = [];
+    for (const field of raw.fields) {
+      if (!ELEMENT_FIELDS.has(field)) {
+        throw new QueryError(`fields contains unknown element field '${field}'; allowed: ${[...ELEMENT_FIELDS].join(", ")}`);
+      }
+      if (!unique.includes(field)) unique.push(field);
+    }
+    if (unique.length > 0) projection.fields = unique;
+  }
+  if (raw.detail !== void 0) {
+    if (typeof raw.detail !== "string" || !DETAILS.has(raw.detail)) {
+      throw new QueryError("detail must be 'minimal', 'default', or 'full'");
+    }
+    projection.detail = raw.detail;
+  }
+  return projection;
+}
+function readField(record, field) {
+  let current = record;
+  for (const part of field.split(".")) {
+    if (!isPlainObject(current) || !(part in current)) return void 0;
+    current = current[part];
+  }
+  return current;
+}
+function matchesOne(actual, condition) {
+  const { op, value } = condition;
+  const actualList = Array.isArray(actual) ? actual : [actual];
+  switch (op) {
+    case "eq":
+      return actualList.some((item) => item === value);
+    case "ne":
+      return !actualList.some((item) => item === value);
+    case "in": {
+      const wanted = value;
+      return actualList.some((item) => wanted.includes(item));
+    }
+    case "contains":
+      if (Array.isArray(actual)) return actual.includes(value);
+      if (typeof actual === "string" && typeof value === "string") return actual.includes(value);
+      return false;
+    case "startsWith":
+      return typeof actual === "string" && typeof value === "string" && actual.startsWith(value);
+    case "matches":
+      return typeof actual === "string" && typeof value === "string" && new RegExp(value, "i").test(actual);
+  }
+}
+function matchesSelector(record, selector) {
+  if (!selector?.where || selector.where.length === 0) return true;
+  return selector.where.every((condition) => matchesOne(readField(record, condition.field), condition));
+}
+function compareValues(a, b) {
+  if (a === b) return 0;
+  if (a === void 0 || a === null) return 1;
+  if (b === void 0 || b === null) return -1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  const left = String(a);
+  const right = String(b);
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+function applySelector(items, selector) {
+  let result = selector?.where?.length ? items.filter((item) => matchesSelector(item, selector)) : [...items];
+  if (selector?.orderBy) {
+    const { field, desc } = selector.orderBy;
+    result = result.map((item, index) => ({ item, index })).sort((a, b) => {
+      const value = compareValues(readField(a.item, field), readField(b.item, field));
+      return value !== 0 ? desc ? -value : value : a.index - b.index;
+    }).map(({ item }) => item);
+  }
+  const offset = selector?.offset ?? 0;
+  const end = selector?.limit !== void 0 ? offset + selector.limit : void 0;
+  if (offset > 0 || end !== void 0) result = result.slice(offset, end);
+  return result;
+}
+
 // plugins/computer-use/src/computer-use-service.ts
 var MAX_SESSIONS = 100;
 var MAX_ACTIVITY = 50;
+var MAX_CAPTURES = 5;
+var CAPTURE_TTL_MS = 10 * 6e4;
+var MAX_RULES = 3;
+var MAX_RULE_RECORDS = 12;
+var PANEL_STATE_DEBOUNCE_MS = 150;
+var RULE_MIN_INTERVAL_MS = 250;
+var RULE_MAX_INTERVAL_MS = 6e4;
+var RULE_MAX_TTL_MS = 60 * 6e4;
+function queryError(error) {
+  if (error instanceof CuaHelperError) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  return new CuaHelperError("INVALID_ARGUMENT", message);
+}
 function clampOption(value, min, max, fallback) {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, Math.trunc(value)));
@@ -1700,9 +1941,17 @@ var ComputerUseService = class {
   windowCachePid = null;
   desktopAvailable = null;
   desktopAvailableForPid = null;
+  now;
+  publishPanelState;
+  panelTimers = /* @__PURE__ */ new Map();
+  panelDirty = /* @__PURE__ */ new Set();
+  lastErrors = /* @__PURE__ */ new Map();
+  ruleSeq = 0;
   constructor(options) {
     const platform = options.platform ?? process.platform;
     const exists = options.exists ?? existsSync;
+    this.now = options.now ?? (() => Date.now());
+    this.publishPanelState = options.publishPanelState;
     this.exists = exists;
     this.isDirectory = options.isDirectory ?? ((path) => {
       try {
@@ -1720,7 +1969,9 @@ var ComputerUseService = class {
       for (const [sessionId, state] of this.sessions) {
         if (state.app?.id !== event.appId) continue;
         if (event.sessionId !== void 0 && event.sessionId !== sessionId) continue;
+        this.stopAllRules(state, "revoked");
         this.resetTarget(state);
+        this.schedulePanelState(sessionId);
       }
     });
     if (platform !== "win32") {
@@ -1748,30 +1999,55 @@ var ComputerUseService = class {
   }
   async dispose() {
     const client = this.client;
+    for (const timer of this.panelTimers.values()) clearTimeout(timer);
+    this.panelTimers.clear();
+    this.panelDirty.clear();
+    for (const state of this.sessions.values()) this.stopAllRules(state, "disposed", true);
     this.sessions.clear();
     this.windowApps.clear();
     this.iconCache.clear();
     if (client) await client.dispose().catch(() => void 0);
   }
-  async listWindows(signal) {
+  async listWindows(signal, query) {
+    let selector;
+    if (query !== void 0) {
+      try {
+        selector = normalizeSelector(query, WINDOW_FIELDS);
+      } catch (error) {
+        throw queryError(error);
+      }
+    }
     const result = await this.requireClient().call("listWindows", {}, { signal, retryOnExit: true });
     this.rememberWindows(result.windows);
-    return result;
+    if (!selector) return result;
+    const windows = applySelector(result.windows, selector);
+    return { ...result, windows };
   }
   async observe(call, args) {
     this.requireClient();
     if (args.maxNodes !== void 0) requireInteger(args.maxNodes, "maxNodes");
     if (args.maxDepth !== void 0) requireInteger(args.maxDepth, "maxDepth");
-    const state = this.state(call.sessionId);
-    const app = await this.resolveWindowIdentity(args.windowId, call.signal);
-    const lease = await this.authorizeWindowApp(call, args.windowId, app, "operate", state);
-    const params = { windowId: args.windowId };
-    if (args.maxNodes !== void 0) params.maxNodes = args.maxNodes;
-    if (args.maxDepth !== void 0) params.maxDepth = args.maxDepth;
-    const result = await this.dispatchForState(state, lease, call.signal, "observe", params, { retryOnExit: true });
-    this.applyTarget(state, result.windowId, result.title, lease.app);
-    state.snapshotId = result.snapshotId;
-    return result;
+    let selector;
+    try {
+      if (args.query !== void 0) selector = normalizeSelector(args.query, ELEMENT_FIELDS);
+      const projection = normalizeProjection({ fields: args.fields, detail: args.detail });
+      const state = this.state(call.sessionId);
+      const app = await this.resolveWindowIdentity(args.windowId, call.signal);
+      const lease = await this.authorizeWindowApp(call, args.windowId, app, "operate", state);
+      const params = { windowId: args.windowId };
+      if (args.maxNodes !== void 0) params.maxNodes = args.maxNodes;
+      if (args.maxDepth !== void 0) params.maxDepth = args.maxDepth;
+      if (selector) params.query = selector;
+      if (projection.fields) params.fields = projection.fields;
+      if (projection.detail) params.detail = projection.detail;
+      const result = await this.dispatchForState(state, lease, call.signal, "observe", params, { retryOnExit: true });
+      this.applyTarget(state, result.windowId, result.title, lease.app);
+      state.snapshotId = result.snapshotId;
+      this.schedulePanelState(call.sessionId);
+      return result;
+    } catch (error) {
+      throw queryError(error);
+    }
   }
   async screenshot(call, args) {
     this.requireClient();
@@ -1783,15 +2059,13 @@ var ComputerUseService = class {
     const params = { windowId, preview: true };
     if (args.maxSide !== void 0) params.maxSide = args.maxSide;
     const result = await this.dispatchForState(state, lease, call.signal, "screenshot", params, { retryOnExit: true });
-    if (state.windowId !== result.windowId) this.applyTarget(state, result.windowId, void 0, lease.app);
-    state.captureId = result.captureId;
-    state.preview = result.preview ? {
-      mimeType: result.preview.mimeType,
-      data: result.preview.data,
-      width: result.preview.width,
-      height: result.preview.height,
-      capturedAt: result.capturedAt
-    } : null;
+    if (args.background) {
+      this.recordPanelPreview(state, result.captureId, result.preview, result.capturedAt);
+    } else {
+      if (state.windowId !== result.windowId) this.applyTarget(state, result.windowId, void 0, lease.app);
+      this.registerCapture(state, result);
+    }
+    this.schedulePanelState(call.sessionId);
     return result;
   }
   async activate(call, windowId) {
@@ -1840,7 +2114,7 @@ var ComputerUseService = class {
     this.requireClient();
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
-    const target = this.targetFrom(state, args.elementId, args.x, args.y);
+    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId);
     if (!target) throw new CuaHelperError("INVALID_ARGUMENT", "Provide element_id or x and y for the click point.");
     validateMouseButton(args.button);
     validateModifiers(args.modifiers);
@@ -1861,8 +2135,8 @@ var ComputerUseService = class {
     this.requireClient();
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
-    const from = this.targetFrom(state, args.fromElementId, args.fromX, args.fromY);
-    const to = this.targetFrom(state, args.toElementId, args.toX, args.toY);
+    const from = this.targetFrom(state, args.fromElementId, args.fromX, args.fromY, args.fromCaptureId);
+    const to = this.targetFrom(state, args.toElementId, args.toX, args.toY, args.toCaptureId);
     if (!from || !to) {
       throw new CuaHelperError(
         "INVALID_ARGUMENT",
@@ -1884,7 +2158,7 @@ var ComputerUseService = class {
     const hasAt = args.atElementId !== void 0 || args.atX !== void 0 || args.atY !== void 0;
     let at;
     if (hasAt) {
-      at = this.targetFrom(state, args.atElementId, args.atX, args.atY);
+      at = this.targetFrom(state, args.atElementId, args.atX, args.atY, args.atCaptureId);
       if (!at) throw new CuaHelperError("INVALID_ARGUMENT", "Provide at_element_id or at_x and at_y for the scroll point.");
     }
     if (args.dx !== void 0) requireInteger(args.dx, "dx");
@@ -1980,8 +2254,10 @@ var ComputerUseService = class {
   clearDenial(appId) {
     return this.permissions.clearDenial(appId);
   }
-  revokeSession(sessionId, appId) {
-    return this.permissions.revokeSession(sessionId, appId);
+  async revokeSession(sessionId, appId) {
+    const changed = await this.permissions.revokeSession(sessionId, appId);
+    if (changed) this.schedulePanelState(sessionId);
+    return changed;
   }
   activeAppName(sessionId) {
     return this.state(sessionId).app?.name ?? null;
@@ -1990,13 +2266,82 @@ var ComputerUseService = class {
     const state = this.state(sessionId);
     state.activity.push(entry);
     if (state.activity.length > MAX_ACTIVITY) state.activity.splice(0, state.activity.length - MAX_ACTIVITY);
+    this.schedulePanelState(sessionId);
   }
   noteDesktopAvailability(available) {
     this.desktopAvailable = available;
     this.desktopAvailableForPid = this.client?.info?.pid ?? null;
+    this.scheduleAllPanelStates();
+  }
+  /** Record a tool/helper failure against the capability that owns its code. */
+  recordError(error) {
+    const id = capabilityForError(error);
+    if (!id) return;
+    const code = error instanceof CuaHelperError ? error.code : "ERROR";
+    const message = error instanceof Error ? error.message : String(error);
+    this.lastErrors.set(id, { code, message, at: this.now() });
+    this.scheduleAllPanelStates();
+  }
+  diagnostics(sessionId) {
+    const info = this.client?.info ?? null;
+    const now = this.now();
+    const helper = this.client;
+    const running = helper?.running ?? false;
+    const entry = (id, state, reason, detail) => {
+      const lastError = this.lastErrors.get(id);
+      return {
+        id,
+        state,
+        ...reason ? { reason } : {},
+        ...detail ? { detail } : {},
+        lastCheckedAt: now,
+        ...lastError ? { lastError } : {}
+      };
+    };
+    const diagnostics = [];
+    if (this.problem) {
+      diagnostics.push(entry("helper", "unavailable", "HELPER_UNSUPPORTED", this.problem));
+    } else if (!info) {
+      diagnostics.push(entry("helper", running ? "unknown" : "unavailable", "HELPER_NOT_STARTED", "Helper has not started yet."));
+    } else {
+      diagnostics.push(entry("helper", "ready", void 0, `helper v${info.helperVersion} (${info.arch}, build ${info.osBuild})`));
+    }
+    if (!info) {
+      diagnostics.push(entry("desktop", "unknown"));
+      diagnostics.push(entry("capture", "unknown"));
+      diagnostics.push(entry("uia", "unknown"));
+      diagnostics.push(entry("input", "unknown"));
+      diagnostics.push(entry("metadata", "unknown"));
+    } else {
+      const desktop = info.environment?.interactiveDesktop ?? info.capabilities.interactiveDesktop;
+      const effectiveDesktop = this.desktopAvailable !== null && this.desktopAvailableForPid === info.pid ? this.desktopAvailable : desktop;
+      diagnostics.push(effectiveDesktop ? entry("desktop", "ready", void 0, "Interactive desktop") : entry("desktop", "unavailable", "DESKTOP_LOCKED", "Desktop is locked or not interactive"));
+      const capture = info.capabilities.capture;
+      const backends = info.capabilities.captureBackends;
+      diagnostics.push(capture === "wgc" ? entry("capture", "ready", "WGC", backends?.printWindow === false ? "Windows Graphics Capture" : "Windows Graphics Capture (PrintWindow fallback available)") : entry("capture", "degraded", "PRINTWINDOW_FALLBACK", "Windows Graphics Capture is unavailable; using PrintWindow"));
+      diagnostics.push(info.capabilities.uia ? entry("uia", "ready", void 0, info.capabilities.uiaPatterns?.length ? `UI Automation: ${info.capabilities.uiaPatterns.join(", ")}` : "UI Automation") : entry("uia", "unavailable", "UIA_UNAVAILABLE"));
+      diagnostics.push(entry("input", "ready", void 0, info.capabilities.inputForegroundOnly === false ? info.capabilities.input : `${info.capabilities.input} (foreground only)`));
+      const meta = info.capabilities.metadata;
+      if (meta) {
+        const missing = [
+          meta.aumid === false ? "aumid" : "",
+          meta.packageFamily === false ? "packageFamily" : "",
+          meta.ownerWindow === false ? "ownerWindow" : ""
+        ].filter((item) => item.length > 0);
+        diagnostics.push(missing.length > 0 ? entry("metadata", "degraded", "METADATA_PARTIAL", `Window metadata unavailable: ${missing.join(", ")}`) : entry("metadata", "ready", void 0, "AUMID, package family, and owner window metadata"));
+      } else {
+        diagnostics.push(info.capabilities.windowMetadata === false ? entry("metadata", "unknown", "METADATA_UNAVAILABLE", "Helper does not report window metadata details") : entry("metadata", "ready", void 0, "AUMID, package family, and owner window metadata"));
+      }
+    }
+    diagnostics.push(entry("preview", info ? "ready" : "unknown", void 0, "Thumbnails via screenshot preview"));
+    diagnostics.push(entry("clipboard", "unavailable", "NOT_IMPLEMENTED", "Clipboard access is not implemented"));
+    void sessionId;
+    return diagnostics;
   }
   status(sessionId) {
     const state = this.state(sessionId);
+    this.pruneCaptures(state);
+    this.expireRules(state);
     const info = this.client?.info ?? null;
     const interactiveDesktop = info ? this.desktopAvailable !== null && this.desktopAvailableForPid === info.pid ? this.desktopAvailable : info.capabilities.interactiveDesktop : false;
     return {
@@ -2016,9 +2361,268 @@ var ComputerUseService = class {
       windowTitle: state.windowTitle,
       snapshotId: state.snapshotId,
       captureId: state.captureId,
-      preview: state.preview,
-      activity: state.activity.slice(-30)
+      previewCaptureId: state.panelPreview?.captureId ?? null,
+      preview: state.panelPreview?.preview ?? null,
+      activity: state.activity.slice(-30),
+      diagnostics: this.diagnostics(sessionId),
+      rules: Array.from(state.rules.values()).map(ruleView)
     };
+  }
+  /** Current preview bytes for a session (optionally pinned to a captureId). */
+  preview(sessionId, captureId) {
+    const state = this.state(sessionId);
+    this.pruneCaptures(state);
+    const previewId = state.panelPreview?.captureId ?? state.captureId;
+    if (typeof captureId === "string" && captureId.length > 0 && captureId !== previewId) return null;
+    return state.panelPreview?.preview ?? null;
+  }
+  listRules(sessionId) {
+    const state = this.state(sessionId);
+    this.expireRules(state);
+    return Array.from(state.rules.values()).map(ruleView);
+  }
+  setRule(sessionId, input) {
+    const state = this.state(sessionId);
+    this.expireRules(state);
+    let selector;
+    try {
+      selector = normalizeSelector(input.selector, WINDOW_FIELDS, 100);
+    } catch (error) {
+      throw queryError(error);
+    }
+    if (!selector.where || selector.where.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "rule selector must include at least one where condition");
+    }
+    if (input.intervalMs !== void 0 && typeof input.intervalMs !== "number") {
+      throw new CuaHelperError("INVALID_ARGUMENT", "intervalMs must be an integer");
+    }
+    if (input.ttlMs !== void 0 && typeof input.ttlMs !== "number") {
+      throw new CuaHelperError("INVALID_ARGUMENT", "ttlMs must be an integer");
+    }
+    const interval = input.intervalMs === void 0 ? 1e3 : requireInteger(input.intervalMs, "intervalMs");
+    if (interval < RULE_MIN_INTERVAL_MS || interval > RULE_MAX_INTERVAL_MS) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `intervalMs must be between ${RULE_MIN_INTERVAL_MS} and ${RULE_MAX_INTERVAL_MS}`);
+    }
+    const ttl = input.ttlMs === void 0 ? 6e4 : requireInteger(input.ttlMs, "ttlMs");
+    if (ttl < 1e3 || ttl > RULE_MAX_TTL_MS) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `ttlMs must be between 1000 and ${RULE_MAX_TTL_MS}`);
+    }
+    const active = Array.from(state.rules.values()).filter((rule2) => rule2.state === "active");
+    if (active.length >= MAX_RULES) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `too many active preview rules (max ${MAX_RULES})`);
+    }
+    const now = this.now();
+    const id = `r${++this.ruleSeq}`;
+    const rule = {
+      id,
+      selector,
+      intervalMs: interval,
+      createdAt: now,
+      expiresAt: now + ttl,
+      state: "active"
+    };
+    rule.timer = setInterval(() => void this.runRule(sessionId, id), interval);
+    rule.timer.unref?.();
+    rule.expiryTimer = setTimeout(() => {
+      if (rule.state !== "active") return;
+      this.stopRule(rule, "expired");
+      this.schedulePanelState(sessionId);
+    }, ttl);
+    rule.expiryTimer.unref?.();
+    state.rules.set(id, rule);
+    while (state.rules.size > MAX_RULE_RECORDS) {
+      const oldest = Array.from(state.rules.values()).find((candidate) => candidate.state !== "active");
+      if (!oldest) break;
+      state.rules.delete(oldest.id);
+    }
+    this.schedulePanelState(sessionId);
+    void this.runRule(sessionId, id);
+    return ruleView(rule);
+  }
+  deleteRule(sessionId, ruleId) {
+    if (typeof ruleId !== "string" || ruleId.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "ruleId is required");
+    }
+    const state = this.state(sessionId);
+    const rule = state.rules.get(ruleId);
+    if (!rule || rule.state !== "active") return false;
+    this.stopRule(rule, "stopped", "user");
+    this.schedulePanelState(sessionId);
+    return true;
+  }
+  registerCapture(state, result) {
+    const now = this.now();
+    const record = {
+      id: result.captureId,
+      windowId: result.windowId,
+      mimeType: result.mimeType,
+      pixelWidth: result.pixelWidth,
+      pixelHeight: result.pixelHeight,
+      windowWidth: result.windowWidth,
+      windowHeight: result.windowHeight,
+      scale: result.scale,
+      ...result.bounds ? { bounds: result.bounds } : {},
+      ...result.preview ? { preview: result.preview } : {},
+      createdAt: now,
+      expiresAt: now + CAPTURE_TTL_MS
+    };
+    state.captures.delete(record.id);
+    state.captures.set(record.id, record);
+    while (state.captures.size > MAX_CAPTURES) {
+      const oldest = state.captures.keys().next().value;
+      if (oldest === void 0) break;
+      state.captures.delete(oldest);
+    }
+    state.captureId = record.id;
+    state.preview = result.preview ? {
+      mimeType: result.preview.mimeType,
+      data: result.preview.data,
+      width: result.preview.width,
+      height: result.preview.height,
+      capturedAt: result.capturedAt
+    } : null;
+    this.recordPanelPreview(state, record.id, result.preview, result.capturedAt);
+  }
+  recordPanelPreview(state, captureId, preview, capturedAt) {
+    state.panelPreview = preview ? {
+      captureId,
+      preview: {
+        mimeType: preview.mimeType,
+        data: preview.data,
+        width: preview.width,
+        height: preview.height,
+        capturedAt
+      }
+    } : null;
+  }
+  pruneCaptures(state) {
+    const now = this.now();
+    for (const [id, capture] of state.captures) {
+      if (capture.expiresAt > now) continue;
+      state.captures.delete(id);
+      if (state.captureId === id) {
+        state.captureId = null;
+        state.preview = null;
+      }
+      if (state.panelPreview?.captureId === id) state.panelPreview = null;
+    }
+  }
+  expireRules(state) {
+    const now = this.now();
+    let changed = false;
+    for (const rule of state.rules.values()) {
+      if (rule.state === "active" && now >= rule.expiresAt) {
+        this.stopRule(rule, "expired");
+        changed = true;
+      }
+    }
+    if (changed) this.scheduleAllPanelStates();
+  }
+  stopRule(rule, state, reason) {
+    if (rule.timer) {
+      clearInterval(rule.timer);
+      rule.timer = void 0;
+    }
+    if (rule.expiryTimer) {
+      clearTimeout(rule.expiryTimer);
+      rule.expiryTimer = void 0;
+    }
+    rule.state = state;
+    if (reason) rule.reason = reason;
+  }
+  stopAllRules(sessionState, reason, clear = false) {
+    for (const rule of sessionState.rules.values()) {
+      if (rule.state === "active") this.stopRule(rule, "stopped", reason);
+      else {
+        this.stopRule(rule, rule.state, rule.reason);
+      }
+    }
+    if (clear) sessionState.rules.clear();
+  }
+  async runRule(sessionId, ruleId) {
+    const state = this.sessions.get(sessionId);
+    const rule = state?.rules.get(ruleId);
+    if (!state || !rule || rule.state !== "active" || rule.running) return;
+    if (this.now() >= rule.expiresAt) {
+      this.stopRule(rule, "expired");
+      this.schedulePanelState(sessionId);
+      return;
+    }
+    rule.running = true;
+    try {
+      if (!this.client) return;
+      const controller = new AbortController();
+      const listed = await this.listWindows(controller.signal);
+      const afterList = this.sessions.get(sessionId)?.rules.get(ruleId);
+      if (!afterList || afterList.state !== "active") return;
+      if (this.now() >= rule.expiresAt) {
+        this.stopRule(afterList, "expired");
+        return;
+      }
+      const matched = applySelector(listed.windows, rule.selector);
+      const call = {
+        sessionId,
+        signal: controller.signal,
+        approve: async () => ({ outcome: "unavailable", reason: "Preview rules require an existing app authorization." })
+      };
+      for (const window of matched.slice(0, 5)) {
+        if (window.minimized) continue;
+        const beforeCapture = this.sessions.get(sessionId)?.rules.get(ruleId);
+        if (!beforeCapture || beforeCapture.state !== "active" || this.now() >= beforeCapture.expiresAt) return;
+        try {
+          await this.screenshot(call, { windowId: window.windowId, background: true });
+          rule.lastCaptureAt = this.now();
+          rule.lastError = void 0;
+          break;
+        } catch (error) {
+          if (isAccessLost(error)) {
+            this.stopRule(rule, "stopped", "revoked");
+            break;
+          }
+          rule.lastError = error instanceof CuaHelperError ? error.code : "ERROR";
+        }
+      }
+      if (this.now() >= rule.expiresAt) this.stopRule(rule, "expired");
+    } catch (error) {
+      rule.lastError = error instanceof CuaHelperError ? error.code : "ERROR";
+      if (isAccessLost(error)) this.stopRule(rule, "stopped", "revoked");
+    } finally {
+      rule.running = false;
+      this.schedulePanelState(sessionId);
+    }
+  }
+  scheduleAllPanelStates() {
+    for (const sessionId of this.sessions.keys()) this.schedulePanelState(sessionId);
+  }
+  schedulePanelState(sessionId) {
+    if (!this.publishPanelState) return;
+    this.panelDirty.add(sessionId);
+    if (this.panelTimers.has(sessionId)) return;
+    const timer = setTimeout(() => {
+      this.panelTimers.delete(sessionId);
+      void this.flushPanelState(sessionId);
+    }, PANEL_STATE_DEBOUNCE_MS);
+    timer.unref?.();
+    this.panelTimers.set(sessionId, timer);
+  }
+  async flushPanelState(sessionId) {
+    if (!this.panelDirty.has(sessionId)) return;
+    this.panelDirty.delete(sessionId);
+    if (!this.sessions.has(sessionId)) return;
+    const state = this.state(sessionId);
+    this.pruneCaptures(state);
+    const status = this.status(sessionId);
+    const sessionApps = await this.permissions.sessionState(sessionId).catch(() => []);
+    if (this.panelDirty.has(sessionId)) return;
+    const { preview, previewCaptureId, ...rest } = status;
+    const previewRef = preview && previewCaptureId ? {
+      captureId: previewCaptureId,
+      mimeType: preview.mimeType,
+      width: preview.width,
+      height: preview.height,
+      capturedAt: preview.capturedAt
+    } : null;
+    this.publishPanelState?.(sessionId, { status: { ...rest, previewRef }, sessionApps });
   }
   requireClient() {
     if (!this.client) {
@@ -2032,7 +2636,11 @@ var ComputerUseService = class {
     if (!state) {
       if (this.sessions.size >= MAX_SESSIONS) {
         const oldest = this.sessions.keys().next().value;
-        if (oldest !== void 0) this.sessions.delete(oldest);
+        if (oldest !== void 0) {
+          const evicted = this.sessions.get(oldest);
+          if (evicted) this.stopAllRules(evicted, "evicted", true);
+          this.sessions.delete(oldest);
+        }
       }
       state = {
         windowId: null,
@@ -2041,7 +2649,10 @@ var ComputerUseService = class {
         snapshotId: null,
         captureId: null,
         preview: null,
-        activity: []
+        panelPreview: null,
+        activity: [],
+        captures: /* @__PURE__ */ new Map(),
+        rules: /* @__PURE__ */ new Map()
       };
       this.sessions.set(sessionId, state);
       return state;
@@ -2058,6 +2669,8 @@ var ComputerUseService = class {
       state.snapshotId = null;
       state.captureId = null;
       state.preview = null;
+      state.panelPreview = null;
+      state.captures.clear();
     } else {
       if (title !== void 0) state.windowTitle = title;
       if (app) state.app = app;
@@ -2070,6 +2683,8 @@ var ComputerUseService = class {
     state.snapshotId = null;
     state.captureId = null;
     state.preview = null;
+    state.panelPreview = null;
+    state.captures.clear();
   }
   rememberWindows(windows) {
     this.syncWindowCachePid();
@@ -2105,7 +2720,12 @@ var ComputerUseService = class {
     if (pid !== this.windowCachePid) {
       this.windowApps.clear();
       this.windowCachePid = pid;
-      for (const state of this.sessions.values()) this.resetTarget(state);
+      for (const [sessionId, state] of this.sessions) {
+        this.stopAllRules(state, "helper_restarted");
+        this.resetTarget(state);
+        this.schedulePanelState(sessionId);
+      }
+      this.lastErrors.clear();
     }
   }
   async resolveWindowIdentity(windowId, signal) {
@@ -2220,32 +2840,65 @@ var ComputerUseService = class {
     }
     return state.snapshotId;
   }
-  targetFrom(state, elementId, x, y) {
+  targetFrom(state, elementId, x, y, captureId) {
     const hasElement = typeof elementId === "string" && elementId.length > 0;
     const hasX = typeof x === "number";
     const hasY = typeof y === "number";
-    if (hasElement && (hasX || hasY)) {
+    const hasCapture = typeof captureId === "string" && captureId.length > 0;
+    if (hasElement && (hasX || hasY || hasCapture)) {
       throw new CuaHelperError("INVALID_ARGUMENT", "Use either element_id or x/y, not both.");
     }
     if (hasElement) {
       return { snapshotId: this.requireSnapshot(state), elementId };
     }
-    if (hasX || hasY) {
+    if (hasX || hasY || hasCapture) {
       if (!hasX || !hasY) throw new CuaHelperError("INVALID_ARGUMENT", "Both x and y are required for a point target.");
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
         throw new CuaHelperError("INVALID_ARGUMENT", "x and y must be finite numbers.");
       }
-      if (!state.captureId) {
+      this.pruneCaptures(state);
+      const id = hasCapture ? captureId : state.captureId;
+      if (!id) {
         throw new CuaHelperError(
           "OBSERVATION_REQUIRED",
           "Call cua_screenshot for the active window before using x/y."
         );
       }
-      return { captureId: state.captureId, x, y };
+      const capture = state.captures.get(id);
+      if (!capture || capture.windowId !== state.windowId) {
+        throw new CuaHelperError(
+          "STALE_SNAPSHOT",
+          "The capture is unknown, expired, or belongs to another window; take a new screenshot."
+        );
+      }
+      return { captureId: capture.id, x, y };
     }
     return void 0;
   }
 };
+function ruleView(rule) {
+  return {
+    id: rule.id,
+    selector: rule.selector,
+    intervalMs: rule.intervalMs,
+    createdAt: rule.createdAt,
+    expiresAt: rule.expiresAt,
+    state: rule.state,
+    ...rule.reason ? { reason: rule.reason } : {},
+    ...rule.lastCaptureAt !== void 0 ? { lastCaptureAt: rule.lastCaptureAt } : {},
+    ...rule.lastError ? { lastError: rule.lastError } : {}
+  };
+}
+function capabilityForError(error) {
+  if (!(error instanceof CuaHelperError)) return null;
+  const code = error.code;
+  if (code.startsWith("HELPER_") || code === "UNSUPPORTED" || code === "PROTOCOL_ERROR" || code === "PROTOCOL_MISMATCH") return "helper";
+  if (code === "NO_INTERACTIVE_DESKTOP") return "desktop";
+  if (code.startsWith("SCREENSHOT_") || code === "WINDOW_MINIMIZED") return "capture";
+  if (code.startsWith("UIA_") || code.startsWith("ELEMENT_") || code === "STALE_SNAPSHOT") return "uia";
+  if (code === "INPUT_BLOCKED" || code === "PERMISSION_DENIED" || code === "ACTIVATION_FAILED" || code === "LAUNCH_FAILED") return "input";
+  return null;
+}
 
 // plugins/computer-use/src/admin.ts
 function createComputerUseAdminCommands(service) {
@@ -2278,6 +2931,22 @@ function createComputerUseRpc(service) {
         break;
       case "sessionApps":
         data = await service.sessionApps(rpc.sessionId);
+        break;
+      case "preview":
+        data = service.preview(rpc.sessionId, params.captureId);
+        break;
+      case "rules":
+        data = service.listRules(rpc.sessionId);
+        break;
+      case "setRule":
+        data = service.setRule(rpc.sessionId, {
+          selector: params.selector,
+          intervalMs: params.intervalMs,
+          ttlMs: params.ttlMs
+        });
+        break;
+      case "deleteRule":
+        data = { ok: true, changed: service.deleteRule(rpc.sessionId, requireString(params, "ruleId")) };
         break;
       case "revokeSession":
         data = {
@@ -2339,7 +3008,7 @@ function formatWindows(result) {
 function formatObservation(result) {
   const size = result.width && result.height ? ` \xB7 ${result.width}x${result.height}` : "";
   const truncated = result.truncated ? " \xB7 truncated" : "";
-  const header = `snapshot ${result.snapshotId} \xB7 window ${result.windowId} ${JSON.stringify(result.title ?? "")}${size} \xB7 ${result.nodeCount ?? result.elements.length} nodes${truncated}`;
+  const header = `snapshot ${result.snapshotId} \xB7 window ${result.windowId} ${JSON.stringify(result.title ?? "")}${size} \xB7 ${result.nodeCount ?? result.elements.length} nodes${result.matchedCount !== void 0 ? ` \xB7 ${result.matchedCount} matched` : ""}${truncated}`;
   const lines = [header];
   const byId = new Map(result.elements.map((element) => [element.elementId, element]));
   for (const element of result.elements) {
@@ -2403,6 +3072,7 @@ function buildComputerUseTools(z, defineTool, service) {
       if (error instanceof CuaHelperError && error.code === "NO_INTERACTIVE_DESKTOP") {
         service.noteDesktopAvailability(false);
       }
+      service.recordError(error);
       const message = formatError(error);
       record(false, message);
       return { isError: true, content: [{ type: "text", text: message }] };
@@ -2411,39 +3081,63 @@ function buildComputerUseTools(z, defineTool, service) {
   const windowIdParam = z.string().describe('Window id from cua_list_windows (for example "w3").');
   const elementIdParam = z.string().describe("Element id from the latest cua_observe.");
   const buttonParam = z.enum(["left", "right", "middle"]).describe("Mouse button (default left).");
+  const scalarParam = z.union([z.string(), z.number(), z.boolean()]);
+  const conditionSchema = z.object({
+    field: z.string().describe("Whitelisted field name (dotted paths like bounds.x are allowed)."),
+    op: z.enum(["eq", "ne", "in", "contains", "startsWith", "matches"]).describe("Comparison operator; matches is case-insensitive."),
+    value: z.union([scalarParam, z.array(scalarParam)]).describe("Comparison value (array for in).")
+  });
+  const selectorSchema = z.object({
+    where: z.array(conditionSchema).describe("AND-combined conditions.").optional(),
+    orderBy: z.object({
+      field: z.string(),
+      desc: z.boolean().optional()
+    }).optional(),
+    limit: z.number().describe("Maximum records to return.").optional(),
+    offset: z.number().describe("Records to skip.").optional()
+  });
+  const selectorDescription = "Optional data selector: where[] conditions over whitelisted fields (windows: windowId, title, processName, executablePath, aumid, ownerWindowId, bounds.x/y/width/height, foreground, minimized, maximized, elevated, integrity, pid, className; elements: elementId, parentId, role, name, value, automationId, className, enabled, focused, password, offscreen, patterns, bounds.x/y/width/height), optional orderBy, offset, limit.";
   return [
     defineTool({
       name: "cua_list_windows",
-      description: "List visible top-level desktop windows with ids, titles, apps, owner window ids, bounds, and focus/elevation flags. Windows owned by another window show owner=<id>; operate an owned dialog as its own window (when the dialog's own metadata cannot identify an application, it shares the owning application's consent). Listing is metadata only and does not grant access to operate a window.",
-      input: {},
+      description: "List visible top-level desktop windows with ids, titles, apps, owner window ids, bounds, and focus/elevation flags. Optional query filters/sorts/limits windows server-side (see field list in query description). Windows owned by another window show owner=<id>; operate an owned dialog as its own window (when the dialog's own metadata cannot identify an application, it shares the owning application's consent). Listing is metadata only and does not grant access to operate a window.",
+      input: {
+        query: selectorSchema.describe(selectorDescription).optional()
+      },
       annotations: readOnly,
-      handler: async (_args, ctx) => run(ctx, "cua_list_windows", "list", async () => {
-        const result = await service.listWindows(ctx.signal);
+      handler: async (args, ctx) => run(ctx, "cua_list_windows", `list${args.query ? " query" : ""}`, async () => {
+        const result = await service.listWindows(ctx.signal, args.query);
         return { result: { content: [{ type: "text", text: formatWindows(result) }] }, summary: `${result.windows.length} window(s)` };
       })
     }),
     defineTool({
       name: "cua_observe",
-      description: `Read UI Automation elements of a window and make it the active window. Element ids come from the latest observation. ${APPROVAL_NOTE}`,
+      description: `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. ${APPROVAL_NOTE}`,
       input: {
         window_id: windowIdParam,
-        max_nodes: z.number().describe("Maximum elements to return (1-2000, default 500).").optional(),
-        max_depth: z.number().describe("Maximum tree depth (1-32, default 12).").optional()
+        max_nodes: z.number().describe("Maximum elements to traverse (1-2000, default 500).").optional(),
+        max_depth: z.number().describe("Maximum tree depth (1-32, default 12).").optional(),
+        query: selectorSchema.describe(selectorDescription).optional(),
+        fields: z.array(z.string()).describe("Optional element fields to project (elementId is always included).").optional(),
+        detail: z.enum(["minimal", "default", "full"]).describe("Projection preset; minimal returns elementId, parentId, role, name, password.").optional()
       },
       annotations: readOnly,
       handler: async (args, ctx) => run(
         ctx,
         "cua_observe",
-        `window=${args.window_id}${args.max_nodes !== void 0 ? ` max_nodes=${args.max_nodes}` : ""}${args.max_depth !== void 0 ? ` max_depth=${args.max_depth}` : ""}`,
+        `window=${args.window_id}${args.max_nodes !== void 0 ? ` max_nodes=${args.max_nodes}` : ""}${args.max_depth !== void 0 ? ` max_depth=${args.max_depth}` : ""}${args.query ? " query" : ""}${args.fields?.length ? ` fields=${args.fields.length}` : ""}${args.detail ? ` detail=${args.detail}` : ""}`,
         async (call) => {
           const observed = await service.observe(call, {
             windowId: args.window_id,
             maxNodes: args.max_nodes,
-            maxDepth: args.max_depth
+            maxDepth: args.max_depth,
+            query: args.query,
+            fields: args.fields,
+            detail: args.detail
           });
           return {
             result: { content: [{ type: "text", text: formatObservation(observed) }] },
-            summary: `${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? " truncated" : ""}`
+            summary: `${observed.matchedCount ?? observed.elements.length}/${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? " truncated" : ""}`
           };
         }
       )
@@ -2475,8 +3169,9 @@ function buildComputerUseTools(z, defineTool, service) {
       description: `Click in the active window with foreground pointer input, which brings the window to front and moves the pointer. ${APPROVAL_NOTE}`,
       input: {
         element_id: z.string().describe("Element id from the latest cua_observe; mutually exclusive with x/y.").optional(),
-        x: z.number().describe("Horizontal point in the latest screenshot pixel coordinates; requires y.").optional(),
-        y: z.number().describe("Vertical point in the latest screenshot pixel coordinates; requires x.").optional(),
+        x: z.number().describe("Horizontal point in the screenshot pixel coordinates; requires y.").optional(),
+        y: z.number().describe("Vertical point in the screenshot pixel coordinates; requires x.").optional(),
+        capture_id: z.string().describe("Optional capture id from a previous cua_screenshot (must belong to the active window); defaults to the latest screenshot.").optional(),
         button: buttonParam.optional(),
         count: z.number().describe("Number of clicks (1-3, default 1).").optional(),
         modifiers: z.array(z.enum(["ctrl", "shift", "alt", "win"])).describe("Modifier keys held during the click.").optional()
@@ -2490,6 +3185,7 @@ function buildComputerUseTools(z, defineTool, service) {
             elementId: args.element_id,
             x: args.x,
             y: args.y,
+            captureId: args.capture_id,
             button: args.button,
             count: args.count,
             modifiers: args.modifiers
@@ -2504,11 +3200,13 @@ function buildComputerUseTools(z, defineTool, service) {
       description: `Drag in the active window with foreground pointer input. ${APPROVAL_NOTE}`,
       input: {
         from_element_id: z.string().describe("Element id from the latest cua_observe for the drag start.").optional(),
-        from_x: z.number().describe("Start x in the latest screenshot pixel coordinates; requires from_y.").optional(),
-        from_y: z.number().describe("Start y in the latest screenshot pixel coordinates; requires from_x.").optional(),
+        from_x: z.number().describe("Start x in the screenshot pixel coordinates; requires from_y.").optional(),
+        from_y: z.number().describe("Start y in the screenshot pixel coordinates; requires from_x.").optional(),
+        from_capture_id: z.string().describe("Optional capture id for the drag start point; defaults to the latest screenshot.").optional(),
         to_element_id: z.string().describe("Element id from the latest cua_observe for the drag end.").optional(),
-        to_x: z.number().describe("End x in the latest screenshot pixel coordinates; requires to_y.").optional(),
-        to_y: z.number().describe("End y in the latest screenshot pixel coordinates; requires to_x.").optional(),
+        to_x: z.number().describe("End x in the screenshot pixel coordinates; requires to_y.").optional(),
+        to_y: z.number().describe("End y in the screenshot pixel coordinates; requires to_x.").optional(),
+        to_capture_id: z.string().describe("Optional capture id for the drag end point; defaults to the latest screenshot.").optional(),
         button: buttonParam.optional(),
         duration_ms: z.number().describe("Drag duration in milliseconds (50-5000, default 400).").optional()
       },
@@ -2521,9 +3219,11 @@ function buildComputerUseTools(z, defineTool, service) {
             fromElementId: args.from_element_id,
             fromX: args.from_x,
             fromY: args.from_y,
+            fromCaptureId: args.from_capture_id,
             toElementId: args.to_element_id,
             toX: args.to_x,
             toY: args.to_y,
+            toCaptureId: args.to_capture_id,
             button: args.button,
             durationMs: args.duration_ms
           });
@@ -2548,8 +3248,9 @@ function buildComputerUseTools(z, defineTool, service) {
         dx: z.number().describe("Horizontal notches (positive scrolls right, -50..50); at least one of dx or dy must be non-zero.").optional(),
         dy: z.number().describe("Vertical notches (positive scrolls down, -50..50); at least one of dx or dy must be non-zero.").optional(),
         at_element_id: z.string().describe("Element id from the latest cua_observe to scroll over.").optional(),
-        at_x: z.number().describe("X in the latest screenshot pixel coordinates; requires at_y.").optional(),
-        at_y: z.number().describe("Y in the latest screenshot pixel coordinates; requires at_x.").optional()
+        at_x: z.number().describe("X in the screenshot pixel coordinates; requires at_y.").optional(),
+        at_y: z.number().describe("Y in the screenshot pixel coordinates; requires at_x.").optional(),
+        at_capture_id: z.string().describe("Optional capture id for the scroll point; defaults to the latest screenshot.").optional()
       },
       handler: async (args, ctx) => run(
         ctx,
@@ -2561,7 +3262,8 @@ function buildComputerUseTools(z, defineTool, service) {
             dy: args.dy,
             atElementId: args.at_element_id,
             atX: args.at_x,
-            atY: args.at_y
+            atY: args.at_y,
+            atCaptureId: args.at_capture_id
           });
           return {
             result: {
@@ -2696,7 +3398,15 @@ var service_default = definePlugin({
       maxImageSide: clampConfig(config[`${PLUGIN_ID}.maxImageSide`], 64, 8e3, 2e3),
       maxScreenshotBytes: clampConfig(config[`${PLUGIN_ID}.maxScreenshotBytes`], 64 * 1024, 5 * 1024 * 1024, 4718592),
       storage: ctx.storage,
-      log: ctx.log
+      log: ctx.log,
+      publishPanelState: (sessionId, state) => {
+        try {
+          const panelState = ctx.panelState;
+          panelState?.publish?.("computer-use", sessionId, state);
+        } catch (error) {
+          ctx.log.warn(`panel state publish failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
     });
     ctx.effect(() => () => service.dispose(), "computer-use helper");
     ctx.commands.register("rpc", createComputerUseRpc(service));

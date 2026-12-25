@@ -95,6 +95,12 @@ namespace Crw.Cua
             catch (Exception) { return "printWindow"; }
         }
 
+        public static bool WgcSupported()
+        {
+            try { return GraphicsCaptureSession.IsSupported(); }
+            catch (Exception) { return false; }
+        }
+
         public static Dictionary<string, object> Screenshot(
             WindowRegistry registry,
             CaptureStore captures,

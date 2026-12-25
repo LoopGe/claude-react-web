@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.8.0'
+export const PLUGIN_API_VERSION = '2.9.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -979,6 +979,13 @@ export interface PluginCtx extends PluginEffectHost {
     refresh(): void
   }
   widgets: { update(widgetId: string, payload: unknown): void }
+  /** Publish the latest state snapshot for one of this plugin's declared
+   *  panels and a session. Narrow by design: panel/session-scoped, JSON
+   *  object, size- and rate-limited, latest-wins (no history). Panels receive
+   *  it via `PluginPanelServices.watchPanelState`. */
+  panelState: {
+    publish(panelId: string, sessionId: string, state: unknown): void
+  }
   /** Mark/unmark sidebar session badges declared in `contributes.sessionBadges`
    *  (presence-only ephemeral UI state; cleared when the plugin deactivates). */
   sessionBadges: {

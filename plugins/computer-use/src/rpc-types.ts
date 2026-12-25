@@ -1,6 +1,8 @@
 // Shapes exchanged between the service half's session RPC and the panel.
 // Kept free of Node imports so the browser client bundle can include it.
 
+import type { QueryCondition, Selector } from './query.js'
+
 export interface ActivityEntry {
   tool: string
   argsSummary: string
@@ -20,12 +22,44 @@ export interface PanelPreview {
   capturedAt: number
 }
 
+/** Preview metadata pushed in the panel stream; bytes are fetched on demand. */
+export interface PanelPreviewRef {
+  captureId: string
+  mimeType: string
+  width: number
+  height: number
+  capturedAt: number
+}
+
+export type CapabilityState = 'ready' | 'degraded' | 'unavailable' | 'unknown'
+
+export interface CapabilityDiagnostic {
+  id: 'helper' | 'desktop' | 'capture' | 'uia' | 'input' | 'metadata' | 'preview' | 'clipboard'
+  state: CapabilityState
+  reason?: string
+  detail?: string
+  lastCheckedAt: number
+  lastError?: { code: string; message: string; at: number }
+}
+
 export interface PanelHelperInfo {
   version: string
   capture: string
   input: string
   interactiveDesktop: boolean
   maxImageSide: number
+}
+
+export interface WatchRuleView {
+  id: string
+  selector: Selector
+  intervalMs: number
+  createdAt: number
+  expiresAt: number
+  state: 'active' | 'stopped' | 'expired'
+  reason?: string
+  lastCaptureAt?: number
+  lastError?: string
 }
 
 export interface PanelStatus {
@@ -39,9 +73,25 @@ export interface PanelStatus {
   windowTitle: string | null
   snapshotId: string | null
   captureId: string | null
+  /** Capture id of the latest panel preview (may be a background rule capture). */
+  previewCaptureId?: string | null
   preview: PanelPreview | null
   activity: ActivityEntry[]
+  diagnostics?: CapabilityDiagnostic[]
+  rules?: WatchRuleView[]
 }
+
+/** Panel stream state: same status shape without preview bytes. */
+export type PanelStreamStatus = Omit<PanelStatus, 'preview' | 'previewCaptureId'> & {
+  previewRef: PanelPreviewRef | null
+}
+
+export interface PanelStreamState {
+  status: PanelStreamStatus
+  sessionApps: SessionAppView[]
+}
+
+export type { QueryCondition, Selector }
 
 export type AuditAction =
   | 'allow-session'

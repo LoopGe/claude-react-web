@@ -235,6 +235,10 @@ export interface PluginCtx extends PluginEffectHost {
    *  validated on a JSON-RPC wire. Invalid id / payload / over-budget is
    *  dropped with a warn (v1 dropped silently; a poller must not crash). */
   widgets: { update(widgetId: string, payload: StatGridPayload): void }
+  /** Publish the latest state snapshot for one of this plugin's declared
+   *  panels and a session. Panel/session-scoped, JSON object, size- and
+   *  rate-limited, latest-wins (no history). */
+  panelState: { publish(panelId: string, sessionId: string, state: unknown): void }
   /** Register a host-managed global MCP server (needs `mcp.register`). The
    *  returned handle and its account are released automatically when the
    *  plugin deactivates. */

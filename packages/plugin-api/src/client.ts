@@ -7,6 +7,12 @@
 
 import type { PluginCommandContext, PluginCommandResult, PluginEffectHost } from './types.js'
 
+export interface PluginPanelStateUpdate {
+  /** Host-assigned monotonic revision for this panel/session. */
+  revision: number
+  state: unknown
+}
+
 /** Host services a panel may use. Each entry is optional so a plugin keeps
  *  working against an older host with its own fallback. */
 export interface PluginPanelServices {
@@ -14,6 +20,13 @@ export interface PluginPanelServices {
   /** Pushed Git snapshots. `@claude-react-web/plugin-client` provides the
    *  typed `watchGitSnapshots` wrapper and frame type. */
   watchGitSnapshot?(listener: (frame: unknown) => void): () => void
+  /** Subscribe to plugin-published panel state for this panel + session
+   *  (see `PluginCtx.panelState.publish`). Absent on older hosts → poll RPC. */
+  watchPanelState?(
+    pluginId: string,
+    panelId: string,
+    listener: (update: PluginPanelStateUpdate) => void,
+  ): () => void
   /** Resolve a key in the host's shared plugin-panel namespace; pass an
    *  English fallback for hosts without a translator. */
   translate?(key: string, params?: Record<string, string | number>): string

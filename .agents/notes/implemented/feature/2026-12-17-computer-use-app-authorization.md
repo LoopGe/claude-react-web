@@ -170,3 +170,5 @@ and there is no separate audit export beyond that ring.
 
 - [plugin approval dialogs](../architecture/2026-12-17-plugin-approval-dialogs.md)
 - [Windows CUA helper process](../architecture/2026-12-16-windows-cua-helper.md)
+- [Selectors, captures, preview rules, and diagnostics](2026-12-26-computer-use-selectors-captures-diagnostics.md)
+- [Panel-scoped plugin state stream](../architecture/2026-12-26-plugin-panel-state-stream.md)

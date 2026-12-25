@@ -22,6 +22,7 @@ import {
   type CuaHelperHelloResult,
 } from '../src/helper-client.js'
 import { createComputerUseRpc } from '../src/rpc.js'
+import type { PanelStreamState } from '../src/rpc-types.js'
 import { buildComputerUseTools } from '../src/tools.js'
 
 interface RecordedCall {
@@ -95,6 +96,7 @@ function setup(options: {
   approve?: (request: PluginApprovalRequest) => Promise<PluginApprovalResult> | PluginApprovalResult
   storage?: PermissionStorage
   now?: () => number
+  publishPanelState?: (sessionId: string, state: PanelStreamState) => void
 }) {
   const helper = options.helper ?? new FakeHelper()
   let capturedOptions: CuaHelperClientOptions | undefined
@@ -115,6 +117,7 @@ function setup(options: {
     maxScreenshotBytes: options.maxScreenshotBytes,
     storage,
     now: options.now,
+    publishPanelState: options.publishPanelState,
     createClient: (config) => {
       capturedOptions = config
       return options.createClient ? options.createClient(config) : helper
@@ -1129,4 +1132,240 @@ describe('Computer Use tools', () => {
     expect(click.isError).toBe(true)
     expect(textOf(click)).toContain('NO_ACTIVE_WINDOW')
   })
+  it('filters and projects windows and elements with data selectors', async () => {
+    const { helper, call } = setup({})
+    const filtered = await call('cua_list_windows', {
+      query: { where: [{ field: 'processName', op: 'eq', value: 'Second.exe' }] },
+    })
+    expect(filtered.isError).toBeFalsy()
+    expect(textOf(filtered)).toContain('w2 "Second"')
+    expect(textOf(filtered)).not.toContain('w1 "Editor"')
+
+    const before = helper.calls.length
+    const invalid = await call('cua_list_windows', {
+      query: { where: [{ field: 'bogus', op: 'eq', value: 'x' }] },
+    })
+    expect(invalid.isError).toBe(true)
+    expect(textOf(invalid)).toContain('INVALID_ARGUMENT')
+    expect(helper.calls.length).toBe(before)
+
+    helper.responses.observe = () => ({
+      snapshotId: 's3',
+      windowId: 'w1',
+      title: 'Editor',
+      nodeCount: 5,
+      matchedCount: 1,
+      truncated: false,
+      elements: [{ elementId: 'e2', parentId: 'e1', role: 'Button', name: 'Click Me' }],
+    })
+    const observed = await call('cua_observe', {
+      window_id: 'w1',
+      query: { where: [{ field: 'role', op: 'eq', value: 'Button' }] },
+      fields: ['role', 'name'],
+      detail: 'minimal',
+    })
+    expect(observed.isError).toBeFalsy()
+    expect(textOf(observed)).toContain('5 nodes · 1 matched')
+    expect(helper.last('observe').params).toMatchObject({
+      windowId: 'w1',
+      query: { where: [{ field: 'role', op: 'eq', value: 'Button' }] },
+      fields: ['role', 'name'],
+      detail: 'minimal',
+    })
+  })
+
+  it('keeps captures addressable by capture_id within the active window and rejects stale ids', async () => {
+    const { helper, call, service } = setup({})
+    let seq = 0
+    helper.responses.observe = (params) => ({
+      snapshotId: 's1',
+      windowId: params.windowId,
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    helper.responses.screenshot = () => {
+      seq += 1
+      return {
+        captureId: 'c' + seq,
+        windowId: 'w1',
+        mimeType: 'image/png',
+        data: 'aGVsbG8=',
+        pixelWidth: 400,
+        pixelHeight: 300,
+        windowWidth: 800,
+        windowHeight: 600,
+        scale: 0.5,
+        capturedAt: seq,
+        preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 200, height: 150 },
+      }
+    }
+    helper.responses.click = () => ({ clicked: true })
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_screenshot', {})
+    await call('cua_screenshot', {})
+    expect((await call('cua_click', { x: 5, y: 6, capture_id: 'c1' })).isError).toBeFalsy()
+    expect(helper.last('click').params.target).toEqual({ captureId: 'c1', x: 5, y: 6 })
+    const unknown = await call('cua_click', { x: 5, y: 6, capture_id: 'c404' })
+    expect(unknown.isError).toBe(true)
+    expect(textOf(unknown)).toContain('STALE_SNAPSHOT')
+    expect(service.status('sess-1').captureId).toBe('c2')
+    expect(service.preview('sess-1', 'c1')).toBeNull()
+    expect(service.preview('sess-1', 'c2')).toMatchObject({ data: 'cHJldmlldw==' })
+  })
+
+  it('publishes coalesced panel state without preview bytes and serves preview by captureId', async () => {
+    const published: PanelStreamState[] = []
+    const { helper, call, service } = setup({ publishPanelState: (_s, state) => published.push(state) })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    helper.responses.screenshot = () => ({
+      captureId: 'c7',
+      windowId: 'w1',
+      mimeType: 'image/png',
+      data: 'aGVsbG8=',
+      pixelWidth: 400,
+      pixelHeight: 300,
+      windowWidth: 800,
+      windowHeight: 600,
+      scale: 0.5,
+      capturedAt: 99,
+      preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 200, height: 150 },
+    })
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_screenshot', {})
+    await vi.waitFor(() => expect(published.length).toBeGreaterThan(0))
+    const last = published[published.length - 1]
+    expect(last.status.captureId).toBe('c7')
+    expect(last.status.previewRef).toMatchObject({ captureId: 'c7', mimeType: 'image/jpeg', width: 200, height: 150 })
+    expect('preview' in last.status).toBe(false)
+    expect(JSON.stringify(last)).not.toContain('cHJldmlldw==')
+    expect(last.sessionApps).toHaveLength(1)
+    const rpc = createComputerUseRpc(service)
+    const result = await rpc(
+      {
+        invocationId: 'inv',
+        commandId: 'computer-use.claude-react-web.rpc',
+        invokedAt: 1,
+        source: 'session',
+        sessionId: 'sess-1',
+        op: 'preview',
+        params: { captureId: 'c7' },
+      } as never,
+      { signal: new AbortController().signal },
+    )
+    const previewJson = result.type === 'notification' && result.content?.kind === 'text' ? result.content.text : 'null'
+    expect(JSON.parse(previewJson)).toMatchObject({ data: 'cHJldmlldw==' })
+  })
+
+  it('reports structured capability diagnostics and records tool failures', async () => {
+    const { helper, call, service } = setup({})
+    const unknown = service.status('sess-1').diagnostics ?? []
+    expect(unknown.find((item) => item.id === 'helper')).toMatchObject({ state: 'unavailable', reason: 'HELPER_NOT_STARTED' })
+    expect(unknown.find((item) => item.id === 'clipboard')).toMatchObject({ state: 'unavailable', reason: 'NOT_IMPLEMENTED' })
+
+    helper.running = true
+    helper.info = {
+      protocol: 1,
+      name: 'crw-cua-helper',
+      helperVersion: '0.3.0',
+      pid: 100,
+      arch: 'x64',
+      osBuild: 19045,
+      capabilities: {
+        interactiveDesktop: true,
+        uia: true,
+        capture: 'printWindow',
+        input: 'sendInput',
+        windowMetadata: true,
+        captureBackends: { wgc: false, printWindow: true },
+        inputForegroundOnly: true,
+        metadata: { aumid: true, packageFamily: true, ownerWindow: true },
+      },
+      environment: { sessionId: 1, integrity: 'medium', elevated: false, interactiveDesktop: true },
+      limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
+    }
+    const diags = service.status('sess-1').diagnostics ?? []
+    expect(diags.find((item) => item.id === 'helper')).toMatchObject({ state: 'ready' })
+    expect(diags.find((item) => item.id === 'capture')).toMatchObject({ state: 'degraded', reason: 'PRINTWINDOW_FALLBACK' })
+    expect(diags.find((item) => item.id === 'metadata')).toMatchObject({ state: 'ready' })
+
+    helper.responses.observe = () => {
+      throw new CuaHelperError('UIA_FAILED', 'UI Automation could not read the window')
+    }
+    const failed = await call('cua_observe', { window_id: 'w1' })
+    expect(failed.isError).toBe(true)
+    const after = service.status('sess-1').diagnostics ?? []
+    expect(after.find((item) => item.id === 'uia')?.lastError).toMatchObject({ code: 'UIA_FAILED' })
+  })
+
+  it('runs panel preview rules only with existing authorization and stops on revoke', async () => {
+    const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({
+      outcome: 'approved',
+      remember: false,
+    }))
+    const { helper, call, service } = setup({ approve })
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    helper.responses.screenshot = (params) => ({
+      captureId: 'c-rule',
+      windowId: params.windowId,
+      mimeType: 'image/png',
+      data: 'aGVsbG8=',
+      pixelWidth: 100,
+      pixelHeight: 100,
+      windowWidth: 200,
+      windowHeight: 200,
+      scale: 0.5,
+      capturedAt: 1,
+      preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 100, height: 100 },
+    })
+    const rpc = createComputerUseRpc(service)
+    const invoke = (op: string, params?: unknown) => rpc(
+      {
+        invocationId: 'inv',
+        commandId: 'computer-use.claude-react-web.rpc',
+        invokedAt: 1,
+        source: 'session',
+        sessionId: 'sess-1',
+        op,
+        params,
+      } as never,
+      { signal: new AbortController().signal },
+    )
+    const before = await invoke('setRule', { selector: { where: [{ field: 'windowId', op: 'eq', value: 'w2' }] } })
+    expect(before.type).toBe('notification')
+    await vi.waitFor(() => expect(service.listRules('sess-1').some((rule) => rule.lastError === 'APP_APPROVAL_UNAVAILABLE')).toBe(true))
+    expect(approve).not.toHaveBeenCalled()
+
+    await call('cua_observe', { window_id: 'w1' })
+    const approveCount = approve.mock.calls.length
+    const started = await invoke('setRule', {
+      selector: { where: [{ field: 'windowId', op: 'eq', value: 'w1' }] },
+      intervalMs: 500,
+      ttlMs: 60_000,
+    })
+    const rule = JSON.parse((started as { content?: { text?: string } }).content?.text ?? 'null') as { id: string; state: string }
+    expect(rule.state).toBe('active')
+    await vi.waitFor(() => expect(service.listRules('sess-1').find((item) => item.id === rule.id)?.lastCaptureAt).toBeTruthy())
+    expect(approve.mock.calls.length).toBe(approveCount)
+    const appId = service.status('sess-1').appId
+    await service.revokeSession('sess-1', appId!)
+    await vi.waitFor(() => expect(service.listRules('sess-1').find((item) => item.id === rule.id)?.state).toBe('stopped'))
+    expect(service.listRules('sess-1').find((item) => item.id === rule.id)?.reason).toBe('revoked')
+  })
+
 })

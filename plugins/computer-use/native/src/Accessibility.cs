@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 
@@ -182,6 +183,17 @@ namespace Crw.Cua
             if (!before.SameGeometry(after))
                 throw new NativeFailure("WINDOW_CHANGED", "The window changed bounds or display scale while it was observed; observe again");
             snapshots.Add(state.Record);
+            List<object> projected;
+            int matchedCount;
+            try
+            {
+                projected = ApplyQuery(state.Serialized, parameters, out matchedCount);
+            }
+            catch (NativeFailure) { throw; }
+            catch (Exception)
+            {
+                throw new NativeFailure("INVALID_ARGUMENT", "query is invalid");
+            }
 
             return Json.Map(
                 "snapshotId", state.Record.Id,
@@ -193,7 +205,206 @@ namespace Crw.Cua
                 "truncated", state.Truncated,
                 "hasUnreadableElements", state.Unreadable,
                 "nodeCount", state.Nodes.Count,
-                "elements", state.Serialized);
+                "matchedCount", matchedCount,
+                "elements", projected);
+        }
+
+        private static List<object> ApplyQuery(List<object> elements, Dictionary<string, object> parameters, out int matchedCount)
+        {
+            matchedCount = 0;
+            var result = new List<object>();
+            object rawQuery;
+            Dictionary<string, object> query = null;
+            if (parameters.TryGetValue("query", out rawQuery) && rawQuery != null)
+            {
+                query = rawQuery as Dictionary<string, object>;
+                if (query == null) throw new NativeFailure("INVALID_ARGUMENT", "query must be an object");
+            }
+            List<object> where = null;
+            if (query != null && query.ContainsKey("where") && query["where"] != null)
+            {
+                where = query["where"] as List<object>;
+                if (where == null) throw new NativeFailure("INVALID_ARGUMENT", "query.where must be an array");
+            }
+            foreach (object item in elements)
+            {
+                var map = item as Dictionary<string, object>;
+                if (map == null) continue;
+                if (where != null && !MatchesAll(map, where)) continue;
+                result.Add(map);
+            }
+            if (query != null && query.ContainsKey("orderBy") && query["orderBy"] != null)
+            {
+                var order = query["orderBy"] as Dictionary<string, object>;
+                if (order == null) throw new NativeFailure("INVALID_ARGUMENT", "query.orderBy must be an object");
+                string field = Arg.String(order, "field");
+                bool desc = Arg.OptBool(order, "desc", false);
+                var indexed = new List<KeyValuePair<int, Dictionary<string, object>>>();
+                for (int i = 0; i < result.Count; i++)
+                    indexed.Add(new KeyValuePair<int, Dictionary<string, object>>(i, (Dictionary<string, object>)result[i]));
+                indexed.Sort(delegate(KeyValuePair<int, Dictionary<string, object>> a, KeyValuePair<int, Dictionary<string, object>> b)
+                {
+                    int cmp = CompareValues(FieldValue(a.Value, field), FieldValue(b.Value, field));
+                    if (cmp == 0) return a.Key - b.Key;
+                    return desc ? -cmp : cmp;
+                });
+                result.Clear();
+                foreach (var pair in indexed) result.Add(pair.Value);
+            }
+            matchedCount = result.Count;
+            int offset = query == null ? 0 : Arg.OptInt(query, "offset", 0);
+            int limit = query == null ? -1 : Arg.OptInt(query, "limit", -1);
+            if (offset < 0) offset = 0;
+            var sliced = new List<object>();
+            for (int i = offset; i < result.Count && (limit < 0 || sliced.Count < limit); i++) sliced.Add(result[i]);
+            return ApplyProjection(sliced, parameters);
+        }
+
+        private static List<object> ApplyProjection(List<object> elements, Dictionary<string, object> parameters)
+        {
+            List<object> fields = null;
+            object rawFields;
+            if (parameters.TryGetValue("fields", out rawFields) && rawFields != null)
+            {
+                fields = rawFields as List<object>;
+                if (fields == null) throw new NativeFailure("INVALID_ARGUMENT", "fields must be an array");
+            }
+            string detail = Arg.OptString(parameters, "detail", "default");
+            if (detail != "default" && detail != "full" && detail != "minimal")
+                throw new NativeFailure("INVALID_ARGUMENT", "detail must be minimal, default or full");
+            if (fields == null && detail == "default") return elements;
+            var fieldSet = new HashSet<string>(StringComparer.Ordinal);
+            fieldSet.Add("elementId");
+            if (fields != null)
+            {
+                foreach (object item in fields)
+                {
+                    var field = item as string;
+                    if (string.IsNullOrEmpty(field)) throw new NativeFailure("INVALID_ARGUMENT", "fields must contain strings");
+                    int dot = field.IndexOf('.');
+                    fieldSet.Add(dot > 0 ? field.Substring(0, dot) : field);
+                }
+            }
+            else if (detail == "minimal")
+            {
+                fieldSet.Add("parentId"); fieldSet.Add("role"); fieldSet.Add("name"); fieldSet.Add("password");
+            }
+            else
+            {
+                return elements;
+            }
+            var projected = new List<object>();
+            foreach (object item in elements)
+            {
+                var map = item as Dictionary<string, object>;
+                if (map == null) continue;
+                var output = new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (string field in fieldSet)
+                {
+                    object value;
+                    if (map.TryGetValue(field, out value)) output[field] = value;
+                }
+                projected.Add(output);
+            }
+            return projected;
+        }
+
+        private static bool MatchesAll(Dictionary<string, object> map, List<object> where)
+        {
+            foreach (object item in where)
+            {
+                var condition = item as Dictionary<string, object>;
+                if (condition == null) throw new NativeFailure("INVALID_ARGUMENT", "where conditions must be objects");
+                string field = Arg.String(condition, "field");
+                string op = Arg.String(condition, "op");
+                object expected;
+                condition.TryGetValue("value", out expected);
+                if (!MatchesCondition(FieldValue(map, field), op, expected))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool MatchesCondition(object actual, string op, object expected)
+        {
+            var list = actual as List<object>;
+            switch (op)
+            {
+                case "eq": return ContainsValue(actual, expected);
+                case "ne": return !ContainsValue(actual, expected);
+                case "in":
+                {
+                    var wanted = expected as List<object>;
+                    if (wanted == null) return false;
+                    var values = list ?? new List<object> { actual };
+                    foreach (object value in values)
+                        foreach (object candidate in wanted)
+                            if (ScalarEquals(value, candidate)) return true;
+                    return false;
+                }
+                case "contains":
+                {
+                    var text = actual as string;
+                    var needle = expected as string;
+                    if (text != null && needle != null) return text.IndexOf(needle, StringComparison.Ordinal) >= 0;
+                    if (list != null) return ContainsValue(list, expected);
+                    return false;
+                }
+                case "startsWith":
+                {
+                    var text = actual as string;
+                    var prefix = expected as string;
+                    return text != null && prefix != null && text.StartsWith(prefix, StringComparison.Ordinal);
+                }
+                case "matches":
+                {
+                    var text = actual as string;
+                    var pattern = expected as string;
+                    return text != null && pattern != null && Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase);
+                }
+                default: throw new NativeFailure("INVALID_ARGUMENT", "unknown query operator");
+            }
+        }
+
+        private static bool ContainsValue(object actual, object expected)
+        {
+            var list = actual as List<object>;
+            if (list != null)
+            {
+                foreach (object item in list) if (ScalarEquals(item, expected)) return true;
+                return false;
+            }
+            return ScalarEquals(actual, expected);
+        }
+
+        private static bool ScalarEquals(object a, object b)
+        {
+            if (a == null || b == null) return a == null && b == null;
+            double left, right;
+            if (Arg.TryNumber(a, out left) && Arg.TryNumber(b, out right)) return left == right;
+            return object.Equals(a, b);
+        }
+
+        private static int CompareValues(object a, object b)
+        {
+            if (object.Equals(a, b)) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
+            double left, right;
+            if (Arg.TryNumber(a, out left) && Arg.TryNumber(b, out right)) return left.CompareTo(right);
+            return string.CompareOrdinal(Convert.ToString(a, CultureInfo.InvariantCulture), Convert.ToString(b, CultureInfo.InvariantCulture));
+        }
+
+        private static object FieldValue(Dictionary<string, object> map, string field)
+        {
+            object current = map;
+            string[] parts = field.Split('.');
+            foreach (string part in parts)
+            {
+                var dict = current as Dictionary<string, object>;
+                if (dict == null || !dict.TryGetValue(part, out current)) return null;
+            }
+            return current;
         }
 
         public static SnapshotElement RequireElementForWindow(

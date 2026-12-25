@@ -22,10 +22,22 @@ import {
 } from './app-permissions.js'
 import type {
   ActivityEntry,
+  CapabilityDiagnostic,
+  PanelPreview,
   PanelStatus,
+  PanelStreamState,
   PermissionStateView,
   SessionAppView,
+  WatchRuleView,
 } from './rpc-types.js'
+import {
+  ELEMENT_FIELDS,
+  WINDOW_FIELDS,
+  applySelector,
+  normalizeProjection,
+  normalizeSelector,
+  type Selector,
+} from './query.js'
 
 export interface Bounds {
   x: number
@@ -77,6 +89,7 @@ export interface RawObserve {
   truncated?: boolean
   hasUnreadableElements?: boolean
   nodeCount?: number
+  matchedCount?: number
   elements: RawElement[]
 }
 
@@ -115,11 +128,16 @@ export interface ObserveArgs {
   windowId: string
   maxNodes?: number
   maxDepth?: number
+  query?: unknown
+  fields?: unknown
+  detail?: unknown
 }
 
 export interface ScreenshotArgs {
   windowId?: string
   maxSide?: number
+  /** Background preview rules must not switch the session's active target. */
+  background?: boolean
 }
 
 export type MouseButton = 'left' | 'right' | 'middle'
@@ -129,6 +147,7 @@ export interface ClickArgs {
   elementId?: string
   x?: number
   y?: number
+  captureId?: string
   button?: MouseButton
   count?: number
   modifiers?: ModifierName[]
@@ -138,9 +157,11 @@ export interface DragArgs {
   fromElementId?: string
   fromX?: number
   fromY?: number
+  fromCaptureId?: string
   toElementId?: string
   toX?: number
   toY?: number
+  toCaptureId?: string
   button?: MouseButton
   durationMs?: number
 }
@@ -151,6 +172,7 @@ export interface ScrollArgs {
   atElementId?: string
   atX?: number
   atY?: number
+  atCaptureId?: string
 }
 
 export interface LaunchArgs {
@@ -170,6 +192,37 @@ export interface ComputerUseServiceOptions {
   storage?: PermissionStorage
   now?: () => number
   log?: { debug(message: string): void; warn?(message: string): void }
+  publishPanelState?: (sessionId: string, state: PanelStreamState) => void
+}
+
+interface CaptureRecord {
+  id: string
+  windowId: string
+  mimeType: string
+  pixelWidth: number
+  pixelHeight: number
+  windowWidth: number
+  windowHeight: number
+  scale: number
+  bounds?: Bounds
+  preview?: { mimeType: string; data: string; width: number; height: number }
+  createdAt: number
+  expiresAt: number
+}
+
+interface WatchRuleInternal {
+  id: string
+  selector: Selector
+  intervalMs: number
+  createdAt: number
+  expiresAt: number
+  state: 'active' | 'stopped' | 'expired'
+  reason?: string
+  lastCaptureAt?: number
+  lastError?: string
+  timer?: ReturnType<typeof setInterval>
+  expiryTimer?: ReturnType<typeof setTimeout>
+  running?: boolean
 }
 
 interface SessionState {
@@ -179,11 +232,29 @@ interface SessionState {
   snapshotId: string | null
   captureId: string | null
   preview: PanelStatus['preview']
+  /** Latest preview for the panel, including background rule captures. */
+  panelPreview: { captureId: string; preview: PanelPreview } | null
   activity: ActivityEntry[]
+  captures: Map<string, CaptureRecord>
+  rules: Map<string, WatchRuleInternal>
 }
 
 const MAX_SESSIONS = 100
 const MAX_ACTIVITY = 50
+const MAX_CAPTURES = 5
+const CAPTURE_TTL_MS = 10 * 60_000
+const MAX_RULES = 3
+const MAX_RULE_RECORDS = 12
+const PANEL_STATE_DEBOUNCE_MS = 150
+const RULE_MIN_INTERVAL_MS = 250
+const RULE_MAX_INTERVAL_MS = 60_000
+const RULE_MAX_TTL_MS = 60 * 60_000
+
+function queryError(error: unknown): CuaHelperError {
+  if (error instanceof CuaHelperError) return error
+  const message = error instanceof Error ? error.message : String(error)
+  return new CuaHelperError('INVALID_ARGUMENT', message)
+}
 
 function clampOption(value: number | undefined, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
@@ -276,10 +347,18 @@ export class ComputerUseService {
   private windowCachePid: number | null = null
   private desktopAvailable: boolean | null = null
   private desktopAvailableForPid: number | null = null
+  private readonly now: () => number
+  private readonly publishPanelState?: (sessionId: string, state: PanelStreamState) => void
+  private readonly panelTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly panelDirty = new Set<string>()
+  private readonly lastErrors = new Map<CapabilityDiagnostic['id'], { code: string; message: string; at: number }>()
+  private ruleSeq = 0
 
   constructor(options: ComputerUseServiceOptions) {
     const platform = options.platform ?? process.platform
     const exists = options.exists ?? existsSync
+    this.now = options.now ?? (() => Date.now())
+    this.publishPanelState = options.publishPanelState
     this.exists = exists
     this.isDirectory = options.isDirectory ?? ((path: string) => {
       try {
@@ -297,7 +376,9 @@ export class ComputerUseService {
       for (const [sessionId, state] of this.sessions) {
         if (state.app?.id !== event.appId) continue
         if (event.sessionId !== undefined && event.sessionId !== sessionId) continue
+        this.stopAllRules(state, 'revoked')
         this.resetTarget(state)
+        this.schedulePanelState(sessionId)
       }
     })
     if (platform !== 'win32') {
@@ -326,32 +407,57 @@ export class ComputerUseService {
 
   async dispose(): Promise<void> {
     const client = this.client
+    for (const timer of this.panelTimers.values()) clearTimeout(timer)
+    this.panelTimers.clear()
+    this.panelDirty.clear()
+    for (const state of this.sessions.values()) this.stopAllRules(state, 'disposed', true)
     this.sessions.clear()
     this.windowApps.clear()
     this.iconCache.clear()
     if (client) await client.dispose().catch(() => undefined)
   }
 
-  async listWindows(signal: AbortSignal): Promise<WindowsResult> {
+  async listWindows(signal: AbortSignal, query?: unknown): Promise<WindowsResult> {
+    let selector: Selector | undefined
+    if (query !== undefined) {
+      try {
+        selector = normalizeSelector(query, WINDOW_FIELDS)
+      } catch (error) {
+        throw queryError(error)
+      }
+    }
     const result = await this.requireClient().call<WindowsResult>('listWindows', {}, { signal, retryOnExit: true })
     this.rememberWindows(result.windows)
-    return result
+    if (!selector) return result
+    const windows = applySelector(result.windows as unknown as Array<Record<string, unknown>>, selector) as unknown as RawWindow[]
+    return { ...result, windows }
   }
 
   async observe(call: CuaCall, args: ObserveArgs): Promise<RawObserve> {
     this.requireClient()
     if (args.maxNodes !== undefined) requireInteger(args.maxNodes, 'maxNodes')
     if (args.maxDepth !== undefined) requireInteger(args.maxDepth, 'maxDepth')
-    const state = this.state(call.sessionId)
-    const app = await this.resolveWindowIdentity(args.windowId, call.signal)
-    const lease = await this.authorizeWindowApp(call, args.windowId, app, 'operate', state)
-    const params: Record<string, unknown> = { windowId: args.windowId }
-    if (args.maxNodes !== undefined) params.maxNodes = args.maxNodes
-    if (args.maxDepth !== undefined) params.maxDepth = args.maxDepth
-    const result = await this.dispatchForState<RawObserve>(state, lease, call.signal, 'observe', params, { retryOnExit: true })
-    this.applyTarget(state, result.windowId, result.title, lease.app)
-    state.snapshotId = result.snapshotId
-    return result
+    let selector: Selector | undefined
+    try {
+      if (args.query !== undefined) selector = normalizeSelector(args.query, ELEMENT_FIELDS)
+      const projection = normalizeProjection({ fields: args.fields, detail: args.detail })
+      const state = this.state(call.sessionId)
+      const app = await this.resolveWindowIdentity(args.windowId, call.signal)
+      const lease = await this.authorizeWindowApp(call, args.windowId, app, 'operate', state)
+      const params: Record<string, unknown> = { windowId: args.windowId }
+      if (args.maxNodes !== undefined) params.maxNodes = args.maxNodes
+      if (args.maxDepth !== undefined) params.maxDepth = args.maxDepth
+      if (selector) params.query = selector
+      if (projection.fields) params.fields = projection.fields
+      if (projection.detail) params.detail = projection.detail
+      const result = await this.dispatchForState<RawObserve>(state, lease, call.signal, 'observe', params, { retryOnExit: true })
+      this.applyTarget(state, result.windowId, result.title, lease.app)
+      state.snapshotId = result.snapshotId
+      this.schedulePanelState(call.sessionId)
+      return result
+    } catch (error) {
+      throw queryError(error)
+    }
   }
 
   async screenshot(call: CuaCall, args: ScreenshotArgs): Promise<RawScreenshot> {
@@ -366,17 +472,13 @@ export class ComputerUseService {
     const params: Record<string, unknown> = { windowId, preview: true }
     if (args.maxSide !== undefined) params.maxSide = args.maxSide
     const result = await this.dispatchForState<RawScreenshot>(state, lease, call.signal, 'screenshot', params, { retryOnExit: true })
-    if (state.windowId !== result.windowId) this.applyTarget(state, result.windowId, undefined, lease.app)
-    state.captureId = result.captureId
-    state.preview = result.preview
-      ? {
-          mimeType: result.preview.mimeType,
-          data: result.preview.data,
-          width: result.preview.width,
-          height: result.preview.height,
-          capturedAt: result.capturedAt,
-        }
-      : null
+    if (args.background) {
+      this.recordPanelPreview(state, result.captureId, result.preview, result.capturedAt)
+    } else {
+      if (state.windowId !== result.windowId) this.applyTarget(state, result.windowId, undefined, lease.app)
+      this.registerCapture(state, result)
+    }
+    this.schedulePanelState(call.sessionId)
     return result
   }
 
@@ -430,7 +532,7 @@ export class ComputerUseService {
     this.requireClient()
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
-    const target = this.targetFrom(state, args.elementId, args.x, args.y)
+    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId)
     if (!target) throw new CuaHelperError('INVALID_ARGUMENT', 'Provide element_id or x and y for the click point.')
     validateMouseButton(args.button)
     validateModifiers(args.modifiers)
@@ -452,8 +554,8 @@ export class ComputerUseService {
     this.requireClient()
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
-    const from = this.targetFrom(state, args.fromElementId, args.fromX, args.fromY)
-    const to = this.targetFrom(state, args.toElementId, args.toX, args.toY)
+    const from = this.targetFrom(state, args.fromElementId, args.fromX, args.fromY, args.fromCaptureId)
+    const to = this.targetFrom(state, args.toElementId, args.toX, args.toY, args.toCaptureId)
     if (!from || !to) {
       throw new CuaHelperError(
         'INVALID_ARGUMENT',
@@ -476,7 +578,7 @@ export class ComputerUseService {
     const hasAt = args.atElementId !== undefined || args.atX !== undefined || args.atY !== undefined
     let at: Record<string, unknown> | undefined
     if (hasAt) {
-      at = this.targetFrom(state, args.atElementId, args.atX, args.atY)
+      at = this.targetFrom(state, args.atElementId, args.atX, args.atY, args.atCaptureId)
       if (!at) throw new CuaHelperError('INVALID_ARGUMENT', 'Provide at_element_id or at_x and at_y for the scroll point.')
     }
     if (args.dx !== undefined) requireInteger(args.dx, 'dx')
@@ -585,8 +687,10 @@ export class ComputerUseService {
     return this.permissions.clearDenial(appId)
   }
 
-  revokeSession(sessionId: string, appId: string): Promise<boolean> {
-    return this.permissions.revokeSession(sessionId, appId)
+  async revokeSession(sessionId: string, appId: string): Promise<boolean> {
+    const changed = await this.permissions.revokeSession(sessionId, appId)
+    if (changed) this.schedulePanelState(sessionId)
+    return changed
   }
 
   activeAppName(sessionId: string): string | null {
@@ -597,15 +701,107 @@ export class ComputerUseService {
     const state = this.state(sessionId)
     state.activity.push(entry)
     if (state.activity.length > MAX_ACTIVITY) state.activity.splice(0, state.activity.length - MAX_ACTIVITY)
+    this.schedulePanelState(sessionId)
   }
 
   noteDesktopAvailability(available: boolean): void {
     this.desktopAvailable = available
     this.desktopAvailableForPid = this.client?.info?.pid ?? null
+    this.scheduleAllPanelStates()
+  }
+
+  /** Record a tool/helper failure against the capability that owns its code. */
+  recordError(error: unknown): void {
+    const id = capabilityForError(error)
+    if (!id) return
+    const code = error instanceof CuaHelperError ? error.code : 'ERROR'
+    const message = error instanceof Error ? error.message : String(error)
+    this.lastErrors.set(id, { code, message, at: this.now() })
+    this.scheduleAllPanelStates()
+  }
+
+  diagnostics(sessionId: string): CapabilityDiagnostic[] {
+    const info = this.client?.info ?? null
+    const now = this.now()
+    const helper = this.client
+    const running = helper?.running ?? false
+    const entry = (
+      id: CapabilityDiagnostic['id'],
+      state: CapabilityDiagnostic['state'],
+      reason?: string,
+      detail?: string,
+    ): CapabilityDiagnostic => {
+      const lastError = this.lastErrors.get(id)
+      return {
+        id,
+        state,
+        ...(reason ? { reason } : {}),
+        ...(detail ? { detail } : {}),
+        lastCheckedAt: now,
+        ...(lastError ? { lastError } : {}),
+      }
+    }
+    const diagnostics: CapabilityDiagnostic[] = []
+    if (this.problem) {
+      diagnostics.push(entry('helper', 'unavailable', 'HELPER_UNSUPPORTED', this.problem))
+    } else if (!info) {
+      diagnostics.push(entry('helper', running ? 'unknown' : 'unavailable', 'HELPER_NOT_STARTED', 'Helper has not started yet.'))
+    } else {
+      diagnostics.push(entry('helper', 'ready', undefined, `helper v${info.helperVersion} (${info.arch}, build ${info.osBuild})`))
+    }
+    if (!info) {
+      diagnostics.push(entry('desktop', 'unknown'))
+      diagnostics.push(entry('capture', 'unknown'))
+      diagnostics.push(entry('uia', 'unknown'))
+      diagnostics.push(entry('input', 'unknown'))
+      diagnostics.push(entry('metadata', 'unknown'))
+    } else {
+      const desktop = info.environment?.interactiveDesktop ?? info.capabilities.interactiveDesktop
+      const effectiveDesktop = this.desktopAvailable !== null && this.desktopAvailableForPid === info.pid
+        ? this.desktopAvailable
+        : desktop
+      diagnostics.push(effectiveDesktop
+        ? entry('desktop', 'ready', undefined, 'Interactive desktop')
+        : entry('desktop', 'unavailable', 'DESKTOP_LOCKED', 'Desktop is locked or not interactive'))
+      const capture = info.capabilities.capture
+      const backends = info.capabilities.captureBackends
+      diagnostics.push(capture === 'wgc'
+        ? entry('capture', 'ready', 'WGC', backends?.printWindow === false ? 'Windows Graphics Capture' : 'Windows Graphics Capture (PrintWindow fallback available)')
+        : entry('capture', 'degraded', 'PRINTWINDOW_FALLBACK', 'Windows Graphics Capture is unavailable; using PrintWindow'))
+      diagnostics.push(info.capabilities.uia
+        ? entry('uia', 'ready', undefined, info.capabilities.uiaPatterns?.length
+          ? `UI Automation: ${info.capabilities.uiaPatterns.join(', ')}`
+          : 'UI Automation')
+        : entry('uia', 'unavailable', 'UIA_UNAVAILABLE'))
+      diagnostics.push(entry('input', 'ready', undefined, info.capabilities.inputForegroundOnly === false
+        ? info.capabilities.input
+        : `${info.capabilities.input} (foreground only)`))
+      const meta = info.capabilities.metadata
+      if (meta) {
+        const missing = [
+          meta.aumid === false ? 'aumid' : '',
+          meta.packageFamily === false ? 'packageFamily' : '',
+          meta.ownerWindow === false ? 'ownerWindow' : '',
+        ].filter((item) => item.length > 0)
+        diagnostics.push(missing.length > 0
+          ? entry('metadata', 'degraded', 'METADATA_PARTIAL', `Window metadata unavailable: ${missing.join(', ')}`)
+          : entry('metadata', 'ready', undefined, 'AUMID, package family, and owner window metadata'))
+      } else {
+        diagnostics.push(info.capabilities.windowMetadata === false
+          ? entry('metadata', 'unknown', 'METADATA_UNAVAILABLE', 'Helper does not report window metadata details')
+          : entry('metadata', 'ready', undefined, 'AUMID, package family, and owner window metadata'))
+      }
+    }
+    diagnostics.push(entry('preview', info ? 'ready' : 'unknown', undefined, 'Thumbnails via screenshot preview'))
+    diagnostics.push(entry('clipboard', 'unavailable', 'NOT_IMPLEMENTED', 'Clipboard access is not implemented'))
+    void sessionId
+    return diagnostics
   }
 
   status(sessionId: string): PanelStatus {
     const state = this.state(sessionId)
+    this.pruneCaptures(state)
+    this.expireRules(state)
     const info = this.client?.info ?? null
     const interactiveDesktop = info
       ? this.desktopAvailable !== null && this.desktopAvailableForPid === info.pid
@@ -631,9 +827,293 @@ export class ComputerUseService {
       windowTitle: state.windowTitle,
       snapshotId: state.snapshotId,
       captureId: state.captureId,
-      preview: state.preview,
+      previewCaptureId: state.panelPreview?.captureId ?? null,
+      preview: state.panelPreview?.preview ?? null,
       activity: state.activity.slice(-30),
+      diagnostics: this.diagnostics(sessionId),
+      rules: Array.from(state.rules.values()).map(ruleView),
     }
+  }
+
+  /** Current preview bytes for a session (optionally pinned to a captureId). */
+  preview(sessionId: string, captureId?: unknown): PanelPreview | null {
+    const state = this.state(sessionId)
+    this.pruneCaptures(state)
+    const previewId = state.panelPreview?.captureId ?? state.captureId
+    if (typeof captureId === 'string' && captureId.length > 0 && captureId !== previewId) return null
+    return state.panelPreview?.preview ?? null
+  }
+
+  listRules(sessionId: string): WatchRuleView[] {
+    const state = this.state(sessionId)
+    this.expireRules(state)
+    return Array.from(state.rules.values()).map(ruleView)
+  }
+
+  setRule(sessionId: string, input: { selector?: unknown; intervalMs?: unknown; ttlMs?: unknown }): WatchRuleView {
+    const state = this.state(sessionId)
+    this.expireRules(state)
+    let selector: Selector
+    try {
+      selector = normalizeSelector(input.selector, WINDOW_FIELDS, 100)
+    } catch (error) {
+      throw queryError(error)
+    }
+    if (!selector.where || selector.where.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'rule selector must include at least one where condition')
+    }
+    if (input.intervalMs !== undefined && typeof input.intervalMs !== 'number') {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'intervalMs must be an integer')
+    }
+    if (input.ttlMs !== undefined && typeof input.ttlMs !== 'number') {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'ttlMs must be an integer')
+    }
+    const interval = input.intervalMs === undefined ? 1000 : requireInteger(input.intervalMs, 'intervalMs')
+    if (interval < RULE_MIN_INTERVAL_MS || interval > RULE_MAX_INTERVAL_MS) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `intervalMs must be between ${RULE_MIN_INTERVAL_MS} and ${RULE_MAX_INTERVAL_MS}`)
+    }
+    const ttl = input.ttlMs === undefined ? 60_000 : requireInteger(input.ttlMs, 'ttlMs')
+    if (ttl < 1000 || ttl > RULE_MAX_TTL_MS) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `ttlMs must be between 1000 and ${RULE_MAX_TTL_MS}`)
+    }
+    const active = Array.from(state.rules.values()).filter((rule) => rule.state === 'active')
+    if (active.length >= MAX_RULES) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `too many active preview rules (max ${MAX_RULES})`)
+    }
+    const now = this.now()
+    const id = `r${++this.ruleSeq}`
+    const rule: WatchRuleInternal = {
+      id,
+      selector,
+      intervalMs: interval,
+      createdAt: now,
+      expiresAt: now + ttl,
+      state: 'active',
+    }
+    rule.timer = setInterval(() => void this.runRule(sessionId, id), interval)
+    ;(rule.timer as unknown as { unref?: () => void }).unref?.()
+    rule.expiryTimer = setTimeout(() => {
+      if (rule.state !== 'active') return
+      this.stopRule(rule, 'expired')
+      this.schedulePanelState(sessionId)
+    }, ttl)
+    ;(rule.expiryTimer as unknown as { unref?: () => void }).unref?.()
+    state.rules.set(id, rule)
+    while (state.rules.size > MAX_RULE_RECORDS) {
+      const oldest = Array.from(state.rules.values()).find((candidate) => candidate.state !== 'active')
+      if (!oldest) break
+      state.rules.delete(oldest.id)
+    }
+    this.schedulePanelState(sessionId)
+    void this.runRule(sessionId, id)
+    return ruleView(rule)
+  }
+
+  deleteRule(sessionId: string, ruleId: string): boolean {
+    if (typeof ruleId !== 'string' || ruleId.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'ruleId is required')
+    }
+    const state = this.state(sessionId)
+    const rule = state.rules.get(ruleId)
+    if (!rule || rule.state !== 'active') return false
+    this.stopRule(rule, 'stopped', 'user')
+    this.schedulePanelState(sessionId)
+    return true
+  }
+
+  private registerCapture(state: SessionState, result: RawScreenshot): void {
+    const now = this.now()
+    const record: CaptureRecord = {
+      id: result.captureId,
+      windowId: result.windowId,
+      mimeType: result.mimeType,
+      pixelWidth: result.pixelWidth,
+      pixelHeight: result.pixelHeight,
+      windowWidth: result.windowWidth,
+      windowHeight: result.windowHeight,
+      scale: result.scale,
+      ...(result.bounds ? { bounds: result.bounds } : {}),
+      ...(result.preview ? { preview: result.preview } : {}),
+      createdAt: now,
+      expiresAt: now + CAPTURE_TTL_MS,
+    }
+    state.captures.delete(record.id)
+    state.captures.set(record.id, record)
+    while (state.captures.size > MAX_CAPTURES) {
+      const oldest = state.captures.keys().next().value
+      if (oldest === undefined) break
+      state.captures.delete(oldest)
+    }
+    state.captureId = record.id
+    state.preview = result.preview
+      ? {
+          mimeType: result.preview.mimeType,
+          data: result.preview.data,
+          width: result.preview.width,
+          height: result.preview.height,
+          capturedAt: result.capturedAt,
+        }
+      : null
+    this.recordPanelPreview(state, record.id, result.preview, result.capturedAt)
+  }
+
+  private recordPanelPreview(
+    state: SessionState,
+    captureId: string,
+    preview: RawScreenshot['preview'],
+    capturedAt: number,
+  ): void {
+    state.panelPreview = preview
+      ? {
+          captureId,
+          preview: {
+            mimeType: preview.mimeType,
+            data: preview.data,
+            width: preview.width,
+            height: preview.height,
+            capturedAt,
+          },
+        }
+      : null
+  }
+
+  private pruneCaptures(state: SessionState): void {
+    const now = this.now()
+    for (const [id, capture] of state.captures) {
+      if (capture.expiresAt > now) continue
+      state.captures.delete(id)
+      if (state.captureId === id) {
+        state.captureId = null
+        state.preview = null
+      }
+      if (state.panelPreview?.captureId === id) state.panelPreview = null
+    }
+  }
+
+  private expireRules(state: SessionState): void {
+    const now = this.now()
+    let changed = false
+    for (const rule of state.rules.values()) {
+      if (rule.state === 'active' && now >= rule.expiresAt) {
+        this.stopRule(rule, 'expired')
+        changed = true
+      }
+    }
+    if (changed) this.scheduleAllPanelStates()
+  }
+
+  private stopRule(rule: WatchRuleInternal, state: 'stopped' | 'expired', reason?: string): void {
+    if (rule.timer) {
+      clearInterval(rule.timer)
+      rule.timer = undefined
+    }
+    if (rule.expiryTimer) {
+      clearTimeout(rule.expiryTimer)
+      rule.expiryTimer = undefined
+    }
+    rule.state = state
+    if (reason) rule.reason = reason
+  }
+
+  private stopAllRules(sessionState: SessionState, reason: string, clear = false): void {
+    for (const rule of sessionState.rules.values()) {
+      if (rule.state === 'active') this.stopRule(rule, 'stopped', reason)
+      else {
+        this.stopRule(rule, rule.state, rule.reason)
+      }
+    }
+    if (clear) sessionState.rules.clear()
+  }
+
+  private async runRule(sessionId: string, ruleId: string): Promise<void> {
+    const state = this.sessions.get(sessionId)
+    const rule = state?.rules.get(ruleId)
+    if (!state || !rule || rule.state !== 'active' || rule.running) return
+    if (this.now() >= rule.expiresAt) {
+      this.stopRule(rule, 'expired')
+      this.schedulePanelState(sessionId)
+      return
+    }
+    rule.running = true
+    try {
+      if (!this.client) return
+      const controller = new AbortController()
+      const listed = await this.listWindows(controller.signal)
+      const afterList = this.sessions.get(sessionId)?.rules.get(ruleId)
+      if (!afterList || afterList.state !== 'active') return
+      if (this.now() >= rule.expiresAt) {
+        this.stopRule(afterList, 'expired')
+        return
+      }
+      const matched = applySelector(listed.windows as unknown as Array<Record<string, unknown>>, rule.selector) as unknown as RawWindow[]
+      const call: CuaCall = {
+        sessionId,
+        signal: controller.signal,
+        approve: async () => ({ outcome: 'unavailable', reason: 'Preview rules require an existing app authorization.' }),
+      }
+      for (const window of matched.slice(0, 5)) {
+        if (window.minimized) continue
+        const beforeCapture = this.sessions.get(sessionId)?.rules.get(ruleId)
+        if (!beforeCapture || beforeCapture.state !== 'active' || this.now() >= beforeCapture.expiresAt) return
+        try {
+          await this.screenshot(call, { windowId: window.windowId, background: true })
+          rule.lastCaptureAt = this.now()
+          rule.lastError = undefined
+          break
+        } catch (error) {
+          if (isAccessLost(error)) {
+            this.stopRule(rule, 'stopped', 'revoked')
+            break
+          }
+          rule.lastError = error instanceof CuaHelperError ? error.code : 'ERROR'
+        }
+      }
+      if (this.now() >= rule.expiresAt) this.stopRule(rule, 'expired')
+    } catch (error) {
+      rule.lastError = error instanceof CuaHelperError ? error.code : 'ERROR'
+      if (isAccessLost(error)) this.stopRule(rule, 'stopped', 'revoked')
+    } finally {
+      rule.running = false
+      this.schedulePanelState(sessionId)
+    }
+  }
+
+  private scheduleAllPanelStates(): void {
+    for (const sessionId of this.sessions.keys()) this.schedulePanelState(sessionId)
+  }
+
+  private schedulePanelState(sessionId: string): void {
+    if (!this.publishPanelState) return
+    this.panelDirty.add(sessionId)
+    if (this.panelTimers.has(sessionId)) return
+    const timer = setTimeout(() => {
+      this.panelTimers.delete(sessionId)
+      void this.flushPanelState(sessionId)
+    }, PANEL_STATE_DEBOUNCE_MS)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    this.panelTimers.set(sessionId, timer)
+  }
+
+  private async flushPanelState(sessionId: string): Promise<void> {
+    if (!this.panelDirty.has(sessionId)) return
+    this.panelDirty.delete(sessionId)
+    if (!this.sessions.has(sessionId)) return
+    const state = this.state(sessionId)
+    this.pruneCaptures(state)
+    const status = this.status(sessionId)
+    const sessionApps = await this.permissions.sessionState(sessionId).catch(() => [])
+    if (this.panelDirty.has(sessionId)) return
+    const { preview, previewCaptureId, ...rest } = status
+    const previewRef = preview && previewCaptureId
+      ? {
+          captureId: previewCaptureId,
+          mimeType: preview.mimeType,
+          width: preview.width,
+          height: preview.height,
+          capturedAt: preview.capturedAt,
+        }
+      : null
+    this.publishPanelState?.(sessionId, { status: { ...rest, previewRef }, sessionApps })
   }
 
   private requireClient(): HelperClient {
@@ -649,7 +1129,11 @@ export class ComputerUseService {
     if (!state) {
       if (this.sessions.size >= MAX_SESSIONS) {
         const oldest = this.sessions.keys().next().value
-        if (oldest !== undefined) this.sessions.delete(oldest)
+        if (oldest !== undefined) {
+          const evicted = this.sessions.get(oldest)
+          if (evicted) this.stopAllRules(evicted, 'evicted', true)
+          this.sessions.delete(oldest)
+        }
       }
       state = {
         windowId: null,
@@ -658,7 +1142,10 @@ export class ComputerUseService {
         snapshotId: null,
         captureId: null,
         preview: null,
+        panelPreview: null,
         activity: [],
+        captures: new Map(),
+        rules: new Map(),
       }
       this.sessions.set(sessionId, state)
       return state
@@ -681,6 +1168,8 @@ export class ComputerUseService {
       state.snapshotId = null
       state.captureId = null
       state.preview = null
+      state.panelPreview = null
+      state.captures.clear()
     } else {
       if (title !== undefined) state.windowTitle = title
       if (app) state.app = app
@@ -694,6 +1183,8 @@ export class ComputerUseService {
     state.snapshotId = null
     state.captureId = null
     state.preview = null
+    state.panelPreview = null
+    state.captures.clear()
   }
 
   private rememberWindows(windows: RawWindow[]): void {
@@ -734,7 +1225,12 @@ export class ComputerUseService {
     if (pid !== this.windowCachePid) {
       this.windowApps.clear()
       this.windowCachePid = pid
-      for (const state of this.sessions.values()) this.resetTarget(state)
+      for (const [sessionId, state] of this.sessions) {
+        this.stopAllRules(state, 'helper_restarted')
+        this.resetTarget(state)
+        this.schedulePanelState(sessionId)
+      }
+      this.lastErrors.clear()
     }
   }
 
@@ -888,29 +1384,64 @@ export class ComputerUseService {
     elementId: string | undefined,
     x: number | undefined,
     y: number | undefined,
+    captureId?: string,
   ): Record<string, unknown> | undefined {
     const hasElement = typeof elementId === 'string' && elementId.length > 0
     const hasX = typeof x === 'number'
     const hasY = typeof y === 'number'
-    if (hasElement && (hasX || hasY)) {
+    const hasCapture = typeof captureId === 'string' && captureId.length > 0
+    if (hasElement && (hasX || hasY || hasCapture)) {
       throw new CuaHelperError('INVALID_ARGUMENT', 'Use either element_id or x/y, not both.')
     }
     if (hasElement) {
       return { snapshotId: this.requireSnapshot(state), elementId }
     }
-    if (hasX || hasY) {
+    if (hasX || hasY || hasCapture) {
       if (!hasX || !hasY) throw new CuaHelperError('INVALID_ARGUMENT', 'Both x and y are required for a point target.')
       if (!Number.isFinite(x) || !Number.isFinite(y)) {
         throw new CuaHelperError('INVALID_ARGUMENT', 'x and y must be finite numbers.')
       }
-      if (!state.captureId) {
+      this.pruneCaptures(state)
+      const id = hasCapture ? captureId : state.captureId
+      if (!id) {
         throw new CuaHelperError(
           'OBSERVATION_REQUIRED',
           'Call cua_screenshot for the active window before using x/y.',
         )
       }
-      return { captureId: state.captureId, x, y }
+      const capture = state.captures.get(id)
+      if (!capture || capture.windowId !== state.windowId) {
+        throw new CuaHelperError(
+          'STALE_SNAPSHOT',
+          'The capture is unknown, expired, or belongs to another window; take a new screenshot.',
+        )
+      }
+      return { captureId: capture.id, x, y }
     }
     return undefined
   }
+}
+function ruleView(rule: WatchRuleInternal): WatchRuleView {
+  return {
+    id: rule.id,
+    selector: rule.selector,
+    intervalMs: rule.intervalMs,
+    createdAt: rule.createdAt,
+    expiresAt: rule.expiresAt,
+    state: rule.state,
+    ...(rule.reason ? { reason: rule.reason } : {}),
+    ...(rule.lastCaptureAt !== undefined ? { lastCaptureAt: rule.lastCaptureAt } : {}),
+    ...(rule.lastError ? { lastError: rule.lastError } : {}),
+  }
+}
+
+function capabilityForError(error: unknown): CapabilityDiagnostic['id'] | null {
+  if (!(error instanceof CuaHelperError)) return null
+  const code = error.code
+  if (code.startsWith('HELPER_') || code === 'UNSUPPORTED' || code === 'PROTOCOL_ERROR' || code === 'PROTOCOL_MISMATCH') return 'helper'
+  if (code === 'NO_INTERACTIVE_DESKTOP') return 'desktop'
+  if (code.startsWith('SCREENSHOT_') || code === 'WINDOW_MINIMIZED') return 'capture'
+  if (code.startsWith('UIA_') || code.startsWith('ELEMENT_') || code === 'STALE_SNAPSHOT') return 'uia'
+  if (code === 'INPUT_BLOCKED' || code === 'PERMISSION_DENIED' || code === 'ACTIVATION_FAILED' || code === 'LAUNCH_FAILED') return 'input'
+  return null
 }

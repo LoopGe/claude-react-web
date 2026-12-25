@@ -871,6 +871,15 @@ export interface WsAppPluginEvent {
   widgetId: string
   payload: StatGridPayload
 }
+/** Latest state snapshot for one declared plugin panel in one session. */
+export interface WsAppPluginPanelState {
+  kind: 'app-plugin-panel-state'
+  pluginId: string
+  panelId: string
+  sessionId: string
+  revision: number
+  state: unknown
+}
 
 /** Initial connector-account list snapshot: emitted on WS connect and after
  *  an account removal (clients replace their whole map). */
@@ -1031,6 +1040,7 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsAppPluginStateChanged
   | WsAppPluginContributionsChanged
   | WsAppPluginEvent
+  | WsAppPluginPanelState
   | WsConnectorAccountsSnapshot
   | WsConnectorAccountChanged
   | WsSessionBadgesSnapshot

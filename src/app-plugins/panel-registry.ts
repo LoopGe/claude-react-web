@@ -14,6 +14,11 @@ import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
 
 export type PluginNotifyLevel = 'info' | 'success' | 'error'
 
+export interface PluginPanelStateUpdate {
+  revision: number
+  state: unknown
+}
+
 /** Host services a client panel can use without reaching into app internals.
  *  Optional: a panel still mounts (and degrades to its own fallbacks) when the
  *  host build predates a service. */
@@ -24,6 +29,13 @@ export interface PluginPanelServices {
   /** Subscribe to the session's pushed `git-snapshot` frames. Returns an
    *  unsubscribe fn. Absent when the host has no live frame channel. */
   watchGitSnapshot?(listener: (frame: WsGitSnapshot) => void): () => void
+  /** Subscribe to plugin-published panel state for this panel + session.
+   *  Optional; absent on hosts without the panel-state stream. */
+  watchPanelState?(
+    pluginId: string,
+    panelId: string,
+    listener: (update: PluginPanelStateUpdate) => void,
+  ): () => void
   /** Translate one key in the panel's namespace for the active window locale.
    *  A self-contained plugin bundle cannot import app dictionaries; the host
    *  injects the lookup when it can. Absent → the plugin's English fallback. */

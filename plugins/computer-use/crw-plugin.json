@@ -2,26 +2,35 @@
   "$schema": "https://claude-react-web.dev/schemas/app-plugin-v2.json",
   "manifestVersion": 2,
   "id": "computer-use.claude-react-web",
-  "name": { "en": "Computer Use", "zh": "电脑操作" },
+  "name": {
+    "en": "Computer Use",
+    "zh": "电脑操作"
+  },
   "description": {
     "en": "Observe and operate Windows desktop windows through a native helper with per-application approval and packaged-app identity matching.",
     "zh": "通过原生助手观察并操作 Windows 桌面窗口，按应用授权并支持打包应用身份匹配。"
   },
   "icon": "icon.svg",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "claude-react-web",
   "license": "MIT",
   "engines": {
     "claudeReactWeb": "^0.8.0",
-    "pluginApi": "^2.5.0",
+    "pluginApi": "^2.9.0",
     "node": ">=20"
   },
   "runtime": {
     "service": "dist/service.mjs",
     "client": "dist/client.mjs"
   },
-  "activationEvents": ["onStartup"],
-  "permissions": ["process.execute", "storage", "ui.dialogs"],
+  "activationEvents": [
+    "onStartup"
+  ],
+  "permissions": [
+    "process.execute",
+    "storage",
+    "ui.dialogs"
+  ],
   "contributes": {
     "commands": [
       {
@@ -32,19 +41,28 @@
       },
       {
         "id": "computer-use.claude-react-web.permissions",
-        "title": { "en": "Computer Use permissions", "zh": "电脑操作授权" },
+        "title": {
+          "en": "Computer Use permissions",
+          "zh": "电脑操作授权"
+        },
         "category": "global",
         "showInPalette": false
       },
       {
         "id": "computer-use.claude-react-web.revoke-always",
-        "title": { "en": "Revoke always-allow", "zh": "撤销始终允许" },
+        "title": {
+          "en": "Revoke always-allow",
+          "zh": "撤销始终允许"
+        },
         "category": "global",
         "showInPalette": false
       },
       {
         "id": "computer-use.claude-react-web.clear-denied",
-        "title": { "en": "Clear persistent denial", "zh": "清除始终拒绝" },
+        "title": {
+          "en": "Clear persistent denial",
+          "zh": "清除始终拒绝"
+        },
         "category": "global",
         "showInPalette": false
       }
@@ -61,7 +79,10 @@
     "panels": [
       {
         "id": "computer-use",
-        "title": { "en": "Computer Use", "zh": "电脑操作" },
+        "title": {
+          "en": "Computer Use",
+          "zh": "电脑操作"
+        },
         "location": "session.side",
         "order": 60
       }
@@ -69,7 +90,10 @@
     "headerChips": [
       {
         "id": "computer-use",
-        "title": { "en": "Computer Use", "zh": "电脑操作" },
+        "title": {
+          "en": "Computer Use",
+          "zh": "电脑操作"
+        },
         "panelId": "computer-use",
         "when": "session.active == true"
       }
@@ -77,7 +101,10 @@
     "settingsPages": [
       {
         "id": "permissions",
-        "title": { "en": "Permissions", "zh": "授权管理" },
+        "title": {
+          "en": "Permissions",
+          "zh": "授权管理"
+        },
         "description": {
           "en": "Manage persistent application grants and review recent decisions.",
           "zh": "管理持久化的应用授权并查看最近决定。"
@@ -90,7 +117,10 @@
         {
           "key": "computer-use.claude-react-web.maxImageSide",
           "type": "number",
-          "title": { "en": "Screenshot max side (px)", "zh": "截图最大边长（像素）" },
+          "title": {
+            "en": "Screenshot max side (px)",
+            "zh": "截图最大边长（像素）"
+          },
           "description": {
             "en": "Longest side of screenshots sent to the model (64-8000).",
             "zh": "发送给模型的截图最长边长（64-8000）。"
@@ -100,7 +130,10 @@
         {
           "key": "computer-use.claude-react-web.maxScreenshotBytes",
           "type": "number",
-          "title": { "en": "Screenshot byte budget", "zh": "截图字节预算" },
+          "title": {
+            "en": "Screenshot byte budget",
+            "zh": "截图字节预算"
+          },
           "description": {
             "en": "Maximum encoded screenshot size in bytes before downscaling (65536-5242880).",
             "zh": "缩放前的截图编码字节上限（65536-5242880）。"

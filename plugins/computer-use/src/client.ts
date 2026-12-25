@@ -9,9 +9,13 @@ import type {
   AppGrantView,
   AuditAction,
   AuditEntry,
+  CapabilityDiagnostic,
   PanelStatus,
+  PanelStreamState,
+  PanelStreamStatus,
   PermissionStateView,
   SessionAppView,
+  WatchRuleView,
 } from './rpc-types.js'
 
 const STYLE = `
@@ -40,6 +44,13 @@ const STYLE = `
 .cua-activity ol { margin:4px 0 0; padding-left:18px; }
 .cua-activity li { margin:2px 0; color:var(--fg-muted); overflow-wrap:anywhere; }
 .cua-activity li[data-ok=false] { color:var(--danger-text); }
+.cua-diag-list { display:flex; flex-direction:column; gap:3px; }
+.cua-diag { display:flex; gap:6px; flex-wrap:wrap; font-size:var(--fs-xs); color:var(--fg-muted); overflow-wrap:anywhere; }
+.cua-diag-name { font-weight:600; }
+.cua-diag[data-state=ready] .cua-diag-state { color:var(--ok-text); }
+.cua-diag[data-state=degraded] .cua-diag-state { color:var(--warn-text); }
+.cua-diag[data-state=unavailable] .cua-diag-state { color:var(--danger-text); }
+.cua-rules-toolbar { display:flex; align-items:center; gap:6px; }
 `
 
 type Translate = (key: string, fallback: string, params?: Record<string, string | number>) => string
@@ -133,11 +144,26 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   const statusLine = h('div', 'cua-status')
   const targetLine = h('div', 'cua-target')
 
+  const diagnosticsSection = h('div', 'cua-section cua-diagnostics')
+  const diagnosticsTitle = h('div', 'cua-section-title', t('cua.diagnostics', 'Capabilities'))
+  const diagnosticsList = h('div', 'cua-diag-list')
+  diagnosticsSection.append(diagnosticsTitle, diagnosticsList)
+
   const authSection = h('div', 'cua-section cua-auth')
   const authTitle = h('div', 'cua-section-title', t('cua.auth.sessionTitle', 'Authorized apps in this session'))
   const authStatus = h('div', 'cua-status')
   const authList = h('div', 'cua-list')
   authSection.append(authTitle, authStatus, authList)
+
+  const rulesSection = h('div', 'cua-section cua-rules')
+  const rulesTitle = h('div', 'cua-section-title', t('cua.rules.title', 'Preview rules'))
+  const rulesStatus = h('div', 'cua-status')
+  const addRuleButton = actionButton(t('cua.rules.watchCurrent', 'Auto-refresh current window preview'), () => void addPreviewRule())
+  addRuleButton.classList.add('cua-rule-add')
+  const rulesToolbar = h('div', 'cua-rules-toolbar')
+  rulesToolbar.append(addRuleButton)
+  const rulesList = h('div', 'cua-list')
+  rulesSection.append(rulesTitle, rulesToolbar, rulesStatus, rulesList)
 
   const previewBox = h('div', 'cua-preview-box')
   const previewTitle = h('div', 'cua-section-title', t('cua.preview', 'Latest screenshot'))
@@ -155,11 +181,28 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   const activityList = h('ol')
   activitySection.append(activityTitle, activityList)
 
-  root.append(header, safety, statusLine, targetLine, authSection, previewBox, previewEmpty, activitySection)
+  root.append(
+    header,
+    safety,
+    statusLine,
+    targetLine,
+    diagnosticsSection,
+    authSection,
+    rulesSection,
+    previewBox,
+    previewEmpty,
+    activitySection,
+  )
   container.append(root)
 
+  const streamAvailable = typeof ctx.services?.watchPanelState === 'function'
   let closed = false
   let loadSeq = 0
+  let lastRevision: number | null = null
+  let currentStatus: PanelStatus | PanelStreamStatus | null = null
+  let previewCaptureId: string | null = null
+  let previewSeq = 0
+  let stateEpoch = 0
 
   function renderActivity(entries: ActivityEntry[]): void {
     activityList.replaceChildren()
@@ -205,7 +248,125 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     }
   }
 
-  function render(status: PanelStatus): void {
+  const DIAG_COPY: Record<CapabilityDiagnostic['id'], [string, string]> = {
+    helper: ['cua.diag.helper', 'Helper'],
+    desktop: ['cua.diag.desktop', 'Desktop'],
+    capture: ['cua.diag.capture', 'Capture'],
+    uia: ['cua.diag.uia', 'UI Automation'],
+    input: ['cua.diag.input', 'Input'],
+    metadata: ['cua.diag.metadata', 'Window metadata'],
+    preview: ['cua.diag.preview', 'Preview'],
+    clipboard: ['cua.diag.clipboard', 'Clipboard'],
+  }
+
+  function renderDiagnostics(items: CapabilityDiagnostic[]): void {
+    diagnosticsList.replaceChildren()
+    for (const item of items) {
+      const copy = DIAG_COPY[item.id]
+      const row = h('div', 'cua-diag')
+      row.dataset.state = item.state
+      row.append(
+        h('span', 'cua-diag-name', copy ? t(copy[0], copy[1]) : item.id),
+        h('span', 'cua-diag-state', t(`cua.state.${item.state}`, item.state)),
+      )
+      if (item.detail) row.append(h('span', 'cua-diag-detail', item.detail))
+      if (item.lastError) row.append(h('span', 'cua-diag-error', `${item.lastError.code}: ${item.lastError.message}`))
+      diagnosticsList.append(row)
+    }
+  }
+
+  function renderRules(rules: WatchRuleView[]): void {
+    rulesList.replaceChildren()
+    const currentWindowId = currentStatus?.windowId ?? null
+    addRuleButton.disabled = !currentWindowId || !currentStatus?.supported
+    if (rules.length === 0) {
+      rulesList.append(h('div', 'cua-empty', t('cua.rules.empty', 'No preview rules in this session.')))
+      return
+    }
+    for (const rule of rules) {
+      const row = h('div', 'cua-row')
+      const main = h('div', 'cua-row-main')
+      const condition = rule.selector.where?.map((item) => `${item.field} ${item.op} ${String(item.value)}`).join(' AND') ?? ''
+      main.append(
+        h('div', 'cua-row-name', `${rule.id} · ${t(`cua.rules.state.${rule.state}`, rule.state)}`),
+        h('div', 'cua-row-path', `${condition} · every ${rule.intervalMs} ms${rule.lastError ? ` · ${rule.lastError}` : ''}`),
+      )
+      const badge = h(
+        'span',
+        'cua-badge',
+        rule.lastCaptureAt
+          ? t('cua.rules.captured', 'captured {time}', { time: formatTime(rule.lastCaptureAt) })
+          : t('cua.rules.waiting', 'waiting'),
+      )
+      row.append(main, badge)
+      if (rule.state === 'active') {
+        const stop = actionButton(t('cua.rules.stop', 'Stop'), () => void deleteRule(rule.id))
+        row.append(stop)
+      }
+      rulesList.append(row)
+    }
+  }
+
+  async function loadPreview(captureId: string): Promise<void> {
+    previewCaptureId = captureId
+    const seq = ++previewSeq
+    try {
+      const preview = (await host.sessionRpc(ctx.sessionId, 'preview', { captureId })) as {
+        mimeType: string
+        data: string
+        width: number
+        height: number
+      } | null
+      if (closed || seq !== previewSeq) return
+      if (!preview || !preview.data) {
+        if (previewCaptureId === captureId) previewCaptureId = null
+        return
+      }
+      previewImage.src = `data:${preview.mimeType};base64,${preview.data}`
+      previewCaption.textContent = `${captureId} · ${preview.width}×${preview.height}`
+      previewBox.hidden = false
+      previewEmpty.hidden = true
+    } catch {
+      if (!closed && seq === previewSeq && previewCaptureId === captureId) previewCaptureId = null
+    }
+  }
+
+  async function addPreviewRule(): Promise<void> {
+    if (closed) return
+    const windowId = currentStatus?.windowId
+    if (!windowId) return
+    setLine(rulesStatus, '')
+    try {
+      const rule = (await host.sessionRpc(ctx.sessionId, 'setRule', {
+        selector: { where: [{ field: 'windowId', op: 'eq', value: windowId }], limit: 1 },
+        intervalMs: 1000,
+        ttlMs: 60_000,
+      })) as WatchRuleView
+      if (closed) return
+      setLine(rulesStatus, t('cua.rules.started', 'Preview rule {id} started.', { id: rule.id }))
+      await refresh({ silent: true })
+    } catch (error) {
+      if (!closed) {
+        setLine(rulesStatus, t('cua.rules.failed', 'Preview rule action failed: {message}', { message: messageOf(error) }), 'error')
+      }
+    }
+  }
+
+  async function deleteRule(ruleId: string): Promise<void> {
+    if (closed) return
+    setLine(rulesStatus, '')
+    try {
+      await host.sessionRpc(ctx.sessionId, 'deleteRule', { ruleId })
+      if (!closed) await refresh({ silent: true })
+    } catch (error) {
+      if (!closed) {
+        setLine(rulesStatus, t('cua.rules.failed', 'Preview rule action failed: {message}', { message: messageOf(error) }), 'error')
+      }
+    }
+  }
+
+  function render(status: PanelStatus | PanelStreamStatus): void {
+    currentStatus = status
     if (!status.supported) {
       setLine(statusLine, status.problem ?? t('cua.helperUnsupported', 'Helper unavailable'), 'error')
     } else if (status.running && status.helper) {
@@ -236,15 +397,39 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       )
     }
 
-    if (status.preview) {
-      previewImage.src = `data:${status.preview.mimeType};base64,${status.preview.data}`
-      previewCaption.textContent = `${status.captureId ?? ''} · ${status.preview.width}×${status.preview.height}`
+    renderDiagnostics(status.diagnostics ?? [])
+    renderRules(status.rules ?? [])
+    const fullPreview = 'preview' in status ? status.preview : null
+    const fullCaptureId = ('previewCaptureId' in status ? status.previewCaptureId : null) ?? status.captureId ?? ''
+    const previewRef = 'previewRef' in status
+      ? status.previewRef
+      : fullPreview
+        ? {
+            captureId: fullCaptureId,
+            mimeType: fullPreview.mimeType,
+            width: fullPreview.width,
+            height: fullPreview.height,
+            capturedAt: fullPreview.capturedAt,
+          }
+        : null
+    if (fullPreview) {
+      previewSeq += 1
+      previewImage.src = `data:${fullPreview.mimeType};base64,${fullPreview.data}`
+      previewCaption.textContent = `${fullCaptureId} · ${fullPreview.width}×${fullPreview.height}`
+      previewCaptureId = fullCaptureId || null
       previewBox.hidden = false
       previewEmpty.hidden = true
+    } else if (previewRef) {
+      previewCaption.textContent = `${previewRef.captureId} · ${previewRef.width}×${previewRef.height}`
+      previewBox.hidden = false
+      previewEmpty.hidden = true
+      if (previewRef.captureId !== previewCaptureId) void loadPreview(previewRef.captureId)
     } else {
+      previewSeq += 1
       previewBox.hidden = true
       previewImage.removeAttribute('src')
       previewEmpty.hidden = false
+      previewCaptureId = null
     }
     renderActivity(status.activity)
   }
@@ -252,18 +437,35 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   async function refresh(opts: { silent?: boolean } = {}): Promise<void> {
     if (closed) return
     const seq = ++loadSeq
+    const epoch = stateEpoch
     try {
       const [status, apps] = await Promise.all([
         host.sessionRpc(ctx.sessionId, 'status') as Promise<PanelStatus>,
         host.sessionRpc(ctx.sessionId, 'sessionApps') as Promise<SessionAppView[]>,
       ])
-      if (closed || seq !== loadSeq) return
+      if (closed || seq !== loadSeq || epoch !== stateEpoch) return
       render(status)
       renderSessionApps(apps)
     } catch (error) {
       if (!closed && seq === loadSeq && !opts.silent) setLine(statusLine, messageOf(error), 'error')
     }
   }
+
+  const stopStream = host.effect(() => {
+    const watch = ctx.services?.watchPanelState
+    if (!watch) return () => {}
+    return watch(ctx.pluginId, ctx.panelId, (update) => {
+      if (closed) return
+      const payload = update.state as PanelStreamState | null
+      if (!payload || typeof payload !== 'object' || !payload.status) return
+      const gap = lastRevision !== null && update.revision > lastRevision + 1
+      lastRevision = update.revision
+      stateEpoch += 1
+      render(payload.status)
+      renderSessionApps(Array.isArray(payload.sessionApps) ? payload.sessionApps : [])
+      if (gap) void refresh({ silent: true })
+    })
+  })
 
   async function revokeSession(app: SessionAppView): Promise<void> {
     if (closed) return
@@ -286,7 +488,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   const stopPolling = host.effect(() => {
     const timer = setInterval(() => {
       if (!closed) void refresh({ silent: true })
-    }, 3_000)
+    }, streamAvailable ? 30_000 : 3_000)
     return () => clearInterval(timer)
   })
 
@@ -294,6 +496,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
 
   return () => {
     closed = true
+    stopStream()
     stopPolling()
     root.remove()
   }

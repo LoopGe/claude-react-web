@@ -497,6 +497,16 @@ export class SessionConnection {
           else if (ev.kind === 'plugin-event') {
             this.sink.send({ kind: 'app-plugin-event', pluginId: ev.pluginId, widgetId: ev.widgetId, payload: ev.payload })
           }
+          else if (ev.kind === 'panel-state') {
+            this.sink.send({
+              kind: 'app-plugin-panel-state',
+              pluginId: ev.pluginId,
+              panelId: ev.panelId,
+              sessionId: ev.sessionId,
+              revision: ev.revision,
+              state: ev.state,
+            })
+          }
         }
       } catch (err) {
         if (!this.closed) {

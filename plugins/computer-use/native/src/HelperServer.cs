@@ -49,12 +49,27 @@ namespace Crw.Cua
 
         public static Dictionary<string, object> BuildCapabilities()
         {
+            bool wgc = CaptureService.WgcSupported();
             return Json.Map(
                 "interactiveDesktop", DesktopSession.IsInteractive(),
                 "uia", true,
-                "capture", CaptureService.PrimaryBackendName(),
+                "capture", wgc ? "wgc" : "printWindow",
                 "input", "sendInput",
-                "windowMetadata", true);
+                "windowMetadata", true,
+                "captureBackends", Json.Map("wgc", wgc, "printWindow", true),
+                "uiaPatterns", Json.List("Invoke", "Toggle", "SelectionItem", "ExpandCollapse", "Value", "RangeValue", "ScrollItem"),
+                "inputForegroundOnly", true,
+                "metadata", Json.Map("aumid", true, "packageFamily", true, "ownerWindow", true));
+        }
+
+        private static Dictionary<string, object> BuildEnvironment()
+        {
+            int? rid = Integrity.HelperIntegrityRid();
+            return Json.Map(
+                "sessionId", Process.GetCurrentProcess().SessionId,
+                "integrity", Integrity.Label(rid),
+                "elevated", rid.HasValue && rid.Value >= 0x3000,
+                "interactiveDesktop", DesktopSession.IsInteractive());
         }
 
         public int Run()
@@ -278,6 +293,7 @@ namespace Crw.Cua
                 "arch", Environment.Is64BitProcess ? "x64" : "x86",
                 "osBuild", WindowsInfo.Build,
                 "capabilities", BuildCapabilities(),
+                "environment", BuildEnvironment(),
                 "limits", Json.Map(
                     "maxRequestBytes", _limits.MaxRequestBytes,
                     "maxResponseBytes", _limits.MaxResponseBytes,

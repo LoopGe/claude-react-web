@@ -86,6 +86,11 @@ describe('computer-use panel client', () => {
     options: {
       sessionApps?: SessionAppView[] | (() => SessionAppView[])
       onRpc?: (sessionId: string, op: string, params?: unknown) => unknown
+      watchPanelState?: (
+        pluginId: string,
+        panelId: string,
+        listener: (update: { revision: number; state: unknown }) => void,
+      ) => () => void
     } = {},
   ) {
     let mount: PluginPanelMount | undefined
@@ -132,11 +137,14 @@ describe('computer-use panel client', () => {
       sessionId: 'sess-1',
       cwd: 'C:\\work',
       close: vi.fn(),
-      services: translate
-        ? {
-            translate: (key: string, params?: Record<string, string | number>) => translate(key, params),
-          }
-        : {},
+      services: {
+        ...(translate
+          ? {
+              translate: (key: string, params?: Record<string, string | number>) => translate(key, params),
+            }
+          : {}),
+        ...(options.watchPanelState ? { watchPanelState: options.watchPanelState } : {}),
+      },
     }
     const result = mount(container, context)
     const cleanup = typeof result === 'function' ? result : () => {}
@@ -539,4 +547,122 @@ describe('computer-use panel client', () => {
     expect(container.textContent).toContain('始终拒绝')
     expect(container.textContent).toContain('最近决定')
   })
+  it('renders capability diagnostics and preview rules, and stops a rule', async () => {
+    const rpcCalls: Array<{ op: string; params?: unknown }> = []
+    const { container } = setup(
+      baseStatus({
+        diagnostics: [
+          { id: 'helper', state: 'ready', detail: 'helper v0.3.0', lastCheckedAt: 1 },
+          { id: 'capture', state: 'degraded', reason: 'PRINTWINDOW_FALLBACK', lastError: { code: 'SCREENSHOT_FAILED', message: 'nope', at: 2 }, lastCheckedAt: 2 },
+        ],
+        rules: [
+          {
+            id: 'r1',
+            selector: { where: [{ field: 'windowId', op: 'eq', value: 'w3' }], limit: 1 },
+            intervalMs: 1000,
+            createdAt: 1,
+            expiresAt: 61_000,
+            state: 'active',
+          },
+        ],
+      }),
+      undefined,
+      {
+        onRpc: (_sessionId, op, params) => {
+          if (op === 'deleteRule') {
+            rpcCalls.push({ op, params })
+            return { ok: true, changed: true }
+          }
+          return undefined
+        },
+      },
+    )
+    await vi.waitFor(() => expect(container.textContent).toContain('SCREENSHOT_FAILED: nope'))
+    const text = container.textContent ?? ''
+    expect(text).toContain('Capture')
+    expect(text).toContain('degraded')
+    expect(text).toContain('SCREENSHOT_FAILED: nope')
+    expect(text).toContain('r1 · active')
+    expect(text).toContain('windowId eq w3')
+    container.querySelector<HTMLButtonElement>('.cua-rules .cua-row button')?.click()
+    await vi.waitFor(() => expect(rpcCalls).toEqual([{ op: 'deleteRule', params: { ruleId: 'r1' } }]))
+  })
+
+  it('applies pushed panel state and fetches preview bytes by captureId', async () => {
+    let listener: ((update: { revision: number; state: unknown }) => void) | undefined
+    const { container } = setup(
+      baseStatus({ preview: null, captureId: null }),
+      undefined,
+      {
+        watchPanelState: (_pluginId, _panelId, cb) => {
+          listener = cb
+          return () => {}
+        },
+        onRpc: (_sessionId, op, params) => {
+          if (op === 'preview') {
+            expect(params).toEqual({ captureId: 'c9' })
+            return { mimeType: 'image/jpeg', data: 'c3RyZWFt', width: 320, height: 200, capturedAt: 5 }
+          }
+          return undefined
+        },
+      },
+    )
+    await vi.waitFor(() => expect(container.textContent).toContain('No screenshot yet.'))
+    expect(listener).toBeTypeOf('function')
+    const streamStatus = baseStatus({
+      captureId: 'c9',
+      activity: [],
+      preview: null,
+    }) as unknown as Record<string, unknown>
+    delete streamStatus.preview
+    streamStatus.previewRef = { captureId: 'c9', mimeType: 'image/jpeg', width: 320, height: 200, capturedAt: 5 }
+    listener!({
+      revision: 1,
+      state: {
+        status: streamStatus,
+        sessionApps: [{ id: 'app-1', name: 'Editor', always: false, alwaysDeny: false }],
+      },
+    })
+    await vi.waitFor(() => expect(container.querySelector<HTMLImageElement>('.cua-preview')?.getAttribute('src')).toBe('data:image/jpeg;base64,c3RyZWFt'))
+    expect(container.querySelector('.cua-preview-box')?.hasAttribute('hidden')).toBe(false)
+    listener!({
+      revision: 3,
+      state: {
+        status: { ...streamStatus, captureId: null, previewRef: null },
+        sessionApps: [],
+      },
+    })
+    await vi.waitFor(() => expect(container.querySelector('.cua-preview-box')?.hasAttribute('hidden')).toBe(true))
+  })
+
+  it('starts a preview rule for the active window from the panel', async () => {
+    const calls: Array<{ op: string; params?: unknown }> = []
+    const { container } = setup(baseStatus(), undefined, {
+      onRpc: (_sessionId, op, params) => {
+        calls.push({ op, params })
+        if (op === 'setRule') {
+          return {
+            id: 'r2',
+            selector: { where: [{ field: 'windowId', op: 'eq', value: 'w3' }] },
+            intervalMs: 1000,
+            createdAt: 1,
+            expiresAt: 60_001,
+            state: 'active',
+          }
+        }
+        return undefined
+      },
+    })
+    await vi.waitFor(() => expect(container.textContent).toContain('Editor'))
+    const button = container.querySelector<HTMLButtonElement>('.cua-rule-add')
+    expect(button?.disabled).toBe(false)
+    button?.click()
+    await vi.waitFor(() => expect(calls.some((call) => call.op === 'setRule')).toBe(true))
+    expect(calls.find((call) => call.op === 'setRule')?.params).toEqual({
+      selector: { where: [{ field: 'windowId', op: 'eq', value: 'w3' }], limit: 1 },
+      intervalMs: 1000,
+      ttlMs: 60_000,
+    })
+  })
+
 })

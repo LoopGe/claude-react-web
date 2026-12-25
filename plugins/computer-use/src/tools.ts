@@ -18,13 +18,16 @@ type DefineTool = <Input extends Record<string, unknown>>(
 ) => PluginToolDefinition<Input>
 
 interface ListWindowsArgs {
-  [key: string]: never
+  query?: unknown
 }
 
 interface ObserveToolArgs {
   window_id: string
   max_nodes?: number
   max_depth?: number
+  query?: unknown
+  fields?: string[]
+  detail?: 'minimal' | 'default' | 'full'
 }
 
 interface ScreenshotToolArgs {
@@ -36,6 +39,7 @@ interface ClickToolArgs {
   element_id?: string
   x?: number
   y?: number
+  capture_id?: string
   button?: MouseButton
   count?: number
   modifiers?: ModifierName[]
@@ -45,9 +49,11 @@ interface DragToolArgs {
   from_element_id?: string
   from_x?: number
   from_y?: number
+  from_capture_id?: string
   to_element_id?: string
   to_x?: number
   to_y?: number
+  to_capture_id?: string
   button?: MouseButton
   duration_ms?: number
 }
@@ -58,6 +64,7 @@ interface ScrollToolArgs {
   at_element_id?: string
   at_x?: number
   at_y?: number
+  at_capture_id?: string
 }
 
 interface TypeToolArgs {
@@ -140,7 +147,7 @@ export function formatWindows(result: WindowsResult): string {
 export function formatObservation(result: RawObserve): string {
   const size = result.width && result.height ? ` · ${result.width}x${result.height}` : ''
   const truncated = result.truncated ? ' · truncated' : ''
-  const header = `snapshot ${result.snapshotId} · window ${result.windowId} ${JSON.stringify(result.title ?? '')}${size} · ${result.nodeCount ?? result.elements.length} nodes${truncated}`
+  const header = `snapshot ${result.snapshotId} · window ${result.windowId} ${JSON.stringify(result.title ?? '')}${size} · ${result.nodeCount ?? result.elements.length} nodes${result.matchedCount !== undefined ? ` · ${result.matchedCount} matched` : ''}${truncated}`
   const lines = [header]
   const byId = new Map(result.elements.map((element) => [element.elementId, element]))
   for (const element of result.elements) {
@@ -216,6 +223,7 @@ export function buildComputerUseTools(
       if (error instanceof CuaHelperError && error.code === 'NO_INTERACTIVE_DESKTOP') {
         service.noteDesktopAvailability(false)
       }
+      service.recordError(error)
       const message = formatError(error)
       record(false, message)
       return { isError: true, content: [{ type: 'text', text: message }] }
@@ -225,17 +233,36 @@ export function buildComputerUseTools(
   const windowIdParam = z.string().describe('Window id from cua_list_windows (for example "w3").')
   const elementIdParam = z.string().describe('Element id from the latest cua_observe.')
   const buttonParam = z.enum(['left', 'right', 'middle']).describe('Mouse button (default left).')
+  const scalarParam = z.union([z.string(), z.number(), z.boolean()])
+  const conditionSchema = z.object({
+    field: z.string().describe('Whitelisted field name (dotted paths like bounds.x are allowed).'),
+    op: z.enum(['eq', 'ne', 'in', 'contains', 'startsWith', 'matches']).describe('Comparison operator; matches is case-insensitive.'),
+    value: z.union([scalarParam, z.array(scalarParam)]).describe('Comparison value (array for in).'),
+  })
+  const selectorSchema = z.object({
+    where: z.array(conditionSchema).describe('AND-combined conditions.').optional(),
+    orderBy: z.object({
+      field: z.string(),
+      desc: z.boolean().optional(),
+    }).optional(),
+    limit: z.number().describe('Maximum records to return.').optional(),
+    offset: z.number().describe('Records to skip.').optional(),
+  })
+  const selectorDescription =
+    'Optional data selector: where[] conditions over whitelisted fields (windows: windowId, title, processName, executablePath, aumid, ownerWindowId, bounds.x/y/width/height, foreground, minimized, maximized, elevated, integrity, pid, className; elements: elementId, parentId, role, name, value, automationId, className, enabled, focused, password, offscreen, patterns, bounds.x/y/width/height), optional orderBy, offset, limit.'
 
   return [
     defineTool({
       name: 'cua_list_windows',
       description:
-        'List visible top-level desktop windows with ids, titles, apps, owner window ids, bounds, and focus/elevation flags. Windows owned by another window show owner=<id>; operate an owned dialog as its own window (when the dialog\'s own metadata cannot identify an application, it shares the owning application\'s consent). Listing is metadata only and does not grant access to operate a window.',
-      input: {},
+        'List visible top-level desktop windows with ids, titles, apps, owner window ids, bounds, and focus/elevation flags. Optional query filters/sorts/limits windows server-side (see field list in query description). Windows owned by another window show owner=<id>; operate an owned dialog as its own window (when the dialog\'s own metadata cannot identify an application, it shares the owning application\'s consent). Listing is metadata only and does not grant access to operate a window.',
+      input: {
+        query: selectorSchema.describe(selectorDescription).optional(),
+      },
       annotations: readOnly,
-      handler: async (_args: ListWindowsArgs, ctx) =>
-        run(ctx, 'cua_list_windows', 'list', async () => {
-          const result = await service.listWindows(ctx.signal)
+      handler: async (args: ListWindowsArgs, ctx) =>
+        run(ctx, 'cua_list_windows', `list${args.query ? ' query' : ''}`, async () => {
+          const result = await service.listWindows(ctx.signal, args.query)
           return { result: { content: [{ type: 'text', text: formatWindows(result) }] }, summary: `${result.windows.length} window(s)` }
         }),
     }),
@@ -243,27 +270,33 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_observe',
       description:
-        `Read UI Automation elements of a window and make it the active window. Element ids come from the latest observation. ${APPROVAL_NOTE}`,
+        `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. ${APPROVAL_NOTE}`,
       input: {
         window_id: windowIdParam,
-        max_nodes: z.number().describe('Maximum elements to return (1-2000, default 500).').optional(),
+        max_nodes: z.number().describe('Maximum elements to traverse (1-2000, default 500).').optional(),
         max_depth: z.number().describe('Maximum tree depth (1-32, default 12).').optional(),
+        query: selectorSchema.describe(selectorDescription).optional(),
+        fields: z.array(z.string()).describe('Optional element fields to project (elementId is always included).').optional(),
+        detail: z.enum(['minimal', 'default', 'full']).describe('Projection preset; minimal returns elementId, parentId, role, name, password.').optional(),
       },
       annotations: readOnly,
       handler: async (args: ObserveToolArgs, ctx) =>
         run(
           ctx,
           'cua_observe',
-          `window=${args.window_id}${args.max_nodes !== undefined ? ` max_nodes=${args.max_nodes}` : ''}${args.max_depth !== undefined ? ` max_depth=${args.max_depth}` : ''}`,
+          `window=${args.window_id}${args.max_nodes !== undefined ? ` max_nodes=${args.max_nodes}` : ''}${args.max_depth !== undefined ? ` max_depth=${args.max_depth}` : ''}${args.query ? ' query' : ''}${args.fields?.length ? ` fields=${args.fields.length}` : ''}${args.detail ? ` detail=${args.detail}` : ''}`,
           async (call) => {
             const observed = await service.observe(call, {
               windowId: args.window_id,
               maxNodes: args.max_nodes,
               maxDepth: args.max_depth,
+              query: args.query,
+              fields: args.fields,
+              detail: args.detail,
             })
             return {
               result: { content: [{ type: 'text', text: formatObservation(observed) }] },
-              summary: `${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? ' truncated' : ''}`,
+              summary: `${observed.matchedCount ?? observed.elements.length}/${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? ' truncated' : ''}`,
             }
           },
         ),
@@ -300,8 +333,9 @@ export function buildComputerUseTools(
         `Click in the active window with foreground pointer input, which brings the window to front and moves the pointer. ${APPROVAL_NOTE}`,
       input: {
         element_id: z.string().describe('Element id from the latest cua_observe; mutually exclusive with x/y.').optional(),
-        x: z.number().describe('Horizontal point in the latest screenshot pixel coordinates; requires y.').optional(),
-        y: z.number().describe('Vertical point in the latest screenshot pixel coordinates; requires x.').optional(),
+        x: z.number().describe('Horizontal point in the screenshot pixel coordinates; requires y.').optional(),
+        y: z.number().describe('Vertical point in the screenshot pixel coordinates; requires x.').optional(),
+        capture_id: z.string().describe('Optional capture id from a previous cua_screenshot (must belong to the active window); defaults to the latest screenshot.').optional(),
         button: buttonParam.optional(),
         count: z.number().describe('Number of clicks (1-3, default 1).').optional(),
         modifiers: z.array(z.enum(['ctrl', 'shift', 'alt', 'win'])).describe('Modifier keys held during the click.').optional(),
@@ -316,6 +350,7 @@ export function buildComputerUseTools(
               elementId: args.element_id,
               x: args.x,
               y: args.y,
+              captureId: args.capture_id,
               button: args.button,
               count: args.count,
               modifiers: args.modifiers,
@@ -331,11 +366,13 @@ export function buildComputerUseTools(
       description: `Drag in the active window with foreground pointer input. ${APPROVAL_NOTE}`,
       input: {
         from_element_id: z.string().describe('Element id from the latest cua_observe for the drag start.').optional(),
-        from_x: z.number().describe('Start x in the latest screenshot pixel coordinates; requires from_y.').optional(),
-        from_y: z.number().describe('Start y in the latest screenshot pixel coordinates; requires from_x.').optional(),
+        from_x: z.number().describe('Start x in the screenshot pixel coordinates; requires from_y.').optional(),
+        from_y: z.number().describe('Start y in the screenshot pixel coordinates; requires from_x.').optional(),
+        from_capture_id: z.string().describe('Optional capture id for the drag start point; defaults to the latest screenshot.').optional(),
         to_element_id: z.string().describe('Element id from the latest cua_observe for the drag end.').optional(),
-        to_x: z.number().describe('End x in the latest screenshot pixel coordinates; requires to_y.').optional(),
-        to_y: z.number().describe('End y in the latest screenshot pixel coordinates; requires to_x.').optional(),
+        to_x: z.number().describe('End x in the screenshot pixel coordinates; requires to_y.').optional(),
+        to_y: z.number().describe('End y in the screenshot pixel coordinates; requires to_x.').optional(),
+        to_capture_id: z.string().describe('Optional capture id for the drag end point; defaults to the latest screenshot.').optional(),
         button: buttonParam.optional(),
         duration_ms: z.number().describe('Drag duration in milliseconds (50-5000, default 400).').optional(),
       },
@@ -349,9 +386,11 @@ export function buildComputerUseTools(
               fromElementId: args.from_element_id,
               fromX: args.from_x,
               fromY: args.from_y,
+              fromCaptureId: args.from_capture_id,
               toElementId: args.to_element_id,
               toX: args.to_x,
               toY: args.to_y,
+              toCaptureId: args.to_capture_id,
               button: args.button,
               durationMs: args.duration_ms,
             })
@@ -377,8 +416,9 @@ export function buildComputerUseTools(
         dx: z.number().describe('Horizontal notches (positive scrolls right, -50..50); at least one of dx or dy must be non-zero.').optional(),
         dy: z.number().describe('Vertical notches (positive scrolls down, -50..50); at least one of dx or dy must be non-zero.').optional(),
         at_element_id: z.string().describe('Element id from the latest cua_observe to scroll over.').optional(),
-        at_x: z.number().describe('X in the latest screenshot pixel coordinates; requires at_y.').optional(),
-        at_y: z.number().describe('Y in the latest screenshot pixel coordinates; requires at_x.').optional(),
+        at_x: z.number().describe('X in the screenshot pixel coordinates; requires at_y.').optional(),
+        at_y: z.number().describe('Y in the screenshot pixel coordinates; requires at_x.').optional(),
+        at_capture_id: z.string().describe('Optional capture id for the scroll point; defaults to the latest screenshot.').optional(),
       },
       handler: async (args: ScrollToolArgs, ctx) =>
         run(
@@ -392,6 +432,7 @@ export function buildComputerUseTools(
               atElementId: args.at_element_id,
               atX: args.at_x,
               atY: args.at_y,
+              atCaptureId: args.at_capture_id,
             })
             return {
               result: {

@@ -44,6 +44,11 @@ describe.skipIf(!available)('CuaHelper.exe integration', () => {
       expect(info.capabilities.uia).toBe(true)
       expect(['wgc', 'printWindow']).toContain(info.capabilities.capture)
       expect(info.capabilities.windowMetadata).toBe(true)
+      expect(info.capabilities.captureBackends?.printWindow).toBe(true)
+      expect(Array.isArray(info.capabilities.uiaPatterns)).toBe(true)
+      expect(info.capabilities.metadata?.ownerWindow).toBe(true)
+      expect(typeof info.environment?.sessionId).toBe('number')
+      expect(typeof info.environment?.elevated).toBe('boolean')
 
       const pong = await client.call<{ pong: boolean; pid: number }>('ping')
       expect(pong.pong).toBe(true)

@@ -50,6 +50,17 @@ export interface CuaHelperCapabilities {
   capture: string
   input: string
   windowMetadata?: boolean
+  captureBackends?: { wgc?: boolean; printWindow?: boolean }
+  uiaPatterns?: string[]
+  inputForegroundOnly?: boolean
+  metadata?: { aumid?: boolean; packageFamily?: boolean; ownerWindow?: boolean }
+}
+
+export interface CuaHelperEnvironment {
+  sessionId?: number
+  integrity?: string
+  elevated?: boolean
+  interactiveDesktop?: boolean
 }
 
 export interface CuaHelperLimits {
@@ -67,6 +78,7 @@ export interface CuaHelperHelloResult {
   arch: string
   osBuild: number
   capabilities: CuaHelperCapabilities
+  environment?: CuaHelperEnvironment
   limits: CuaHelperLimits
 }
 
@@ -500,6 +512,9 @@ export class CuaHelperClient {
     const osBuild = requirePositiveNumberField(hello, 'osBuild', 'osBuild')
     const capabilities = requireRecordField(hello, 'capabilities', 'capabilities')
     const limits = requireRecordField(hello, 'limits', 'limits')
+    const captureBackends = asRecord(capabilities.captureBackends)
+    const metadata = asRecord(capabilities.metadata)
+    const environment = asRecord(hello.environment)
     return {
       protocol,
       name,
@@ -515,7 +530,44 @@ export class CuaHelperClient {
         ...(typeof capabilities.windowMetadata === 'boolean'
           ? { windowMetadata: capabilities.windowMetadata }
           : {}),
+        ...(typeof captureBackends?.wgc === 'boolean' || typeof captureBackends?.printWindow === 'boolean'
+          ? {
+              captureBackends: {
+                ...(typeof captureBackends.wgc === 'boolean' ? { wgc: captureBackends.wgc } : {}),
+                ...(typeof captureBackends.printWindow === 'boolean' ? { printWindow: captureBackends.printWindow } : {}),
+              },
+            }
+          : {}),
+        ...(Array.isArray(capabilities.uiaPatterns)
+          ? { uiaPatterns: capabilities.uiaPatterns.filter((item): item is string => typeof item === 'string') }
+          : {}),
+        ...(typeof capabilities.inputForegroundOnly === 'boolean'
+          ? { inputForegroundOnly: capabilities.inputForegroundOnly }
+          : {}),
+        ...(typeof metadata?.aumid === 'boolean' || typeof metadata?.packageFamily === 'boolean' || typeof metadata?.ownerWindow === 'boolean'
+          ? {
+              metadata: {
+                ...(typeof metadata.aumid === 'boolean' ? { aumid: metadata.aumid } : {}),
+                ...(typeof metadata.packageFamily === 'boolean' ? { packageFamily: metadata.packageFamily } : {}),
+                ...(typeof metadata.ownerWindow === 'boolean' ? { ownerWindow: metadata.ownerWindow } : {}),
+              },
+            }
+          : {}),
       },
+      ...(environment
+        ? {
+            environment: {
+              ...(typeof environment.sessionId === 'number' && Number.isFinite(environment.sessionId)
+                ? { sessionId: environment.sessionId }
+                : {}),
+              ...(typeof environment.integrity === 'string' ? { integrity: environment.integrity } : {}),
+              ...(typeof environment.elevated === 'boolean' ? { elevated: environment.elevated } : {}),
+              ...(typeof environment.interactiveDesktop === 'boolean'
+                ? { interactiveDesktop: environment.interactiveDesktop }
+                : {}),
+            },
+          }
+        : {}),
       limits: {
         maxRequestBytes: requirePositiveNumberField(limits, 'maxRequestBytes', 'limits.maxRequestBytes'),
         maxResponseBytes: requirePositiveNumberField(limits, 'maxResponseBytes', 'limits.maxResponseBytes'),

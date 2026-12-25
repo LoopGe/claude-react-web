@@ -103,10 +103,24 @@ or WebSocket hub. The frame type is the SDK's `GitSnapshotFrame`.
 interface PluginPanelServices {
   notify?(level: 'info' | 'success' | 'error', message: string): void
   watchGitSnapshot?(listener: (frame: GitSnapshotFrame) => void): () => void
+  /** Latest panel state published by this plugin via ctx.panelState.publish,
+   *  scoped to this plugin + declared panel + session. Optional: older hosts
+   *  lack the stream and the panel keeps its poll fallback. */
+  watchPanelState?(
+    pluginId: string,
+    panelId: string,
+    listener: (update: { revision: number; state: unknown }) => void,
+  ): () => void
   translate?(key: string, params?: Record<string, string | number>): string
   translatePlural?(base: string, count: number, params?: Record<string, string | number>): string
 }
 ```
+
+`watchPanelState` is the client half of plugin API 2.9's panel state stream:
+the service half calls `ctx.panelState.publish(panelId, sessionId, state)`
+with a JSON object (≤64 KiB; host rate-limits and assigns a monotonic
+`revision` per panel/session). The host never replays history — fetch the
+initial snapshot with `sessionRpc` on mount and reconcile on a revision gap.
 
 Every entry is optional so a plugin keeps working against an older host (with
 its own fallback, e.g. a local toast or a poll loop). `translate` /

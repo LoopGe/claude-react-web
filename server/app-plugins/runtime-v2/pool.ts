@@ -33,6 +33,11 @@ import type { NormalisedPermission } from '../../../shared/app-plugins/permissio
 import type { PluginManifest } from '../../../shared/app-plugins/manifest.js'
 import { resolvePluginContributions } from '../../../shared/app-plugins/manifest-validator.js'
 import { parseStatGridPayload, type StatGridPayload } from '../../../shared/app-plugins/widget.js'
+import {
+  PLUGIN_PANEL_STATE_BURST,
+  PLUGIN_PANEL_STATE_MAX_PER_MINUTE,
+  validatePanelStatePayload,
+} from '../../../shared/app-plugins/panel-state.js'
 import type {
   CliAccountHandle,
   CliAccountRegistration,
@@ -90,6 +95,58 @@ export interface RuntimePoolOptions {
   /** A plugin pushed a widget payload. The manager forwards it to the event
    *  bus exactly like the v1 `app.event` notification. */
   onWidgetEvent?: (pluginId: string, widgetId: string, payload: StatGridPayload) => void
+  /** A plugin published the latest state for one of its declared panels and a
+   *  session (already validated and host-revisioned). */
+  onPanelState?: (pluginId: string, panelId: string, sessionId: string, revision: number, state: unknown) => void
+}
+
+/** Build the `ctx.panelState.publish` sink for one activation. Mirrors the
+ *  widget sink's ownership + rate checks: only this manifest's declared panels
+ *  are accepted, payloads must be JSON objects within the shared byte cap,
+ *  and a bounded token window drops bursts without crashing the plugin. The
+ *  host owns the per-panel/session revision so panels can detect gaps. */
+export function createPanelStateSink(
+  pluginId: string,
+  declaredPanelIds: readonly string[],
+  emit: (pluginId: string, panelId: string, sessionId: string, revision: number, state: unknown) => void,
+): { publish(panelId: string, sessionId: string, state: unknown): void } {
+  const declared = new Set(declaredPanelIds)
+  const revisions = new Map<string, number>()
+  let stamps: number[] = []
+  return {
+    publish(panelId, sessionId, state) {
+      if (typeof panelId !== 'string' || panelId.length === 0) {
+        log.warn(`[${pluginId}] dropped panel state with an empty panelId`)
+        return
+      }
+      const localId = panelId.startsWith(`${pluginId}.`) ? panelId.slice(pluginId.length + 1) : panelId
+      if (!declared.has(localId)) {
+        log.warn(`[${pluginId}] dropped panel state for undeclared panel '${String(panelId)}'`)
+        return
+      }
+      if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        log.warn(`[${pluginId}] dropped panel state with an empty sessionId`)
+        return
+      }
+      const checked = validatePanelStatePayload(state)
+      if (!checked.ok) {
+        log.warn(`[${pluginId}] dropped panel state for '${localId}': ${checked.error}`)
+        return
+      }
+      const now = Date.now()
+      stamps = stamps.filter((t) => now - t < 60_000)
+      const burst = stamps.filter((t) => now - t < 10_000)
+      if (stamps.length >= PLUGIN_PANEL_STATE_MAX_PER_MINUTE || burst.length >= PLUGIN_PANEL_STATE_BURST) {
+        log.warn(`[${pluginId}] panel state budget exhausted; dropping '${localId}'`)
+        return
+      }
+      stamps.push(now)
+      const key = `${localId}\u0000${sessionId}`
+      const revision = (revisions.get(key) ?? 0) + 1
+      revisions.set(key, revision)
+      emit(pluginId, localId, sessionId, revision, state)
+    },
+  }
 }
 
 /** Build the `ctx.widgets.update` sink for one activation.
@@ -213,6 +270,11 @@ export class InProcessRuntimePool {
         record.id,
         manifest.contributes?.widgets?.map((w) => w.id) ?? [],
         this.opts.onWidgetEvent ?? (() => {}),
+      )
+      const panelState = createPanelStateSink(
+        record.id,
+        manifest.contributes?.panels?.map((panel) => panel.id) ?? [],
+        this.opts.onPanelState ?? (() => {}),
       )
       const tools = {
         z: zod as unknown as typeof import('zod'),
@@ -338,6 +400,15 @@ export class InProcessRuntimePool {
                 return
               }
               widgets.update(widgetId, payload)
+            },
+          },
+          panelState: {
+            publish(panelId, sessionId, state) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] panel state for '${panelId}' published after teardown; ignored`)
+                return
+              }
+              panelState.publish(panelId, sessionId, state)
             },
           },
           sessionBadges: {

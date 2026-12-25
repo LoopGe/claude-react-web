@@ -47,6 +47,7 @@ function baseCtx(
       refresh: () => {},
     },
     widgets: { update: deny },
+    panelState: { publish: deny },
     sessionBadges: { set: deny, clear: deny },
     mcpServers: { register: deny },
     cliAccounts: { register: deny },

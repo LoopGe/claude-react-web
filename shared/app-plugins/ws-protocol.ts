@@ -1,10 +1,10 @@
 // WebSocket frame shapes for App Plugin state sync and plugin-pushed events.
 //
-// v1 adds exactly FOUR new server→client frame kinds (per the cut-down
-// review decision — there is no *generic* `app-plugin-event` tunnel;
-// plugins do not push arbitrary cross-tab messages. The one exception is
-// `WsAppPluginEvent`, which carries narrow widget payloads (pluginId +
-// widgetId + StatGridPayload) from plugin background code to the UI).
+// The original cut-down decision allowed no generic `app-plugin-event` tunnel;
+// the two narrow exceptions are: `WsAppPluginEvent` (stat-grid widget payloads)
+// and `WsAppPluginPanelState` (latest panel state for one of the plugin's own
+// declared panels + a session; host-validated, size- and rate-limited,
+// latest-wins — no history, no cross-plugin delivery).
 // These are added to the canonical closed union in shared/ws-protocol.ts
 // during Stage B1 wiring, then aliased in server/ws-protocol.ts and
 // src/ws-types.ts.
@@ -59,8 +59,21 @@ export interface WsAppPluginEvent {
   payload: StatGridPayload
 }
 
+/** Latest state snapshot for one declared plugin panel in one session.
+ *  Narrow by design: the host assigns `revision`, validates the panel/session
+ *  and payload size, and rate-limits publishes. */
+export interface WsAppPluginPanelState {
+  kind: 'app-plugin-panel-state'
+  pluginId: string
+  panelId: string
+  sessionId: string
+  revision: number
+  state: unknown
+}
+
 export type AppPluginWsFrame =
   | WsAppPluginsSnapshot
   | WsAppPluginStateChanged
   | WsAppPluginContributionsChanged
   | WsAppPluginEvent
+  | WsAppPluginPanelState

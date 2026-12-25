@@ -19,6 +19,14 @@ export type AppPluginEvent =
   | { kind: 'state-changed'; plugin: AppPluginClientInfo }
   | { kind: 'contributions-changed'; pluginId: string; contributions: ResolvedPluginContributions }
   | { kind: 'plugin-event'; pluginId: string; widgetId: string; payload: StatGridPayload }
+  | {
+      kind: 'panel-state'
+      pluginId: string
+      panelId: string
+      sessionId: string
+      revision: number
+      state: unknown
+    }
 
 export interface AppPluginBroadcaster {
   /** One subscription per WS connection. Snapshot is emitted as the first
@@ -103,6 +111,19 @@ export class AppPluginEventBus implements AppPluginBroadcaster {
   emitPluginEvent(pluginId: string, widgetId: string, payload: StatGridPayload): void {
     this.latestPayloads.set(`${pluginId}:${widgetId}`, { pluginId, widgetId, payload })
     const ev: AppPluginEvent = { kind: 'plugin-event', pluginId, widgetId, payload }
+    for (const sub of this.subscribers.values()) sub.push(ev)
+  }
+
+  /** Broadcast the latest state for one declared panel + session. Not cached:
+   *  a panel fetches its initial snapshot over sessionRpc on mount. */
+  emitPanelState(
+    pluginId: string,
+    panelId: string,
+    sessionId: string,
+    revision: number,
+    state: unknown,
+  ): void {
+    const ev: AppPluginEvent = { kind: 'panel-state', pluginId, panelId, sessionId, revision, state }
     for (const sub of this.subscribers.values()) sub.push(ev)
   }
 

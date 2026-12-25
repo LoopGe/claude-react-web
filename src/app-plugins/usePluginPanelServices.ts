@@ -59,10 +59,31 @@ export function usePluginPanelServices(sessionId: string): PluginPanelServices {
     [hub, sessionId],
   )
 
+  const watchPanelState = useCallback(
+    (
+      pluginId: string,
+      panelId: string,
+      listener: (update: { revision: number; state: unknown }) => void,
+    ) => {
+      if (!hub) return () => {}
+      return hub.addListener((frame) => {
+        if (
+          frame.kind === 'app-plugin-panel-state'
+          && frame.pluginId === pluginId
+          && frame.panelId === panelId
+          && frame.sessionId === sessionId
+        ) {
+          listener({ revision: frame.revision, state: frame.state })
+        }
+      })
+    },
+    [hub, sessionId],
+  )
+
   return useMemo(
     () => (hub
-      ? { ...translateServices, notify, watchGitSnapshot }
+      ? { ...translateServices, notify, watchGitSnapshot, watchPanelState }
       : { ...translateServices, notify }),
-    [hub, translateServices, notify, watchGitSnapshot],
+    [hub, translateServices, notify, watchGitSnapshot, watchPanelState],
   )
 }

@@ -44,6 +44,14 @@ export default definePlugin({
       maxScreenshotBytes: clampConfig(config[`${PLUGIN_ID}.maxScreenshotBytes`], 64 * 1024, 5 * 1024 * 1024, 4_718_592),
       storage: ctx.storage,
       log: ctx.log,
+      publishPanelState: (sessionId, state) => {
+        try {
+          const panelState = (ctx as { panelState?: { publish?: (panelId: string, sessionId: string, state: unknown) => void } }).panelState
+          panelState?.publish?.('computer-use', sessionId, state)
+        } catch (error) {
+          ctx.log.warn(`panel state publish failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      },
     })
     ctx.effect(() => () => service.dispose(), 'computer-use helper')
     ctx.commands.register('rpc', createComputerUseRpc(service))

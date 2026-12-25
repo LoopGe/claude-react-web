@@ -27,6 +27,22 @@ describe('AppPluginEventBus.emitPluginEvent', () => {
     a.unsubscribe()
     b.unsubscribe()
   })
+
+  it('fans panel-state out with the host revision and no replay cache', async () => {
+    const bus = new AppPluginEventBus()
+    const sub = bus.subscribeAppPlugins()
+    const events: unknown[] = []
+    const collect = (async () => {
+      for await (const ev of sub.iterable) {
+        events.push(ev)
+        if ((ev as { kind?: string }).kind === 'panel-state') return
+      }
+    })()
+    bus.emitPanelState('p1', 'panel', 'sess-1', 3, { ok: true })
+    await collect
+    expect(events).toContainEqual({ kind: 'panel-state', pluginId: 'p1', panelId: 'panel', sessionId: 'sess-1', revision: 3, state: { ok: true } })
+    sub.unsubscribe()
+  })
 })
 
 describe('AppPluginEventBus widget payload replay', () => {
