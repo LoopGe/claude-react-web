@@ -109,13 +109,13 @@ describe.runIf(enabled)('Windows ACL sandbox end to end', () => {
     expect(existsSync(join(dir, '..', 'escape.txt'))).toBe(false)
   }, 60_000)
 
-  it('kills the runner process tree when the tool times out', async () => {
+  it('promotes a timed-out sandboxed command and reaps its process tree on teardown', async () => {
     const command = "$PID | Set-Content -Path 'child.pid'; Start-Sleep -Seconds 30"
     const { dir, frames } = await runTurn(
       [toolTurn('ps-timeout', 'PowerShell', { command, timeout_ms: 5000 }), textTurn('done')],
       'PowerShell', { command, timeout_ms: 5000 },
     )
-    expect(JSON.stringify(frames)).toContain('timed out after 5000ms')
+    expect(JSON.stringify(frames)).toContain('Command still running after 5000ms')
     const pid = Number((await readFile(join(dir, 'child.pid'), 'utf8')).trim())
     expect(Number.isInteger(pid)).toBe(true)
     await vi.waitFor(() => {

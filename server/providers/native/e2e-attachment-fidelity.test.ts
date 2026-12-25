@@ -98,7 +98,7 @@ beforeEach(async () => {
     nativeAutoCompact: true,
   })
   vi.mocked(callAnthropicMessagesDetailed).mockReset()
-  vi.mocked(callAnthropicMessagesDetailed).mockResolvedValue({ text: 'COMPACT SUMMARY' })
+  vi.mocked(callAnthropicMessagesDetailed).mockResolvedValue({ text: compactSummary('COMPACT SUMMARY') })
 })
 
 afterEach(async () => {
@@ -127,6 +127,12 @@ async function makeWritable(path: string): Promise<void> {
     if (entry.isDirectory()) await makeWritable(child)
     else await chmod(child, 0o600).catch(() => undefined)
   }
+}
+
+/** Summaries must carry a required template heading past the compact-summary
+ *  template guard; keep the fixture's marker text intact for assertions. */
+function compactSummary(marker: string): string {
+  return `## Objective\n- ${marker}`
 }
 
 function textTurn(text: string): CanonicalEvent[] {
@@ -512,7 +518,7 @@ describe('native attachment fidelity end to end', () => {
     let manualInput: unknown
     vi.mocked(callAnthropicMessagesDetailed).mockImplementationOnce(async (options) => {
       manualInput = structuredClone(options.userContent)
-      return { text: 'MANUAL ATTACHMENT SUMMARY' }
+      return { text: compactSummary('MANUAL ATTACHMENT SUMMARY') }
     })
     const manual = await resumed.sm.compact(id)
     expect(manual.id).not.toBe(id)
@@ -540,7 +546,7 @@ describe('native attachment fidelity end to end', () => {
     let autoInput: unknown
     vi.mocked(callAnthropicMessagesDetailed).mockImplementationOnce(async (options) => {
       autoInput = structuredClone(options.userContent)
-      return { text: 'AUTO ATTACHMENT SUMMARY' }
+      return { text: compactSummary('AUTO ATTACHMENT SUMMARY') }
     })
     resumed.scripts.push(highUsageTurn('AUTO TRIGGER DONE', 100_000))
     await sendAndWait(resumed, fork.id, forkSeen.frames, 'trigger auto compact')
@@ -764,7 +770,7 @@ describe('native attachment fidelity end to end', () => {
     await waitForDiskMarker(fx, id, 'BEFORE FAILED COMPACT')
     const historyBefore = structuredClone(fx.sm.getHistory(id))
 
-    vi.mocked(callAnthropicMessagesDetailed).mockResolvedValueOnce({ text: '   ' })
+    vi.mocked(callAnthropicMessagesDetailed).mockResolvedValue({ text: '   ' })
     await expect(fx.sm.compact(id)).rejects.toThrow(/empty/i)
     expect(fx.sm.get(id)).toBeDefined()
     expect(fx.sm.getHistory(id)).toEqual(historyBefore)
@@ -781,7 +787,7 @@ describe('native attachment fidelity end to end', () => {
       vi.spyOn(durable, 'seedCompactSummary').mockRejectedValueOnce(new Error('seed flush failed'))
       return handle
     })
-    vi.mocked(callAnthropicMessagesDetailed).mockResolvedValueOnce({ text: 'SEED THAT MUST NOT PUBLISH' })
+    vi.mocked(callAnthropicMessagesDetailed).mockResolvedValueOnce({ text: compactSummary('SEED THAT MUST NOT PUBLISH') })
     await expect(fx.sm.compact(id)).rejects.toThrow('seed flush failed')
     expect(ghostId).toBeDefined()
     expect(fx.sm.list().map((session) => session.id)).toEqual([id])
