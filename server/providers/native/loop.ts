@@ -35,6 +35,7 @@ import type { HookDecision, HookEvent } from './hooks/types.js'
 import type { HookDispatchContext } from './hooks/engine.js'
 import { isPlainObject } from '../../../shared/type-guards.js'
 import { isImageRefBlock } from '../../../shared/image-attachment.js'
+import { SliceBudget } from '../../cooperative-yield.js'
 
 /** The loop's live emission union: the core frame language plus a first-class
  *  tool result. Tool results travel as a ToolResultMessage (the host adapter's
@@ -470,10 +471,12 @@ export async function runTurn(
     let requestStartedAt = Date.now()
     let firstTokenAt: number | null = null
     let yieldedAny = false
+    const streamBudget = new SliceBudget()
     try {
       for await (const ev of deps.stream({
         model, system: deps.system, tools: deps.tools, messages: history, signal,
       })) {
+        await streamBudget.beforeWork()
         yieldedAny = true
         // Mid-stream round replay: the wire layer dropped the response after
         // yielding some events and re-issued the request, signalling rewind.

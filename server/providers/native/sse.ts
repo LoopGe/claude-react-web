@@ -1,6 +1,8 @@
 // server/providers/native/sse.ts
 /** Minimal SSE parser: yields `{ event, data }` pairs from a byte stream.
  *  Handles CRLF, comment lines, and events split across chunks. */
+import { SliceBudget } from '../../cooperative-yield.js'
+
 export interface SseEvent {
   event: string
   data: unknown
@@ -15,6 +17,7 @@ export interface SseStreamOptions {
 
 export async function* parseSseStream(body: ReadableStream<Uint8Array>, opts?: SseStreamOptions): AsyncIterable<SseEvent> {
   const decoder = new TextDecoder()
+  const sliceBudget = new SliceBudget()
   // Read via getReader()/read() rather than `for await (… of body)`: the DOM-lib
   // ReadableStream (this module is pulled into the browser tsconfig through a
   // src test's transitive import) has no [Symbol.asyncIterator], so the async
@@ -46,6 +49,7 @@ export async function* parseSseStream(body: ReadableStream<Uint8Array>, opts?: S
               if (opts?.rawSentinels?.includes(raw)) data = raw
               else throw new Error('invalid sse data')
             }
+            await sliceBudget.beforeWork()
             yield { event: eventName, data }
           }
           eventName = ''

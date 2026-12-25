@@ -16,6 +16,7 @@ import { mutatingToolUseId, scheduleGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { parseAckAgentId } from './subagent-watcher.js'
 import { patchSessionMeta, touchSessionMeta } from './session-meta.js'
+import { SliceBudget } from './cooperative-yield.js'
 
 /** Anchored signature of an async/background subagent launch ack (the
  *  tool_result content the CLI returns immediately for a run_in_background
@@ -490,8 +491,10 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
     // server is running; this only affects a clean shutdown where nothing
     // else keeps the loop alive. Cleared in the finally block below.
     idleTimer.unref?.()
+    const sliceBudget = new SliceBudget()
     try {
       while (true) {
+        await sliceBudget.beforeWork()
         nextStartedAt = Date.now()
         // Cold-start instrumentation anchor: first time the pump actually waits
         // on the CLI (the first iter.next() triggers the SDK to spawn the child
