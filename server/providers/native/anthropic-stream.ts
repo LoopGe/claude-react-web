@@ -314,7 +314,7 @@ export async function* streamAnthropicMessages(req: StreamRequest, onRetry: Retr
       let completed = false
       let rawEvents = 0
       try {
-        for await (const ev of parseSseStream(res.body)) {
+        for await (const ev of parseSseStream(res.body, { coalesceContentDeltas: true })) {
           rawEvents++
           const dataType = (ev.data as { type?: unknown } | null)?.type
           // Mid-stream failure ride an otherwise-200 stream as an `error`

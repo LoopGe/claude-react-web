@@ -4035,6 +4035,28 @@ describe('pump: model_refusal_fallback retraction hook', () => {
   })
 })
 
+describe('pump: stream_event fast path', () => {
+  it('fans out live deltas without touching the durable ring or derived updates', async () => {
+    const streamEvent = {
+      type: 'stream_event', uuid: 'se-fast', parent_tool_use_id: null,
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'x' } },
+    } as unknown as SDKMessage
+    const { session, broadcasts, pluginBroadcasts } = makePumpSession([streamEvent])
+    session.runtime.turn.autoInterruptedAt = 123
+    const onDurableMessage = vi.fn()
+    const refreshSessionStats = vi.fn()
+    await pump(session, makePumpDeps({ onDurableMessage, refreshSessionStats }))
+    expect(broadcasts).toEqual([streamEvent])
+    expect(pluginBroadcasts).toEqual([streamEvent])
+    expect(session.runtime.transcript.history).toHaveLength(0)
+    expect(onDurableMessage).not.toHaveBeenCalled()
+    expect(refreshSessionStats).not.toHaveBeenCalled()
+    expect((streamEvent as { receivedAt?: number }).receivedAt).toEqual(expect.any(Number))
+    expect(session.meta.lastActivityAt).toBeGreaterThan(0)
+    expect(session.runtime.turn.autoInterruptedAt).toBeUndefined()
+  })
+})
+
 describe('pump: session stats refresh trigger', () => {
   const streamEvent = {
     type: 'stream_event', uuid: 'se-1', parent_tool_use_id: null,

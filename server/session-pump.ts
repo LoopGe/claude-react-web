@@ -525,6 +525,30 @@ export async function pump(session: Session, deps: PumpDeps): Promise<void> {
         }
         lastNextResolvedAt = resolvedAt
         const msg = step.value
+        // Fast path for high-frequency ephemeral stream deltas. They have a
+        // fixed contract: live-only (never the history ring / seq store), no
+        // task, hook, command or result side effects, and always broadcast to
+        // live subscribers. Skip the generic per-message preamble (origin
+        // classification, command/hook detection, debug/trace formatting,
+        // usage derivation) while preserving the observable effects the full
+        // path had: activity timestamp, receivedAt stamp, auto-interrupt mark
+        // clear, and the subscriber + plugin fan-out.
+        if (msg.type === 'stream_event') {
+          touchSessionMeta(session.meta)
+          session.runtime.turn.autoInterruptedAt = undefined
+          stampReceivedAt(msg)
+          const fanoutStart = performance.now()
+          for (const sub of session.runtime.channels.subscribers.values()) {
+            try { sub.push(msg) } catch { /* subscriber dead — skip */ }
+          }
+          for (const sub of session.runtime.channels.pluginSubscribers.values()) {
+            try { sub.push(msg) } catch { /* subscriber dead — skip */ }
+          }
+          metrics.observe('ws_fanout_ms', performance.now() - fanoutStart)
+          metrics.count('pump_stream_event_total')
+          msgCount++
+          continue
+        }
         const msgSubtype = (msg as unknown as { subtype?: string }).subtype
         if (msg.type === 'system' && msgSubtype === 'compact_boundary') pendingCompactSummary = true
         // Null-parent user frames are classified by ORIGIN below

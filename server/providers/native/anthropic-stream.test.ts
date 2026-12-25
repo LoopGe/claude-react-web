@@ -112,6 +112,26 @@ describe('streamAnthropicMessages translation', () => {
     ])
   })
 
+  it('coalesces same-chunk adjacent deltas into one canonical delta', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseSingleChunk(
+      MS
+      + CBS
+      + 'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hel"}}\n\n'
+      + 'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}\n\n'
+      + CBE
+      + MDELTA,
+    )))
+    const out = []
+    for await (const ev of streamAnthropicMessages(baseReq, async () => {})) out.push(ev)
+    expect(out).toEqual([
+      { kind: 'message_start', usage: { input_tokens: 10, output_tokens: 1 }, raw: { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } } },
+      { kind: 'block_start', index: 0, block: { type: 'text' }, raw: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+      { kind: 'block_delta', index: 0, delta: { type: 'text', text: 'hello' }, raw: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hello' } } },
+      { kind: 'block_end', index: 0, raw: { type: 'content_block_stop', index: 0 } },
+      { kind: 'message_end', stopReason: 'end_turn', usage: { output_tokens: 5 }, raw: { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } } },
+    ])
+  })
+
   it('carries redacted_thinking data at block start', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
       sseResponse([
@@ -451,6 +471,17 @@ const CBD = 'event: content_block_delta\ndata: {"type":"content_block_delta","in
 const CBE = 'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
 const MDELTA = 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}\n\n'
 const FULL = [MS, CBS, CBD, CBE, MDELTA]
+
+/** Build a response whose body arrives as one encoded SSE chunk. */
+function sseSingleChunk(text: string): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(new TextEncoder().encode(text))
+      c.close()
+    },
+  })
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+}
 
 /** Drive a fake-timer-paced stream consumer to completion, advancing the
  *  retry backoff between attempts. */
