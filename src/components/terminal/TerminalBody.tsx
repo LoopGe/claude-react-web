@@ -37,36 +37,44 @@ import { useT } from '../../i18n/useT'
 import { isMacClient } from '../../utils/client-platform'
 import { TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS, TERMINAL_SCROLLBACK } from '../../../shared/terminal.js'
 import { resolveTerminalClipboardIntent } from './terminal-clipboard'
+import { createThemeColorProbe, disposeThemeColorProbe, resolveThemeColor } from './terminal-theme'
 import { TerminalContextMenu, type TerminalMenuState } from './TerminalContextMenu'
 
 /** Map the app's --term-* tokens (terminal.css, defined in both themes) onto
  *  xterm's ITheme. bg/fg/cursor/selection alias the live app tokens, so the
- *  computed value already reflects the active theme + accent. */
+ *  resolved value already reflects the active theme + accent. Colours are
+ *  resolved to rgb()/rgba() first: xterm's parser rejects color-mix() and
+ *  silently falls back to its defaults (an invisible selection on light). */
 function readTerminalTheme(): ITheme {
   const cs = getComputedStyle(document.documentElement)
-  const v = (name: string) => cs.getPropertyValue(name).trim()
-  return {
-    background: v('--term-bg'),
-    foreground: v('--term-fg'),
-    cursor: v('--term-cursor'),
-    cursorAccent: v('--term-cursor-accent'),
-    selectionBackground: v('--term-selection'),
-    black: v('--term-black'),
-    red: v('--term-red'),
-    green: v('--term-green'),
-    yellow: v('--term-yellow'),
-    blue: v('--term-blue'),
-    magenta: v('--term-magenta'),
-    cyan: v('--term-cyan'),
-    white: v('--term-white'),
-    brightBlack: v('--term-bright-black'),
-    brightRed: v('--term-bright-red'),
-    brightGreen: v('--term-bright-green'),
-    brightYellow: v('--term-bright-yellow'),
-    brightBlue: v('--term-bright-blue'),
-    brightMagenta: v('--term-bright-magenta'),
-    brightCyan: v('--term-bright-cyan'),
-    brightWhite: v('--term-bright-white'),
+  const probe = createThemeColorProbe()
+  try {
+    const v = (name: string) => resolveThemeColor(probe, cs, name)
+    return {
+      background: v('--term-bg'),
+      foreground: v('--term-fg'),
+      cursor: v('--term-cursor'),
+      cursorAccent: v('--term-cursor-accent'),
+      selectionBackground: v('--term-selection'),
+      black: v('--term-black'),
+      red: v('--term-red'),
+      green: v('--term-green'),
+      yellow: v('--term-yellow'),
+      blue: v('--term-blue'),
+      magenta: v('--term-magenta'),
+      cyan: v('--term-cyan'),
+      white: v('--term-white'),
+      brightBlack: v('--term-bright-black'),
+      brightRed: v('--term-bright-red'),
+      brightGreen: v('--term-bright-green'),
+      brightYellow: v('--term-bright-yellow'),
+      brightBlue: v('--term-bright-blue'),
+      brightMagenta: v('--term-bright-magenta'),
+      brightCyan: v('--term-bright-cyan'),
+      brightWhite: v('--term-bright-white'),
+    }
+  } finally {
+    disposeThemeColorProbe(probe)
   }
 }
 

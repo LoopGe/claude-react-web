@@ -97,6 +97,12 @@ its own keys so the advice can diverge). Copy failures reuse the global
 
 - Selection + Ctrl+C now copies and keeps the selection; Ctrl+C with no
   selection still interrupts the shell.
+- `terminal-theme.ts` resolves every `--term-*` token to `rgb()`/`rgba()`
+  before handing it to xterm. xterm's parser rejects `color-mix()` (the form of
+  `--term-selection` and, with surface alpha, `--bg`) and silently falls back
+  to its defaults — the default white-30% selection blends to white-on-white on
+  the light theme, making the highlight invisible. Verified against
+  `@xterm/xterm` 6.0.0 in Chromium; pinned by `terminal-theme.test.ts`.
 - Right-click (browser and Electron) opens the app menu; the browser's native
   textarea menu no longer appears over the terminal.
 - Unit-pinned in `terminal-clipboard.test.ts` (policy) and
