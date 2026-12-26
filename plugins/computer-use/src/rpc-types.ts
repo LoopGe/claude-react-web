@@ -31,6 +31,44 @@ export interface PanelPreviewRef {
   capturedAt: number
 }
 
+export interface Bounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Display a window was last observed/captured on (helper M5 additive field). */
+export interface MonitorInfo {
+  id: string
+  deviceName: string
+  bounds: Bounds
+  dpi: number
+  scale: number
+  primary: boolean
+}
+
+export interface WindowDisplayState {
+  dpi: number
+  monitor: MonitorInfo
+}
+
+/** Text-input state reported by the helper's typeText result. */
+export interface ImeState {
+  inputMode: string
+  keyboardLayout: string | null
+  imeOpen: boolean | null
+  imeLikely: boolean
+}
+
+/** Desktop monitor summary from the helper hello environment. */
+export interface PanelDisplayState {
+  monitors: number
+  primaryDpi: number
+  mixedDpi: boolean
+  monitorScales: number[]
+}
+
 export type CapabilityState = 'ready' | 'degraded' | 'unavailable' | 'unknown'
 
 export interface CapabilityDiagnostic {
@@ -48,6 +86,10 @@ export interface PanelHelperInfo {
   input: string
   interactiveDesktop: boolean
   maxImageSide: number
+  /** Windows DPI awareness mode reported by the helper (e.g. perMonitorV2). */
+  dpiAwareness?: string
+  /** Input modes supported by the helper (e.g. unicode text). */
+  inputModes?: string[]
 }
 
 export interface WatchRuleView {
@@ -79,6 +121,12 @@ export interface PanelStatus {
   activity: ActivityEntry[]
   diagnostics?: CapabilityDiagnostic[]
   rules?: WatchRuleView[]
+  /** Desktop monitor summary from the helper hello environment. */
+  display?: PanelDisplayState | null
+  /** Display the active window was last observed/captured on. */
+  windowDisplay?: WindowDisplayState | null
+  /** Latest text-input/IME state from a typeText call. */
+  ime?: ImeState | null
 }
 
 /** Panel stream state: same status shape without preview bytes. */

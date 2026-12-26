@@ -50,7 +50,16 @@ function helloResult(params = {}) {
     pid: process.pid,
     arch: 'x64',
     osBuild: 22631,
-    capabilities: { interactiveDesktop: true, uia: true, capture: 'printWindow', input: 'sendInput' },
+    capabilities: {
+      interactiveDesktop: true,
+      uia: true,
+      capture: 'printWindow',
+      input: 'sendInput',
+      ...(mode === 'extended' ? { dpiAwareness: 'perMonitorV2', inputModes: ['unicode'] } : {}),
+    },
+    ...(mode === 'extended'
+      ? { environment: { monitors: 2, primaryDpi: 96, mixedDpi: true, monitorScales: [1, 1.5] } }
+      : {}),
     limits: {
       maxRequestBytes: 1024 * 1024,
       maxResponseBytes,
@@ -149,6 +158,17 @@ function handle(message) {
     }
     case 'exitAfterReply':
       send({ id, ok: true, result: { bye: true } }, () => process.exit(0))
+      return
+    case 'errorDetails':
+      send({
+        id,
+        ok: false,
+        error: {
+          code: 'OWNED_MODAL_OPEN',
+          message: 'The window is blocked by a visible modal dialog w9; operate that dialog instead.',
+          details: { popupWindowId: 'w9' },
+        },
+      })
       return
     case 'shutdown':
       send({ id, ok: true, result: { closing: true } })

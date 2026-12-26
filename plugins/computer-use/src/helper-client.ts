@@ -54,6 +54,10 @@ export interface CuaHelperCapabilities {
   uiaPatterns?: string[]
   inputForegroundOnly?: boolean
   metadata?: { aumid?: boolean; packageFamily?: boolean; ownerWindow?: boolean }
+  /** Windows DPI awareness mode, e.g. "perMonitorV2". */
+  dpiAwareness?: string
+  /** Input modes the helper supports, e.g. ["unicode"]. */
+  inputModes?: string[]
 }
 
 export interface CuaHelperEnvironment {
@@ -61,6 +65,10 @@ export interface CuaHelperEnvironment {
   integrity?: string
   elevated?: boolean
   interactiveDesktop?: boolean
+  monitors?: number
+  primaryDpi?: number
+  mixedDpi?: boolean
+  monitorScales?: number[]
 }
 
 export interface CuaHelperLimits {
@@ -115,7 +123,9 @@ function toHelperError(value: unknown, fallbackCode: string, fallbackMessage: st
     const record = value as Record<string, unknown>
     const code = typeof record.code === 'string' && record.code.length > 0 ? record.code : fallbackCode
     const message = typeof record.message === 'string' && record.message.length > 0 ? record.message : fallbackMessage
-    return new CuaHelperError(code, message)
+    // Additive error details (M5): preserve structured context such as
+    // `popupWindowId` for OWNED_MODAL_OPEN when the helper sends it.
+    return new CuaHelperError(code, message, record.details)
   }
   return new CuaHelperError(fallbackCode, fallbackMessage)
 }
@@ -553,6 +563,12 @@ export class CuaHelperClient {
               },
             }
           : {}),
+        ...(typeof capabilities.dpiAwareness === 'string' && capabilities.dpiAwareness.length > 0
+          ? { dpiAwareness: capabilities.dpiAwareness }
+          : {}),
+        ...(Array.isArray(capabilities.inputModes)
+          ? { inputModes: capabilities.inputModes.filter((item): item is string => typeof item === 'string') }
+          : {}),
       },
       ...(environment
         ? {
@@ -564,6 +580,20 @@ export class CuaHelperClient {
               ...(typeof environment.elevated === 'boolean' ? { elevated: environment.elevated } : {}),
               ...(typeof environment.interactiveDesktop === 'boolean'
                 ? { interactiveDesktop: environment.interactiveDesktop }
+                : {}),
+              ...(typeof environment.monitors === 'number' && Number.isFinite(environment.monitors)
+                ? { monitors: environment.monitors }
+                : {}),
+              ...(typeof environment.primaryDpi === 'number' && Number.isFinite(environment.primaryDpi)
+                ? { primaryDpi: environment.primaryDpi }
+                : {}),
+              ...(typeof environment.mixedDpi === 'boolean' ? { mixedDpi: environment.mixedDpi } : {}),
+              ...(Array.isArray(environment.monitorScales)
+                ? {
+                    monitorScales: environment.monitorScales.filter(
+                      (item): item is number => typeof item === 'number' && Number.isFinite(item),
+                    ),
+                  }
                 : {}),
             },
           }

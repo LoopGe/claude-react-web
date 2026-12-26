@@ -5,6 +5,8 @@ import type {
   PluginPanelContext,
   PluginPanelMount,
 } from '@claude-react-web/plugin-api'
+import { en as enPluginPanels } from '../../../shared/i18n/dictionaries/en/pluginPanels.js'
+import { zh as zhPluginPanels } from '../../../shared/i18n/dictionaries/zh/pluginPanels.js'
 import clientModule from '../src/client.js'
 import type {
   PanelStatus,
@@ -665,4 +667,156 @@ describe('computer-use panel client', () => {
     })
   })
 
+  it('renders display and text-input info when present', async () => {
+    const { container } = setup(
+      baseStatus({
+        display: { monitors: 2, primaryDpi: 96, mixedDpi: true, monitorScales: [1, 1.5] },
+        windowDisplay: {
+          dpi: 144,
+          monitor: {
+            id: 'MON-A',
+            deviceName: 'DELL U2720Q',
+            bounds: { x: 0, y: 0, width: 3840, height: 2160 },
+            dpi: 144,
+            scale: 1.5,
+            primary: false,
+          },
+        },
+        ime: { inputMode: 'unicode', keyboardLayout: '00000409', imeOpen: true, imeLikely: true },
+      }),
+    )
+    await vi.waitFor(() => expect(container.textContent).toContain('DELL U2720Q'))
+    const info = container.querySelector<HTMLElement>('.cua-device-info')
+    expect(info?.hidden).toBe(false)
+    const displayLine = container.querySelector('.cua-display-line')?.textContent ?? ''
+    expect(displayLine).toBe('Display: monitor DELL U2720Q (MON-A) · scale 150% · 144 DPI · 2 monitors · mixed DPI')
+    const imeLine = container.querySelector('.cua-ime-line')?.textContent ?? ''
+    expect(imeLine).toBe('Text input: input mode unicode · IME open · keyboard 00000409')
+  })
+
+  it('renders display-only summaries and IME fallback states', async () => {
+    const displayOnly = setup(
+      baseStatus({
+        windowDisplay: null,
+        display: { monitors: 1, primaryDpi: 120, mixedDpi: false, monitorScales: [1.25] },
+        ime: { inputMode: 'unicode', keyboardLayout: null, imeOpen: false, imeLikely: false },
+      }),
+    )
+    await vi.waitFor(() => expect(displayOnly.container.textContent).toContain('Display:'))
+    expect(displayOnly.container.querySelector('.cua-display-line')?.textContent).toBe(
+      'Display: 1 monitor · scales 125% · primary 120 DPI',
+    )
+    expect(displayOnly.container.querySelector('.cua-ime-line')?.textContent).toBe(
+      'Text input: input mode unicode · IME closed',
+    )
+
+    const unknownIme = setup(
+      baseStatus({
+        ime: { inputMode: 'unicode', keyboardLayout: null, imeOpen: null, imeLikely: false },
+        windowDisplay: {
+          dpi: 96,
+          monitor: {
+            id: 'MON-C',
+            deviceName: 'MON-C',
+            bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+            dpi: 96,
+            scale: 1,
+            primary: true,
+          },
+        },
+      }),
+    )
+    await vi.waitFor(() => expect(unknownIme.container.textContent).toContain('MON-C'))
+    expect(unknownIme.container.querySelector('.cua-display-line')?.textContent).toBe(
+      'Display: monitor MON-C · scale 100% · primary · 96 DPI',
+    )
+    expect(unknownIme.container.querySelector('.cua-ime-line')?.textContent).toBe(
+      'Text input: input mode unicode · IME state unknown',
+    )
+  })
+
+  it('renders no display or IME block when the status omits them', async () => {
+    const { container } = setup(baseStatus())
+    await vi.waitFor(() => expect(container.textContent).toContain('Active window'))
+    expect(container.querySelector('.cua-device-info')?.hasAttribute('hidden')).toBe(true)
+    expect(container.querySelector('.cua-display-line')?.textContent).toBe('')
+    expect(container.querySelector('.cua-ime-line')?.textContent).toBe('')
+    const text = container.textContent ?? ''
+    expect(text).not.toContain('Display:')
+    expect(text).not.toContain('Text input:')
+  })
+
+  it('translates display and text-input labels through the host translator', async () => {
+    const translations: Record<string, string> = {
+      'cua.display.label': '显示',
+      'cua.display.monitorWithId': '显示器 {name}（{id}）',
+      'cua.display.scale': '缩放 {scale}%',
+      'cua.display.dpi': '{dpi} DPI',
+      'cua.display.mixed': '混合 DPI',
+      'cua.ime.label': '文本输入',
+      'cua.ime.inputMode': '输入模式 {mode}',
+      'cua.ime.open': '输入法已开启',
+    }
+    const { container } = setup(
+      baseStatus({
+        display: { monitors: 2, primaryDpi: 96, mixedDpi: true, monitorScales: [1, 1.5] },
+        windowDisplay: {
+          dpi: 144,
+          monitor: {
+            id: 'MON-A',
+            deviceName: 'DELL',
+            bounds: { x: 0, y: 0, width: 10, height: 10 },
+            dpi: 144,
+            scale: 1.5,
+            primary: false,
+          },
+        },
+        ime: { inputMode: 'unicode', keyboardLayout: null, imeOpen: true, imeLikely: false },
+      }),
+      (key, params) => {
+        const translated = translations[key]
+        if (!translated) return key
+        if (!params) return translated
+        return translated.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name: string) => {
+          const value = params[name]
+          return value === undefined ? match : String(value)
+        })
+      },
+    )
+    await vi.waitFor(() => expect(container.textContent).toContain('显示器 DELL（MON-A）'))
+    expect(container.querySelector('.cua-display-line')?.textContent).toContain(
+      '显示: 显示器 DELL（MON-A） · 缩放 150% · 144 DPI',
+    )
+    expect(container.querySelector('.cua-ime-line')?.textContent).toContain('文本输入: 输入模式 unicode · 输入法已开启')
+  })
+
+  it('defines every display and text-input key in both pluginPanels dictionaries', () => {
+    const keys = [
+      'cua.display.label',
+      'cua.display.monitor',
+      'cua.display.monitorWithId',
+      'cua.display.scale',
+      'cua.display.dpi',
+      'cua.display.primary',
+      'cua.display.monitorCountOne',
+      'cua.display.monitorCount',
+      'cua.display.primaryDpi',
+      'cua.display.scales',
+      'cua.display.mixed',
+      'cua.ime.label',
+      'cua.ime.inputMode',
+      'cua.ime.open',
+      'cua.ime.closed',
+      'cua.ime.unknown',
+      'cua.ime.keyboard',
+    ]
+    const en = enPluginPanels as Record<string, string>
+    const zh = zhPluginPanels as Record<string, string>
+    for (const key of keys) {
+      expect(typeof en[key], `en ${key}`).toBe('string')
+      expect(en[key]?.length, `en ${key}`).toBeGreaterThan(0)
+      expect(typeof zh[key], `zh ${key}`).toBe('string')
+      expect(zh[key]?.length, `zh ${key}`).toBeGreaterThan(0)
+    }
+  })
 })

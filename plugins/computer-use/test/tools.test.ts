@@ -8,6 +8,7 @@ import type {
   PluginToolDefinition,
 } from '@claude-react-web/plugin-api'
 import type {
+  CuaCall,
   PermissionDoc,
   PermissionStorage,
 } from '../src/app-permissions.js'
@@ -69,6 +70,23 @@ function memoryStorage(): PermissionStorage & { doc: () => PermissionDoc | undef
     },
     doc: () => raw as PermissionDoc | undefined,
   }
+}
+
+const monitorA = {
+  id: 'MON-A',
+  deviceName: '\\\\.\\DISPLAY1',
+  bounds: { x: 0, y: 0, width: 2560, height: 1440 },
+  dpi: 144,
+  scale: 1.5,
+  primary: true,
+}
+const monitorB = {
+  id: 'MON-B',
+  deviceName: '\\\\.\\DISPLAY2',
+  bounds: { x: 2560, y: 0, width: 1920, height: 1080 },
+  dpi: 96,
+  scale: 1,
+  primary: false,
 }
 
 function windowFixture(windowId: string, title: string, processName: string, executablePath: string) {
@@ -1368,4 +1386,517 @@ describe('Computer Use tools', () => {
     expect(service.listRules('sess-1').find((item) => item.id === rule.id)?.reason).toBe('revoked')
   })
 
+  it('tracks window display, IME state, and additive helper status fields', async () => {
+    const helper = new FakeHelper()
+    helper.running = true
+    helper.info = {
+      protocol: 1,
+      name: 'crw-cua-helper',
+      helperVersion: '0.4.0',
+      pid: 101,
+      arch: 'x64',
+      osBuild: 26300,
+      capabilities: {
+        interactiveDesktop: true,
+        uia: true,
+        capture: 'wgc',
+        input: 'sendInput',
+        inputForegroundOnly: true,
+        dpiAwareness: 'perMonitorV2',
+        inputModes: ['unicode'],
+      },
+      environment: {
+        sessionId: 1,
+        integrity: 'medium',
+        elevated: false,
+        interactiveDesktop: true,
+        monitors: 2,
+        primaryDpi: 96,
+        mixedDpi: true,
+        monitorScales: [1, 1.5],
+      },
+      limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
+    }
+    let obs = 0
+    helper.responses.observe = (params) => {
+      obs += 1
+      const base = {
+        snapshotId: `s${obs}`,
+        windowId: params.windowId,
+        title: params.windowId === 'w2' ? 'Second' : 'Editor',
+        elements: [{ elementId: 'e1', role: 'Window' }, { elementId: 'e2', role: 'Button' }],
+        nodeCount: 2,
+        truncated: false,
+      }
+      return params.windowId === 'w2' ? base : { ...base, dpi: 144, monitor: monitorA }
+    }
+    let shots = 0
+    helper.responses.screenshot = () => {
+      shots += 1
+      const background = shots > 1
+      return {
+        captureId: background ? 'c-bg' : 'c1',
+        windowId: 'w1',
+        mimeType: 'image/png',
+        data: 'aW1n',
+        pixelWidth: 400,
+        pixelHeight: 300,
+        windowWidth: 800,
+        windowHeight: 600,
+        scale: 0.5,
+        dpi: background ? 96 : 144,
+        monitor: background ? monitorB : monitorA,
+        capturedAt: shots,
+        preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 200, height: 150 },
+      }
+    }
+    let types = 0
+    helper.responses.typeText = () => {
+      types += 1
+      if (types === 1) {
+        return {
+          typed: 5,
+          inputMode: 'unicode',
+          keyboardLayout: '00000409',
+          imeOpen: true,
+          imeLikely: true,
+          hint: 'IME composition is not driven by direct text injection.',
+        }
+      }
+      return { typed: 2, inputMode: 'unicode', keyboardLayout: null, imeOpen: false, imeLikely: false, hint: '' }
+    }
+    const { service, call, helper: h } = setup({ helper })
+    const initial = service.status('sess-1')
+    expect(initial.helper).toMatchObject({ dpiAwareness: 'perMonitorV2', inputModes: ['unicode'] })
+    expect(initial.display).toEqual({ monitors: 2, primaryDpi: 96, mixedDpi: true, monitorScales: [1, 1.5] })
+    expect(initial.windowDisplay).toBeNull()
+    expect(initial.ime).toBeNull()
+    const initialDiags = initial.diagnostics ?? []
+    expect(initialDiags.find((item) => item.id === 'desktop')?.detail).toBe(
+      'Interactive desktop · 2 monitors (100%, 150%, mixed DPI)',
+    )
+    expect(initialDiags.find((item) => item.id === 'input')?.detail).toBe('sendInput (foreground only; unicode)')
+
+    await call('cua_observe', { window_id: 'w1' })
+    expect(service.status('sess-1').windowDisplay).toEqual({ dpi: 144, monitor: monitorA })
+
+    await call('cua_screenshot', {})
+    expect(service.status('sess-1').windowDisplay).toEqual({ dpi: 144, monitor: monitorA })
+
+    // Background preview-rule captures never change the active window's display state or captures.
+    const backgroundCall: CuaCall = {
+      sessionId: 'sess-1',
+      signal: new AbortController().signal,
+      approve: async () => ({ outcome: 'unavailable', reason: 'preview rules use existing grants' }),
+    }
+    await service.screenshot(backgroundCall, { windowId: 'w1', background: true })
+    expect(service.status('sess-1')).toMatchObject({
+      windowId: 'w1',
+      snapshotId: 's1',
+      captureId: 'c1',
+      windowDisplay: { dpi: 144, monitor: monitorA },
+    })
+    expect(h.last('screenshot').params).toEqual({ windowId: 'w1', preview: true })
+
+    const typed = await call('cua_type', { text: 'hello' })
+    expect(typed.isError).toBeFalsy()
+    expect(textOf(typed)).toBe('Typed 5 characters.\nIME composition is not driven by direct text injection.')
+    expect(service.status('sess-1').ime).toEqual({
+      inputMode: 'unicode',
+      keyboardLayout: '00000409',
+      imeOpen: true,
+      imeLikely: true,
+    })
+
+    const typedAgain = await call('cua_type', { text: 'hi' })
+    expect(textOf(typedAgain)).toBe('Typed 2 characters.')
+    expect(service.status('sess-1').ime).toEqual({
+      inputMode: 'unicode',
+      keyboardLayout: null,
+      imeOpen: false,
+      imeLikely: false,
+    })
+
+    // Switching targets clears display and IME state; the new target without fields stays null.
+    await call('cua_observe', { window_id: 'w2' })
+    expect(service.status('sess-1')).toMatchObject({
+      windowId: 'w2',
+      snapshotId: 's2',
+      windowDisplay: null,
+      ime: null,
+    })
+
+    // A helper restart clears every cached session target and display/IME state.
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_type', { text: 'hello' })
+    expect(service.status('sess-1').windowDisplay).toEqual({ dpi: 144, monitor: monitorA })
+    expect(service.status('sess-1').ime?.inputMode).toBe('unicode')
+    helper.info = { ...helper.info, pid: 102 }
+    expect(service.status('sess-1')).toMatchObject({
+      windowId: null,
+      windowDisplay: null,
+      ime: null,
+    })
+  })
+
+  it('formats monitor and input diagnostics for varied helper capabilities', () => {
+    const helper = new FakeHelper()
+    helper.running = true
+    helper.info = {
+      protocol: 1,
+      name: 'crw-cua-helper',
+      helperVersion: '0.4.0',
+      pid: 103,
+      arch: 'x64',
+      osBuild: 26300,
+      capabilities: {
+        interactiveDesktop: true,
+        uia: true,
+        capture: 'wgc',
+        input: 'sendInput',
+        inputForegroundOnly: false,
+        inputModes: ['unicode', 'keys'],
+      },
+      environment: {
+        interactiveDesktop: true,
+        monitors: 1,
+        primaryDpi: 120,
+        mixedDpi: false,
+        monitorScales: [1.25],
+      },
+      limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
+    }
+    const { service } = setup({ helper })
+    const status = service.status('sess-1')
+    expect(status.display).toEqual({ monitors: 1, primaryDpi: 120, mixedDpi: false, monitorScales: [1.25] })
+    const diags = status.diagnostics ?? []
+    expect(diags.find((item) => item.id === 'desktop')?.detail).toBe('Interactive desktop · 1 monitor (125%)')
+    expect(diags.find((item) => item.id === 'input')?.detail).toBe('sendInput (unicode; keys)')
+  })
+
+  it('degrades cleanly for old helper responses and documents the new contract', async () => {
+    const helper = new FakeHelper()
+    helper.running = true
+    helper.info = {
+      protocol: 1,
+      name: 'crw-cua-helper',
+      helperVersion: '0.3.0',
+      pid: 99,
+      arch: 'x64',
+      osBuild: 19045,
+      capabilities: { interactiveDesktop: true, uia: true, capture: 'wgc', input: 'sendInput' },
+      limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
+    }
+    const { service, call, tools, helper: h } = setup({ helper })
+    h.responses.listWindows = () => ({ windows: [windowFixture('w1', 'Editor', 'Editor.exe', 'C:\\Apps\\Editor.exe')] })
+    h.responses.observe = (params) => ({
+      snapshotId: 's1',
+      windowId: params.windowId,
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    h.responses.screenshot = () => ({
+      captureId: 'c1',
+      windowId: 'w1',
+      mimeType: 'image/png',
+      data: 'aW1n',
+      pixelWidth: 80,
+      pixelHeight: 60,
+      windowWidth: 80,
+      windowHeight: 60,
+      scale: 1,
+      capturedAt: 1,
+    })
+    h.responses.typeText = () => ({ typed: 3 })
+
+    const listed = await call('cua_list_windows', {})
+    const listedText = textOf(listed)
+    expect(listedText).toBe('w1 "Editor" (Editor.exe pid 42) at 0,0 800x600')
+    expect(listedText).not.toContain('modal')
+    expect(listedText).not.toContain('rootOwner=')
+
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_screenshot', {})
+    const typed = await call('cua_type', { text: 'abc' })
+    expect(textOf(typed)).toBe('Typed 3 characters.')
+
+    const status = service.status('sess-1')
+    expect(status.helper).not.toHaveProperty('dpiAwareness')
+    expect(status.helper).not.toHaveProperty('inputModes')
+    expect(status.display).toBeNull()
+    expect(status.windowDisplay).toBeNull()
+    expect(status.ime).toBeNull()
+    const diags = status.diagnostics ?? []
+    expect(diags.find((item) => item.id === 'desktop')?.detail).toBe('Interactive desktop')
+    expect(diags.find((item) => item.id === 'input')?.detail).toBe('sendInput (foreground only)')
+
+    expect(tools.get('cua_list_windows')?.description).toContain('OWNED_MODAL_OPEN')
+    expect(tools.get('cua_list_windows')?.description).toContain('rootOwnerWindowId')
+    expect(tools.get('cua_list_windows')?.description).toContain('modal')
+    expect(tools.get('cua_list_windows')?.description).toContain('display/DPI')
+    expect(tools.get('cua_type')?.description).toContain('IME composition')
+    expect(tools.get('cua_type')?.description).toContain('cua_set_value')
+    expect(tools.get('cua_type')?.description).toContain('Clipboard paste is not available')
+    expect(tools.get('cua_observe')?.description).toContain('DISPLAY_CHANGED')
+    expect(tools.get('cua_screenshot')?.description).toContain('DISPLAY_CHANGED')
+    const queryParam = tools.get('cua_list_windows')?.input.query as
+      | { description?: string; unwrap?: () => { description?: string } }
+      | undefined
+    const selectorText = queryParam?.description ?? queryParam?.unwrap?.()?.description ?? ''
+    expect(selectorText).toContain('rootOwnerWindowId')
+    expect(selectorText).toContain('modal')
+    expect(selectorText).toContain('monitor.scale')
+    expect(selectorText).toContain('monitor.primary')
+  })
+
+  it('invalidates observations on DISPLAY_CHANGED while keeping the active window', async () => {
+    const published: PanelStreamState[] = []
+    const { helper, service, call } = setup({ publishPanelState: (_sessionId, state) => published.push(state) })
+    let obs = 0
+    helper.responses.observe = (params) => {
+      if (params.windowId === 'w2') {
+        throw new CuaHelperError('DISPLAY_CHANGED', 'The window display changed since the observation')
+      }
+      obs += 1
+      return {
+        snapshotId: `s${obs}`,
+        windowId: params.windowId,
+        title: 'Editor',
+        dpi: 144,
+        monitor: monitorA,
+        elements: [{ elementId: 'e1', role: 'Window' }, { elementId: 'e2', role: 'Button', name: 'OK' }],
+        nodeCount: 2,
+        truncated: false,
+      }
+    }
+    let shots = 0
+    helper.responses.screenshot = () => {
+      shots += 1
+      return {
+        captureId: `c${shots}`,
+        windowId: 'w1',
+        mimeType: 'image/png',
+        data: 'aW1n',
+        pixelWidth: 400,
+        pixelHeight: 300,
+        windowWidth: 800,
+        windowHeight: 600,
+        scale: 0.5,
+        dpi: 144,
+        monitor: monitorA,
+        capturedAt: shots,
+        preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 200, height: 150 },
+      }
+    }
+    let failDisplay = true
+    helper.responses.click = () => {
+      if (failDisplay) {
+        failDisplay = false
+        throw new CuaHelperError('DISPLAY_CHANGED', 'The window display changed since the observation', {
+          previousDpi: 144,
+          currentDpi: 192,
+        })
+      }
+      return { clicked: true }
+    }
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_screenshot', {})
+    expect(service.status('sess-1')).toMatchObject({
+      windowId: 'w1',
+      windowTitle: 'Editor',
+      snapshotId: 's1',
+      captureId: 'c1',
+      windowDisplay: { dpi: 144, monitor: monitorA },
+    })
+
+    const failed = await call('cua_click', { element_id: 'e2' })
+    expect(failed.isError).toBe(true)
+    expect(textOf(failed)).toContain('DISPLAY_CHANGED')
+    expect(textOf(failed)).toContain('window display changed')
+    const after = service.status('sess-1')
+    expect(after).toMatchObject({
+      windowId: 'w1',
+      windowTitle: 'Editor',
+      appName: 'Editor',
+      snapshotId: null,
+      captureId: null,
+      preview: null,
+      windowDisplay: null,
+    })
+    expect(after.appId).toBeTruthy()
+    expect(service.preview('sess-1')).toBeNull()
+    await vi.waitFor(() => {
+      const invalidated = published.find(
+        (entry) => entry.status.windowId === 'w1' && entry.status.snapshotId === null && entry.status.windowDisplay === null,
+      )
+      expect(invalidated).toBeTruthy()
+      expect(JSON.stringify(published)).not.toContain('cHJldmlldw==')
+    })
+
+    const staleClick = await call('cua_click', { element_id: 'e2' })
+    expect(staleClick.isError).toBe(true)
+    expect(textOf(staleClick)).toContain('OBSERVATION_REQUIRED')
+    const stalePoint = await call('cua_click', { x: 5, y: 6 })
+    expect(stalePoint.isError).toBe(true)
+    expect(textOf(stalePoint)).toContain('OBSERVATION_REQUIRED')
+
+    await call('cua_observe', { window_id: 'w1' })
+    await call('cua_screenshot', {})
+    expect(service.status('sess-1')).toMatchObject({ snapshotId: 's2', captureId: 'c2' })
+    const reObservedClick = await call('cua_click', { element_id: 'e2' })
+    expect(reObservedClick.isError).toBeFalsy()
+
+    // A display change reported for a different window keeps the active window's state.
+    const otherWindow = await call('cua_observe', { window_id: 'w2' })
+    expect(otherWindow.isError).toBe(true)
+    expect(textOf(otherWindow)).toContain('DISPLAY_CHANGED')
+    expect(service.status('sess-1')).toMatchObject({ windowId: 'w1', snapshotId: 's2', captureId: 'c2' })
+
+    // Every dispatchForState path (here pressKey) applies the same invalidation.
+    helper.responses.pressKey = () => {
+      throw new CuaHelperError('DISPLAY_CHANGED', 'The window display changed since the observation')
+    }
+    const keyFailed = await call('cua_key', { chord: 'enter' })
+    expect(keyFailed.isError).toBe(true)
+    expect(service.status('sess-1')).toMatchObject({
+      windowId: 'w1',
+      snapshotId: null,
+      captureId: null,
+      windowDisplay: null,
+    })
+    const diags = service.status('sess-1').diagnostics ?? []
+    expect(diags.every((item) => item.lastError?.code !== 'DISPLAY_CHANGED')).toBe(true)
+  })
+
+  it('surfaces OWNED_MODAL_OPEN with message and details without resetting the target', async () => {
+    const { helper, service, call } = setup({})
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    const modalError = () => new CuaHelperError(
+      'OWNED_MODAL_OPEN',
+      'The window is blocked by a visible modal dialog w9; operate that dialog instead.',
+      { popupWindowId: 'w9' },
+    )
+    helper.responses.click = () => {
+      throw modalError()
+    }
+    await call('cua_observe', { window_id: 'w1' })
+    const result = await call('cua_click', { element_id: 'e1' })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('OWNED_MODAL_OPEN')
+    expect(textOf(result)).toContain('w9')
+    expect(service.status('sess-1')).toMatchObject({ windowId: 'w1', snapshotId: 's1' })
+
+    const error = await service.click(
+      {
+        sessionId: 'sess-1',
+        signal: new AbortController().signal,
+        approve: async () => ({ outcome: 'unavailable', reason: 'no dialog' }),
+      },
+      { elementId: 'e1' },
+    ).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(CuaHelperError)
+    expect(error).toMatchObject({
+      code: 'OWNED_MODAL_OPEN',
+      message: 'The window is blocked by a visible modal dialog w9; operate that dialog instead.',
+      details: { popupWindowId: 'w9' },
+    })
+    expect(service.status('sess-1')).toMatchObject({ windowId: 'w1', snapshotId: 's1' })
+
+    // WINDOW_CHANGED behavior is unchanged: it does not clear observations here.
+    helper.responses.click = () => {
+      throw new CuaHelperError('WINDOW_CHANGED', 'The window bounds changed since the screenshot')
+    }
+    const moved = await call('cua_click', { element_id: 'e1' })
+    expect(moved.isError).toBe(true)
+    expect(service.status('sess-1')).toMatchObject({ windowId: 'w1', snapshotId: 's1' })
+    const diags = service.status('sess-1').diagnostics ?? []
+    expect(diags.every((item) => item.lastError?.code !== 'OWNED_MODAL_OPEN')).toBe(true)
+  })
+
+  it('filters and formats modal dialogs, root owners, and monitor metadata', async () => {
+    const { helper, call } = setup({})
+    helper.responses.listWindows = () => ({
+      windows: [
+        {
+          windowId: 'w1',
+          title: 'Editor',
+          processName: 'Editor.exe',
+          executablePath: 'C:\\Apps\\Editor.exe',
+          pid: 42,
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
+          rootOwnerWindowId: null,
+          modal: false,
+          dpi: 96,
+          monitor: monitorB,
+        },
+        {
+          windowId: 'w2',
+          title: 'Modal dialog',
+          processName: 'Editor.exe',
+          executablePath: 'C:\\Apps\\Editor.exe',
+          pid: 42,
+          ownerWindowId: 'w1',
+          rootOwnerWindowId: 'w1',
+          modal: true,
+          dpi: 144,
+          monitor: monitorA,
+        },
+        {
+          windowId: 'w3',
+          title: 'Popup',
+          processName: 'Editor.exe',
+          executablePath: 'C:\\Apps\\Editor.exe',
+          pid: 42,
+          ownerWindowId: 'w1',
+          rootOwnerWindowId: 'w0',
+          modal: false,
+        },
+      ],
+    })
+    const listed = await call('cua_list_windows', {})
+    const text = textOf(listed)
+    expect(text).toContain('w1 "Editor" (Editor.exe pid 42) at 0,0 800x600')
+    expect(text).toContain('w2 "Modal dialog" (Editor.exe pid 42) owner=w1 modal')
+    expect(text).not.toMatch(/^w2 .*rootOwner=/m)
+    expect(text).toContain('w3 "Popup" (Editor.exe pid 42) owner=w1 rootOwner=w0')
+    expect(text).not.toMatch(/^w1 .*modal/m)
+    expect(text).not.toMatch(/^w1 .*rootOwner/m)
+
+    const modals = await call('cua_list_windows', {
+      query: { where: [{ field: 'modal', op: 'eq', value: true }] },
+    })
+    expect(textOf(modals)).toContain('w2 "Modal dialog"')
+    expect(textOf(modals)).not.toContain('w1 "Editor"')
+    const byRoot = await call('cua_list_windows', {
+      query: { where: [{ field: 'rootOwnerWindowId', op: 'eq', value: 'w0' }] },
+    })
+    expect(textOf(byRoot)).toContain('w3 "Popup"')
+    expect(textOf(byRoot)).not.toContain('w2 "Modal dialog"')
+    const byScale = await call('cua_list_windows', {
+      query: { where: [{ field: 'monitor.scale', op: 'eq', value: 1.5 }] },
+    })
+    expect(textOf(byScale)).toContain('w2 "Modal dialog"')
+    expect(textOf(byScale)).not.toContain('w1 "Editor"')
+    const byPrimary = await call('cua_list_windows', {
+      query: { where: [{ field: 'monitor.primary', op: 'eq', value: true }] },
+    })
+    expect(textOf(byPrimary)).toContain('w2 "Modal dialog"')
+
+    const callsBefore = helper.calls.length
+    const unknown = await call('cua_list_windows', {
+      query: { where: [{ field: 'monitor.bogus', op: 'eq', value: 1 }] },
+    })
+    expect(unknown.isError).toBe(true)
+    expect(textOf(unknown)).toContain('INVALID_ARGUMENT')
+    expect(helper.calls.length).toBe(callsBefore)
+  })
 })

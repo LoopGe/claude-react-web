@@ -28,6 +28,7 @@ const STYLE = `
 .cua-status[data-kind=warn] { color:var(--warn-text); }
 .cua-status[data-kind=error] { color:var(--danger-text); }
 .cua-target { color:var(--fg); overflow-wrap:anywhere; }
+.cua-device-info { display:flex; flex-direction:column; gap:2px; color:var(--fg-muted); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 .cua-section { display:flex; flex-direction:column; gap:6px; }
 .cua-section-title { font-weight:600; margin-top:2px; }
 .cua-list { display:flex; flex-direction:column; gap:6px; }
@@ -143,6 +144,13 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   )
   const statusLine = h('div', 'cua-status')
   const targetLine = h('div', 'cua-target')
+  const deviceInfo = h('div', 'cua-device-info')
+  const displayLineEl = h('div', 'cua-display-line')
+  const imeLineEl = h('div', 'cua-ime-line')
+  displayLineEl.hidden = true
+  imeLineEl.hidden = true
+  deviceInfo.hidden = true
+  deviceInfo.append(displayLineEl, imeLineEl)
 
   const diagnosticsSection = h('div', 'cua-section cua-diagnostics')
   const diagnosticsTitle = h('div', 'cua-section-title', t('cua.diagnostics', 'Capabilities'))
@@ -186,6 +194,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     safety,
     statusLine,
     targetLine,
+    deviceInfo,
     diagnosticsSection,
     authSection,
     rulesSection,
@@ -365,6 +374,81 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     }
   }
 
+  function renderDeviceInfo(status: PanelStatus | PanelStreamStatus): void {
+    const displayPieces: string[] = []
+    const windowDisplay = status.windowDisplay ?? null
+    const display = status.display ?? null
+    if (windowDisplay) {
+      const monitor = windowDisplay.monitor
+      if (monitor && typeof monitor.id === 'string' && monitor.id.length > 0) {
+        const name = typeof monitor.deviceName === 'string' && monitor.deviceName.length > 0
+          ? monitor.deviceName
+          : monitor.id
+        displayPieces.push(
+          name !== monitor.id
+            ? t('cua.display.monitorWithId', 'monitor {name} ({id})', { name, id: monitor.id })
+            : t('cua.display.monitor', 'monitor {name}', { name: monitor.id }),
+        )
+      }
+      if (monitor && typeof monitor.scale === 'number' && Number.isFinite(monitor.scale)) {
+        displayPieces.push(t('cua.display.scale', 'scale {scale}%', { scale: Math.round(monitor.scale * 100) }))
+      }
+      if (monitor && monitor.primary === true) {
+        displayPieces.push(t('cua.display.primary', 'primary'))
+      }
+      if (typeof windowDisplay.dpi === 'number' && Number.isFinite(windowDisplay.dpi)) {
+        displayPieces.push(t('cua.display.dpi', '{dpi} DPI', { dpi: Math.round(windowDisplay.dpi) }))
+      }
+    }
+    if (display) {
+      if (typeof display.monitors === 'number' && Number.isFinite(display.monitors)) {
+        displayPieces.push(
+          display.monitors === 1
+            ? t('cua.display.monitorCountOne', '{count} monitor', { count: 1 })
+            : t('cua.display.monitorCount', '{count} monitors', { count: display.monitors }),
+        )
+      }
+      if (!windowDisplay && Array.isArray(display.monitorScales) && display.monitorScales.length > 0) {
+        const scales = display.monitorScales
+          .filter((value) => typeof value === 'number' && Number.isFinite(value))
+          .map((value) => `${Math.round(value * 100)}%`)
+          .join(', ')
+        if (scales.length > 0) displayPieces.push(t('cua.display.scales', 'scales {scales}', { scales }))
+      }
+      if (!windowDisplay && typeof display.primaryDpi === 'number' && display.primaryDpi > 0) {
+        displayPieces.push(t('cua.display.primaryDpi', 'primary {dpi} DPI', { dpi: Math.round(display.primaryDpi) }))
+      }
+      if (display.mixedDpi === true) {
+        displayPieces.push(t('cua.display.mixed', 'mixed DPI'))
+      }
+    }
+    if (displayPieces.length > 0) {
+      displayLineEl.textContent = `${t('cua.display.label', 'Display')}: ${displayPieces.join(' · ')}`
+      displayLineEl.hidden = false
+    } else {
+      displayLineEl.textContent = ''
+      displayLineEl.hidden = true
+    }
+
+    const ime = status.ime ?? null
+    if (ime && typeof ime.inputMode === 'string' && ime.inputMode.length > 0) {
+      const pieces = [t('cua.ime.inputMode', 'input mode {mode}', { mode: ime.inputMode })]
+      if (ime.imeOpen === true) pieces.push(t('cua.ime.open', 'IME open'))
+      else if (ime.imeOpen === false) pieces.push(t('cua.ime.closed', 'IME closed'))
+      else pieces.push(t('cua.ime.unknown', 'IME state unknown'))
+      if (typeof ime.keyboardLayout === 'string' && ime.keyboardLayout.length > 0) {
+        pieces.push(t('cua.ime.keyboard', 'keyboard {layout}', { layout: ime.keyboardLayout }))
+      }
+      imeLineEl.textContent = `${t('cua.ime.label', 'Text input')}: ${pieces.join(' · ')}`
+      imeLineEl.hidden = false
+    } else {
+      imeLineEl.textContent = ''
+      imeLineEl.hidden = true
+    }
+
+    deviceInfo.hidden = displayLineEl.hidden && imeLineEl.hidden
+  }
+
   function render(status: PanelStatus | PanelStreamStatus): void {
     currentStatus = status
     if (!status.supported) {
@@ -397,6 +481,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       )
     }
 
+    renderDeviceInfo(status)
     renderDiagnostics(status.diagnostics ?? [])
     renderRules(status.rules ?? [])
     const fullPreview = 'preview' in status ? status.preview : null

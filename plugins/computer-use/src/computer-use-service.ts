@@ -22,13 +22,18 @@ import {
 } from './app-permissions.js'
 import type {
   ActivityEntry,
+  Bounds,
   CapabilityDiagnostic,
+  ImeState,
+  MonitorInfo,
+  PanelDisplayState,
   PanelPreview,
   PanelStatus,
   PanelStreamState,
   PermissionStateView,
   SessionAppView,
   WatchRuleView,
+  WindowDisplayState,
 } from './rpc-types.js'
 import {
   ELEMENT_FIELDS,
@@ -39,12 +44,7 @@ import {
   type Selector,
 } from './query.js'
 
-export interface Bounds {
-  x: number
-  y: number
-  width: number
-  height: number
-}
+export type { Bounds, MonitorInfo }
 
 export interface RawWindow {
   windowId: string
@@ -56,6 +56,14 @@ export interface RawWindow {
   aumid?: string | null
   packageFamilyName?: string | null
   ownerWindowId?: string | null
+  /** Top-level owner (root of the owner chain); additive helper field. */
+  rootOwnerWindowId?: string | null
+  /** True for a visible owned modal dialog; additive helper field. */
+  modal?: boolean
+  /** Window DPI; additive helper field. */
+  dpi?: number
+  /** Monitor the window is on; additive helper field. */
+  monitor?: MonitorInfo
   bounds?: Bounds
   minimized?: boolean
   maximized?: boolean
@@ -90,6 +98,10 @@ export interface RawObserve {
   hasUnreadableElements?: boolean
   nodeCount?: number
   matchedCount?: number
+  /** Window DPI at observation time; additive helper field. */
+  dpi?: number
+  /** Monitor the window was on at observation time; additive helper field. */
+  monitor?: MonitorInfo
   elements: RawElement[]
 }
 
@@ -108,6 +120,10 @@ export interface RawScreenshot {
   windowWidth: number
   windowHeight: number
   scale: number
+  /** Window DPI at capture time; additive helper field. */
+  dpi?: number
+  /** Monitor the window was on at capture time; additive helper field. */
+  monitor?: MonitorInfo
   bounds?: Bounds
   capturedAt: number
   preview?: { mimeType: string; data: string; width: number; height: number }
@@ -225,18 +241,39 @@ interface WatchRuleInternal {
   running?: boolean
 }
 
-interface SessionState {
+/** Observation-derived state that display changes invalidate while keeping the target. */
+export interface ObservationState {
   windowId: string | null
   windowTitle: string | null
   app: AppIdentity | null
   snapshotId: string | null
   captureId: string | null
   preview: PanelStatus['preview']
-  /** Latest preview for the panel, including background rule captures. */
   panelPreview: { captureId: string; preview: PanelPreview } | null
+  captures: { clear(): void }
+  windowDisplay: WindowDisplayState | null
+}
+
+/**
+ * Drop observation-derived state after a DISPLAY_CHANGED failure while keeping
+ * the active window target (windowId/windowTitle/app/ime) so the caller only
+ * needs to re-observe.
+ */
+export function invalidateObservation(state: ObservationState): void {
+  state.snapshotId = null
+  state.captureId = null
+  state.preview = null
+  state.panelPreview = null
+  state.captures.clear()
+  state.windowDisplay = null
+}
+
+interface SessionState extends ObservationState {
   activity: ActivityEntry[]
   captures: Map<string, CaptureRecord>
   rules: Map<string, WatchRuleInternal>
+  /** Latest text-input/IME state from typeText. */
+  ime: ImeState | null
 }
 
 const MAX_SESSIONS = 100
@@ -450,9 +487,18 @@ export class ComputerUseService {
       if (selector) params.query = selector
       if (projection.fields) params.fields = projection.fields
       if (projection.detail) params.detail = projection.detail
-      const result = await this.dispatchForState<RawObserve>(state, lease, call.signal, 'observe', params, { retryOnExit: true })
+      const result = await this.dispatchForState<RawObserve>(
+        state,
+        call.sessionId,
+        lease,
+        call.signal,
+        'observe',
+        params,
+        { retryOnExit: true },
+      )
       this.applyTarget(state, result.windowId, result.title, lease.app)
       state.snapshotId = result.snapshotId
+      this.updateWindowDisplay(state, result)
       this.schedulePanelState(call.sessionId)
       return result
     } catch (error) {
@@ -471,12 +517,22 @@ export class ComputerUseService {
     const lease = await this.authorizeWindowApp(call, windowId, app, 'operate', state)
     const params: Record<string, unknown> = { windowId, preview: true }
     if (args.maxSide !== undefined) params.maxSide = args.maxSide
-    const result = await this.dispatchForState<RawScreenshot>(state, lease, call.signal, 'screenshot', params, { retryOnExit: true })
+    const result = await this.dispatchForState<RawScreenshot>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'screenshot',
+      params,
+      { retryOnExit: true },
+    )
     if (args.background) {
+      // Background preview-rule captures never change the active target or its display state.
       this.recordPanelPreview(state, result.captureId, result.preview, result.capturedAt)
     } else {
       if (state.windowId !== result.windowId) this.applyTarget(state, result.windowId, undefined, lease.app)
       this.registerCapture(state, result)
+      this.updateWindowDisplay(state, result)
     }
     this.schedulePanelState(call.sessionId)
     return result
@@ -492,6 +548,7 @@ export class ComputerUseService {
     const lease = await this.authorizeWindowApp(call, target, app, 'operate', state)
     const result = await this.dispatchForState<Record<string, unknown>>(
       state,
+      call.sessionId,
       lease,
       call.signal,
       'activateWindow',
@@ -547,7 +604,7 @@ export class ComputerUseService {
     if (args.count !== undefined) params.count = args.count
     if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, lease, call.signal, 'click', params)
+    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'click', params)
   }
 
   async drag(call: CuaCall, args: DragArgs): Promise<Record<string, unknown>> {
@@ -568,7 +625,7 @@ export class ComputerUseService {
     if (args.button !== undefined) params.button = args.button
     if (args.durationMs !== undefined) params.durationMs = args.durationMs
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, lease, call.signal, 'drag', params)
+    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'drag', params)
   }
 
   async scroll(call: CuaCall, args: ScrollArgs): Promise<Record<string, unknown>> {
@@ -596,7 +653,7 @@ export class ComputerUseService {
     if (args.dy !== undefined) params.dy = args.dy
     if (at) params.at = at
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, lease, call.signal, 'scroll', params)
+    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'scroll', params)
   }
 
   async typeText(call: CuaCall, text: string): Promise<Record<string, unknown>> {
@@ -610,7 +667,16 @@ export class ComputerUseService {
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, lease, call.signal, 'typeText', { windowId, text })
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'typeText',
+      { windowId, text },
+    )
+    this.updateImeState(state, result)
+    return result
   }
 
   async pressKey(call: CuaCall, chord: string): Promise<Record<string, unknown>> {
@@ -619,7 +685,14 @@ export class ComputerUseService {
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, lease, call.signal, 'pressKey', { windowId, chord })
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'pressKey',
+      { windowId, chord },
+    )
   }
 
   async invoke(call: CuaCall, elementId: string): Promise<Record<string, unknown>> {
@@ -633,6 +706,7 @@ export class ComputerUseService {
     const lease = await this.authorizeActive(call, app, state)
     return this.dispatchForState<Record<string, unknown>>(
       state,
+      call.sessionId,
       lease,
       call.signal,
       'invokeElement',
@@ -664,6 +738,7 @@ export class ComputerUseService {
     const lease = await this.authorizeActive(call, app, state)
     return this.dispatchForState<Record<string, unknown>>(
       state,
+      call.sessionId,
       lease,
       call.signal,
       'setValue',
@@ -760,8 +835,9 @@ export class ComputerUseService {
       const effectiveDesktop = this.desktopAvailable !== null && this.desktopAvailableForPid === info.pid
         ? this.desktopAvailable
         : desktop
+      const monitorDetail = describeMonitors(info.environment)
       diagnostics.push(effectiveDesktop
-        ? entry('desktop', 'ready', undefined, 'Interactive desktop')
+        ? entry('desktop', 'ready', undefined, monitorDetail ? `Interactive desktop · ${monitorDetail}` : 'Interactive desktop')
         : entry('desktop', 'unavailable', 'DESKTOP_LOCKED', 'Desktop is locked or not interactive'))
       const capture = info.capabilities.capture
       const backends = info.capabilities.captureBackends
@@ -773,9 +849,7 @@ export class ComputerUseService {
           ? `UI Automation: ${info.capabilities.uiaPatterns.join(', ')}`
           : 'UI Automation')
         : entry('uia', 'unavailable', 'UIA_UNAVAILABLE'))
-      diagnostics.push(entry('input', 'ready', undefined, info.capabilities.inputForegroundOnly === false
-        ? info.capabilities.input
-        : `${info.capabilities.input} (foreground only)`))
+      diagnostics.push(entry('input', 'ready', undefined, describeInput(info.capabilities)))
       const meta = info.capabilities.metadata
       if (meta) {
         const missing = [
@@ -819,6 +893,8 @@ export class ComputerUseService {
             input: info.capabilities.input,
             interactiveDesktop,
             maxImageSide: info.limits.maxImageSide,
+            ...(info.capabilities.dpiAwareness ? { dpiAwareness: info.capabilities.dpiAwareness } : {}),
+            ...(info.capabilities.inputModes ? { inputModes: info.capabilities.inputModes } : {}),
           }
         : null,
       appId: state.app?.id ?? null,
@@ -832,6 +908,9 @@ export class ComputerUseService {
       activity: state.activity.slice(-30),
       diagnostics: this.diagnostics(sessionId),
       rules: Array.from(state.rules.values()).map(ruleView),
+      display: displayState(info?.environment),
+      windowDisplay: state.windowDisplay,
+      ime: state.ime,
     }
   }
 
@@ -1146,6 +1225,8 @@ export class ComputerUseService {
         activity: [],
         captures: new Map(),
         rules: new Map(),
+        ime: null,
+        windowDisplay: null,
       }
       this.sessions.set(sessionId, state)
       return state
@@ -1170,6 +1251,8 @@ export class ComputerUseService {
       state.preview = null
       state.panelPreview = null
       state.captures.clear()
+      state.windowDisplay = null
+      state.ime = null
     } else {
       if (title !== undefined) state.windowTitle = title
       if (app) state.app = app
@@ -1185,6 +1268,8 @@ export class ComputerUseService {
     state.preview = null
     state.panelPreview = null
     state.captures.clear()
+    state.windowDisplay = null
+    state.ime = null
   }
 
   private rememberWindows(windows: RawWindow[]): void {
@@ -1318,9 +1403,12 @@ export class ComputerUseService {
   }
 
   /** A window operation whose lease lost access resets the cached target so
-   *  stale snapshots/captures cannot be reused after a revocation. */
+   *  stale snapshots/captures cannot be reused after a revocation. A display
+   *  change for the active window invalidates observations/captures but keeps
+   *  the target so the caller only has to re-observe. */
   private async dispatchForState<T>(
     state: SessionState,
+    sessionId: string,
     lease: AccessLease,
     signal: AbortSignal,
     method: string,
@@ -1332,8 +1420,37 @@ export class ComputerUseService {
     } catch (error) {
       if (isAccessLost(error) && state.app?.id === lease.appId) {
         this.resetTarget(state)
+      } else if (
+        error instanceof CuaHelperError
+        && error.code === 'DISPLAY_CHANGED'
+        && typeof params.windowId === 'string'
+        && state.windowId === params.windowId
+      ) {
+        invalidateObservation(state)
+        this.schedulePanelState(sessionId)
       }
       throw error
+    }
+  }
+
+  private updateWindowDisplay(
+    state: SessionState,
+    result: { windowId?: string; dpi?: number; monitor?: MonitorInfo },
+  ): void {
+    if (result.windowId !== state.windowId) return
+    if (typeof result.dpi !== 'number' || !Number.isFinite(result.dpi)) return
+    const monitor = result.monitor
+    if (!monitor || typeof monitor !== 'object') return
+    state.windowDisplay = { dpi: result.dpi, monitor }
+  }
+
+  private updateImeState(state: SessionState, result: Record<string, unknown>): void {
+    if (typeof result.inputMode !== 'string' || result.inputMode.length === 0) return
+    state.ime = {
+      inputMode: result.inputMode,
+      keyboardLayout: typeof result.keyboardLayout === 'string' ? result.keyboardLayout : null,
+      imeOpen: typeof result.imeOpen === 'boolean' ? result.imeOpen : null,
+      imeLikely: result.imeLikely === true,
     }
   }
 
@@ -1435,9 +1552,51 @@ function ruleView(rule: WatchRuleInternal): WatchRuleView {
   }
 }
 
+function describeMonitors(environment: CuaHelperHelloResult['environment']): string | null {
+  if (!environment || typeof environment.monitors !== 'number' || !Number.isFinite(environment.monitors)) return null
+  const count = Math.max(0, Math.trunc(environment.monitors))
+  const scales = Array.isArray(environment.monitorScales)
+    ? environment.monitorScales
+        .filter((value) => typeof value === 'number' && Number.isFinite(value))
+        .map((value) => `${Math.round(value * 100)}%`)
+    : []
+  const pieces = [...scales]
+  if (environment.mixedDpi === true) pieces.push('mixed DPI')
+  const label = `${count} monitor${count === 1 ? '' : 's'}`
+  return pieces.length > 0 ? `${label} (${pieces.join(', ')})` : label
+}
+
+function describeInput(capabilities: CuaHelperHelloResult['capabilities']): string {
+  const foregroundOnly = capabilities.inputForegroundOnly !== false
+  const modes = Array.isArray(capabilities.inputModes)
+    ? capabilities.inputModes.filter((mode) => typeof mode === 'string' && mode.length > 0)
+    : []
+  const parts = [
+    ...(foregroundOnly ? ['foreground only'] : []),
+    ...modes,
+  ]
+  return parts.length > 0 ? `${capabilities.input} (${parts.join('; ')})` : capabilities.input
+}
+
+function displayState(environment: CuaHelperHelloResult['environment']): PanelDisplayState | null {
+  if (!environment || typeof environment.monitors !== 'number' || !Number.isFinite(environment.monitors)) return null
+  return {
+    monitors: environment.monitors,
+    primaryDpi: typeof environment.primaryDpi === 'number' && Number.isFinite(environment.primaryDpi)
+      ? environment.primaryDpi
+      : 0,
+    mixedDpi: environment.mixedDpi === true,
+    monitorScales: Array.isArray(environment.monitorScales)
+      ? environment.monitorScales.filter((value) => typeof value === 'number' && Number.isFinite(value))
+      : [],
+  }
+}
+
 function capabilityForError(error: unknown): CapabilityDiagnostic['id'] | null {
   if (!(error instanceof CuaHelperError)) return null
   const code = error.code
+  // Expected runtime state changes, not capability failures.
+  if (code === 'DISPLAY_CHANGED' || code === 'OWNED_MODAL_OPEN' || code === 'WINDOW_CHANGED') return null
   if (code.startsWith('HELPER_') || code === 'UNSUPPORTED' || code === 'PROTOCOL_ERROR' || code === 'PROTOCOL_MISMATCH') return 'helper'
   if (code === 'NO_INTERACTIVE_DESKTOP') return 'desktop'
   if (code.startsWith('SCREENSHOT_') || code === 'WINDOW_MINIMIZED') return 'capture'

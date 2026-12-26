@@ -132,6 +132,14 @@ export function formatWindows(result: WindowsResult): string {
       parts.push(`at ${window.bounds.x},${window.bounds.y} ${window.bounds.width}x${window.bounds.height}`)
     }
     if (window.ownerWindowId) parts.push(`owner=${window.ownerWindowId}`)
+    if (
+      typeof window.rootOwnerWindowId === 'string'
+      && window.rootOwnerWindowId.length > 0
+      && window.rootOwnerWindowId !== window.ownerWindowId
+    ) {
+      parts.push(`rootOwner=${window.rootOwnerWindowId}`)
+    }
+    if (window.modal === true) parts.push('modal')
     if (window.foreground) parts.push('foreground')
     if (window.minimized) parts.push('minimized')
     if (window.maximized) parts.push('maximized')
@@ -249,13 +257,13 @@ export function buildComputerUseTools(
     offset: z.number().describe('Records to skip.').optional(),
   })
   const selectorDescription =
-    'Optional data selector: where[] conditions over whitelisted fields (windows: windowId, title, processName, executablePath, aumid, ownerWindowId, bounds.x/y/width/height, foreground, minimized, maximized, elevated, integrity, pid, className; elements: elementId, parentId, role, name, value, automationId, className, enabled, focused, password, offscreen, patterns, bounds.x/y/width/height), optional orderBy, offset, limit.'
+    'Optional data selector: where[] conditions over whitelisted fields (windows: windowId, title, processName, executablePath, aumid, ownerWindowId, rootOwnerWindowId, modal, dpi, monitor.id, monitor.deviceName, monitor.bounds.x/y/width/height, monitor.dpi, monitor.scale, monitor.primary, bounds.x/y/width/height, foreground, minimized, maximized, elevated, integrity, pid, className; elements: elementId, parentId, role, name, value, automationId, className, enabled, focused, password, offscreen, patterns, bounds.x/y/width/height), optional orderBy, offset, limit.'
 
   return [
     defineTool({
       name: 'cua_list_windows',
       description:
-        'List visible top-level desktop windows with ids, titles, apps, owner window ids, bounds, and focus/elevation flags. Optional query filters/sorts/limits windows server-side (see field list in query description). Windows owned by another window show owner=<id>; operate an owned dialog as its own window (when the dialog\'s own metadata cannot identify an application, it shares the owning application\'s consent). Listing is metadata only and does not grant access to operate a window.',
+        'List visible top-level desktop windows with ids, titles, apps, owner/root owner window ids (ownerWindowId, rootOwnerWindowId), bounds, focus/elevation flags, modal flags (modal), and display/DPI metadata (dpi, monitor). Optional query filters/sorts/limits windows server-side (see field list in query description). Windows owned by another window show owner=<id> (and rootOwner=<id> when rootOwnerWindowId differs); operate an owned dialog as its own window (when the dialog\'s own metadata cannot identify an application, it shares the owning application\'s consent). A visible modal dialog (modal=true) blocks its owner: operating the owner fails with OWNED_MODAL_OPEN naming the dialog to operate instead. Listing is metadata only and does not grant access to operate a window.',
       input: {
         query: selectorSchema.describe(selectorDescription).optional(),
       },
@@ -270,7 +278,7 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_observe',
       description:
-        `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. ${APPROVAL_NOTE}`,
+        `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. Results include display metadata (dpi, monitor); if the window's DPI or monitor changes, actions fail with DISPLAY_CHANGED and require a fresh observation. ${APPROVAL_NOTE}`,
       input: {
         window_id: windowIdParam,
         max_nodes: z.number().describe('Maximum elements to traverse (1-2000, default 500).').optional(),
@@ -305,7 +313,7 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_screenshot',
       description:
-        `Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot. ${APPROVAL_NOTE}`,
+        `Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot. Results include display metadata (dpi, monitor); a display change invalidates the capture with DISPLAY_CHANGED. ${APPROVAL_NOTE}`,
       input: {
         window_id: z.string().describe('Window id from cua_list_windows; defaults to the active window.').optional(),
         max_side: z.number().describe('Longest image side in pixels; clamped to the configured max side.').optional(),
@@ -447,15 +455,17 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_type',
       description:
-        `Type Unicode text into the focused control of the active window. Click a field first; input bypasses IME composition. ${APPROVAL_NOTE}`,
+        `Type Unicode text into the focused control of the active window. Click a field first; direct Unicode injection does not drive IME composition — prefer cua_set_value for writable controls. Clipboard paste is not available. ${APPROVAL_NOTE}`,
       input: {
         text: z.string().describe('Text to type (1-8000 characters per call).'),
       },
       handler: async (args: TypeToolArgs, ctx) =>
         run(ctx, 'cua_type', `text(${args.text.length} chars)`, async (call) => {
           const result = await service.typeText(call, args.text)
+          const base = `Typed ${String(result.typed ?? args.text.length)} characters.`
+          const hint = typeof result.hint === 'string' && result.hint.trim().length > 0 ? result.hint : ''
           return {
-            result: { content: [{ type: 'text', text: `Typed ${String(result.typed ?? args.text.length)} characters.` }] },
+            result: { content: [{ type: 'text', text: hint ? `${base}\n${hint}` : base }] },
             summary: `${args.text.length} chars`,
           }
         }),

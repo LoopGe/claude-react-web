@@ -242,6 +242,32 @@ describe('CuaHelperClient', () => {
     const error = await client.call('doesNotExist').catch((caught: unknown) => caught)
     expect(error).toBeInstanceOf(CuaHelperError)
     expect(error).toMatchObject({ code: 'UNKNOWN_METHOD' })
+    expect((error as CuaHelperError).details).toBeUndefined()
+  })
+
+  it('preserves structured error details from the helper', async () => {
+    const client = createClient()
+    const error = await client.call('errorDetails').catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(CuaHelperError)
+    expect(error).toMatchObject({
+      code: 'OWNED_MODAL_OPEN',
+      message: 'The window is blocked by a visible modal dialog w9; operate that dialog instead.',
+      details: { popupWindowId: 'w9' },
+    })
+  })
+
+  it('parses additive M5 capabilities and environment fields and degrades for old helpers', async () => {
+    const extended = createClient('extended')
+    const info = await extended.start()
+    expect(info.capabilities.dpiAwareness).toBe('perMonitorV2')
+    expect(info.capabilities.inputModes).toEqual(['unicode'])
+    expect(info.environment).toEqual({ monitors: 2, primaryDpi: 96, mixedDpi: true, monitorScales: [1, 1.5] })
+
+    const legacy = createClient('normal')
+    const legacyInfo = await legacy.start()
+    expect(legacyInfo.capabilities.dpiAwareness).toBeUndefined()
+    expect(legacyInfo.capabilities.inputModes).toBeUndefined()
+    expect(legacyInfo.environment).toBeUndefined()
   })
 
   it('surfaces spawn failures and refuses unsupported platforms', async () => {
