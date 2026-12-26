@@ -52,6 +52,9 @@ var DEFAULT_HELPER_TIMEOUTS = {
   pressKey: 5e3,
   invokeElement: 1e4,
   setValue: 1e4,
+  streamStart: 5e3,
+  streamFrame: 3e3,
+  streamStop: 2e3,
   shutdown: 2e3
 };
 var CuaHelperError = class extends Error {
@@ -105,6 +108,48 @@ function requireBooleanField(record, key, what) {
   const value = record[key];
   if (typeof value !== "boolean") throw new CuaHelperError("PROTOCOL_ERROR", `Helper hello response has an invalid ${what}`);
   return value;
+}
+function finiteNonNegative(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+function stringList(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+function parseStreamCapabilities(value) {
+  const record = asRecord(value);
+  if (!record || typeof record.supported !== "boolean") return void 0;
+  return {
+    supported: record.supported,
+    maxFps: finiteNonNegative(record.maxFps),
+    maxSide: finiteNonNegative(record.maxSide),
+    maxFrameBytes: finiteNonNegative(record.maxFrameBytes),
+    formats: stringList(record.formats),
+    targets: stringList(record.targets)
+  };
+}
+function parseMonitorInfo(value) {
+  const record = asRecord(value);
+  if (!record) return null;
+  if (typeof record.id !== "string" || record.id.length === 0) return null;
+  if (typeof record.deviceName !== "string") return null;
+  const bounds = asRecord(record.bounds);
+  if (!bounds) return null;
+  const x = bounds.x;
+  const y = bounds.y;
+  const width = bounds.width;
+  const height = bounds.height;
+  if (typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y) || typeof width !== "number" || !Number.isFinite(width) || typeof height !== "number" || !Number.isFinite(height)) return null;
+  if (typeof record.dpi !== "number" || !Number.isFinite(record.dpi)) return null;
+  if (typeof record.scale !== "number" || !Number.isFinite(record.scale) || record.scale <= 0) return null;
+  if (typeof record.primary !== "boolean") return null;
+  return {
+    id: record.id,
+    deviceName: record.deviceName,
+    bounds: { x, y, width, height },
+    dpi: record.dpi,
+    scale: record.scale,
+    primary: record.primary
+  };
 }
 function encodeFrame(value) {
   const payload = Buffer.from(JSON.stringify(value), "utf8");
@@ -443,7 +488,9 @@ var CuaHelperClient = class {
     const limits = requireRecordField(hello, "limits", "limits");
     const captureBackends = asRecord(capabilities.captureBackends);
     const metadata = asRecord(capabilities.metadata);
+    const stream = parseStreamCapabilities(capabilities.stream);
     const environment = asRecord(hello.environment);
+    const displays = environment && Array.isArray(environment.displays) ? environment.displays.map((item) => parseMonitorInfo(item)).filter((item) => item !== null) : void 0;
     return {
       protocol,
       name,
@@ -473,7 +520,8 @@ var CuaHelperClient = class {
           }
         } : {},
         ...typeof capabilities.dpiAwareness === "string" && capabilities.dpiAwareness.length > 0 ? { dpiAwareness: capabilities.dpiAwareness } : {},
-        ...Array.isArray(capabilities.inputModes) ? { inputModes: capabilities.inputModes.filter((item) => typeof item === "string") } : {}
+        ...Array.isArray(capabilities.inputModes) ? { inputModes: capabilities.inputModes.filter((item) => typeof item === "string") } : {},
+        ...stream ? { stream } : {}
       },
       ...environment ? {
         environment: {
@@ -488,7 +536,8 @@ var CuaHelperClient = class {
             monitorScales: environment.monitorScales.filter(
               (item) => typeof item === "number" && Number.isFinite(item)
             )
-          } : {}
+          } : {},
+          ...displays ? { displays } : {}
         }
       } : {},
       limits: {
@@ -1845,6 +1894,49 @@ var PANEL_STATE_DEBOUNCE_MS = 150;
 var RULE_MIN_INTERVAL_MS = 250;
 var RULE_MAX_INTERVAL_MS = 6e4;
 var RULE_MAX_TTL_MS = 60 * 6e4;
+var STREAM_IDLE_STOP_MS = 1e4;
+var STREAM_MAX_TTL_MS = 30 * 6e4;
+var STREAM_PULL_MIN_MS = 100;
+var STREAM_DEFAULT_FPS = 4;
+var STREAM_MIN_FPS = 1;
+var STREAM_MAX_FPS = 8;
+var STREAM_MAX_SIDE = 480;
+var STREAM_QUALITY = 60;
+var STREAM_MAX_FRAME_BYTES = 131072;
+var STREAM_RESTART_ERROR_CODES = /* @__PURE__ */ new Set([
+  "HELPER_EXITED",
+  "HELPER_DISPOSED",
+  "HELPER_HUNG",
+  "STREAM_NOT_FOUND"
+]);
+function streamErrorInfo(error) {
+  if (error instanceof CuaHelperError) return { code: error.code, message: error.message };
+  if (error instanceof Error) return { code: "ERROR", message: error.message };
+  return { code: "ERROR", message: String(error) };
+}
+function parseStreamError(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value;
+  const code = typeof record.code === "string" && record.code.length > 0 ? record.code : "STREAM_ERROR";
+  const message = typeof record.message === "string" && record.message.length > 0 ? record.message : "Screen stream failed.";
+  return { code, message };
+}
+function screenStreamView(stream) {
+  return {
+    active: stream.state === "starting" || stream.state === "active",
+    state: stream.state,
+    target: stream.target,
+    monitorId: stream.monitorId ?? null,
+    fps: stream.fps,
+    width: stream.width,
+    height: stream.height,
+    seq: stream.seq,
+    startedAt: stream.startedAt,
+    expiresAt: stream.expiresAt,
+    ...stream.reason ? { reason: stream.reason } : {},
+    lastError: stream.lastError ?? null
+  };
+}
 function queryError(error) {
   if (error instanceof CuaHelperError) return error;
   const message = error instanceof Error ? error.message : String(error);
@@ -1973,6 +2065,7 @@ var ComputerUseService = class {
   desktopAvailableForPid = null;
   now;
   publishPanelState;
+  publishPanelMedia;
   panelTimers = /* @__PURE__ */ new Map();
   panelDirty = /* @__PURE__ */ new Set();
   lastErrors = /* @__PURE__ */ new Map();
@@ -1982,6 +2075,7 @@ var ComputerUseService = class {
     const exists = options.exists ?? existsSync;
     this.now = options.now ?? (() => Date.now());
     this.publishPanelState = options.publishPanelState;
+    this.publishPanelMedia = options.publishPanelMedia;
     this.exists = exists;
     this.isDirectory = options.isDirectory ?? ((path) => {
       try {
@@ -2029,6 +2123,16 @@ var ComputerUseService = class {
   }
   async dispose() {
     const client = this.client;
+    for (const state of this.sessions.values()) {
+      const stream = state.stream;
+      if (!stream) continue;
+      this.clearStreamTimer(stream);
+      if (this.isStreamActive(stream)) {
+        stream.state = "stopped";
+        stream.reason = "disposed";
+        if (client) void client.call("streamStop", { streamId: stream.streamId }).catch(() => void 0);
+      }
+    }
     for (const timer of this.panelTimers.values()) clearTimeout(timer);
     this.panelTimers.clear();
     this.panelDirty.clear();
@@ -2401,7 +2505,8 @@ var ComputerUseService = class {
         diagnostics.push(info.capabilities.windowMetadata === false ? entry("metadata", "unknown", "METADATA_UNAVAILABLE", "Helper does not report window metadata details") : entry("metadata", "ready", void 0, "AUMID, package family, and owner window metadata"));
       }
     }
-    diagnostics.push(entry("preview", info ? "ready" : "unknown", void 0, "Thumbnails via screenshot preview"));
+    const streamCapability = info?.capabilities.stream;
+    diagnostics.push(entry("preview", info ? "ready" : "unknown", void 0, streamCapability?.supported ? `Thumbnails + live screen stream (WGC, up to ${streamCapability.maxFps} fps)` : "Thumbnails via screenshot preview"));
     diagnostics.push(entry("clipboard", "unavailable", "NOT_IMPLEMENTED", "Clipboard access is not implemented"));
     void sessionId;
     return diagnostics;
@@ -2423,7 +2528,8 @@ var ComputerUseService = class {
         interactiveDesktop,
         maxImageSide: info.limits.maxImageSide,
         ...info.capabilities.dpiAwareness ? { dpiAwareness: info.capabilities.dpiAwareness } : {},
-        ...info.capabilities.inputModes ? { inputModes: info.capabilities.inputModes } : {}
+        ...info.capabilities.inputModes ? { inputModes: info.capabilities.inputModes } : {},
+        ...info.capabilities.stream ? { stream: info.capabilities.stream } : {}
       } : null,
       appId: state.app?.id ?? null,
       appName: state.app?.name ?? null,
@@ -2438,7 +2544,8 @@ var ComputerUseService = class {
       rules: Array.from(state.rules.values()).map(ruleView),
       display: displayState(info?.environment),
       windowDisplay: state.windowDisplay,
-      ime: state.ime
+      ime: state.ime,
+      stream: state.stream ? screenStreamView(state.stream) : null
     };
   }
   /** Current preview bytes for a session (optionally pinned to a captureId). */
@@ -2522,6 +2629,234 @@ var ComputerUseService = class {
     this.stopRule(rule, "stopped", "user");
     this.schedulePanelState(sessionId);
     return true;
+  }
+  async startStream(sessionId, input = {}) {
+    const targetValue = input.target === void 0 ? "desktop" : input.target;
+    if (targetValue !== "desktop" && targetValue !== "monitor") {
+      throw new CuaHelperError("INVALID_ARGUMENT", 'target must be "desktop" or "monitor"');
+    }
+    const target = targetValue;
+    let monitorId;
+    if (target === "monitor") {
+      if (typeof input.monitorId !== "string" || input.monitorId.trim().length === 0) {
+        throw new CuaHelperError("INVALID_ARGUMENT", 'monitorId is required when target is "monitor"');
+      }
+      monitorId = input.monitorId.trim();
+    }
+    let fps = STREAM_DEFAULT_FPS;
+    if (input.fps !== void 0) {
+      if (typeof input.fps !== "number" || !Number.isInteger(input.fps) || input.fps < STREAM_MIN_FPS || input.fps > STREAM_MAX_FPS) {
+        throw new CuaHelperError("INVALID_ARGUMENT", `fps must be an integer between ${STREAM_MIN_FPS} and ${STREAM_MAX_FPS}`);
+      }
+      fps = input.fps;
+    }
+    const state = this.state(sessionId);
+    if (typeof this.publishPanelMedia !== "function") {
+      const error = new CuaHelperError("STREAM_UNAVAILABLE", "This host does not support live panel streams.");
+      this.recordPreviewError(streamErrorInfo(error));
+      this.schedulePanelState(sessionId);
+      throw error;
+    }
+    const client = this.client;
+    if (!client || client.info?.capabilities.stream?.supported !== true) {
+      const error = new CuaHelperError("STREAM_UNSUPPORTED", "Live screen streaming is not supported on this host.");
+      this.recordPreviewError(streamErrorInfo(error));
+      this.schedulePanelState(sessionId);
+      throw error;
+    }
+    if (state.stream) await this.stopStreamInternal(sessionId, "replaced", { helperStop: true });
+    const params = {
+      target,
+      fps,
+      maxSide: STREAM_MAX_SIDE,
+      quality: STREAM_QUALITY,
+      maxFrameBytes: STREAM_MAX_FRAME_BYTES
+    };
+    if (monitorId) params.monitorId = monitorId;
+    let result;
+    try {
+      result = await client.call("streamStart", params);
+    } catch (error) {
+      this.recordPreviewError(streamErrorInfo(error));
+      this.schedulePanelState(sessionId);
+      throw error;
+    }
+    if (!result || typeof result !== "object" || typeof result.streamId !== "string" || result.streamId.length === 0) {
+      const error = new CuaHelperError("PROTOCOL_ERROR", "Helper streamStart did not return a stream id.");
+      this.recordPreviewError(streamErrorInfo(error));
+      this.schedulePanelState(sessionId);
+      throw error;
+    }
+    const now = this.now();
+    const resultTarget = result.target === "monitor" || result.target === "desktop" ? result.target : target;
+    const resultMonitorId = typeof result.monitorId === "string" && result.monitorId.length > 0 ? result.monitorId : resultTarget === "monitor" ? monitorId : void 0;
+    const resultFps = typeof result.fps === "number" && Number.isFinite(result.fps) && result.fps > 0 ? Math.trunc(result.fps) : fps;
+    const width = typeof result.width === "number" && Number.isFinite(result.width) && result.width > 0 ? Math.trunc(result.width) : 0;
+    const height = typeof result.height === "number" && Number.isFinite(result.height) && result.height > 0 ? Math.trunc(result.height) : 0;
+    const stream = {
+      streamId: result.streamId,
+      target: resultTarget,
+      ...resultMonitorId ? { monitorId: resultMonitorId } : {},
+      fps: resultFps,
+      width,
+      height,
+      seq: 0,
+      state: "active",
+      startedAt: now,
+      expiresAt: now + STREAM_MAX_TTL_MS,
+      lastWatchedAt: now,
+      pulling: false
+    };
+    this.state(sessionId).stream = stream;
+    this.schedulePanelState(sessionId);
+    this.scheduleStreamPull(sessionId, stream, true);
+    return screenStreamView(stream);
+  }
+  async stopStream(sessionId, reason = "user") {
+    const state = this.state(sessionId);
+    const stream = state.stream;
+    if (!stream) return null;
+    if (!this.isStreamActive(stream)) {
+      this.clearStreamTimer(stream);
+      return screenStreamView(stream);
+    }
+    await this.stopStreamInternal(sessionId, reason, { helperStop: true });
+    const after = this.sessions.get(sessionId)?.stream ?? stream;
+    return screenStreamView(after);
+  }
+  isStreamActive(stream) {
+    return stream.state === "starting" || stream.state === "active";
+  }
+  clearStreamTimer(stream) {
+    if (stream.timer) {
+      clearTimeout(stream.timer);
+      stream.timer = void 0;
+    }
+  }
+  recordPreviewError(info) {
+    this.lastErrors.set("preview", { code: info.code, message: info.message, at: this.now() });
+  }
+  async stopStreamInternal(sessionId, reason, options = {}) {
+    const state = this.sessions.get(sessionId);
+    const stream = state?.stream;
+    if (!state || !stream || !this.isStreamActive(stream)) return;
+    this.clearStreamTimer(stream);
+    stream.state = options.state ?? "stopped";
+    stream.reason = reason;
+    if (options.lastError !== void 0) stream.lastError = options.lastError;
+    if (options.previewError) this.recordPreviewError(options.previewError);
+    if (options.helperStop) {
+      const client = this.client;
+      if (client) await client.call("streamStop", { streamId: stream.streamId }).catch(() => void 0);
+    }
+    this.schedulePanelState(sessionId);
+  }
+  scheduleStreamPull(sessionId, stream, immediate = false) {
+    if (!this.isStreamActive(stream)) return;
+    this.clearStreamTimer(stream);
+    const delay = immediate ? 0 : Math.max(STREAM_PULL_MIN_MS, Math.round(1e3 / stream.fps));
+    const timer = setTimeout(() => {
+      stream.timer = void 0;
+      void this.pullStreamFrame(sessionId, stream.streamId);
+    }, delay);
+    timer.unref?.();
+    stream.timer = timer;
+  }
+  async pullStreamFrame(sessionId, streamId) {
+    const stream = this.sessions.get(sessionId)?.stream;
+    if (!stream || stream.streamId !== streamId) return;
+    if (!this.isStreamActive(stream)) {
+      this.clearStreamTimer(stream);
+      return;
+    }
+    if (stream.pulling) {
+      this.scheduleStreamPull(sessionId, stream);
+      return;
+    }
+    if (this.now() >= stream.expiresAt) {
+      await this.stopStreamInternal(sessionId, "expired", { helperStop: true });
+      return;
+    }
+    const client = this.client;
+    if (!client) {
+      const info = { code: "STREAM_UNAVAILABLE", message: "The helper is no longer available." };
+      await this.stopStreamInternal(sessionId, "error", {
+        state: "error",
+        lastError: info,
+        previewError: info
+      });
+      return;
+    }
+    stream.pulling = true;
+    try {
+      const result = await client.call("streamFrame", {
+        streamId: stream.streamId,
+        sinceSeq: stream.seq
+      });
+      const after = this.sessions.get(sessionId)?.stream;
+      if (!after || after !== stream || !this.isStreamActive(after)) return;
+      const rawState = typeof result?.state === "string" ? result.state : void 0;
+      const resultError = parseStreamError(result?.error);
+      const inactive = rawState === "stopped" || rawState === "error" || result?.active === false && rawState !== "starting" && rawState !== "active";
+      if (inactive) {
+        const finalState = rawState === "error" || rawState !== "stopped" && resultError !== null ? "error" : "stopped";
+        const reason = typeof result?.reason === "string" && result.reason.length > 0 ? result.reason : finalState === "error" ? "error" : "stopped";
+        const previewError = finalState === "error" || resultError !== null ? resultError ?? { code: reason, message: reason } : null;
+        await this.stopStreamInternal(sessionId, reason, {
+          state: finalState,
+          lastError: resultError,
+          previewError,
+          helperStop: true
+        });
+        return;
+      }
+      const hasData = typeof result?.data === "string" && result.data.length > 0;
+      if (hasData) {
+        const data = result?.data;
+        const bytes = new Uint8Array(Buffer.from(data, "base64"));
+        if (typeof result?.seq === "number" && Number.isFinite(result.seq)) after.seq = result.seq;
+        else after.seq += 1;
+        if (typeof result?.width === "number" && Number.isFinite(result.width)) after.width = result.width;
+        if (typeof result?.height === "number" && Number.isFinite(result.height)) after.height = result.height;
+        const frame = {
+          streamId: after.streamId,
+          seq: after.seq,
+          mimeType: "image/jpeg",
+          width: after.width,
+          height: after.height,
+          capturedAt: typeof result?.capturedAt === "number" && Number.isFinite(result.capturedAt) ? result.capturedAt : this.now(),
+          bytes
+        };
+        const delivered = this.publishPanelMedia?.(sessionId, frame) ?? false;
+        const now = this.now();
+        if (delivered) {
+          after.lastWatchedAt = now;
+        } else if (now - after.lastWatchedAt >= STREAM_IDLE_STOP_MS) {
+          await this.stopStreamInternal(sessionId, "idle", { helperStop: true });
+          return;
+        }
+      } else if (this.now() - after.lastWatchedAt >= STREAM_IDLE_STOP_MS) {
+        await this.stopStreamInternal(sessionId, "idle", { helperStop: true });
+        return;
+      }
+    } catch (error) {
+      const after = this.sessions.get(sessionId)?.stream;
+      if (!after || after !== stream || !this.isStreamActive(after)) return;
+      const info = streamErrorInfo(error);
+      const reason = STREAM_RESTART_ERROR_CODES.has(info.code) ? "helper_restarted" : "error";
+      await this.stopStreamInternal(sessionId, reason, {
+        state: "error",
+        lastError: info,
+        previewError: info
+      });
+      return;
+    } finally {
+      stream.pulling = false;
+    }
+    const current = this.sessions.get(sessionId)?.stream;
+    if (current === stream && this.isStreamActive(stream)) {
+      this.scheduleStreamPull(sessionId, stream);
+    }
   }
   registerCapture(state, result) {
     const now = this.now();
@@ -2711,7 +3046,10 @@ var ComputerUseService = class {
         const oldest = this.sessions.keys().next().value;
         if (oldest !== void 0) {
           const evicted = this.sessions.get(oldest);
-          if (evicted) this.stopAllRules(evicted, "evicted", true);
+          if (evicted) {
+            this.stopAllRules(evicted, "evicted", true);
+            this.stopStreamOnEvict(evicted);
+          }
           this.sessions.delete(oldest);
         }
       }
@@ -2727,7 +3065,8 @@ var ComputerUseService = class {
         captures: /* @__PURE__ */ new Map(),
         rules: /* @__PURE__ */ new Map(),
         ime: null,
-        windowDisplay: null
+        windowDisplay: null,
+        stream: null
       };
       this.sessions.set(sessionId, state);
       return state;
@@ -2794,6 +3133,27 @@ var ComputerUseService = class {
       this.windowApps.set(window.windowId, resolve(window.windowId, /* @__PURE__ */ new Set(), 0));
     }
   }
+  /** Helper respawn invalidates live streams without calling the dead helper. */
+  stopStreamForRestart(state) {
+    const stream = state.stream;
+    if (!stream) return;
+    this.clearStreamTimer(stream);
+    if (this.isStreamActive(stream)) {
+      stream.state = "stopped";
+      stream.reason = "helper_restarted";
+    }
+  }
+  stopStreamOnEvict(state) {
+    const stream = state.stream;
+    if (!stream) return;
+    this.clearStreamTimer(stream);
+    if (this.isStreamActive(stream)) {
+      stream.state = "stopped";
+      stream.reason = "evicted";
+      const client = this.client;
+      if (client) void client.call("streamStop", { streamId: stream.streamId }).catch(() => void 0);
+    }
+  }
   syncWindowCachePid() {
     const pid = this.client?.info?.pid ?? null;
     if (pid !== this.windowCachePid) {
@@ -2801,6 +3161,7 @@ var ComputerUseService = class {
       this.windowCachePid = pid;
       for (const [sessionId, state] of this.sessions) {
         this.stopAllRules(state, "helper_restarted");
+        this.stopStreamForRestart(state);
         this.resetTarget(state);
         this.schedulePanelState(sessionId);
       }
@@ -3008,18 +3369,23 @@ function describeInput(capabilities) {
   return parts.length > 0 ? `${capabilities.input} (${parts.join("; ")})` : capabilities.input;
 }
 function displayState(environment) {
-  if (!environment || typeof environment.monitors !== "number" || !Number.isFinite(environment.monitors)) return null;
+  if (!environment) return null;
+  const hasMonitors = typeof environment.monitors === "number" && Number.isFinite(environment.monitors);
+  const displays = Array.isArray(environment.displays) ? environment.displays : void 0;
+  if (!hasMonitors && !displays) return null;
   return {
-    monitors: environment.monitors,
+    monitors: hasMonitors ? environment.monitors : displays?.length ?? 0,
     primaryDpi: typeof environment.primaryDpi === "number" && Number.isFinite(environment.primaryDpi) ? environment.primaryDpi : 0,
     mixedDpi: environment.mixedDpi === true,
-    monitorScales: Array.isArray(environment.monitorScales) ? environment.monitorScales.filter((value) => typeof value === "number" && Number.isFinite(value)) : []
+    monitorScales: Array.isArray(environment.monitorScales) ? environment.monitorScales.filter((value) => typeof value === "number" && Number.isFinite(value)) : [],
+    ...displays ? { displays } : {}
   };
 }
 function capabilityForError(error) {
   if (!(error instanceof CuaHelperError)) return null;
   const code = error.code;
   if (code === "DISPLAY_CHANGED" || code === "OWNED_MODAL_OPEN" || code === "WINDOW_CHANGED") return null;
+  if (code.startsWith("STREAM_")) return "preview";
   if (code.startsWith("HELPER_") || code === "UNSUPPORTED" || code === "PROTOCOL_ERROR" || code === "PROTOCOL_MISMATCH") return "helper";
   if (code === "NO_INTERACTIVE_DESKTOP") return "desktop";
   if (code.startsWith("SCREENSHOT_") || code === "WINDOW_MINIMIZED") return "capture";
@@ -3075,6 +3441,16 @@ function createComputerUseRpc(service) {
         break;
       case "deleteRule":
         data = { ok: true, changed: service.deleteRule(rpc.sessionId, requireString(params, "ruleId")) };
+        break;
+      case "streamStart":
+        data = await service.startStream(rpc.sessionId, {
+          target: params.target,
+          monitorId: params.monitorId,
+          fps: params.fps
+        });
+        break;
+      case "streamStop":
+        data = { ok: true, stream: await service.stopStream(rpc.sessionId, "user") };
         break;
       case "revokeSession":
         data = {
@@ -3527,6 +3903,15 @@ function clampConfig(value, min, max, fallback) {
 var service_default = definePlugin({
   async activate(ctx) {
     const config = await ctx.config.get();
+    const panelMedia = ctx.panelMedia;
+    const publishPanelMedia = typeof panelMedia?.publish === "function" ? (sessionId, frame) => {
+      try {
+        return panelMedia.publish("computer-use", sessionId, frame) === true;
+      } catch (error) {
+        ctx.log.warn(`panel media publish failed: ${error instanceof Error ? error.message : String(error)}`);
+        return false;
+      }
+    } : void 0;
     const service = new ComputerUseService({
       helperPath: helperExecutablePath(),
       exists: existsSync2,
@@ -3541,7 +3926,8 @@ var service_default = definePlugin({
         } catch (error) {
           ctx.log.warn(`panel state publish failed: ${error instanceof Error ? error.message : String(error)}`);
         }
-      }
+      },
+      ...publishPanelMedia ? { publishPanelMedia } : {}
     });
     ctx.effect(() => () => service.dispose(), "computer-use helper");
     ctx.commands.register("rpc", createComputerUseRpc(service));

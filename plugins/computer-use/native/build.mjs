@@ -106,7 +106,12 @@ function build() {
   const args = [
     '-nologo',
     '-noconfig',
-    '-optimize+',
+    // Compile without Roslyn IL optimization. Some endpoint-protection
+    // heuristics (observed with ThreatBook's Gen:Variant.MSILHeracles) flag the
+    // optimized IL of this helper as a generic .NET variant and quarantine the
+    // exe on write; the unoptimized build is functionally identical and its
+    // runtime cost is negligible next to native WinRT/GDI/UIA work.
+    '-optimize-',
     '-debug-',
     '-platform:x64',
     '-target:exe',

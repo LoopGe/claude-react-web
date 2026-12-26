@@ -38,6 +38,21 @@ function clampConfig(value: unknown, min: number, max: number, fallback: number)
 export default definePlugin({
   async activate(ctx) {
     const config = await ctx.config.get()
+    const panelMedia = (ctx as {
+      panelMedia?: { publish?: (panelId: string, sessionId: string, frame: PanelMediaFrame) => boolean }
+    }).panelMedia
+    // Keep the sink undefined on hosts without panel media so the service can
+    // report STREAM_UNAVAILABLE instead of capturing into a no-op sink.
+    const publishPanelMedia = typeof panelMedia?.publish === 'function'
+      ? (sessionId: string, frame: PanelMediaFrame): boolean => {
+          try {
+            return panelMedia.publish!('computer-use', sessionId, frame) === true
+          } catch (error) {
+            ctx.log.warn(`panel media publish failed: ${error instanceof Error ? error.message : String(error)}`)
+            return false
+          }
+        }
+      : undefined
     const service = new ComputerUseService({
       helperPath: helperExecutablePath(),
       exists: existsSync,
@@ -53,17 +68,7 @@ export default definePlugin({
           ctx.log.warn(`panel state publish failed: ${error instanceof Error ? error.message : String(error)}`)
         }
       },
-      publishPanelMedia: (sessionId, frame) => {
-        try {
-          const panelMedia = (ctx as {
-            panelMedia?: { publish?: (panelId: string, sessionId: string, frame: PanelMediaFrame) => boolean }
-          }).panelMedia
-          return panelMedia?.publish?.('computer-use', sessionId, frame) ?? false
-        } catch (error) {
-          ctx.log.warn(`panel media publish failed: ${error instanceof Error ? error.message : String(error)}`)
-          return false
-        }
-      },
+      ...(publishPanelMedia ? { publishPanelMedia } : {}),
     })
     ctx.effect(() => () => service.dispose(), 'computer-use helper')
     ctx.commands.register('rpc', createComputerUseRpc(service))

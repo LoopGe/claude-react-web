@@ -34,6 +34,6 @@ describe('computer-use manifest', () => {
         'computer-use.claude-react-web.clear-denied',
       ]),
     )
-    expect(manifest).toMatchObject({ version: '0.6.0' })
+    expect(manifest).toMatchObject({ version: '0.7.0' })
   })
 })

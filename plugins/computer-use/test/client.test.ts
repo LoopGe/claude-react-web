@@ -909,7 +909,7 @@ describe('computer-use panel client', () => {
     expect(supported.container.querySelector('.cua-stream .cua-section-title')?.textContent).toBe('Screen stream')
   })
 
-  it('shows stream controls, confirms once, and starts with the selected target and fps', async () => {
+  it('shows stream controls, confirms every start, and starts with the selected target and fps', async () => {
     const rpcCalls: Array<{ op: string; params?: unknown }> = []
     let status = streamStatus()
     const { container } = setup(
@@ -972,11 +972,14 @@ describe('computer-use panel client', () => {
     expect(container.querySelector<HTMLButtonElement>('.cua-stream-start')?.hidden).toBe(true)
     expect(container.querySelector('.cua-stream-status')?.textContent).toBe('Streaming')
 
-    // After the first confirmation, a later Start runs without the confirm block.
+    // Every Start asks for confirmation again (screen capture stays explicit).
     container.querySelector<HTMLButtonElement>('.cua-stream-stop')?.click()
     await vi.waitFor(() => expect(container.querySelector<HTMLButtonElement>('.cua-stream-start')?.hidden).toBe(false))
     const startsBefore = rpcCalls.filter((call) => call.op === 'streamStart').length
     container.querySelector<HTMLButtonElement>('.cua-stream-start')?.click()
+    expect(confirm?.hidden).toBe(false)
+    expect(rpcCalls.filter((call) => call.op === 'streamStart')).toHaveLength(startsBefore)
+    container.querySelector<HTMLButtonElement>('.cua-stream-confirm-start')?.click()
     await vi.waitFor(() => expect(rpcCalls.filter((call) => call.op === 'streamStart').length).toBe(startsBefore + 1))
     expect(confirm?.hidden).toBe(true)
   })
@@ -1034,6 +1037,132 @@ describe('computer-use panel client', () => {
       image?.dispatchEvent(new Event('load'))
       expect(stubs.revokeObjectURL).toHaveBeenCalledWith('blob:cua-1')
     } finally {
+      stubs.restore()
+    }
+  })
+
+  it('accepts a frame that arrives before the streamStart RPC response', async () => {
+    const stubs = installObjectUrlStubs()
+    let listener: ((frame: {
+      streamId: string
+      seq: number
+      mimeType: string
+      width: number
+      height: number
+      capturedAt: number
+      bytes: Uint8Array
+    }) => void) | undefined
+    let resolveStart: ((value: ScreenStreamView) => void) | undefined
+    let started = false
+    try {
+      const { container } = setup(
+        () => streamStatus({ stream: started ? streamView({ seq: 1 }) : null }),
+        undefined,
+        {
+        onRpc: (_sessionId, op) => {
+          if (op === 'streamStart') {
+            return new Promise<ScreenStreamView>((resolve) => {
+              resolveStart = resolve
+            })
+          }
+          return undefined
+        },
+          watchPanelMedia: (_pluginId, _panelId, cb) => {
+            listener = cb
+            return () => {}
+          },
+        },
+      )
+      await vi.waitFor(() => expect(listener).toBeTypeOf('function'))
+      await vi.waitFor(() => expect(container.querySelector<HTMLElement>('.cua-stream')?.hidden).toBe(false))
+      container.querySelector<HTMLButtonElement>('.cua-stream-start')?.click()
+      container.querySelector<HTMLButtonElement>('.cua-stream-confirm-start')?.click()
+      await vi.waitFor(() => expect(resolveStart).toBeTypeOf('function'))
+
+      // The service pulls the first frame immediately; it can reach the panel
+      // before the streamStart RPC response resolves.
+      listener!({
+        streamId: 's1',
+        seq: 1,
+        mimeType: 'image/jpeg',
+        width: 480,
+        height: 270,
+        capturedAt: 100,
+        bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      })
+      expect(container.querySelector<HTMLImageElement>('.cua-stream-image')?.getAttribute('src')).toBe('blob:cua-1')
+      expect(container.querySelector('.cua-stream-caption')?.textContent).toBe('Live · 4 fps · 480×270 · seq 1')
+
+      started = true
+      resolveStart!(streamView({ seq: 1 }))
+      await vi.waitFor(() => expect(container.querySelector('.cua-stream-status')?.textContent).toBe('Streaming'))
+      expect(container.querySelector<HTMLImageElement>('.cua-stream-image')?.getAttribute('src')).toBe('blob:cua-1')
+    } finally {
+      stubs.restore()
+    }
+  })
+
+  it('stops a stream when the panel hides or unmounts while streamStart is in flight', async () => {
+    const hiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden')
+    let hidden = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    const stubs = installObjectUrlStubs()
+    try {
+      // Hidden while the start RPC is pending: the resolved stream is stopped.
+      let resolveHidden: ((value: ScreenStreamView) => void) | undefined
+      const hiddenOps: string[] = []
+      const hiddenSetup = setup(streamStatus(), undefined, {
+        onRpc: (_sessionId, op) => {
+          hiddenOps.push(op)
+          if (op === 'streamStart') {
+            return new Promise<ScreenStreamView>((resolve) => {
+              resolveHidden = resolve
+            })
+          }
+          if (op === 'streamStop') return { ok: true, stream: null }
+          return undefined
+        },
+        watchPanelMedia: () => () => {},
+      })
+      await vi.waitFor(() => expect(hiddenSetup.container.querySelector<HTMLElement>('.cua-stream')?.hidden).toBe(false))
+      hiddenSetup.container.querySelector<HTMLButtonElement>('.cua-stream-start')?.click()
+      hiddenSetup.container.querySelector<HTMLButtonElement>('.cua-stream-confirm-start')?.click()
+      await vi.waitFor(() => expect(resolveHidden).toBeTypeOf('function'))
+      hidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+      resolveHidden!(streamView())
+      await vi.waitFor(() => expect(hiddenOps).toContain('streamStop'))
+      hidden = false
+      document.dispatchEvent(new Event('visibilitychange'))
+      hiddenSetup.cleanup()
+
+      // Unmounted while the start RPC is pending: the resolved stream is stopped.
+      let resolveUnmount: ((value: ScreenStreamView) => void) | undefined
+      const unmountOps: string[] = []
+      const unmountSetup = setup(streamStatus(), undefined, {
+        onRpc: (_sessionId, op) => {
+          unmountOps.push(op)
+          if (op === 'streamStart') {
+            return new Promise<ScreenStreamView>((resolve) => {
+              resolveUnmount = resolve
+            })
+          }
+          if (op === 'streamStop') return { ok: true, stream: null }
+          return undefined
+        },
+        watchPanelMedia: () => () => {},
+      })
+      await vi.waitFor(() => expect(unmountSetup.container.querySelector<HTMLElement>('.cua-stream')?.hidden).toBe(false))
+      unmountSetup.container.querySelector<HTMLButtonElement>('.cua-stream-start')?.click()
+      unmountSetup.container.querySelector<HTMLButtonElement>('.cua-stream-confirm-start')?.click()
+      await vi.waitFor(() => expect(resolveUnmount).toBeTypeOf('function'))
+      unmountSetup.cleanup()
+      cleanups.length = 0
+      resolveUnmount!(streamView())
+      await vi.waitFor(() => expect(unmountOps).toContain('streamStop'))
+    } finally {
+      if (hiddenDescriptor) Object.defineProperty(document, 'hidden', hiddenDescriptor)
+      else delete (document as unknown as Record<string, unknown>).hidden
       stubs.restore()
     }
   })
@@ -1161,9 +1290,12 @@ describe('computer-use panel client', () => {
       await vi.waitFor(() => expect(ops).toContain('streamStop'))
       await vi.waitFor(() => expect(stubs.revokeObjectURL).toHaveBeenCalledWith('blob:cua-1'))
       expect(container.querySelector('.cua-stream-image')?.hasAttribute('src')).toBe(false)
-      expect(unsubscribe).not.toHaveBeenCalled()
+      // Hiding also releases the media subscription so a hidden tab never
+      // counts as a viewer keeping a stream alive.
+      expect(unsubscribe).toHaveBeenCalledTimes(1)
 
       hidden = false
+      document.dispatchEvent(new Event('visibilitychange'))
       // Bring the stream back, then unmount while active: fire-and-forget
       // streamStop, unsubscribe, and revoke the live URL.
       status = streamStatus({ stream: streamView() })
@@ -1184,7 +1316,7 @@ describe('computer-use panel client', () => {
       cleanup()
       cleanups.length = 0
       expect(ops.filter((op) => op === 'streamStop').length).toBe(stopCountBefore + 1)
-      expect(unsubscribe).toHaveBeenCalledTimes(1)
+      expect(unsubscribe).toHaveBeenCalledTimes(2)
       expect(stubs.revokeObjectURL).toHaveBeenCalledWith('blob:cua-2')
 
       const urlCalls = stubs.createObjectURL.mock.calls.length

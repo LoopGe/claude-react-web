@@ -308,7 +308,8 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   let previewSeq = 0
   let stateEpoch = 0
   let currentStream: ScreenStreamView | null = null
-  let streamConfirmed = false
+  let streamStarting = false
+  let mediaDisposer: (() => void) | null = null
   let streamImageUrl: string | null = null
   let streamPreviousUrl: string | null = null
   let lastStreamActive = false
@@ -502,8 +503,10 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   function handleStreamFrame(frame: PanelMediaFrameMessage): void {
     if (closed) return
     if (streamSection.hidden || document.hidden) return
-    if (currentStream?.active !== true) return
-    const fpsValue = currentStream.fps || Number(streamFps.value) || 4
+    // The first frame can arrive before the streamStart RPC response sets
+    // currentStream; accept it while the start request is in flight.
+    if (currentStream?.active !== true && !streamStarting) return
+    const fpsValue = currentStream?.fps || Number(streamFps.value) || 4
     streamCaption.textContent = t(
       'cua.stream.caption',
       'Live · {fps} fps · {width}×{height} · seq {seq}',
@@ -524,6 +527,17 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     streamImageUrl = url
     streamImage.src = url
     streamViewBox.hidden = false
+  }
+
+  function attachPanelMedia(): void {
+    if (closed || mediaDisposer || typeof watchMedia !== 'function' || document.hidden) return
+    mediaDisposer = watchMedia(ctx.pluginId, ctx.panelId, handleStreamFrame)
+  }
+
+  function detachPanelMedia(): void {
+    const dispose = mediaDisposer
+    mediaDisposer = null
+    if (dispose) dispose()
   }
 
   function renderStreamTargets(): void {
@@ -599,22 +613,17 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   }
 
   function onStreamStartClick(): void {
-    if (closed || currentStream?.active === true) return
-    if (streamConfirmed) {
-      void startScreenStream()
-      return
-    }
+    if (closed || currentStream?.active === true || streamStarting) return
     streamConfirm.hidden = false
   }
 
   function onStreamConfirm(): void {
-    streamConfirmed = true
     streamConfirm.hidden = true
     void startScreenStream()
   }
 
   async function startScreenStream(): Promise<void> {
-    if (closed) return
+    if (closed || streamStarting) return
     const selected = streamTarget.value
     const target: 'desktop' | 'monitor' = selected.startsWith('monitor:') ? 'monitor' : 'desktop'
     const monitorId = target === 'monitor' ? selected.slice('monitor:'.length) : undefined
@@ -622,21 +631,35 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     const params: Record<string, unknown> = { target, fps }
     if (monitorId) params.monitorId = monitorId
     setLine(streamStatusLine, '')
+    streamStarting = true
     try {
       const view = (await host.sessionRpc(ctx.sessionId, 'streamStart', params)) as ScreenStreamView | null
-      if (closed) return
+      if (closed) {
+        // The panel unmounted while startStream was in flight: stop the stream
+        // it may have just created instead of leaving an unwatched capture.
+        void Promise.resolve(host.sessionRpc(ctx.sessionId, 'streamStop')).catch(() => undefined)
+        return
+      }
       streamConfirm.hidden = true
       currentStream = view && typeof view === 'object' ? view : null
+      streamStarting = false
+      if (document.hidden) {
+        await stopScreenStream()
+        return
+      }
       renderStream()
       await refresh({ silent: true })
     } catch (error) {
       if (!closed) {
+        clearStreamImage()
         setLine(
           streamStatusLine,
           t('cua.stream.startFailed', 'Could not start the screen stream: {message}', { message: messageOf(error) }),
           'error',
         )
       }
+    } finally {
+      streamStarting = false
     }
   }
 
@@ -672,12 +695,18 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
 
   function onVisibilityChange(): void {
     if (closed) return
-    if (!document.hidden) return
-    if (currentStream?.active === true) {
-      void stopScreenStream()
+    if (document.hidden) {
+      // Drop the media subscription while hidden so a hidden tab never counts
+      // as a viewer keeping a stream alive, then stop any stream it owns.
+      detachPanelMedia()
+      if (currentStream?.active === true || streamStarting) {
+        void stopScreenStream()
+        return
+      }
+      clearStreamImage()
       return
     }
-    clearStreamImage()
+    attachPanelMedia()
   }
 
   function renderDeviceInfo(status: PanelStatus | PanelStreamStatus): void {
@@ -861,8 +890,8 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   })
 
   const stopMedia = host.effect(() => {
-    if (typeof watchMedia !== 'function') return () => {}
-    return watchMedia(ctx.pluginId, ctx.panelId, handleStreamFrame)
+    attachPanelMedia()
+    return () => detachPanelMedia()
   })
 
   streamImage.addEventListener('load', () => {
@@ -871,7 +900,10 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       streamPreviousUrl = null
     }
   })
-  document.addEventListener('visibilitychange', onVisibilityChange)
+  const stopVisibility = host.effect(() => {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  })
 
   async function revokeSession(app: SessionAppView): Promise<void> {
     if (closed) return
@@ -902,13 +934,13 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
 
   return () => {
     closed = true
-    if (currentStream?.active === true) {
+    if (currentStream?.active === true || streamStarting) {
       void Promise.resolve(host.sessionRpc(ctx.sessionId, 'streamStop')).catch(() => undefined)
     }
-    document.removeEventListener('visibilitychange', onVisibilityChange)
     clearStreamImage()
     stopPanelState()
     stopMedia()
+    stopVisibility()
     stopPolling()
     root.remove()
   }

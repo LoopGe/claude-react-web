@@ -11,7 +11,7 @@
     "zh": "通过原生助手观察并操作 Windows 桌面窗口，按应用授权并支持打包应用身份匹配。"
   },
   "icon": "icon.svg",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "claude-react-web",
   "license": "MIT",
   "engines": {

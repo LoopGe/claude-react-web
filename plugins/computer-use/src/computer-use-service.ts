@@ -1295,7 +1295,10 @@ export class ComputerUseService {
       this.clearStreamTimer(stream)
       return
     }
-    if (stream.pulling) return
+    if (stream.pulling) {
+      this.scheduleStreamPull(sessionId, stream)
+      return
+    }
     if (this.now() >= stream.expiresAt) {
       await this.stopStreamInternal(sessionId, 'expired', { helperStop: true })
       return
