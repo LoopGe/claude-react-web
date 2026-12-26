@@ -566,6 +566,11 @@ namespace Crw.Cua
 
         public static void EnsureForeground(ResolvedWindow window, RequestContext context)
         {
+            IntPtr directOwner = NativeMethods.GetWindow(window.Hwnd, NativeMethods.GW_OWNER);
+            bool targetHasOwner = directOwner != IntPtr.Zero && directOwner != window.Hwnd;
+            List<IntPtr> ownerChain = ModalWindows.OwnerChain(window.Hwnd, ModalWindows.OwnerOf);
+            RequireNoBlockingModal(window, targetHasOwner, ownerChain);
+            RestoreMinimizedOwners(window.Hwnd, ownerChain, context);
             if (NativeMethods.IsIconic(window.Hwnd))
             {
                 NativeMethods.ShowWindow(window.Hwnd, (int)NativeMethods.SW_RESTORE);
@@ -583,6 +588,83 @@ namespace Crw.Cua
             }
             throw new NativeFailure("ACTIVATION_FAILED", "Could not bring the target window to the foreground");
         }
+
+        // Throws OWNED_MODAL_OPEN when a visible owned modal popup blocks the
+        // target. The popup id is resolved through the registry (interning the
+        // popup when it was not listed yet) so the model can target it.
+        private static void RequireNoBlockingModal(ResolvedWindow target, bool targetHasOwner, List<IntPtr> ownerChain)
+        {
+            var candidates = new List<ModalPopup>();
+            NativeMethods.EnumWindowsProc callback = delegate(IntPtr hwnd, IntPtr lParam)
+            {
+                if (hwnd == target.Hwnd) return true;
+                if (!NativeMethods.IsWindowVisible(hwnd)) return true;
+                IntPtr owner = NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER);
+                if (owner == IntPtr.Zero || owner == hwnd) return true;
+                if (!NativeMethods.IsWindow(owner)) return true;
+                if (NativeMethods.IsWindowEnabled(owner)) return true;
+                candidates.Add(new ModalPopup
+                {
+                    Hwnd = hwnd,
+                    OwnerHwnd = owner,
+                    Visible = true,
+                    OwnerIsWindow = true,
+                    OwnerEnabled = false
+                });
+                return true;
+            };
+            NativeMethods.EnumWindows(callback, IntPtr.Zero);
+            ModalPopup blocking = ModalWindows.FindBlockingModal(target.Hwnd, targetHasOwner, ownerChain, candidates);
+            if (blocking == null) return;
+            string popupId = ResolvePopupWindowId(target.Registry, blocking.Hwnd);
+            var details = new Dictionary<string, object>(StringComparer.Ordinal);
+            details["popupWindowId"] = popupId;
+            throw new NativeFailure(
+                "OWNED_MODAL_OPEN",
+                "The window is blocked by its open modal dialog " + popupId + "; operate that dialog (" + popupId + ") instead, or close it first",
+                details);
+        }
+
+        private static string ResolvePopupWindowId(WindowRegistry registry, IntPtr popupHwnd)
+        {
+            if (registry != null)
+            {
+                long? known = registry.FindByHwnd(popupHwnd);
+                if (known.HasValue) return WindowIds.Format(known.Value);
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(popupHwnd, out pid);
+                if (pid != 0)
+                {
+                    ProcessInfo process = ProcessQuery.Query(pid);
+                    string className = WindowService.ClassName(popupHwnd);
+                    long id = registry.Intern(popupHwnd, pid, process.StartTicks, className);
+                    return WindowIds.Format(id);
+                }
+            }
+            return WindowIds.Format(popupHwnd.ToInt64());
+        }
+
+        // Restores minimized owners from the root down so an owned dialog can
+        // be activated even when its owner (or root owner) was minimized.
+        private static void RestoreMinimizedOwners(IntPtr target, List<IntPtr> ownerChain, RequestContext context)
+        {
+            for (int i = ownerChain.Count - 1; i >= 0; i--)
+                RestoreIfMinimized(ownerChain[i], context);
+            IntPtr rootOwner = NativeMethods.GetWindow(target, NativeMethods.GA_ROOTOWNER);
+            if (rootOwner != IntPtr.Zero && rootOwner != target && !ownerChain.Contains(rootOwner))
+                RestoreIfMinimized(rootOwner, context);
+        }
+
+        private static void RestoreIfMinimized(IntPtr hwnd, RequestContext context)
+        {
+            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)) return;
+            context.Check();
+            if (!NativeMethods.IsIconic(hwnd)) return;
+            NativeMethods.ShowWindow(hwnd, (int)NativeMethods.SW_RESTORE);
+            Thread.Sleep(50);
+            context.Check();
+        }
+
 
         // SendInput MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK takes dx/dy
         // in [0, 65535] mapped linearly over the physical virtual-desktop rect,
@@ -675,28 +757,38 @@ namespace Crw.Cua
         private static void ForceForeground(IntPtr target)
         {
             IntPtr foreground = NativeMethods.GetForegroundWindow();
-            uint dummy;
             uint currentThread = NativeMethods.GetCurrentThreadId();
-            uint targetThread = NativeMethods.GetWindowThreadProcessId(target, out dummy);
-            uint foregroundThread = foreground != IntPtr.Zero
-                ? NativeMethods.GetWindowThreadProcessId(foreground, out dummy)
-                : 0;
-            bool attachedForeground = false;
-            bool attachedTarget = false;
+            var attached = new List<uint>();
             try
             {
-                if (foregroundThread != 0 && foregroundThread != currentThread)
-                    attachedForeground = NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
-                if (targetThread != 0 && targetThread != currentThread && targetThread != foregroundThread)
-                    attachedTarget = NativeMethods.AttachThreadInput(currentThread, targetThread, true);
+                // Attach to the foreground, the target, its root owner and the
+                // rest of its owner chain so an owned dialog can take focus even
+                // when its owner is in another thread or process.
+                AttachThreadIfNeeded(currentThread, foreground, attached);
+                AttachThreadIfNeeded(currentThread, target, attached);
+                IntPtr rootOwner = NativeMethods.GetWindow(target, NativeMethods.GA_ROOTOWNER);
+                if (rootOwner != IntPtr.Zero && rootOwner != target)
+                    AttachThreadIfNeeded(currentThread, rootOwner, attached);
+                List<IntPtr> ownerChain = ModalWindows.OwnerChain(target, ModalWindows.OwnerOf);
+                for (int i = 0; i < ownerChain.Count; i++)
+                    AttachThreadIfNeeded(currentThread, ownerChain[i], attached);
                 NativeMethods.BringWindowToTop(target);
                 NativeMethods.SetForegroundWindow(target);
             }
             finally
             {
-                if (attachedTarget) NativeMethods.AttachThreadInput(currentThread, targetThread, false);
-                if (attachedForeground) NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+                for (int i = attached.Count - 1; i >= 0; i--)
+                    NativeMethods.AttachThreadInput(currentThread, attached[i], false);
             }
+        }
+
+        private static void AttachThreadIfNeeded(uint currentThread, IntPtr hwnd, List<uint> attached)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            uint pid;
+            uint thread = NativeMethods.GetWindowThreadProcessId(hwnd, out pid);
+            if (thread == 0 || thread == currentThread || attached.Contains(thread)) return;
+            if (NativeMethods.AttachThreadInput(currentThread, thread, true)) attached.Add(thread);
         }
 
         private static void Send(NativeMethods.INPUT[] inputs)

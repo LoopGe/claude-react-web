@@ -125,9 +125,9 @@ namespace Crw.Cua
                     {
                         long id;
                         if (Protocol.TryExtractId(json, out id))
-                            SendError(id, failure.Code, failure.Message);
+                            SendError(id, failure.Code, failure.Message, failure.Details);
                         else
-                            SendError(null, failure.Code, failure.Message);
+                            SendError(null, failure.Code, failure.Message, failure.Details);
                         continue;
                     }
                     if (parsed.CancelId.HasValue)
@@ -143,7 +143,7 @@ namespace Crw.Cua
             catch (NativeFailure failure)
             {
                 // A bad length prefix desynchronizes the stream; report and stop.
-                SendError(null, failure.Code, failure.Message);
+                SendError(null, failure.Code, failure.Message, failure.Details);
                 BeginExit();
             }
             catch (IOException) { BeginExit(); }
@@ -223,7 +223,7 @@ namespace Crw.Cua
             }
             catch (NativeFailure failure)
             {
-                SendError(request.Id, failure.Code, failure.Message);
+                SendError(request.Id, failure.Code, failure.Message, failure.Details);
             }
             catch (Exception error)
             {
@@ -350,9 +350,9 @@ namespace Crw.Cua
             WritePayload(json);
         }
 
-        private void SendError(long? id, string code, string message)
+        private void SendError(long? id, string code, string message, Dictionary<string, object> details = null)
         {
-            WritePayload(Protocol.Fail(id, code, message));
+            WritePayload(Protocol.Fail(id, code, message, details));
         }
 
         private void WritePayload(string json)

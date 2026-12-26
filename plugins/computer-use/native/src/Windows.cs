@@ -22,6 +22,86 @@ namespace Crw.Cua
         }
     }
 
+    internal sealed class ModalPopup
+    {
+        public IntPtr Hwnd;
+        public IntPtr OwnerHwnd;
+        public bool Visible;
+        public bool OwnerIsWindow;
+        public bool OwnerEnabled;
+    }
+
+    // Owner-chain and owned-modal classification. The pure helpers take a
+    // delegate for the owner lookup so the self-test can exercise cycle,
+    // depth-cap and blocking rules without real windows.
+    internal static class ModalWindows
+    {
+        public const int MaxOwnerDepth = 8;
+
+        public static IntPtr OwnerOf(IntPtr hwnd)
+        {
+            return NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER);
+        }
+
+        // Walks GW_OWNER from `start` (excluding start) up to the root owner.
+        // Stops at the first missing owner, a repeated handle (cycle) or the
+        // depth cap, so malformed owner graphs can never loop forever.
+        public static List<IntPtr> OwnerChain(IntPtr start, Func<IntPtr, IntPtr> nextOwner)
+        {
+            var chain = new List<IntPtr>();
+            if (start == IntPtr.Zero || nextOwner == null) return chain;
+            var seen = new HashSet<IntPtr>();
+            seen.Add(start);
+            IntPtr current = start;
+            for (int depth = 0; depth < MaxOwnerDepth; depth++)
+            {
+                IntPtr owner = nextOwner(current);
+                if (owner == IntPtr.Zero) break;
+                if (!seen.Add(owner)) break;
+                chain.Add(owner);
+                current = owner;
+            }
+            return chain;
+        }
+
+        // A visible owned popup whose owner window is disabled is modal: the
+        // system blocks the owner while the popup is open.
+        public static bool IsModalOwnedPopup(IntPtr hwnd, IntPtr ownerHwnd, bool ownerIsWindow, bool visible, bool ownerEnabled)
+        {
+            if (hwnd == IntPtr.Zero || ownerHwnd == IntPtr.Zero || ownerHwnd == hwnd) return false;
+            if (!visible || !ownerIsWindow) return false;
+            return !ownerEnabled;
+        }
+
+        // Chooses the popup that blocks input to `target`, if any.
+        //   - an unowned target is blocked by a modal popup owned by the target
+        //     or any window in its owner chain;
+        //   - an owned target (dialog/popup) is never blocked by its own
+        //     owner's modal state, only by a modal popup it owns directly.
+        public static ModalPopup FindBlockingModal(IntPtr target, bool targetHasOwner, IList<IntPtr> ownerChain, IList<ModalPopup> candidates)
+        {
+            if (candidates == null) return null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                ModalPopup popup = candidates[i];
+                if (popup == null) continue;
+                if (popup.Hwnd == IntPtr.Zero || popup.Hwnd == target) continue;
+                if (!IsModalOwnedPopup(popup.Hwnd, popup.OwnerHwnd, popup.OwnerIsWindow, popup.Visible, popup.OwnerEnabled)) continue;
+                bool ownedByTarget = popup.OwnerHwnd == target;
+                if (!ownedByTarget && !targetHasOwner && ownerChain != null)
+                {
+                    for (int c = 0; c < ownerChain.Count; c++)
+                    {
+                        if (ownerChain[c] == popup.OwnerHwnd) { ownedByTarget = true; break; }
+                    }
+                }
+                if (!ownedByTarget) continue;
+                return popup;
+            }
+            return null;
+        }
+    }
+
     internal sealed class WindowEntry
     {
         public long Id;
@@ -36,6 +116,7 @@ namespace Crw.Cua
     {
         public WindowEntry Entry;
         public ProcessInfo Process;
+        public WindowRegistry Registry;
         public IntPtr Hwnd { get { return Entry.Hwnd; } }
         public uint Pid { get { return Entry.Pid; } }
         public string ClassName { get { return Entry.ClassName; } }
@@ -92,7 +173,29 @@ namespace Crw.Cua
                 Remove(entry);
                 throw new NativeFailure("WINDOW_NOT_FOUND", "The window handle was reused by another process; list windows again");
             }
-            return new ResolvedWindow { Entry = entry, Process = process };
+            return new ResolvedWindow { Entry = entry, Process = process, Registry = this };
+        }
+
+        // Returns the id of a live, interned window for this HWND, or null when
+        // the HWND is unknown, dead, or now belongs to another process.
+        public long? FindByHwnd(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return null;
+            foreach (var entry in _byId.Values)
+            {
+                if (entry.Hwnd != hwnd) continue;
+                if (!NativeMethods.IsWindow(entry.Hwnd)) continue;
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(entry.Hwnd, out pid);
+                if (pid != entry.Pid) continue;
+                if (entry.StartTicks.HasValue)
+                {
+                    ProcessInfo process = ProcessQuery.Query(entry.Pid);
+                    if (process.StartTicks.HasValue && process.StartTicks.Value != entry.StartTicks.Value) continue;
+                }
+                return entry.Id;
+            }
+            return null;
         }
 
         public void PruneDead()
@@ -215,9 +318,12 @@ namespace Crw.Cua
             }
 
             var windows = new List<object>();
+            var ownerWindowCache = new Dictionary<IntPtr, bool>();
             foreach (var window in listed)
             {
                 string ownerId = ResolveOwnerId(window, idsByHwnd);
+                string rootOwnerId = ResolveRootOwnerId(window, idsByHwnd);
+                bool modal = IsModalWindow(window, ownerWindowCache);
                 NativeMethods.RECT rect = window.Bounds;
                 int width = rect.Right - rect.Left;
                 int height = rect.Bottom - rect.Top;
@@ -231,10 +337,12 @@ namespace Crw.Cua
                     "aumid", window.Aumid,
                     "packageFamilyName", window.PackageFamilyName,
                     "ownerWindowId", ownerId,
+                    "rootOwnerWindowId", rootOwnerId,
                     "bounds", Json.Map("x", rect.Left, "y", rect.Top, "width", width, "height", height),
                     "minimized", window.Minimized,
                     "maximized", window.Maximized,
                     "foreground", window.Foreground,
+                    "modal", modal,
                     "elevated", window.Process.Elevated.HasValue ? (object)window.Process.Elevated.Value : null,
                     "integrity", Integrity.Label(window.Process.IntegrityRid),
                     "dpi", window.Dpi,
@@ -242,6 +350,29 @@ namespace Crw.Cua
                 ));
             }
             return Json.Map("windows", windows, "truncated", truncated);
+        }
+
+        private static string ResolveRootOwnerId(ListedWindow window, Dictionary<IntPtr, long> idsByHwnd)
+        {
+            long rootOwnerId;
+            if (window.RootOwnerHwnd != IntPtr.Zero && window.RootOwnerHwnd != window.Hwnd &&
+                idsByHwnd.TryGetValue(window.RootOwnerHwnd, out rootOwnerId) && rootOwnerId != window.Id)
+                return WindowIds.Format(rootOwnerId);
+            return null;
+        }
+
+        private static bool IsModalWindow(ListedWindow window, Dictionary<IntPtr, bool> ownerWindowCache)
+        {
+            if (window.OwnerHwnd == IntPtr.Zero || window.OwnerHwnd == window.Hwnd) return false;
+            bool ownerIsWindow;
+            if (!ownerWindowCache.TryGetValue(window.OwnerHwnd, out ownerIsWindow))
+            {
+                ownerIsWindow = NativeMethods.IsWindow(window.OwnerHwnd);
+                ownerWindowCache[window.OwnerHwnd] = ownerIsWindow;
+            }
+            if (!ownerIsWindow) return false;
+            bool ownerEnabled = NativeMethods.IsWindowEnabled(window.OwnerHwnd);
+            return ModalWindows.IsModalOwnedPopup(window.Hwnd, window.OwnerHwnd, true, true, ownerEnabled);
         }
 
         private static string ResolveOwnerId(ListedWindow window, Dictionary<IntPtr, long> idsByHwnd)
@@ -287,6 +418,11 @@ namespace Crw.Cua
             var buffer = new StringBuilder(capacity);
             int copied = NativeMethods.GetWindowTextW(hwnd, buffer, capacity);
             return copied <= 0 ? string.Empty : buffer.ToString();
+        }
+
+        public static string ClassName(IntPtr hwnd)
+        {
+            return ReadClassName(hwnd);
         }
 
         private static string ReadClassName(IntPtr hwnd)

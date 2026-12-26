@@ -23,6 +23,8 @@ namespace Crw.Cua
                 ParsesRequestAndCancelFrames();
                 WindowIdsParseAndFormat();
                 WindowRegistryKeepsStableIdentities();
+                ErrorDetailsPlumbThrough();
+                OwnerChainAndModalClassification();
                 SnapshotStoreBehaves();
                 ImageBudgetScales();
                 InputPrimitives();
@@ -172,6 +174,97 @@ namespace Crw.Cua
             Check(first == same, "stable id");
             Check(first != otherProcess, "pid splits identity");
             Check(first != otherStart, "start time splits identity");
+            Check(!registry.FindByHwnd(IntPtr.Zero).HasValue, "no window id for a null handle");
+            Check(!registry.FindByHwnd(new IntPtr(0x100)).HasValue, "stale or invalid handle is not looked up");
+        }
+
+        private static void ErrorDetailsPlumbThrough()
+        {
+            var details = new Dictionary<string, object> { { "popupWindowId", "w7" } };
+            var failure = new NativeFailure("OWNED_MODAL_OPEN", "blocked by w7", details);
+            Check(failure.Code == "OWNED_MODAL_OPEN", "failure code");
+            Check(failure.Message == "blocked by w7", "failure message");
+            Check(failure.Details != null && (string)failure.Details["popupWindowId"] == "w7", "failure carries details");
+            Check(new NativeFailure("WINDOW_NOT_FOUND", "gone").Details == null, "details are optional");
+
+            string withDetails = Protocol.Fail(5, "OWNED_MODAL_OPEN", "blocked by w7", details);
+            var frame = (Dictionary<string, object>)Json.Parse(withDetails);
+            Check(!(bool)frame["ok"] && Arg.Long(frame, "id") == 5, "error frame shape");
+            var error = (Dictionary<string, object>)frame["error"];
+            Check((string)error["code"] == "OWNED_MODAL_OPEN", "error code");
+            Check((string)error["message"] == "blocked by w7", "error message");
+            var parsedDetails = (Dictionary<string, object>)error["details"];
+            Check(parsedDetails != null && (string)parsedDetails["popupWindowId"] == "w7", "error details round-trip");
+
+            string withoutDetails = Protocol.Fail(6, "WINDOW_NOT_FOUND", "gone");
+            var plain = (Dictionary<string, object>)Json.Parse(withoutDetails);
+            Check(!((Dictionary<string, object>)plain["error"]).ContainsKey("details"), "details omitted when null");
+            Check(!withoutDetails.Contains("details"), "no details field on the wire");
+            string emptyDetails = Protocol.Fail(7, "WINDOW_NOT_FOUND", "gone", new Dictionary<string, object>());
+            Check(!emptyDetails.Contains("details"), "empty details omitted");
+            string nullDetails = Protocol.Fail(8, "WINDOW_NOT_FOUND", "gone", null);
+            Check(!nullDetails.Contains("details"), "explicit null details omitted");
+        }
+
+        private static void OwnerChainAndModalClassification()
+        {
+            // 1 -> 2 -> 3 -> 0
+            var linear = new Dictionary<long, long> { { 1, 2 }, { 2, 3 } };
+            Func<IntPtr, IntPtr> next = hwnd =>
+            {
+                long value;
+                return new IntPtr(linear.TryGetValue(hwnd.ToInt64(), out value) ? value : 0);
+            };
+            var chain = ModalWindows.OwnerChain(new IntPtr(1), next);
+            Check(chain.Count == 2 && chain[0] == new IntPtr(2) && chain[1] == new IntPtr(3), "owner chain walks to root");
+            Check(ModalWindows.OwnerChain(IntPtr.Zero, next).Count == 0, "zero handle has no owner chain");
+
+            // Cycle: 1 -> 2 -> 1
+            var cycle = new Dictionary<long, long> { { 1, 2 }, { 2, 1 } };
+            Func<IntPtr, IntPtr> nextCycle = hwnd =>
+            {
+                long value;
+                return new IntPtr(cycle.TryGetValue(hwnd.ToInt64(), out value) ? value : 0);
+            };
+            var cycleChain = ModalWindows.OwnerChain(new IntPtr(1), nextCycle);
+            Check(cycleChain.Count == 1 && cycleChain[0] == new IntPtr(2), "owner chain stops on a cycle");
+
+            Func<IntPtr, IntPtr> nextSelf = hwnd => hwnd;
+            Check(ModalWindows.OwnerChain(new IntPtr(1), nextSelf).Count == 0, "owner chain stops on self-owner");
+
+            Func<IntPtr, IntPtr> nextDeep = hwnd => new IntPtr(hwnd.ToInt64() + 1);
+            var deep = ModalWindows.OwnerChain(new IntPtr(1), nextDeep);
+            Check(deep.Count == ModalWindows.MaxOwnerDepth &&
+                  deep[deep.Count - 1] == new IntPtr(1 + ModalWindows.MaxOwnerDepth), "owner chain depth cap");
+
+            // Modal classification: owned + visible + owner disabled.
+            Check(ModalWindows.IsModalOwnedPopup(new IntPtr(20), new IntPtr(10), true, true, false), "owned popup with disabled owner is modal");
+            Check(!ModalWindows.IsModalOwnedPopup(new IntPtr(20), new IntPtr(10), true, true, true), "enabled owner is not modal");
+            Check(!ModalWindows.IsModalOwnedPopup(new IntPtr(20), IntPtr.Zero, true, true, false), "unowned window is not modal");
+            Check(!ModalWindows.IsModalOwnedPopup(new IntPtr(20), new IntPtr(10), true, false, false), "hidden popup is not modal");
+            Check(!ModalWindows.IsModalOwnedPopup(new IntPtr(20), new IntPtr(10), false, true, false), "dead owner is not modal");
+            Check(!ModalWindows.IsModalOwnedPopup(new IntPtr(20), new IntPtr(20), true, true, false), "self-owned window is not modal");
+
+            var modal = new ModalPopup { Hwnd = new IntPtr(20), OwnerHwnd = new IntPtr(10), Visible = true, OwnerIsWindow = true, OwnerEnabled = false };
+            var nonModal = new ModalPopup { Hwnd = new IntPtr(21), OwnerHwnd = new IntPtr(10), Visible = true, OwnerIsWindow = true, OwnerEnabled = true };
+            var unrelated = new ModalPopup { Hwnd = new IntPtr(22), OwnerHwnd = new IntPtr(99), Visible = true, OwnerIsWindow = true, OwnerEnabled = false };
+            var hidden = new ModalPopup { Hwnd = new IntPtr(23), OwnerHwnd = new IntPtr(10), Visible = false, OwnerIsWindow = true, OwnerEnabled = false };
+            var candidates = new List<ModalPopup> { nonModal, unrelated, hidden, modal };
+            var emptyChain = new List<IntPtr>();
+
+            ModalPopup blocking = ModalWindows.FindBlockingModal(new IntPtr(10), false, emptyChain, candidates);
+            Check(blocking != null && blocking.Hwnd == new IntPtr(20), "unowned target blocked by its modal popup");
+            Check(ModalWindows.FindBlockingModal(new IntPtr(20), true, new List<IntPtr> { new IntPtr(10) }, candidates) == null,
+                "modal popup is not blocked by its own modal state");
+            Check(ModalWindows.FindBlockingModal(new IntPtr(30), false, emptyChain, candidates) == null, "unrelated target is not blocked");
+
+            var modalChild = new ModalPopup { Hwnd = new IntPtr(30), OwnerHwnd = new IntPtr(20), Visible = true, OwnerIsWindow = true, OwnerEnabled = false };
+            Check(ModalWindows.FindBlockingModal(new IntPtr(20), true, new List<IntPtr> { new IntPtr(10) },
+                new List<ModalPopup> { modalChild }) != null, "modal child blocks its owned dialog");
+
+            var chained = new ModalPopup { Hwnd = new IntPtr(24), OwnerHwnd = new IntPtr(11), Visible = true, OwnerIsWindow = true, OwnerEnabled = false };
+            Check(ModalWindows.FindBlockingModal(new IntPtr(10), false, new List<IntPtr> { new IntPtr(11) },
+                new List<ModalPopup> { chained }) != null, "unowned target is blocked by a popup owned by its owner chain");
         }
 
         private static void SnapshotStoreBehaves()

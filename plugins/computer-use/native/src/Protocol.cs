@@ -10,10 +10,19 @@ namespace Crw.Cua
     internal sealed class NativeFailure : Exception
     {
         public string Code { get; private set; }
+        // Optional machine-readable error payload (e.g. OWNED_MODAL_OPEN
+        // carries { popupWindowId }). Emitted only when non-null/non-empty.
+        public Dictionary<string, object> Details { get; private set; }
 
         public NativeFailure(string code, string message) : base(message)
         {
             Code = code;
+        }
+
+        public NativeFailure(string code, string message, Dictionary<string, object> details) : base(message)
+        {
+            Code = code;
+            Details = details;
         }
     }
 
@@ -51,12 +60,14 @@ namespace Crw.Cua
                 "result", result ?? Json.Map()));
         }
 
-        public static string Fail(object id, string code, string message)
+        public static string Fail(object id, string code, string message, Dictionary<string, object> details = null)
         {
+            Dictionary<string, object> error = Json.Map("code", code, "message", message);
+            if (details != null && details.Count > 0) error["details"] = details;
             return Json.Stringify(Json.Map(
                 "id", id,
                 "ok", false,
-                "error", Json.Map("code", code, "message", message)));
+                "error", error));
         }
 
         public static ParsedFrame ParseIncoming(string json)
