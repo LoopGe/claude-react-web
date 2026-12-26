@@ -36,6 +36,7 @@ namespace Crw.Cua
         private readonly WindowRegistry _windows = new WindowRegistry();
         private readonly SnapshotStore _snapshots = new SnapshotStore();
         private readonly CaptureStore _captures = new CaptureStore();
+        private readonly StreamService _streams = new StreamService();
         private ActiveRequest _active;
         private volatile bool _hardStop;
         private int _parentPid;
@@ -61,13 +62,19 @@ namespace Crw.Cua
                 "uiaPatterns", Json.List("Invoke", "Toggle", "SelectionItem", "ExpandCollapse", "Value", "RangeValue", "ScrollItem"),
                 "inputForegroundOnly", true,
                 "metadata", Json.Map("aumid", true, "packageFamily", true, "ownerWindow", true),
-                "dpiAwareness", "perMonitorV2");
+                "dpiAwareness", "perMonitorV2",
+                "stream", StreamService.CapabilitiesJson());
         }
 
         internal static Dictionary<string, object> BuildEnvironment()
         {
             int? rid = Integrity.HelperIntegrityRid();
-            Dictionary<string, object> display = DisplayService.EnvironmentSummary();
+            // Enumerate once so the summary counts and the per-display entries
+            // describe the same monitor snapshot.
+            List<MonitorInfo> monitors = DisplayService.EnumerateMonitors();
+            Dictionary<string, object> display = DisplayService.Summarize(monitors);
+            var displays = new List<object>();
+            foreach (MonitorInfo monitor in monitors) displays.Add(monitor.ToJson());
             return Json.Map(
                 "sessionId", Process.GetCurrentProcess().SessionId,
                 "integrity", Integrity.Label(rid),
@@ -76,7 +83,8 @@ namespace Crw.Cua
                 "monitors", display["monitors"],
                 "primaryDpi", display["primaryDpi"],
                 "mixedDpi", display["mixedDpi"],
-                "monitorScales", display["monitorScales"]);
+                "monitorScales", display["monitorScales"],
+                "displays", displays);
         }
 
         public int Run()
@@ -94,6 +102,7 @@ namespace Crw.Cua
 
             _stop.Wait();
             _hardStop = true;
+            _streams.StopAll();
             lock (_stateLock)
             {
                 if (_active != null)
@@ -251,6 +260,9 @@ namespace Crw.Cua
                 case "appIcon": return AppIcons.Get(request.Params, context);
                 case "observe": return AccessibilityService.Observe(_windows, _snapshots, _limits, request.Params, context);
                 case "screenshot": return CaptureService.Screenshot(_windows, _captures, _limits, request.Params, context);
+                case "streamStart": return _streams.Start(request.Params, context);
+                case "streamFrame": return _streams.Frame(request.Params);
+                case "streamStop": return _streams.Stop(request.Params);
                 case "activateWindow": return InputService.ActivateWindow(_windows, request.Params, context);
                 case "launchApp": return InputService.LaunchApp(request.Params, context);
                 case "click": return InputService.Click(_windows, _snapshots, _captures, request.Params, context);
@@ -389,6 +401,7 @@ namespace Crw.Cua
         private void BeginExit()
         {
             _hardStop = true;
+            _streams.StopAll();
             lock (_stateLock)
             {
                 if (_active != null)

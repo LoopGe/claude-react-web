@@ -37,6 +37,13 @@ namespace Crw.Cua
                 PointerMappingRoundTrips();
                 UiaCoordinateConversion();
                 VirtualizedContentDpi();
+                StreamArgumentValidation();
+                StreamLayoutComposition();
+                StreamOutputDimensions();
+                StreamEncodeBudgetLadder();
+                StreamJpegBudget();
+                StreamSlotSemantics();
+                CapabilitiesAdvertiseStream();
                 Console.Out.WriteLine("SELFTEST OK " + _passed);
                 return 0;
             }
@@ -877,6 +884,339 @@ namespace Crw.Cua
                     Check(normalized != null && normalized.Width == 100 && normalized.Height == 50, "per-monitor content normalizes through heuristic");
                 }
             }
+        }
+
+        private static void StreamArgumentValidation()
+        {
+            StreamConfig defaults = StreamConfig.Parse(Json.Map("target", "desktop"));
+            Check(defaults.IsDesktop && !defaults.IsMonitor && defaults.MonitorId == null, "desktop target parsed");
+            Check(defaults.Fps == 4 && defaults.MaxSide == 480 && defaults.Quality == 60 && defaults.MaxFrameBytes == 131072, "stream defaults");
+
+            StreamConfig upper = StreamConfig.Parse(Json.Map("target", "monitor", "monitorId", "\\\\.\\DISPLAY1",
+                "fps", 8, "maxSide", 960, "quality", 80, "maxFrameBytes", 131072));
+            Check(upper.IsMonitor && upper.MonitorId == "\\\\.\\DISPLAY1", "monitor target parsed");
+            Check(upper.Fps == 8 && upper.MaxSide == 960 && upper.Quality == 80 && upper.MaxFrameBytes == 131072, "stream upper bounds accepted");
+
+            StreamConfig lower = StreamConfig.Parse(Json.Map("target", "desktop", "fps", 1, "maxSide", 160, "quality", 40, "maxFrameBytes", 8192));
+            Check(lower.Fps == 1 && lower.MaxSide == 160 && lower.Quality == 40 && lower.MaxFrameBytes == 8192, "stream lower bounds accepted");
+
+            StreamConfig ignored = StreamConfig.Parse(Json.Map("target", "desktop", "monitorId", "\\\\.\\DISPLAY2"));
+            Check(ignored.MonitorId == null, "desktop target ignores monitorId");
+
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map()); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "window")); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", 4)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "monitor")); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "monitor", "monitorId", "")); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "monitor", "monitorId", 7)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "fps", 0)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "fps", 9)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "fps", 2.5)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "fps", "4")); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "maxSide", 159)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "maxSide", 961)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "maxSide", 480.5)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "quality", 39)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "quality", 81)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "maxFrameBytes", 8191)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "maxFrameBytes", 131073)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { StreamConfig.Parse(Json.Map("target", "desktop", "maxFrameBytes", 8192.5)); });
+        }
+
+        private static void StreamLayoutComposition()
+        {
+            MonitorInfo first = TestMonitor("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, 96, true);
+            MonitorInfo second = TestMonitor("\\\\.\\DISPLAY2", -2560, -360, 2560, 1440, 144, false);
+            var monitors = new List<MonitorInfo> { first, second };
+
+            string monitorId;
+            StreamCanvas single = StreamLayout.Compose(
+                StreamConfig.Parse(Json.Map("target", "monitor", "monitorId", "\\\\.\\DISPLAY2")), monitors, out monitorId);
+            Check(monitorId == "\\\\.\\DISPLAY2", "monitor target resolves its id");
+            Check(single.Left == -2560 && single.Top == -360 && single.Width == 2560 && single.Height == 1440, "monitor canvas is the monitor rect");
+            Check(single.Sources.Count == 1 && single.Sources[0].MonitorId == "\\\\.\\DISPLAY2", "monitor target captures one source");
+            Check(single.Sources[0].OffsetX == 0 && single.Sources[0].OffsetY == 0, "monitor source sits at canvas origin");
+            Check(single.Sources[0].Dpi == 144 && Math.Abs(single.Sources[0].Scale - 1.5) < 0.0001, "monitor source keeps dpi/scale");
+            Check(single.Sources[0].Width == 2560 && single.Sources[0].Height == 1440, "monitor source keeps physical size");
+            ExpectFailure("INVALID_ARGUMENT", delegate
+            {
+                string ignoredId;
+                StreamLayout.Compose(StreamConfig.Parse(Json.Map("target", "monitor", "monitorId", "\\\\.\\DISPLAY9")), monitors, out ignoredId);
+            });
+            ExpectFailure("INVALID_ARGUMENT", delegate
+            {
+                string ignoredId;
+                StreamLayout.Compose(StreamConfig.Parse(Json.Map("target", "desktop")), new List<MonitorInfo>(), out ignoredId);
+            });
+
+            StreamCanvas desktop = StreamLayout.Compose(StreamConfig.Parse(Json.Map("target", "desktop")), monitors, out monitorId);
+            Check(monitorId == null, "desktop target has no monitorId");
+            Check(desktop.Left == -2560 && desktop.Top == -360 && desktop.Width == 4480 && desktop.Height == 1440, "virtual desktop canvas is the monitor union");
+            Check(desktop.Sources.Count == 2, "desktop target captures every monitor");
+            Check(desktop.Sources[0].MonitorId == "\\\\.\\DISPLAY1" && desktop.Sources[0].OffsetX == 2560 && desktop.Sources[0].OffsetY == 360, "primary monitor offset in canvas");
+            Check(desktop.Sources[1].MonitorId == "\\\\.\\DISPLAY2" && desktop.Sources[1].OffsetX == 0 && desktop.Sources[1].OffsetY == 0, "secondary monitor offset in canvas");
+            Check(desktop.Sources[0].Width == 1920 && desktop.Sources[0].Height == 1080 &&
+                  desktop.Sources[1].Width == 2560 && desktop.Sources[1].Height == 1440, "mixed-dpi sources keep physical sizes");
+            Check(desktop.Sources[0].OffsetX + desktop.Sources[0].Width <= desktop.Width &&
+                  desktop.Sources[1].OffsetY + desktop.Sources[1].Height <= desktop.Height, "sources fit inside canvas");
+
+            StreamCanvas singleFirst = StreamLayout.Compose(
+                StreamConfig.Parse(Json.Map("target", "monitor", "monitorId", "\\\\.\\DISPLAY1")), monitors, out monitorId);
+            Check(StreamLayout.MonitorsMatch(true, desktop.Sources, monitors), "unchanged desktop matches");
+            Check(!StreamLayout.MonitorsMatch(true, desktop.Sources, new List<MonitorInfo> { first }), "removed monitor detected");
+            Check(!StreamLayout.MonitorsMatch(true, desktop.Sources, new List<MonitorInfo>
+            {
+                first, second, TestMonitor("\\\\.\\DISPLAY3", 1920, -360, 1920, 1080, 96, false)
+            }), "added monitor detected");
+            Check(!StreamLayout.MonitorsMatch(true, desktop.Sources, new List<MonitorInfo>
+            {
+                first, TestMonitor("\\\\.\\DISPLAY2", -1280, -360, 1280, 1440, 144, false)
+            }), "moved or resized monitor detected");
+            Check(!StreamLayout.MonitorsMatch(true, desktop.Sources, new List<MonitorInfo>
+            {
+                first, TestMonitor("\\\\.\\DISPLAY2", -2560, -360, 2560, 1440, 120, false)
+            }), "changed monitor dpi detected");
+            Check(!StreamLayout.MonitorsMatch(true, desktop.Sources, new List<MonitorInfo>()), "empty monitor list detected");
+            Check(StreamLayout.MonitorsMatch(false, singleFirst.Sources, new List<MonitorInfo> { first, second }), "monitor stream matches alongside other monitors");
+            Check(StreamLayout.MonitorsMatch(false, singleFirst.Sources, new List<MonitorInfo> { first }), "monitor stream matches alone");
+            Check(!StreamLayout.MonitorsMatch(false, singleFirst.Sources, new List<MonitorInfo> { second }), "missing captured monitor detected");
+            Check(!StreamLayout.MonitorsMatch(false, singleFirst.Sources, new List<MonitorInfo>
+            {
+                TestMonitor("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, 120, true)
+            }), "captured monitor dpi change detected");
+            Check(StreamLayout.MonitorsMatch(false, singleFirst.Sources, new List<MonitorInfo>
+            {
+                first, TestMonitor("\\\\.\\DISPLAY2", -1280, -360, 1280, 1440, 144, false)
+            }), "unrelated monitor change keeps single-monitor stream alive");
+        }
+
+        private static void StreamOutputDimensions()
+        {
+            int width;
+            int height;
+            StreamLayout.OutputSize(1920, 1080, 480, out width, out height);
+            Check(width == 480 && height == 270, "1080p scaled to 480");
+            StreamLayout.OutputSize(1920, 1080, 960, out width, out height);
+            Check(width == 960 && height == 540, "1080p scaled to 960");
+            StreamLayout.OutputSize(3840, 1080, 480, out width, out height);
+            Check(width == 480 && height == 135, "ultrawide scaled to 480");
+            StreamLayout.OutputSize(1080, 1920, 480, out width, out height);
+            Check(width == 270 && height == 480, "portrait scaled to 480");
+            StreamLayout.OutputSize(3440, 1440, 480, out width, out height);
+            Check(width == 480 && height == 201, "3440x1440 scaled to 480");
+            StreamLayout.OutputSize(4480, 1440, 480, out width, out height);
+            Check(width == 480 && height == 154, "dual mixed-dpi canvas scaled to 480");
+            StreamLayout.OutputSize(640, 480, 960, out width, out height);
+            Check(width == 640 && height == 480, "small canvas is not upscaled");
+            StreamLayout.OutputSize(100, 50, 160, out width, out height);
+            Check(width == 100 && height == 50, "canvas below min maxSide stays unchanged");
+            StreamLayout.OutputSize(2560, 1440, 160, out width, out height);
+            Check(width == 160 && height == 90, "min maxSide scales longest side");
+            StreamLayout.OutputSize(0, 0, 480, out width, out height);
+            Check(width == 1 && height == 1, "degenerate canvas stays at least 1x1");
+        }
+
+        private static void StreamEncodeBudgetLadder()
+        {
+            List<JpegStep> steps = StreamEncodeBudget.Steps(480, 270, 60);
+            Check(steps[0].Width == 480 && steps[0].Height == 270 && steps[0].Quality == 60, "first attempt uses nominal size and quality");
+            int nominalCount = 0;
+            while (nominalCount < steps.Count && steps[nominalCount].Width == 480 && steps[nominalCount].Height == 270) nominalCount++;
+            Check(nominalCount == 4, "60 quality ladder has 4 steps (60/50/40/30)");
+            Check(steps[1].Quality == 50 && steps[2].Quality == 40 && steps[3].Quality == 30, "quality steps descend by 10");
+            Check(nominalCount < steps.Count && steps[nominalCount].Width == 408 && steps[nominalCount].Height == 229 &&
+                  steps[nominalCount].Quality == 30, "scale steps follow quality steps");
+            Check(steps.Count == nominalCount + StreamEncodeBudget.ScaleSteps, "scale steps are bounded");
+            Check(steps[steps.Count - 1].Width < 480 && steps[steps.Count - 1].Height < 270, "scale steps shrink the frame");
+
+            int previousWidth = steps[0].Width;
+            int previousHeight = steps[0].Height;
+            bool valid = true;
+            foreach (JpegStep step in steps)
+            {
+                if (step.Width < 1 || step.Height < 1) valid = false;
+                if (step.Quality < StreamEncodeBudget.BudgetMinQuality || step.Quality > 80) valid = false;
+                if (step.Width > previousWidth || step.Height > previousHeight) valid = false;
+                previousWidth = step.Width;
+                previousHeight = step.Height;
+            }
+            Check(valid, "attempts stay in bounds and never grow");
+
+            List<JpegStep> high = StreamEncodeBudget.Steps(960, 540, 80);
+            Check(high[0].Quality == 80 && high[1].Quality == 70 && high[2].Quality == 60 &&
+                  high[3].Quality == 50 && high[4].Quality == 40 && high[5].Quality == 30, "80 quality ladder");
+            Check(high.Count == 6 + StreamEncodeBudget.ScaleSteps, "80 ladder plus bounded scale steps");
+
+            List<JpegStep> low = StreamEncodeBudget.Steps(160, 90, 40);
+            Check(low[0].Width == 160 && low[0].Height == 90 && low[0].Quality == 40, "minimum quality keeps nominal first attempt");
+            Check(low[1].Quality == 30 && low[2].Width < 160 && low[2].Height < 90, "minimum quality scales after one quality step");
+
+            List<JpegStep> tiny = StreamEncodeBudget.Steps(1, 1, 40);
+            bool tinyValid = tiny.Count >= 1;
+            foreach (JpegStep step in tiny) if (step.Width < 1 || step.Height < 1) tinyValid = false;
+            Check(tinyValid, "tiny canvases never produce zero dimensions");
+
+            List<JpegStep> huge = StreamEncodeBudget.Steps(960, 540, 80);
+            Check(huge.Count <= 16, "budget attempts are bounded");
+        }
+
+        private static void StreamJpegBudget()
+        {
+            using (var canvas = new Bitmap(320, 180, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics graphics = Graphics.FromImage(canvas))
+                {
+                    graphics.Clear(Color.Black);
+                }
+                System.Drawing.Imaging.BitmapData data = canvas.LockBits(
+                    new Rectangle(0, 0, 320, 180), System.Drawing.Imaging.ImageLockMode.WriteOnly,
+                    System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                try
+                {
+                    var row = new byte[320 * 4];
+                    uint state = 0x12345678u;
+                    for (int y = 0; y < 180; y++)
+                    {
+                        for (int x = 0; x < 320; x++)
+                        {
+                            state = state * 1664525u + 1013904223u;
+                            row[x * 4] = (byte)(state >> 24);
+                            row[x * 4 + 1] = (byte)(state >> 16);
+                            row[x * 4 + 2] = (byte)(state >> 8);
+                            row[x * 4 + 3] = 255;
+                        }
+                        Marshal.Copy(row, 0, IntPtr.Add(data.Scan0, y * data.Stride), row.Length);
+                    }
+                }
+                finally
+                {
+                    canvas.UnlockBits(data);
+                }
+
+                byte[] jpeg;
+                int width;
+                int height;
+                int attempts;
+                bool ok = StreamJpeg.TryEncode(canvas, 320, 180, 60, 131072, out jpeg, out width, out height, out attempts);
+                Check(ok && jpeg != null && jpeg.Length <= 131072, "generous budget encodes");
+                Check(ok && jpeg[0] == 0xFF && jpeg[1] == 0xD8 && jpeg[jpeg.Length - 2] == 0xFF && jpeg[jpeg.Length - 1] == 0xD9, "generous budget emits a complete jpeg");
+                Check(width == 320 && height == 180 && attempts == 1, "generous budget keeps nominal dimensions on the first attempt");
+
+                ok = StreamJpeg.TryEncode(canvas, 320, 180, 60, 8192, out jpeg, out width, out height, out attempts);
+                Check(ok && jpeg != null && jpeg.Length <= 8192, "tight budget is respected");
+                Check(ok && jpeg[0] == 0xFF && jpeg[1] == 0xD8 && jpeg[jpeg.Length - 2] == 0xFF && jpeg[jpeg.Length - 1] == 0xD9, "budgeted frame is a complete jpeg");
+                Check(width > 0 && width <= 320 && height > 0 && height <= 180, "budgeted dimensions fit the nominal frame");
+                Check(attempts >= 1 && attempts <= StreamEncodeBudget.Steps(320, 180, 60).Count, "budgeted attempt count is bounded");
+
+                ok = StreamJpeg.TryEncode(canvas, 320, 180, 60, 64, out jpeg, out width, out height, out attempts);
+                Check(!ok && jpeg == null && width == 0 && height == 0, "impossible budget fails without emitting an oversize frame");
+            }
+        }
+
+        private static void StreamSlotSemantics()
+        {
+            var slot = new StreamSlot();
+            Check(slot.State == StreamState.Starting && slot.Active && slot.LatestSeq == 0, "new slot starts at starting/seq 0");
+            Dictionary<string, object> initial = slot.FrameJson("st1", 0);
+            Check((string)initial["state"] == "starting" && (bool)initial["active"] && (string)initial["streamId"] == "st1", "starting response flags");
+            Check(Convert.ToInt64(initial["seq"]) == 0 && !initial.ContainsKey("data") && !initial.ContainsKey("width"), "no frame yet omits data and dimensions");
+
+            long seq = slot.Publish(new byte[] { 0xFF, 0xD8, 1, 2 }, 320, 180, 1234L);
+            Check(seq == 1 && slot.State == StreamState.Active && slot.Active, "first publish activates the stream");
+            Dictionary<string, object> first = slot.FrameJson("st1", 0);
+            Check((string)first["state"] == "active" && (bool)first["active"] && Convert.ToInt64(first["seq"]) == 1, "active response seq/state");
+            Check(Convert.ToInt32(first["width"]) == 320 && Convert.ToInt32(first["height"]) == 180, "frame dimensions reported");
+            Check((string)first["mimeType"] == "image/jpeg" && Convert.ToInt64(first["capturedAt"]) == 1234L, "frame mime and capturedAt reported");
+            Check(first.ContainsKey("data") && (string)first["data"] == Convert.ToBase64String(new byte[] { 0xFF, 0xD8, 1, 2 }), "new frame carries base64 data");
+            Check(!first.ContainsKey("reason") && !first.ContainsKey("error"), "active frame has no reason/error");
+
+            Dictionary<string, object> same = slot.FrameJson("st1", 1);
+            Check(!same.ContainsKey("data"), "matching sinceSeq omits data");
+            Check(Convert.ToInt64(same["seq"]) == 1 && same.ContainsKey("width") && same.ContainsKey("mimeType"), "matching sinceSeq still reports seq and last frame metadata");
+            Check(!slot.FrameJson("st1", 5).ContainsKey("data"), "future sinceSeq omits data");
+            Check(slot.FrameJson("st1", 0).ContainsKey("data"), "older sinceSeq still receives the latest frame");
+
+            long nextSeq = slot.Publish(new byte[] { 0xFF, 0xD8, 9 }, 160, 90, 2345L);
+            Check(nextSeq == 2, "seq increments per published frame");
+            Dictionary<string, object> delta = slot.FrameJson("st1", 1);
+            Check(delta.ContainsKey("data") && (string)delta["data"] == Convert.ToBase64String(new byte[] { 0xFF, 0xD8, 9 }), "newer frame sends data");
+            Check(Convert.ToInt64(delta["seq"]) == 2 && Convert.ToInt32(delta["width"]) == 160 && Convert.ToInt32(delta["height"]) == 90, "latest frame wins the slot");
+
+            Check(slot.Finish(StreamState.Stopped, "desktop_locked", null, null), "finish transitions to stopped");
+            Check(slot.State == StreamState.Stopped && !slot.Active, "stopped slot is inactive");
+            Dictionary<string, object> stopped = slot.FrameJson("st1", 0);
+            Check(!(bool)stopped["active"] && (string)stopped["state"] == "stopped" && (string)stopped["reason"] == "desktop_locked", "stopped response carries reason");
+            Check(Convert.ToInt64(stopped["seq"]) == 2 && !stopped.ContainsKey("data") && !stopped.ContainsKey("error"), "stopped response keeps last seq and omits data");
+            Check(slot.Publish(new byte[] { 1 }, 1, 1, 1L) == 0 && slot.LatestSeq == 2, "publish after stop is ignored");
+            Check(!slot.Finish(StreamState.Error, "capture_failed", "capture_failed", "late"), "first terminal state wins");
+
+            var failing = new StreamSlot();
+            failing.Publish(new byte[] { 0xFF, 0xD8 }, 100, 50, 10L);
+            Check(failing.Finish(StreamState.Error, "capture_failed", "capture_failed", "boom"), "finish transitions to error");
+            Dictionary<string, object> errored = failing.FrameJson("st1", 0);
+            Check(!(bool)errored["active"] && (string)errored["state"] == "error" && (string)errored["reason"] == "capture_failed", "error response flags");
+            var error = errored["error"] as Dictionary<string, object>;
+            Check(error != null && (string)error["code"] == "capture_failed" && (string)error["message"] == "boom", "error payload carried");
+            Check(!errored.ContainsKey("data") && Convert.ToInt64(errored["seq"]) == 1, "error response omits data and keeps last seq");
+
+            var monitorChanged = new StreamSlot();
+            monitorChanged.Publish(new byte[] { 0xFF, 0xD8 }, 100, 50, 10L);
+            Check(monitorChanged.Finish(StreamState.Stopped, "monitor_changed", null, null), "monitor change stops");
+            Check((string)monitorChanged.FrameJson("st1", 0)["reason"] == "monitor_changed", "monitor_changed reason reported");
+
+            var explicitStop = new StreamSlot();
+            explicitStop.Publish(new byte[] { 0xFF, 0xD8 }, 100, 50, 10L);
+            Check(explicitStop.Finish(StreamState.Stopped, "stopped", null, null), "explicit stop");
+            Dictionary<string, object> explicitJson = explicitStop.FrameJson("st1", 0);
+            Check((string)explicitJson["state"] == "stopped" && (string)explicitJson["reason"] == "stopped" && !explicitJson.ContainsKey("data"), "explicit stop response");
+
+            Check(StreamSlot.StateName(StreamState.Starting) == "starting" && StreamSlot.StateName(StreamState.Active) == "active" &&
+                  StreamSlot.StateName(StreamState.Stopped) == "stopped" && StreamSlot.StateName(StreamState.Error) == "error", "state names match protocol");
+        }
+
+        private static void CapabilitiesAdvertiseStream()
+        {
+            Dictionary<string, object> capabilities = HelperServer.BuildCapabilities();
+            var stream = capabilities["stream"] as Dictionary<string, object>;
+            Check(stream != null, "capabilities expose stream");
+            if (stream != null)
+            {
+                Check(stream["supported"] is bool, "stream supported is boolean");
+                Check((bool)stream["supported"] == CaptureService.WgcSupported(), "stream supported tracks WGC availability");
+                Check(Convert.ToInt32(stream["maxFps"]) == 8, "stream maxFps is 8");
+                Check(Convert.ToInt32(stream["maxSide"]) == 960, "stream maxSide is 960");
+                Check(Convert.ToInt32(stream["maxFrameBytes"]) == 131072, "stream maxFrameBytes is 131072");
+                var formats = stream["formats"] as List<object>;
+                Check(formats != null && formats.Count == 1 && (string)formats[0] == "image/jpeg", "stream formats advertise jpeg");
+                var targets = stream["targets"] as List<object>;
+                Check(targets != null && targets.Count == 2 && (string)targets[0] == "monitor" && (string)targets[1] == "desktop", "stream targets advertise monitor and desktop");
+            }
+
+            Dictionary<string, object> environment = HelperServer.BuildEnvironment();
+            var displays = environment["displays"] as List<object>;
+            Check(displays != null && displays.Count >= 1, "environment exposes displays");
+            if (displays != null)
+            {
+                int monitorCount = Convert.ToInt32(environment["monitors"]);
+                Check(displays.Count == monitorCount, "displays match the monitor count");
+                foreach (object item in displays)
+                {
+                    var display = item as Dictionary<string, object>;
+                    Check(display != null && display.ContainsKey("id") && display.ContainsKey("deviceName") &&
+                          display.ContainsKey("bounds") && display.ContainsKey("dpi") && display.ContainsKey("scale") &&
+                          display.ContainsKey("primary"), "display entries carry monitor fields");
+                    if (display == null) continue;
+                    Check((string)display["deviceName"] == (string)display["id"], "display id is the device name");
+                    Check(Convert.ToUInt32(display["dpi"]) >= 96, "display dpi is at least 96");
+                    var bounds = display["bounds"] as Dictionary<string, object>;
+                    Check(bounds != null && Convert.ToInt32(bounds["width"]) > 0 && Convert.ToInt32(bounds["height"]) > 0, "display bounds are positive");
+                    Check(display["primary"] is bool, "display primary is boolean");
+                }
+            }
+
+            Check(StreamService.MaxActiveStreams == 2, "stream limit is 2");
+            Check(StreamService.CanStartStream(0) && StreamService.CanStartStream(1) && !StreamService.CanStartStream(2), "stream limit helper");
+            Check(StreamService.FormatStreamId(3) == "st3", "stream id format");
         }
 
         private sealed class ChunkedStream : Stream

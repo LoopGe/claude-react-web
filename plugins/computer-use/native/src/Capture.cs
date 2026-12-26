@@ -428,13 +428,52 @@ namespace Crw.Cua
             }
         }
 
-        private static GraphicsCaptureItem CreateItemForWindow(IntPtr hwnd)
+        // Initializes the COM apartment on a caller-owned capture thread. The
+        // return value tells the caller whether it must pair the call with
+        // UninitializeCaptureCom (S_FALSE / RPC_E_CHANGED_MODE do not).
+        internal static bool InitializeCaptureCom()
         {
             const uint RO_INIT_MULTITHREADED = 1;
             const int RPC_E_CHANGED_MODE = unchecked((int)0x80010106);
             int initHr = RoInitialize(RO_INIT_MULTITHREADED);
             if (initHr < 0 && initHr != RPC_E_CHANGED_MODE)
                 Marshal.ThrowExceptionForHR(initHr);
+            return initHr >= 0;
+        }
+
+        internal static void UninitializeCaptureCom()
+        {
+            RoUninitialize();
+        }
+
+        // D3D device for a long-lived capture thread; the caller owns and
+        // disposes the returned device.
+        internal static IDirect3DDevice CreateStreamDevice()
+        {
+            return CreateCaptureDevice();
+        }
+
+        private static GraphicsCaptureItem CreateItemForWindow(IntPtr hwnd)
+        {
+            bool initialized = InitializeCaptureCom();
+            try
+            {
+                return CreateItem(hwnd, false);
+            }
+            finally
+            {
+                if (initialized) UninitializeCaptureCom();
+            }
+        }
+
+        // Monitor capture item for an already COM-initialized capture thread.
+        internal static GraphicsCaptureItem CreateItemForMonitor(IntPtr hmonitor)
+        {
+            return CreateItem(hmonitor, true);
+        }
+
+        private static GraphicsCaptureItem CreateItem(IntPtr handle, bool forMonitor)
+        {
             IntPtr classId = IntPtr.Zero;
             IntPtr itemPointer = IntPtr.Zero;
             IGraphicsCaptureItemInterop factory = null;
@@ -444,7 +483,10 @@ namespace Crw.Cua
                 var interopIid = typeof(IGraphicsCaptureItemInterop).GUID;
                 Marshal.ThrowExceptionForHR(RoGetActivationFactory(classId, ref interopIid, out factory));
                 var itemIid = new Guid("79C3F95B-31F7-4EC2-A464-632EF5D30760");
-                Marshal.ThrowExceptionForHR(factory.CreateForWindow(hwnd, ref itemIid, out itemPointer));
+                int hr = forMonitor
+                    ? factory.CreateForMonitor(handle, ref itemIid, out itemPointer)
+                    : factory.CreateForWindow(handle, ref itemIid, out itemPointer);
+                Marshal.ThrowExceptionForHR(hr);
                 return (GraphicsCaptureItem)Marshal.GetObjectForIUnknown(itemPointer);
             }
             finally
@@ -452,7 +494,6 @@ namespace Crw.Cua
                 if (itemPointer != IntPtr.Zero) Marshal.Release(itemPointer);
                 if (factory != null) Marshal.ReleaseComObject(factory);
                 if (classId != IntPtr.Zero) WindowsDeleteString(classId);
-                if (initHr >= 0) RoUninitialize();
             }
         }
 
@@ -781,7 +822,7 @@ namespace Crw.Cua
             }
         }
 
-        private static byte[] ResizeAndEncodeJpeg(Bitmap source, int width, int height, long quality)
+        internal static byte[] ResizeAndEncodeJpeg(Bitmap source, int width, int height, long quality)
         {
             using (Bitmap target = Resize(source, width, height))
             using (var stream = new MemoryStream())

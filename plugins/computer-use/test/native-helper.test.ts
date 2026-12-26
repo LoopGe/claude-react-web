@@ -111,6 +111,35 @@ describe.skipIf(!available)('CuaHelper.exe integration', () => {
     expect(scales.some((scale) => Math.abs(scale - primaryScale) < 0.01)).toBe(true)
     // The distinct scale list must match the distinct DPI list: mixedDpi iff >1 scale.
     expect(environment.mixedDpi).toBe(scales.length > 1)
+
+    const stream = capabilities.stream as Record<string, unknown>
+    expect(stream).toBeTruthy()
+    expect(typeof stream.supported).toBe('boolean')
+    expect(stream.maxFps).toBe(8)
+    expect(stream.maxSide).toBe(960)
+    expect(stream.maxFrameBytes).toBe(131072)
+    expect(stream.formats).toContain('image/jpeg')
+    expect(stream.targets).toContain('monitor')
+    expect(stream.targets).toContain('desktop')
+
+    const displays = environment.displays as RawMonitor[]
+    expect(Array.isArray(displays)).toBe(true)
+    expect(displays.length).toBeGreaterThanOrEqual(1)
+    expect(displays.length).toBe(environment.monitors)
+    for (const display of displays) {
+      expect(typeof display.id).toBe('string')
+      expect(display.deviceName).toBe(display.id)
+      expect(display.id).toMatch(/^\\\\\.\\DISPLAY\d+$/)
+      expect(display.dpi).toBeGreaterThanOrEqual(96)
+      expect(typeof display.scale).toBe('number')
+      expect(display.scale).toBeCloseTo(display.dpi / 96, 2)
+      expect(typeof display.primary).toBe('boolean')
+      expect(display.bounds.width).toBeGreaterThan(0)
+      expect(display.bounds.height).toBeGreaterThan(0)
+      for (const key of ['x', 'y', 'width', 'height'] as const) {
+        expect(typeof display.bounds[key]).toBe('number')
+      }
+    }
   })
 
   it('handshakes, pings, lists windows and shuts down', async () => {
@@ -182,6 +211,17 @@ describe.skipIf(!available)('CuaHelper.exe integration', () => {
       await expect(client.call('doesNotExist')).rejects.toMatchObject({ code: 'UNKNOWN_METHOD' })
       await expect(client.call('launchApp', { path: 'relative.exe' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
       await expect(client.call('launchApp', { path: 'C:relative.exe' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+
+      // Stream protocol errors that are decided before any capture starts.
+      await expect(client.call('streamFrame', { streamId: 'st999999' })).rejects.toMatchObject({ code: 'STREAM_NOT_FOUND' })
+      await expect(client.call('streamStop', { streamId: 'st999999' })).resolves.toEqual({ stopped: false })
+      await expect(client.call('streamStart', { target: 'window' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(client.call('streamStart', { target: 'desktop', fps: 0 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(client.call('streamStart', { target: 'desktop', maxSide: 961 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(client.call('streamStart', { target: 'desktop', quality: 81 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(client.call('streamStart', { target: 'desktop', maxFrameBytes: 4096 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(client.call('streamStart', { target: 'monitor' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(client.call('streamStart', { target: 'monitor', monitorId: '\\\\.\\DISPLAY999' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
       if (!info.capabilities.interactiveDesktop && listed.windows.length > 0) {
         await expect(
           client.call('activateWindow', { windowId: listed.windows[0].windowId }),

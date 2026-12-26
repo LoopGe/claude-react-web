@@ -15,6 +15,10 @@ namespace Crw.Cua
         public uint Dpi;
         public double Scale;
         public bool Primary;
+        // HMONITOR for the enumerated monitor; IntPtr.Zero for the fallback
+        // monitor or test fixtures (Windows Graphics Capture resolves it from
+        // the bounds in that case). Never serialized.
+        public IntPtr Handle;
 
         public int Width { get { return Bounds.Right - Bounds.Left; } }
         public int Height { get { return Bounds.Bottom - Bounds.Top; } }
@@ -98,7 +102,8 @@ namespace Crw.Cua
                 Bounds = info.rcMonitor,
                 Dpi = dpi,
                 Scale = ScaleForDpi(dpi),
-                Primary = (info.dwFlags & NativeMethods.MONITORINFOF_PRIMARY) != 0
+                Primary = (info.dwFlags & NativeMethods.MONITORINFOF_PRIMARY) != 0,
+                Handle = handle
             };
         }
 
@@ -204,7 +209,15 @@ namespace Crw.Cua
         // the desktop mixes effective DPIs and the distinct scales ascending.
         public static Dictionary<string, object> EnvironmentSummary()
         {
-            List<MonitorInfo> monitors = EnumerateMonitors();
+            return Summarize(EnumerateMonitors());
+        }
+
+        // Same summary as EnvironmentSummary, computed from an already
+        // enumerated monitor list so hello can report consistent counts and
+        // display entries from a single enumeration.
+        public static Dictionary<string, object> Summarize(List<MonitorInfo> monitors)
+        {
+            if (monitors == null) monitors = new List<MonitorInfo>();
             uint primaryDpi = 0;
             var distinctDpi = new List<uint>();
             var distinctScales = new List<double>();
