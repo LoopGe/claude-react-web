@@ -48,6 +48,7 @@ function baseCtx(
     },
     widgets: { update: deny },
     panelState: { publish: deny },
+    panelMedia: { publish: deny },
     sessionBadges: { set: deny, clear: deny },
     mcpServers: { register: deny },
     cliAccounts: { register: deny },

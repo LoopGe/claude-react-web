@@ -44,6 +44,7 @@ import {
 
 interface FrameHandlers {
   onFrame(raw: unknown): void
+  onBinary?(data: ArrayBuffer): void
   onOpen(): void
   onClose(): void
   onError?(): void
@@ -228,6 +229,20 @@ const bridge: DesktopBridge = {
       activePort = port
       port.onmessage = (e: MessageEvent) => {
         const data = e.data
+        // Binary panel-media envelopes are posted as ArrayBuffers (or a view
+        // over one). Convert to a clean ArrayBuffer and hand them to the
+        // binary listener, bypassing JSON decode.
+        if (data instanceof ArrayBuffer) {
+          handlers.onBinary?.(data)
+          return
+        }
+        if (ArrayBuffer.isView(data)) {
+          const view = data as ArrayBufferView
+          const copy = new Uint8Array(view.byteLength)
+          copy.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength))
+          handlers.onBinary?.(copy.buffer)
+          return
+        }
         // The host posts already-serialized JSON strings (one stringify per
         // frame, shared across subscribers). Decode once here — mirrors the
         // web transport's JSON.parse of an incoming WebSocket message.

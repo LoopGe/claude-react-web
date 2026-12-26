@@ -25,6 +25,19 @@ export interface PluginPanelStateUpdate {
   state: unknown
 }
 
+/** One decoded binary media frame pushed by a plugin service through
+ *  `ctx.panelMedia.publish` (plugin API 2.11). `bytes` is a Uint8Array view
+ *  of the encoded payload (e.g. JPEG bytes for `image/jpeg`). */
+export interface PluginPanelMediaUpdate {
+  streamId: string
+  seq: number
+  mimeType: string
+  width: number
+  height: number
+  capturedAt: number
+  bytes: Uint8Array
+}
+
 /** Host services a client panel can use without reaching into app internals.
  *  Optional: a panel still mounts (and degrades to its own fallbacks) when the
  *  host build predates a service. */
@@ -41,6 +54,14 @@ export interface PluginPanelServices {
     pluginId: string,
     panelId: string,
     listener: (update: PluginPanelStateUpdate) => void,
+  ): () => void
+  /** Subscribe to plugin-pushed binary media frames for this panel + session
+   *  (plugin API 2.11; the client half of `ctx.panelMedia.publish`). Frames
+   *  are latest-wins (no history). Optional; absent on older hosts. */
+  watchPanelMedia?(
+    pluginId: string,
+    panelId: string,
+    listener: (update: PluginPanelMediaUpdate) => void,
   ): () => void
   /** Translate one key in the panel's namespace for the active window locale.
    *  A self-contained plugin bundle cannot import app dictionaries; the host

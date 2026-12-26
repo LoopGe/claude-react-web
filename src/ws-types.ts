@@ -29,6 +29,8 @@ export type {
   WsTerminalResize,
   WsTerminalResync,
   WsTerminalClose,
+  WsAppPluginMediaSubscribe,
+  WsAppPluginMediaUnsubscribe,
   WsClientFrame,
 } from '../shared/ws-protocol.js'
 

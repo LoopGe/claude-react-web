@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { WebSocket } from 'ws'
-import { WsWriteQueue } from './ws-sink.js'
+import { WsFrameSink, WsWriteQueue } from './ws-sink.js'
 
 const tick = (): Promise<void> => new Promise<void>((r) => setImmediate(r))
 
@@ -140,5 +140,58 @@ describe('WsWriteQueue', () => {
     ws.readyState = 3 // CLOSED
     queue.enqueueRaw('never', 'message')
     expect(ws.sent).toHaveLength(0)
+  })
+})
+
+describe('WsFrameSink.sendBinary', () => {
+  function makeSink() {
+    const sent: Array<{ data: unknown; options?: unknown }> = []
+    const ws = {
+      OPEN: 1,
+      readyState: 1,
+      bufferedAmount: 0,
+      send(data: unknown, options?: unknown) {
+        sent.push({ data, options })
+      },
+      close() {},
+      on() {},
+      off() {},
+    }
+    const sink = new WsFrameSink(ws as unknown as WebSocket)
+    return { ws, sent, sink }
+  }
+
+  it('sends the Uint8Array directly with binary: true, bypassing the string queue', () => {
+    const { sent, sink } = makeSink()
+    const frame = new Uint8Array([1, 2, 3, 4])
+    expect(sink.sendBinary(frame)).toBe(true)
+    expect(sent).toEqual([{ data: frame, options: { binary: true } }])
+  })
+
+  it('drops when the socket bufferedAmount is above the backpressure threshold', () => {
+    const { ws, sent, sink } = makeSink()
+    ws.bufferedAmount = 1_000_001
+    expect(sink.sendBinary(new Uint8Array([1]))).toBe(false)
+    expect(sent).toHaveLength(0)
+    // Exactly at the threshold is still accepted (strictly greater drops).
+    ws.bufferedAmount = 1_000_000
+    expect(sink.sendBinary(new Uint8Array([1]))).toBe(true)
+  })
+
+  it('returns false when the socket is not OPEN or the sink is closed', () => {
+    const { ws, sent, sink } = makeSink()
+    ws.readyState = 3
+    expect(sink.sendBinary(new Uint8Array([1]))).toBe(false)
+    ws.readyState = 1
+    expect(sink.sendBinary(new Uint8Array([1]))).toBe(true)
+    sink.close()
+    expect(sink.sendBinary(new Uint8Array([1]))).toBe(false)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('returns false instead of throwing when ws.send throws', () => {
+    const { ws, sink } = makeSink()
+    ws.send = () => { throw new Error('closing') }
+    expect(sink.sendBinary(new Uint8Array([1]))).toBe(false)
   })
 })

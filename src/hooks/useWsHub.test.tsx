@@ -22,7 +22,7 @@ import { setTransport } from '../transport'
 // what the handler under test reacts to.
 
 interface FakeEvent {
-  data?: string
+  data?: string | ArrayBuffer
   code?: number
   reason?: string
 }
@@ -81,6 +81,10 @@ class FakeWebSocket {
   }
   /** A raw (possibly malformed) payload arrives. */
   fireRaw(data: string) {
+    this.emit('message', { data })
+  }
+  /** A binary message arrives (App Plugin panel-media envelope). */
+  fireBinary(data: ArrayBuffer) {
     this.emit('message', { data })
   }
   /** The connection drops — the close event arrives now. */
@@ -861,6 +865,106 @@ describe('useWsHub: terminal channel', () => {
     expect(sock().framesOfKind('terminal-create')).toEqual([
       { kind: 'terminal-create', sessionId: 's1', cols: 80, rows: 24 },
     ])
+  })
+})
+
+// ── binary listeners + panel media channel ─────────────────────────
+
+describe('useWsHub: binary listeners', () => {
+  it('dispatches binary messages to every registered binary listener and supports unregister', () => {
+    const { result } = mountHub()
+    openSocket()
+    const a = vi.fn()
+    const b = vi.fn()
+    const offA = result.current.hub.addBinaryListener(a)
+    result.current.hub.addBinaryListener(b)
+
+    const frame = new Uint8Array([1, 2, 3]).buffer
+    act(() => { sock().fireBinary(frame) })
+    expect(a).toHaveBeenCalledTimes(1)
+    expect(a.mock.calls[0]![0]).toBe(frame)
+    expect(b).toHaveBeenCalledTimes(1)
+    expect(b.mock.calls[0]![0]).toBe(frame)
+
+    offA()
+    act(() => { sock().fireBinary(new ArrayBuffer(2)) })
+    expect(a).toHaveBeenCalledTimes(1)
+    expect(b).toHaveBeenCalledTimes(2)
+  })
+
+  it('contains a throwing binary listener and ignores binary frames from a stale socket', () => {
+    const { result } = mountHub()
+    openSocket()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const good = vi.fn()
+    result.current.hub.addBinaryListener(() => { throw new Error('boom') })
+    result.current.hub.addBinaryListener(good)
+    act(() => { sock().fireBinary(new ArrayBuffer(1)) })
+    expect(good).toHaveBeenCalledTimes(1)
+    expect(errorSpy).toHaveBeenCalled()
+    errorSpy.mockRestore()
+
+    // Reconnect replaces the socket; the old socket's late binary frames are ignored.
+    const old = sock()
+    act(() => { old.serverDrop() })
+    act(() => { vi.advanceTimersByTime(500) })
+    openSocket()
+    act(() => { old.fireBinary(new ArrayBuffer(1)) })
+    expect(good).toHaveBeenCalledTimes(1)
+    act(() => { sock().fireBinary(new ArrayBuffer(1)) })
+    expect(good).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('useWsHub: panel media channel', () => {
+  it('sends subscribe on the first holder, dedups, resends on reconnect, unsubscribes on last release', async () => {
+    const { result } = mountHub()
+    openSocket()
+    expect(sock().framesOfKind('app-plugin-media-subscribe')).toHaveLength(0)
+
+    const release = result.current.hub.subscribePanelMedia('com.acme.demo', 'viewer', 's1')
+    expect(sock().framesOfKind('app-plugin-media-subscribe')).toEqual([
+      { kind: 'app-plugin-media-subscribe', pluginId: 'com.acme.demo', panelId: 'viewer', sessionId: 's1' },
+    ])
+
+    // Ref-count: a second holder on the same key does not re-send.
+    const release2 = result.current.hub.subscribePanelMedia('com.acme.demo', 'viewer', 's1')
+    expect(sock().framesOfKind('app-plugin-media-subscribe')).toHaveLength(1)
+
+    // A different session/panel/plugin is its own channel.
+    const releaseOther = result.current.hub.subscribePanelMedia('com.acme.demo', 'viewer', 's2')
+    expect(sock().framesOfKind('app-plugin-media-subscribe')).toHaveLength(2)
+
+    // Reconnect: every held key is re-sent on the fresh connection.
+    act(() => { sock().serverDrop() })
+    await flushMicrotasks()
+    act(() => { vi.advanceTimersByTime(500) })
+    openSocket()
+    const subs = sock().framesOfKind('app-plugin-media-subscribe')
+    expect(subs).toHaveLength(2)
+    expect(subs).toContainEqual(expect.objectContaining({ pluginId: 'com.acme.demo', panelId: 'viewer', sessionId: 's1' }))
+    expect(subs).toContainEqual(expect.objectContaining({ pluginId: 'com.acme.demo', panelId: 'viewer', sessionId: 's2' }))
+
+    release2()
+    expect(sock().framesOfKind('app-plugin-media-unsubscribe')).toHaveLength(0)
+    release()
+    expect(sock().framesOfKind('app-plugin-media-unsubscribe')).toEqual([
+      { kind: 'app-plugin-media-unsubscribe', pluginId: 'com.acme.demo', panelId: 'viewer', sessionId: 's1' },
+    ])
+    releaseOther()
+    expect(sock().framesOfKind('app-plugin-media-unsubscribe')).toHaveLength(2)
+  })
+
+  it('a double release does not unsubscribe a successor holder', () => {
+    const { result } = mountHub()
+    openSocket()
+    const first = result.current.hub.subscribePanelMedia('p', 'panel', 's1')
+    const second = result.current.hub.subscribePanelMedia('p', 'panel', 's1')
+    first()
+    first()
+    expect(sock().framesOfKind('app-plugin-media-unsubscribe')).toHaveLength(0)
+    second()
+    expect(sock().framesOfKind('app-plugin-media-unsubscribe')).toHaveLength(1)
   })
 })
 

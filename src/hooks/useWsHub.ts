@@ -44,6 +44,11 @@ export interface SubscribeOpts {
  *  is a pure notification channel. */
 export type WsHubListener = (frame: WsServerFrame) => void
 
+/** Handler for a binary server message (App Plugin panel-media envelope).
+ *  The payload is the raw ArrayBuffer from the transport; consumers decode it
+ *  with `decodePluginPanelMediaFrame`. */
+export type WsBinaryListener = (data: ArrayBuffer) => void
+
 /** Lifecycle state exposed to the app, used to drive the reconnecting
  *  banner. Kept coarse (online / reconnecting) rather than mirroring
  *  every WS readyState transition — the UI doesn't need that detail. */
@@ -59,6 +64,10 @@ interface WsHubApi {
    *  in the SessionSynchronizer for per-panel message handling. Returns an
    *  unregister fn. */
   addSessionListener: (sessionId: string, fn: WsHubListener) => () => void
+  /** Register a binary-message listener (App Plugin panel-media envelopes).
+   *  Receives every binary message on the connection; consumers filter by the
+   *  decoded envelope's pluginId/panelId/sessionId. Returns an unregister fn. */
+  addBinaryListener: (fn: WsBinaryListener) => () => void
   /** Hold a session's channel. Safe to call repeatedly: the hub ref-counts
    *  holders internally and releases the channel when the last one lets go.
    *  A subscribe frame is sent unless the server has already CONFIRMED a
@@ -91,6 +100,12 @@ interface WsHubApi {
    *  Ref-counted per rootId and resent on every (re)open; the server seeds the
    *  current complete snapshot and pushes a fresh one on every mutation. */
   subscribeTeam: (rootId: string) => () => void
+  /** Hold one declared panel's binary media channel for a session
+   *  (`app-plugin-media-subscribe` / `app-plugin-media-unsubscribe`).
+   *  Ref-counted per `pluginId\0panelId\0sessionId`: the first holder sends
+   *  subscribe, the last release sends unsubscribe, and every held key is
+   *  re-sent on (re)connect. Binary frames arrive through `addBinaryListener`. */
+  subscribePanelMedia: (pluginId: string, panelId: string, sessionId: string) => () => void
   /** Send one client frame on the current connection. Silent no-op while
    *  the socket isn't open (same contract as the internal subscribe sends;
    *  held channels are re-subscribed on reopen). For consumer hooks that
@@ -151,6 +166,7 @@ export function WsHubProvider({ children, url }: ProviderProps) {
   // rendering.
   const listenersRef = useRef<Set<WsHubListener>>(new Set())
   const sessionListenersRef = useRef<Map<string, Set<WsHubListener>>>(new Map())
+  const binaryListenersRef = useRef<Set<WsBinaryListener>>(new Set())
   /** Channel bookkeeping per session — holders, server-confirmed liveness, and
    *  the replay cursor. See ChannelState. */
   const channelsRef = useRef<Map<string, ChannelState>>(new Map())
@@ -167,6 +183,14 @@ export function WsHubProvider({ children, url }: ProviderProps) {
   const taskOutputChannelsRef = useRef(new Map<string, number>())
   /** Ref-counted team snapshot channels, key = team rootId. */
   const teamChannelsRef = useRef(new Map<string, number>())
+  /** Ref-counted panel-media channels, key = `pluginId\0panelId\0sessionId`.
+   *  Stores the parts so reconnect can re-send without re-parsing the key. */
+  const panelMediaChannelsRef = useRef(new Map<string, {
+    pluginId: string
+    panelId: string
+    sessionId: string
+    count: number
+  }>())
   const connRef = useRef<TransportConnection | null>(null)
   /** Monotonic id for the current connection: a later connect() bumps it, so
    *  a stale connection's late open/close events are ignored (the equivalent
@@ -289,6 +313,14 @@ export function WsHubProvider({ children, url }: ProviderProps) {
         for (const rootId of teamChannelsRef.current.keys()) {
           sendOn(conn, { kind: 'team-subscribe', rootId })
         }
+        for (const entry of panelMediaChannelsRef.current.values()) {
+          sendOn(conn, {
+            kind: 'app-plugin-media-subscribe',
+            pluginId: entry.pluginId,
+            panelId: entry.panelId,
+            sessionId: entry.sessionId,
+          })
+        }
         // App-level heartbeat — some reverse proxies close idle WS
         // after 30-60s. A 25s app-level ping is safely below that, and
         // the server echoes a tiny pong so we also get a failure
@@ -385,6 +417,18 @@ export function WsHubProvider({ children, url }: ProviderProps) {
         }
       },
 
+      onBinary: (data) => {
+        if (unmountedRef.current) return
+        if (connSeqRef.current !== seq) return
+        for (const fn of binaryListenersRef.current) {
+          try {
+            fn(data)
+          } catch (err) {
+            console.error('[wsHub] binary listener threw:', err)
+          }
+        }
+      },
+
       onClose: (info) => {
         if (unmountedRef.current || connSeqRef.current !== seq) return
         // The connection is gone, so its channels are too. Forgetting here (and
@@ -472,6 +516,13 @@ export function WsHubProvider({ children, url }: ProviderProps) {
       if (!s) return
       s.delete(fn)
       if (s.size === 0) sessionListenersRef.current.delete(sessionId)
+    }
+  }, [])
+
+  const addBinaryListener = useCallback((fn: WsBinaryListener) => {
+    binaryListenersRef.current.add(fn)
+    return () => {
+      binaryListenersRef.current.delete(fn)
     }
   }, [])
 
@@ -618,6 +669,34 @@ export function WsHubProvider({ children, url }: ProviderProps) {
     [safeSend],
   )
 
+  const subscribePanelMedia = useCallback(
+    (pluginId: string, panelId: string, sessionId: string) => {
+      const key = `${pluginId}\u0000${panelId}\u0000${sessionId}`
+      const existing = panelMediaChannelsRef.current.get(key)
+      if (existing) {
+        existing.count += 1
+      } else {
+        panelMediaChannelsRef.current.set(key, { pluginId, panelId, sessionId, count: 1 })
+        // Only the first holder asks; reconnect re-sends every held key.
+        safeSend({ kind: 'app-plugin-media-subscribe', pluginId, panelId, sessionId })
+      }
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        const entry = panelMediaChannelsRef.current.get(key)
+        if (!entry) return
+        if (entry.count > 1) {
+          entry.count -= 1
+          return
+        }
+        panelMediaChannelsRef.current.delete(key)
+        safeSend({ kind: 'app-plugin-media-unsubscribe', pluginId, panelId, sessionId })
+      }
+    },
+    [safeSend],
+  )
+
   // Memoize so the controls part (addListener/subscribe) has stable
   // identity across re-renders. Status is deliberately excluded — it
   // lives in its own WsStatusContext so status flips (connecting →
@@ -625,8 +704,8 @@ export function WsHubProvider({ children, url }: ProviderProps) {
   // This prevents effect teardown/rebuild in consumers like
   // useSessionSynchronizer that have `[hub]` in their dependency arrays.
   const api = useMemo<WsHubApi>(
-    () => ({ addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, subscribeTeam, send: safeSend }),
-    [addListener, addSessionListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, subscribeTeam, safeSend],
+    () => ({ addListener, addSessionListener, addBinaryListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, subscribeTeam, subscribePanelMedia, send: safeSend }),
+    [addListener, addSessionListener, addBinaryListener, subscribe, subscribeSubagentTranscript, subscribeTerminal, subscribeTaskOutput, subscribeTeam, subscribePanelMedia, safeSend],
   )
   return createElement(
     WsHubContext.Provider,

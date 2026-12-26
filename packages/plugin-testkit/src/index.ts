@@ -280,6 +280,7 @@ export function createTestPluginContext(options: {
     },
     widgets: { update: () => {} },
     panelState: { publish: () => {} },
+    panelMedia: { publish: () => false },
     sessionBadges: { set: () => {}, clear: () => {} },
     mcpServers: {
       register: () => ({

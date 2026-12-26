@@ -13,6 +13,20 @@ export interface PluginPanelStateUpdate {
   state: unknown
 }
 
+/** One decoded binary media frame pushed by the plugin service through
+ *  `PluginCtx.panelMedia.publish` (plugin API 2.11). `bytes` is a Uint8Array
+ *  view of the encoded payload (e.g. JPEG bytes for `image/jpeg`); frames are
+ *  latest-wins — there is no history replay. */
+export interface PluginPanelMediaUpdate {
+  streamId: string
+  seq: number
+  mimeType: string
+  width: number
+  height: number
+  capturedAt: number
+  bytes: Uint8Array
+}
+
 /** Host services a panel may use. Each entry is optional so a plugin keeps
  *  working against an older host with its own fallback. */
 export interface PluginPanelServices {
@@ -26,6 +40,16 @@ export interface PluginPanelServices {
     pluginId: string,
     panelId: string,
     listener: (update: PluginPanelStateUpdate) => void,
+  ): () => void
+  /** Subscribe to binary media frames the plugin service published for this
+   *  plugin + declared panel + session through `PluginCtx.panelMedia.publish`
+   *  (plugin API 2.11). Frames are latest-wins (no history), ≤256 KiB,
+   *  `image/jpeg` only, ≤12 fps / ≤4 MiB/s. Absent on older hosts → fall back
+   *  (e.g. polling). Returns an unsubscribe fn. */
+  watchPanelMedia?(
+    pluginId: string,
+    panelId: string,
+    listener: (update: PluginPanelMediaUpdate) => void,
   ): () => void
   /** Resolve a key in the host's shared plugin-panel namespace; pass an
    *  English fallback for hosts without a translator. */

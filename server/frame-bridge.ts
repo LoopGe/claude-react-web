@@ -59,6 +59,8 @@ import type {
   WsTerminalResize,
   WsTerminalResync,
   WsTerminalClose,
+  WsAppPluginMediaSubscribe,
+  WsAppPluginMediaUnsubscribe,
   WsTranscriptRebased,
   WsRebuildWaiting,
   WsTurnChanges,
@@ -85,6 +87,22 @@ export interface FrameSink {
   close(): void
   /** Optional transport-level drain used by large chunked snapshots. */
   waitForDrain?(cancelled?: AbortSignal): Promise<void>
+  /** Optional binary frame path (App Plugin panel media). Delivers one
+   *  already-encoded binary envelope straight to the transport, bypassing the
+   *  string queue (frames are latest-wins). Returns whether the transport
+   *  accepted the frame; false when closed or dropped by backpressure.
+   *  Optional so existing test doubles and sockets without a binary path keep
+   *  compiling; the bridge falls back to reporting false. */
+  sendBinary?(data: Uint8Array): boolean
+}
+
+/** Max simultaneous App Plugin panel-media subscriptions per connection. A
+ *  client that asks for more gets an `error` frame and the extra subscribe is
+ *  ignored. */
+const MAX_PANEL_MEDIA_SUBSCRIPTIONS = 8
+
+function panelMediaKey(pluginId: string, panelId: string, sessionId: string): string {
+  return `${pluginId}\u0000${panelId}\u0000${sessionId}`
 }
 
 export interface FrameBridgeDeps {
@@ -283,6 +301,11 @@ export class SessionConnection {
    *  waking the SDK. The stored object is the subscription itself, so the
    *  drive loop's staleness check is an identity comparison. */
   private readonly terminalSubs = new Map<string, NonNullable<ReturnType<SessionBroadcaster['subscribeTerminal']>>>()
+  /** Live App Plugin panel-media subscriptions keyed by
+   *  `pluginId\0panelId\0sessionId` (plugin API 2.11). Each entry tears down
+   *  its media-hub subscription; capped at MAX_PANEL_MEDIA_SUBSCRIPTIONS.
+   *  Binary frames go straight to `sink.sendBinary` (never the string queue). */
+  private readonly mediaSubs = new Map<string, { unsubscribe: () => void }>()
   /** Sessions whose subscribe-setup is mid-flight (waiting on the
    *  auto-resume await below). Guard: a second subscribe frame for the
    *  same session must not race the first through the await — subs.has()
@@ -742,6 +765,56 @@ export class SessionConnection {
         }
         return
       }
+      case 'app-plugin-media-subscribe': {
+        const f = frame as WsAppPluginMediaSubscribe
+        if (
+          typeof f.pluginId !== 'string' || !f.pluginId
+          || typeof f.panelId !== 'string' || !f.panelId
+          || typeof f.sessionId !== 'string' || !f.sessionId
+        ) {
+          this.sink.send({ kind: 'error', message: 'app-plugin-media-subscribe: pluginId/panelId/sessionId required' })
+          return
+        }
+        const subscribePanelMedia = this.appPlugins?.subscribePanelMedia
+        if (!subscribePanelMedia) {
+          this.sink.send({ kind: 'error', message: 'panel media unavailable' })
+          return
+        }
+        const key = panelMediaKey(f.pluginId, f.panelId, f.sessionId)
+        // Duplicate subscribe for the same key replaces the previous callback
+        // (no leak); a NEW key beyond the cap is refused.
+        const existing = this.mediaSubs.get(key)
+        if (existing) {
+          this.mediaSubs.delete(key)
+          existing.unsubscribe()
+        } else if (this.mediaSubs.size >= MAX_PANEL_MEDIA_SUBSCRIPTIONS) {
+          this.sink.send({ kind: 'error', message: 'panel media subscription limit reached' })
+          return
+        }
+        const sink = this.sink
+        let unsubscribe: () => void
+        try {
+          unsubscribe = subscribePanelMedia.call(this.appPlugins, f.pluginId, f.panelId, f.sessionId, (data) =>
+            sink.sendBinary ? sink.sendBinary(data) : false,
+          )
+        } catch (err) {
+          this.sink.send({ kind: 'error', message: `panel media subscribe: ${(err as Error).message}` })
+          return
+        }
+        this.mediaSubs.set(key, { unsubscribe })
+        return
+      }
+      case 'app-plugin-media-unsubscribe': {
+        const f = frame as WsAppPluginMediaUnsubscribe
+        if (typeof f.pluginId !== 'string' || typeof f.panelId !== 'string' || typeof f.sessionId !== 'string') return
+        const key = panelMediaKey(f.pluginId, f.panelId, f.sessionId)
+        const sub = this.mediaSubs.get(key)
+        if (sub) {
+          this.mediaSubs.delete(key)
+          sub.unsubscribe()
+        }
+        return
+      }
       case 'terminal-create': {
         const f = frame as WsTerminalCreate
         if (typeof f.sessionId !== 'string' || !f.sessionId || typeof f.cols !== 'number' || typeof f.rows !== 'number') {
@@ -928,6 +1001,8 @@ export class SessionConnection {
     for (const rootId of this.teamStarting) this.teamCancelled.add(rootId)
     for (const sub of this.terminalSubs.values()) sub.unsubscribe()
     this.terminalSubs.clear()
+    for (const sub of this.mediaSubs.values()) sub.unsubscribe()
+    this.mediaSubs.clear()
     this.globalCleanup?.()
     this.globalCleanup = null
     this.appPluginCleanup?.()

@@ -90,6 +90,11 @@ export interface TransportFrameHandlers {
    *  shape-check it. (Web parses JSON; an IPC transport structured-clones an
    *  object.) */
   onFrame(raw: unknown): void
+  /** A binary message arrived (App Plugin panel-media envelope). Web
+   *  delivers the WS binary frame as an ArrayBuffer; desktop converts a
+   *  MessagePort ArrayBuffer/view into a clean ArrayBuffer. Optional so
+   *  transports/test doubles that never carry binary keep working. */
+  onBinary?(data: ArrayBuffer): void
   /** The channel is open and ready to send. */
   onOpen(): void
   /** The channel closed. `info` carries the WebSocket close code/reason when

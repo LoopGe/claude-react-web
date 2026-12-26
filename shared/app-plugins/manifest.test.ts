@@ -7,7 +7,7 @@ describe('plugin API version', () => {
     expect(PLUGIN_API_VERSION).toBe(HOST_PLUGIN_API_VERSION)
   })
 
-  it('carries the current 2.10 panel UI kit contract', () => {
-    expect(HOST_PLUGIN_API_VERSION).toBe('2.10.0')
+  it('carries the current 2.11 binary panel-media contract', () => {
+    expect(HOST_PLUGIN_API_VERSION).toBe('2.11.0')
   })
 })

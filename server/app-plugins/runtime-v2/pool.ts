@@ -38,6 +38,13 @@ import {
   PLUGIN_PANEL_STATE_MAX_PER_MINUTE,
   validatePanelStatePayload,
 } from '../../../shared/app-plugins/panel-state.js'
+import {
+  PLUGIN_PANEL_MEDIA_MAX_BYTES_PER_SEC,
+  PLUGIN_PANEL_MEDIA_MAX_FPS,
+  PLUGIN_PANEL_MEDIA_RATE_WINDOW_MS,
+  validatePanelMediaFrameInput,
+  type PluginPanelMediaFrameInput,
+} from '../../../shared/app-plugins/media.js'
 import type {
   CliAccountHandle,
   CliAccountRegistration,
@@ -98,6 +105,15 @@ export interface RuntimePoolOptions {
   /** A plugin published the latest state for one of its declared panels and a
    *  session (already validated and host-revisioned). */
   onPanelState?: (pluginId: string, panelId: string, sessionId: string, revision: number, state: unknown) => void
+  /** A plugin published one validated binary media frame for one of its
+   *  declared panels and a session. Returns true when at least one panel
+   *  viewer is subscribed (watcher presence), false when nobody is watching. */
+  onPanelMedia?: (
+    pluginId: string,
+    panelId: string,
+    sessionId: string,
+    frame: PluginPanelMediaFrameInput,
+  ) => boolean
 }
 
 /** Build the `ctx.panelState.publish` sink for one activation. Mirrors the
@@ -145,6 +161,89 @@ export function createPanelStateSink(
       const revision = (revisions.get(key) ?? 0) + 1
       revisions.set(key, revision)
       emit(pluginId, localId, sessionId, revision, state)
+    },
+  }
+}
+
+/** Test-only overrides for {@link createPanelMediaSink}; production always
+ *  uses the shared media constants. */
+export interface PanelMediaSinkOptions {
+  maxFps?: number
+  maxBytesPerSec?: number
+  windowMs?: number
+  now?: () => number
+}
+
+/** Build the `ctx.panelMedia.publish` sink for one activation (plugin API
+ *  2.11). Same ownership checks as the panel-state sink — only this manifest's
+ *  declared panels and a non-empty session are accepted, qualified
+ *  `<pluginId>.` panel ids normalize to the local id — plus binary frame
+ *  validation (shared `validatePanelMediaFrameInput`: mime allow-list, positive
+ *  dimensions, integer seq, 0 < payload <= 256 KiB) and per-panel/session
+ *  sliding-window rate limits (<= 12 frames and <= 4 MiB in any 1000 ms).
+ *  A bad/over-budget publish drops with a warn and returns false; it never
+ *  throws. The return value is watcher presence from `emit` (true iff at least
+ *  one connection is subscribed); backpressure drops at the transport do not
+ *  turn it false. */
+export function createPanelMediaSink(
+  pluginId: string,
+  declaredPanelIds: readonly string[],
+  emit: (pluginId: string, panelId: string, sessionId: string, frame: PluginPanelMediaFrameInput) => boolean,
+  opts: PanelMediaSinkOptions = {},
+): { publish(panelId: string, sessionId: string, frame: PluginPanelMediaFrameInput): boolean } {
+  const declared = new Set(declaredPanelIds)
+  const maxFps = opts.maxFps ?? PLUGIN_PANEL_MEDIA_MAX_FPS
+  const maxBytesPerSec = opts.maxBytesPerSec ?? PLUGIN_PANEL_MEDIA_MAX_BYTES_PER_SEC
+  const windowMs = opts.windowMs ?? PLUGIN_PANEL_MEDIA_RATE_WINDOW_MS
+  const nowFn = opts.now ?? (() => Date.now())
+  const windows = new Map<string, { frames: number[]; bytes: Array<{ at: number; n: number }> }>()
+  return {
+    publish(panelId, sessionId, frame) {
+      if (typeof panelId !== 'string' || panelId.length === 0) {
+        log.warn(`[${pluginId}] dropped panel media with an empty panelId`)
+        return false
+      }
+      const localId = panelId.startsWith(`${pluginId}.`) ? panelId.slice(pluginId.length + 1) : panelId
+      if (!declared.has(localId)) {
+        log.warn(`[${pluginId}] dropped panel media for undeclared panel '${String(panelId)}'`)
+        return false
+      }
+      if (typeof sessionId !== 'string' || sessionId.length === 0) {
+        log.warn(`[${pluginId}] dropped panel media with an empty sessionId`)
+        return false
+      }
+      const checked = validatePanelMediaFrameInput(frame)
+      if (!checked.ok) {
+        log.warn(`[${pluginId}] dropped panel media for '${localId}': ${checked.error}`)
+        return false
+      }
+      const valid = checked.frame
+      const now = nowFn()
+      const key = `${localId}\u0000${sessionId}`
+      let win = windows.get(key)
+      if (!win) {
+        win = { frames: [], bytes: [] }
+        windows.set(key, win)
+      }
+      win.frames = win.frames.filter((t) => now - t < windowMs)
+      win.bytes = win.bytes.filter((b) => now - b.at < windowMs)
+      if (win.frames.length >= maxFps) {
+        log.warn(`[${pluginId}] panel media frame budget exhausted; dropping '${localId}'`)
+        return false
+      }
+      const bytesInWindow = win.bytes.reduce((sum, b) => sum + b.n, 0)
+      if (bytesInWindow + valid.bytes.byteLength > maxBytesPerSec) {
+        log.warn(`[${pluginId}] panel media byte budget exhausted; dropping '${localId}'`)
+        return false
+      }
+      win.frames.push(now)
+      win.bytes.push({ at: now, n: valid.bytes.byteLength })
+      try {
+        return emit(pluginId, localId, sessionId, valid) === true
+      } catch (err) {
+        log.warn(`[${pluginId}] panel media publish failed: ${(err as Error).message}`)
+        return false
+      }
     },
   }
 }
@@ -275,6 +374,12 @@ export class InProcessRuntimePool {
         record.id,
         manifest.contributes?.panels?.map((panel) => panel.id) ?? [],
         this.opts.onPanelState ?? (() => {}),
+      )
+      const panelMedia = createPanelMediaSink(
+        record.id,
+        manifest.contributes?.panels?.map((panel) => panel.id) ?? [],
+        (pluginId, panelId, sessionId, frame) =>
+          this.opts.onPanelMedia?.(pluginId, panelId, sessionId, frame) === true,
       )
       const tools = {
         z: zod as unknown as typeof import('zod'),
@@ -409,6 +514,15 @@ export class InProcessRuntimePool {
                 return
               }
               panelState.publish(panelId, sessionId, state)
+            },
+          },
+          panelMedia: {
+            publish(panelId, sessionId, frame) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] panel media for '${panelId}' published after teardown; ignored`)
+                return false
+              }
+              return panelMedia.publish(panelId, sessionId, frame)
             },
           },
           sessionBadges: {

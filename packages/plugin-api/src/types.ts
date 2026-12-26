@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.10.0'
+export const PLUGIN_API_VERSION = '2.11.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -863,6 +863,24 @@ export interface PluginMemoryProviderHandler {
   turnEnd(input: PluginMemoryProviderTurnEndInput): void | Promise<void>
 }
 
+/** MIME types accepted by `ctx.panelMedia.publish` (plugin API 2.11). */
+export type PluginPanelMediaMimeType = 'image/jpeg'
+
+/** One encoded media frame handed to `ctx.panelMedia.publish`. Limits
+ *  (enforced by the host): `streamId` 1..128 chars, `seq` integer >= 0,
+ *  `width`/`height` integers 1..16384, `bytes` a non-empty `Uint8Array` of at
+ *  most 256 KiB; at most 12 frames / 4 MiB per second per panel+session. */
+export interface PluginPanelMediaFrameInput {
+  streamId: string
+  seq: number
+  mimeType: PluginPanelMediaMimeType
+  width: number
+  height: number
+  /** Epoch milliseconds when the frame was captured. */
+  capturedAt: number
+  bytes: Uint8Array
+}
+
 export interface PluginCtx extends PluginEffectHost {
   readonly pluginId: string
   readonly dataDir: string
@@ -985,6 +1003,20 @@ export interface PluginCtx extends PluginEffectHost {
    *  it via `PluginPanelServices.watchPanelState`. */
   panelState: {
     publish(panelId: string, sessionId: string, state: unknown): void
+  }
+  /** Publish one encoded media frame (plugin API 2.11; currently
+   *  `image/jpeg` only) to one of this plugin's declared panels for a session.
+   *  Panel-scoped and session-scoped: only a panel declared in this manifest
+   *  (local or `<pluginId>.`-qualified id) is accepted. Binary frames are
+   *  latest-wins with no history; the host caps each frame at 256 KiB and
+   *  rate-limits to 12 fps and 4 MiB/s per panel+session (over-budget or
+   *  invalid frames are dropped with a warning). Returns true when at least
+   *  one panel viewer is subscribed — use it to stop capturing when nobody is
+   *  watching; false when no viewer is attached or the frame was rejected. A
+   *  frame dropped by a slow socket's backpressure still counts as watched.
+   *  Panels receive frames through `PluginPanelServices.watchPanelMedia`. */
+  panelMedia: {
+    publish(panelId: string, sessionId: string, frame: PluginPanelMediaFrameInput): boolean
   }
   /** Mark/unmark sidebar session badges declared in `contributes.sessionBadges`
    *  (presence-only ephemeral UI state; cleared when the plugin deactivates). */

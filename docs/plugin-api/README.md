@@ -34,10 +34,15 @@ Rules that are enforced, not advisory:
 - `runtime.service` / `runtime.client` must be **pre-built `.mjs`** and
   relative. The host never runs `npm install` or a build script for a plugin.
 - `engines.pluginApi` is required in v2 and enforced; the current contract is
-  `^2.10.0` (2.10 adds the host-rendered panel tree: `host.registerPanelView`,
-  `host.ui` builders and `PluginPanelServices.locale`; 2.9 added the
-  panel-scoped state stream: `ctx.panelState.publish` +
-  `PluginPanelServices.watchPanelState`).
+  `^2.11.0` (2.11 adds the binary panel-media channel:
+  `ctx.panelMedia.publish` + `PluginPanelServices.watchPanelMedia`, carried as
+  binary WebSocket envelopes; 2.10 added the host-rendered panel tree:
+  `host.registerPanelView`, `host.ui` builders and
+  `PluginPanelServices.locale`; 2.9 added the panel-scoped state stream:
+  `ctx.panelState.publish` + `PluginPanelServices.watchPanelState`). A 2.11
+  host still accepts older `^2.x` manifests (`^2.0.0` … `^2.10.0`); plugins
+  that use the 2.11 surface should declare `^2.11.0` so a pre-2.11 host
+  reports them incompatible instead of silently omitting the new API.
 - Long-lived resources — timers, observers, subscriptions, listeners — belong
   to the activation lifetime: register them through `ctx.effect` /
   `host.effect`, or bind listeners to `ctx.signal` / `host.signal`. A bare

@@ -287,7 +287,8 @@ and context and the plugin owns the DOM, cleanup and styling (see
 - the same panel manifest declaration (`contributes.panels`),
 - the same overlay/side-panel hosts and `close()` behavior,
 - the same `PluginPanelServices` (`notify`, `watchGitSnapshot`,
-  `watchPanelState`, `translate`, `translatePlural`, `locale`),
+  `watchPanelState`, `watchPanelMedia`, `translate`, `translatePlural`,
+  `locale`),
 - the same activation lifetime (unregistered on disable/uninstall/teardown).
 
 A new panel should use `registerPanelView`; migrate a DOM panel when it needs

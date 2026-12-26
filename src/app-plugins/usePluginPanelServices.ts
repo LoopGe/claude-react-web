@@ -12,7 +12,8 @@ import { useLocale, useT } from '../i18n/useT'
 import type { Params } from '../../shared/i18n/translate'
 import type { PluginPanelKey } from '../../shared/i18n/dictionaries/en/pluginPanels'
 import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
-import type { PluginPanelServices } from './panel-registry'
+import { decodePluginPanelMediaFrame } from '../../shared/app-plugins/media.js'
+import type { PluginPanelMediaUpdate, PluginPanelServices } from './panel-registry'
 
 /** Translation-only services shared by panels and settings-page mounts. */
 export function usePluginTranslateServices(): PluginPanelServices {
@@ -82,10 +83,50 @@ export function usePluginPanelServices(sessionId: string): PluginPanelServices {
     [hub, sessionId],
   )
 
+  const watchPanelMedia = useCallback(
+    (
+      pluginId: string,
+      panelId: string,
+      listener: (update: PluginPanelMediaUpdate) => void,
+    ) => {
+      if (!hub) return () => {}
+      // Hold the panel-media channel for this panel/session and decode binary
+      // envelopes arriving on the same connection. Envelopes for another
+      // plugin/panel/session are ignored.
+      const offSub = hub.subscribePanelMedia(pluginId, panelId, sessionId)
+      const offBinary = hub.addBinaryListener((data) => {
+        const frame = decodePluginPanelMediaFrame(data)
+        if (!frame) return
+        const header = frame.header
+        if (
+          header.pluginId !== pluginId
+          || header.panelId !== panelId
+          || header.sessionId !== sessionId
+        ) {
+          return
+        }
+        listener({
+          streamId: header.streamId,
+          seq: header.seq,
+          mimeType: header.mimeType,
+          width: header.width,
+          height: header.height,
+          capturedAt: header.capturedAt,
+          bytes: frame.bytes,
+        })
+      })
+      return () => {
+        offSub()
+        offBinary()
+      }
+    },
+    [hub, sessionId],
+  )
+
   return useMemo(
     () => (hub
-      ? { ...translateServices, notify, watchGitSnapshot, watchPanelState }
+      ? { ...translateServices, notify, watchGitSnapshot, watchPanelState, watchPanelMedia }
       : { ...translateServices, notify }),
-    [hub, translateServices, notify, watchGitSnapshot, watchPanelState],
+    [hub, translateServices, notify, watchGitSnapshot, watchPanelState, watchPanelMedia],
   )
 }

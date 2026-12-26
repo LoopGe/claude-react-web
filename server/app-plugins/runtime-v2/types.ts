@@ -25,6 +25,7 @@ import type { PluginMemorySourceHandler } from '../../../shared/memory-sources.j
 import type { PluginMemoryProviderHandler } from '../../../shared/app-plugins/memory-provider.js'
 import type { PluginContributionSource } from '../../../shared/session-contributions/types.js'
 import type { PluginDialogsService } from '../../../shared/app-plugins/plugin-approval.js'
+import type { PluginPanelMediaFrameInput } from '../../../shared/app-plugins/media.js'
 import type {
   CliAccountHandle,
   CliAccountRegistration,
@@ -239,6 +240,18 @@ export interface PluginCtx extends PluginEffectHost {
    *  panels and a session. Panel/session-scoped, JSON object, size- and
    *  rate-limited, latest-wins (no history). */
   panelState: { publish(panelId: string, sessionId: string, state: unknown): void }
+  /** Publish one encoded media frame (currently `image/jpeg` only) for one of
+   *  this plugin's declared panels and a session (plugin API 2.11).
+   *  Panel/session-scoped, binary frames, latest-wins (no history), capped at
+   *  256 KiB per frame and rate-limited to 12 frames / 4 MiB per second per
+   *  panel+session. Returns true when at least one panel viewer is subscribed
+   *  (watcher presence — use it to stop capturing when nobody is watching);
+   *  false when no viewer is attached or the frame was rejected. A frame
+   *  dropped by a slow socket's backpressure still counts as watched. Panels
+   *  receive frames through `PluginPanelServices.watchPanelMedia`. */
+  panelMedia: {
+    publish(panelId: string, sessionId: string, frame: PluginPanelMediaFrameInput): boolean
+  }
   /** Register a host-managed global MCP server (needs `mcp.register`). The
    *  returned handle and its account are released automatically when the
    *  plugin deactivates. */

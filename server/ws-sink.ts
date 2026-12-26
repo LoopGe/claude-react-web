@@ -174,8 +174,11 @@ export class WsWriteQueue {
 /** FrameSink backed by a WebSocket + {@link WsWriteQueue}. */
 export class WsFrameSink implements FrameSink {
   private readonly queue: WsWriteQueue
+  private readonly ws: WebSocket
+  private closed = false
 
   constructor(ws: WebSocket) {
+    this.ws = ws
     this.queue = new WsWriteQueue(ws)
   }
 
@@ -187,7 +190,28 @@ export class WsFrameSink implements FrameSink {
     this.queue.enqueueRaw(data, kind)
   }
 
+  /** Send one binary media envelope straight to the socket, bypassing the
+   *  string write queue: panel media is latest-wins, so a slow client must
+   *  never grow the 64M string queue with video frames. Returns false (and
+   *  counts `ws_media_frames_dropped`) when the socket is closed or the kernel
+   *  buffer is already above the backpressure threshold; otherwise true. */
+  sendBinary(data: Uint8Array): boolean {
+    if (this.closed || this.ws.readyState !== this.ws.OPEN) return false
+    if (this.ws.bufferedAmount > BACKPRESSURE_HIGH) {
+      metrics.count('ws_media_frames_dropped')
+      return false
+    }
+    try {
+      this.ws.send(data, { binary: true })
+      return true
+    } catch (err) {
+      log.warn('WS binary send failed:', err)
+      return false
+    }
+  }
+
   close(): void {
+    this.closed = true
     this.queue.stop()
   }
 

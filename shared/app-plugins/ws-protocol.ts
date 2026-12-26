@@ -1,10 +1,13 @@
 // WebSocket frame shapes for App Plugin state sync and plugin-pushed events.
 //
 // The original cut-down decision allowed no generic `app-plugin-event` tunnel;
-// the two narrow exceptions are: `WsAppPluginEvent` (stat-grid widget payloads)
-// and `WsAppPluginPanelState` (latest panel state for one of the plugin's own
+// the narrow exceptions are: `WsAppPluginEvent` (stat-grid widget payloads),
+// `WsAppPluginPanelState` (latest panel state for one of the plugin's own
 // declared panels + a session; host-validated, size- and rate-limited,
-// latest-wins — no history, no cross-plugin delivery).
+// latest-wins — no history, no cross-plugin delivery), and the binary panel
+// media channel (client `WsAppPluginMediaSubscribe` /
+// `WsAppPluginMediaUnsubscribe` frames here; the binary envelopes themselves
+// live in shared/app-plugins/media.ts and carry only the same key + payload).
 // These are added to the canonical closed union in shared/ws-protocol.ts
 // during Stage B1 wiring, then aliased in server/ws-protocol.ts and
 // src/ws-types.ts.
@@ -71,9 +74,33 @@ export interface WsAppPluginPanelState {
   state: unknown
 }
 
+/** Subscribe this connection to one declared panel's binary media stream for
+ *  a session (plugin API 2.11). The host answers with binary envelopes on the
+ *  same WS connection (see shared/app-plugins/media.ts) until the matching
+ *  `app-plugin-media-unsubscribe` or connection close. Narrow by design:
+ *  no payload rides this frame, and the host only fans out frames published
+ *  by that plugin for that panel/session. */
+export interface WsAppPluginMediaSubscribe {
+  kind: 'app-plugin-media-subscribe'
+  pluginId: string
+  panelId: string
+  sessionId: string
+}
+
+/** Stop streaming that panel's binary media. Safe to call when not
+ *  subscribed. */
+export interface WsAppPluginMediaUnsubscribe {
+  kind: 'app-plugin-media-unsubscribe'
+  pluginId: string
+  panelId: string
+  sessionId: string
+}
+
 export type AppPluginWsFrame =
   | WsAppPluginsSnapshot
   | WsAppPluginStateChanged
   | WsAppPluginContributionsChanged
   | WsAppPluginEvent
   | WsAppPluginPanelState
+  | WsAppPluginMediaSubscribe
+  | WsAppPluginMediaUnsubscribe

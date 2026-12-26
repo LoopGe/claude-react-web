@@ -77,11 +77,12 @@ describe('createWebTransport: connect', () => {
     static readonly CLOSED = 3
     static instances: FakeWebSocket[] = []
     readyState = FakeWebSocket.OPEN
+    binaryType = 'blob'
     sent: string[] = []
     closeCalls: Array<{ code?: number; reason?: string }> = []
-    private listeners = new Map<string, Set<(ev: { data?: string }) => void>>()
+    private listeners = new Map<string, Set<(ev: { data?: unknown }) => void>>()
     constructor(readonly url: string) { FakeWebSocket.instances.push(this) }
-    addEventListener(type: string, fn: (ev: { data?: string }) => void) {
+    addEventListener(type: string, fn: (ev: { data?: unknown }) => void) {
       let set = this.listeners.get(type)
       if (!set) { set = new Set(); this.listeners.set(type, set) }
       set.add(fn)
@@ -91,7 +92,7 @@ describe('createWebTransport: connect', () => {
       this.closeCalls.push({ code, reason })
       this.readyState = FakeWebSocket.CLOSED
     }
-    emit(type: string, ev: { data?: string } = {}) {
+    emit(type: string, ev: { data?: unknown } = {}) {
       for (const fn of [...(this.listeners.get(type) ?? [])]) fn(ev)
     }
   }
@@ -115,6 +116,7 @@ describe('createWebTransport: connect', () => {
     const onError = vi.fn()
     transport.connect({ onFrame, onOpen, onClose, onError }, { url: 'ws://test/api/ws' })
     const ws = FakeWebSocket.instances[0]!
+    expect(ws.binaryType).toBe('arraybuffer')
 
     ws.emit('open')
     ws.emit('message', { data: JSON.stringify({ kind: 'pong', nonce: 1 }) })
@@ -125,6 +127,42 @@ describe('createWebTransport: connect', () => {
     expect(onFrame).toHaveBeenCalledWith({ kind: 'pong', nonce: 1 })
     expect(onError).toHaveBeenCalledTimes(1)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('routes binary ArrayBuffer messages to onBinary and keeps JSON text on onFrame', () => {
+    const onFrame = vi.fn()
+    const onBinary = vi.fn()
+    transport.connect({ onFrame, onBinary, onOpen: vi.fn(), onClose: vi.fn() })
+    const ws = FakeWebSocket.instances[0]!
+
+    const binary = new Uint8Array([1, 2, 3, 4]).buffer
+    ws.emit('message', { data: binary })
+    expect(onBinary).toHaveBeenCalledTimes(1)
+    // The exact ArrayBuffer is handed through (no copy).
+    expect(onBinary.mock.calls[0]![0]).toBe(binary)
+    expect(onFrame).not.toHaveBeenCalled()
+
+    ws.emit('message', { data: JSON.stringify({ kind: 'app-plugin-panel-state', state: {} }) })
+    expect(onFrame).toHaveBeenCalledTimes(1)
+    expect(onBinary).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores binary messages safely when the handler does not provide onBinary', () => {
+    const onFrame = vi.fn()
+    transport.connect({ onFrame, onOpen: vi.fn(), onClose: vi.fn() })
+    const ws = FakeWebSocket.instances[0]!
+    expect(() => ws.emit('message', { data: new ArrayBuffer(3) })).not.toThrow()
+    expect(onFrame).not.toHaveBeenCalled()
+  })
+
+  it('ignores non-string, non-ArrayBuffer payload types (e.g. Blob)', () => {
+    const onFrame = vi.fn()
+    const onBinary = vi.fn()
+    transport.connect({ onFrame, onBinary, onOpen: vi.fn(), onClose: vi.fn() })
+    const ws = FakeWebSocket.instances[0]!
+    ws.emit('message', { data: { blob: true } })
+    expect(onFrame).not.toHaveBeenCalled()
+    expect(onBinary).not.toHaveBeenCalled()
   })
 
   it('drops malformed payloads without calling onFrame', () => {

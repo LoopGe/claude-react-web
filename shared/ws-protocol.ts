@@ -17,6 +17,9 @@ import type { TeamSnapshot } from './team.js'
 import type { WsTurnChanges } from './turn-changes.js'
 import type { SettingsStoreKind } from './settings-sync.js'
 import type { SessionStats } from './session-stats.js'
+import type { WsAppPluginMediaSubscribe, WsAppPluginMediaUnsubscribe } from './app-plugins/ws-protocol.js'
+
+export type { WsAppPluginMediaSubscribe, WsAppPluginMediaUnsubscribe } from './app-plugins/ws-protocol.js'
 
 export type { WsTurnChanges } from './turn-changes.js'
 
@@ -192,6 +195,8 @@ export type WsClientFrame =
   | WsTerminalResize
   | WsTerminalResync
   | WsTerminalClose
+  | WsAppPluginMediaSubscribe
+  | WsAppPluginMediaUnsubscribe
 
 // --- outbound (server → client) ----------------------------------------------
 

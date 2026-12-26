@@ -131,6 +131,22 @@ interface PluginPanelServices {
     panelId: string,
     listener: (update: { revision: number; state: unknown }) => void,
   ): () => void
+  /** Binary media frames published by this plugin via ctx.panelMedia.publish
+   *  (plugin API 2.11), scoped to this plugin + declared panel + session.
+   *  Optional: older hosts lack the stream; fall back as appropriate. */
+  watchPanelMedia?(
+    pluginId: string,
+    panelId: string,
+    listener: (update: {
+      streamId: string
+      seq: number
+      mimeType: string
+      width: number
+      height: number
+      capturedAt: number
+      bytes: Uint8Array
+    }) => void,
+  ): () => void
   translate?(key: string, params?: Record<string, string | number>): string
   translatePlural?(base: string, count: number, params?: Record<string, string | number>): string
   /** Active app locale id (e.g. `en` / `zh`). Live in panel views and
@@ -144,6 +160,30 @@ the service half calls `ctx.panelState.publish(panelId, sessionId, state)`
 with a JSON object (≤64 KiB; host rate-limits and assigns a monotonic
 `revision` per panel/session). The host never replays history — fetch the
 initial snapshot with `sessionRpc` on mount and reconcile on a revision gap.
+
+`watchPanelMedia` is the client half of plugin API 2.11's binary panel-media
+channel. The service half calls
+`ctx.panelMedia.publish(panelId, sessionId, frame)` with an encoded frame
+(`{ streamId, seq, mimeType: 'image/jpeg', width, height, capturedAt, bytes }`;
+`bytes` is a non-empty `Uint8Array` ≤256 KiB, `streamId` ≤128 chars,
+dimensions ≤16384). The host validates that the panel is declared in the
+manifest and that the session is non-empty, enforces ≤12 frames and ≤4 MiB
+per 1000 ms per panel+session (over-budget or invalid frames are dropped with
+a warning), and returns `true` only when at least one panel viewer is
+subscribed — use it to stop capturing when nobody watches. A frame dropped by
+a slow socket's backpressure still counts as watched.
+
+`publish` encodes the frame once into a binary envelope (4-byte little-endian
+header length + UTF-8 JSON header + payload bytes) and fans it out over the
+tab's WebSocket / desktop MessagePort as a binary message to connections that
+sent `app-plugin-media-subscribe` for that `(pluginId, panelId, sessionId)`
+key. Frames are latest-wins: no history is replayed and nothing is cached, so
+a panel that mounts late just waits for the next frame. The client decodes
+with the shared `decodePluginPanelMediaFrame`; envelopes for another
+plugin/panel/session are ignored. Older hosts have no `watchPanelMedia` (and
+no `ctx.panelMedia.publish`), so guard both sides and keep a fallback. A 2.11
+host still accepts older `^2.x` manifests; declare `^2.11.0` when using this
+channel.
 
 Every entry is optional so a plugin keeps working against an older host (with
 its own fallback, e.g. a local toast or a poll loop). `translate` /

@@ -13,6 +13,7 @@ import type { ResolvedPluginContributions } from '../../shared/app-plugins/contr
 import type { StatGridPayload } from '../../shared/app-plugins/widget.js'
 import type { WsWidgetPayload } from '../../shared/ws-protocol.js'
 import type { SessionBadgeBroadcaster } from './session-badges.js'
+import type { PanelMediaSend } from './media-hub.js'
 
 export type AppPluginEvent =
   | { kind: 'snapshot'; plugins: AppPluginClientInfo[]; widgetPayloads: WsWidgetPayload[] }
@@ -40,6 +41,16 @@ export interface AppPluginBroadcaster {
   /** Session-badge state channel. Optional on event-bus-only doubles; the
    *  manager implements it. */
   subscribeSessionBadges?: SessionBadgeBroadcaster['subscribeSessionBadges']
+  /** Binary panel-media channel (plugin API 2.11). Registers one connection's
+   *  sink for a (pluginId, panelId, sessionId) key and returns an idempotent
+   *  unsubscribe. Optional on event-bus-only doubles; the manager implements
+   *  it by delegating to its media hub. */
+  subscribePanelMedia?: (
+    pluginId: string,
+    panelId: string,
+    sessionId: string,
+    send: PanelMediaSend,
+  ) => () => void
 }
 
 export class AppPluginEventBus implements AppPluginBroadcaster {

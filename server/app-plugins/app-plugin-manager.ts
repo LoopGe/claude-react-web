@@ -53,6 +53,7 @@ import type { SessionManager } from '../session-manager.js'
 import type { ManagedMcpRegistry } from '../mcp/managed-registry.js'
 import type { ConnectorAccountRegistry } from '../connector-accounts/registry.js'
 import { SessionBadgeRegistry } from './session-badges.js'
+import { AppPluginMediaHub, type PanelMediaSend } from './media-hub.js'
 
 const log = createLogger('app-plugins')
 
@@ -172,6 +173,9 @@ export class AppPluginManager implements AppPluginBroadcaster {
   private readonly bus = new AppPluginEventBus()
   /** Session badge runtime state pushed by plugin service halves. */
   private readonly sessionBadges = new SessionBadgeRegistry()
+  /** Binary panel-media fan-out hub (`ctx.panelMedia` → subscribed WS/port
+   *  connections). Per (pluginId, panelId, sessionId); no history. */
+  private readonly mediaHub = new AppPluginMediaHub()
   /** The only runtime left after v1 retirement: in-process service modules
    *  (manifest v2 with `runtime.service`). Client-only v2 manifests have no
    *  server runtime. */
@@ -221,6 +225,8 @@ export class AppPluginManager implements AppPluginBroadcaster {
       onWidgetEvent: (pluginId, widgetId, payload) => this.bus.emitPluginEvent(pluginId, widgetId, payload),
       onPanelState: (pluginId, panelId, sessionId, revision, state) =>
         this.bus.emitPanelState(pluginId, panelId, sessionId, revision, state),
+      onPanelMedia: (pluginId, panelId, sessionId, frame) =>
+        this.mediaHub.publish(pluginId, panelId, sessionId, frame),
     })
   }
 
@@ -1473,6 +1479,10 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   subscribeSessionBadges() {
     return this.sessionBadges.subscribeSessionBadges()
+  }
+
+  subscribePanelMedia(pluginId: string, panelId: string, sessionId: string, send: PanelMediaSend) {
+    return this.mediaHub.subscribe(pluginId, panelId, sessionId, send)
   }
 
   // ── Internals ──────────────────────────────────────────────────────

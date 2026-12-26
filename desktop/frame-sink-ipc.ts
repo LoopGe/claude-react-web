@@ -43,6 +43,32 @@ export class PortFrameSink implements FrameSink {
     this.enqueue(data)
   }
 
+  /** Post one binary media envelope straight to the renderer. Never enters
+   *  the string queue (frames are latest-wins). Prefers the view's exact
+   *  ArrayBuffer when it covers the whole buffer; otherwise copies the view
+   *  into a fresh ArrayBuffer so the renderer receives only those bytes.
+   *  Post failures (renderer gone) are swallowed and reported as false. */
+  sendBinary(data: Uint8Array): boolean {
+    if (this.stopped) return false
+    let payload: ArrayBuffer
+    if (
+      data.buffer instanceof ArrayBuffer
+      && data.byteOffset === 0
+      && data.byteLength === data.buffer.byteLength
+    ) {
+      payload = data.buffer
+    } else {
+      payload = new Uint8Array(data).buffer
+    }
+    try {
+      this.port.postMessage(payload)
+      return true
+    } catch (err) {
+      log.warn('port binary postMessage failed:', err)
+      return false
+    }
+  }
+
   private enqueue(data: string): void {
     if (this.stopped) return
     this.queue.push(data)

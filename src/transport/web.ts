@@ -99,17 +99,29 @@ function connect(
   // Construction can throw synchronously on a bad URL in some browsers; let
   // it propagate — the hub schedules a retry rather than crashing the tree.
   const ws = new WebSocket(target)
+  // Binary frames (App Plugin panel media) arrive as ArrayBuffer, not Blob,
+  // so the listener below can hand them straight to `onBinary`.
+  ws.binaryType = 'arraybuffer'
 
   ws.addEventListener('open', () => handlers.onOpen())
   ws.addEventListener('message', (ev) => {
-    let raw: unknown
-    try {
-      raw = JSON.parse(ev.data as string)
-    } catch {
-      // Malformed payload — drop it; the caller never sees invalid frames.
+    const data: unknown = ev.data
+    if (typeof data === 'string') {
+      let raw: unknown
+      try {
+        raw = JSON.parse(data)
+      } catch {
+        // Malformed payload — drop it; the caller never sees invalid frames.
+        return
+      }
+      handlers.onFrame(raw)
       return
     }
-    handlers.onFrame(raw)
+    if (data instanceof ArrayBuffer) {
+      handlers.onBinary?.(data)
+      return
+    }
+    // Any other payload type (Blob, etc.) is not part of the protocol — ignore.
   })
   ws.addEventListener('close', (ev) => {
     handlers.onClose({ code: ev.code, reason: ev.reason })
