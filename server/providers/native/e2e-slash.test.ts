@@ -50,6 +50,7 @@ const BUILTIN_ROWS = BUILTIN_COMMANDS.map(({ name, description, argumentHint }) 
 }))
 
 const INIT_BODY = BUILTIN_COMMANDS.find((cmd) => cmd.name === 'init')!.body!
+const AUTOMATION_BODY = BUILTIN_COMMANDS.find((cmd) => cmd.name === 'automation')!.body!
 
 const SKILL_DESCRIPTION = 'Demo skill used by the native slash e2e.'
 const SKILL_MD = [
@@ -346,6 +347,48 @@ describe('native slash surface end to end through SessionManager', () => {
     unsubscribe()
   })
 
+  it('/automation expands the prompt template with the request inline (empty request stays empty)', async () => {
+    const { project, stateDir } = await makeEnv()
+    const fx = await makeFixture(stateDir)
+    const id = await createSession(fx, project)
+    const { frames, unsubscribe } = collectFrames(fx.sm, id)
+
+    const request = '每个工作日上午 9 点总结未关闭的 PR'
+    const typed = `/automation ${request}`
+    fx.scripts.push(textTurn('Created: Morning PR summary, weekdays at 09:00'))
+    await sendAndWait(fx, id, frames, typed, 1)
+
+    const body = AUTOMATION_BODY.replace('$ARGUMENTS', request)
+    expect(fx.requests[0].messages.slice(-2)).toEqual([
+      userTextMessage(typed),
+      userTextMessage(body),
+    ])
+    expect(ringUserFrame(fx, id, typed)).toBeDefined()
+
+    // Empty request: `$ARGUMENTS` expands to nothing, with no appended
+    // `ARGUMENTS:` fallback (the model lists automations per the template).
+    fx.scripts.push(textTurn('No automations.'))
+    await sendAndWait(fx, id, frames, '/automation', 2)
+    const emptyBody = AUTOMATION_BODY.replace('$ARGUMENTS', '')
+    expect(fx.requests[1].messages.slice(-2)).toEqual([
+      userTextMessage('/automation'),
+      userTextMessage(emptyBody),
+    ])
+    expect(instructionEvents(stateDir, id)).toEqual([
+      { name: 'automation', body },
+      { name: 'automation', body: emptyBody },
+    ])
+
+    const rows = await fx.sm.supportedCommands(id) as Array<Record<string, unknown>>
+    expect(rows.find((row) => row.name === 'automation')).toEqual({
+      name: 'automation',
+      description: BUILTIN_ROWS.find((row) => row.name === 'automation')!.description,
+      argumentHint: '[request]',
+      builtin: true,
+    })
+    unsubscribe()
+  })
+
   it('/foo args substitutes $ARGUMENTS; a $N-only body appends the ARGUMENTS fallback', async () => {
     const { project, stateDir } = await makeEnv()
     await writeCommand(project, 'foo', 'Do $ARGUMENTS')
@@ -512,7 +555,7 @@ describe('native slash surface end to end through SessionManager', () => {
     const id = await createSession(fx, project)
     // Settle the construction-time discovery before mutating the commands dir.
     expect((await fx.sm.supportedCommands(id) as Array<{ name: string }>).map((row) => row.name))
-      .toEqual(['init', 'review', 'compact', 'foo'])
+      .toEqual(['init', 'review', 'automation', 'compact', 'foo'])
     const sub = fx.sm.subscribeCommandChanges(id)!
     const seen: Array<Record<string, unknown>> = []
     void (async () => {
@@ -521,7 +564,7 @@ describe('native slash surface end to end through SessionManager', () => {
 
     await writeCommand(project, 'baz', 'BAZ BODY')
     const reloaded = await fx.sm.reloadSkills(id) as { skills: Array<{ name: string }> }
-    expect(reloaded.skills.map((row) => row.name)).toEqual(['init', 'review', 'compact', 'baz', 'foo'])
+    expect(reloaded.skills.map((row) => row.name)).toEqual(['init', 'review', 'automation', 'compact', 'baz', 'foo'])
     await vi.waitFor(() => {
       expect(seen).toContainEqual({ commands: reloaded.skills })
     }, { timeout: 5000 })
@@ -529,7 +572,7 @@ describe('native slash surface end to end through SessionManager', () => {
     // A deleted command disappears on the next reload; builtins remain.
     await rm(join(project, '.claude', 'commands', 'foo.md'), { force: true })
     const afterDelete = await fx.sm.reloadSkills(id) as { skills: Array<{ name: string }> }
-    expect(afterDelete.skills.map((row) => row.name)).toEqual(['init', 'review', 'compact', 'baz'])
+    expect(afterDelete.skills.map((row) => row.name)).toEqual(['init', 'review', 'automation', 'compact', 'baz'])
     await vi.waitFor(() => {
       expect(seen).toContainEqual({ commands: afterDelete.skills })
     }, { timeout: 5000 })

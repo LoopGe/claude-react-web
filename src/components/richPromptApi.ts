@@ -1,4 +1,4 @@
-import { offsetOf, placeCaretAtOffset } from './richPromptCaret'
+import { offsetOf, placeCaretAtOffset, selectRangeAtOffsets } from './richPromptCaret'
 import type { PastePlan } from '../utils/pastedText'
 
 /**
@@ -46,6 +46,12 @@ export function selectionOffsets(
 export function placeCaretIn(el: HTMLElement, offset: number): void {
   el.focus()
   placeCaretAtOffset(el, offset)
+}
+
+/** Focus the element and select the serialized range [start, end). */
+export function selectRangeIn(el: HTMLElement, start: number, end: number): void {
+  el.focus()
+  selectRangeAtOffsets(el, start, end)
 }
 
 /** Select the whole editor contents. */

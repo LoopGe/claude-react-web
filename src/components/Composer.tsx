@@ -202,6 +202,10 @@ interface Props {
    *  (e.g. after a successful send, where the click on the Send button
    *  would otherwise leave focus on the button). */
   focusSignal?: number
+  /** One-shot initial selection applied after the mount focus — e.g. the
+   *  example request after a prefilled `/automation ` draft, so typing
+   *  replaces it immediately. Stable for the component's lifetime. */
+  initialSelection?: { start: number; end: number } | null
   /** Trigger an on-demand session recap. Surfaced as a "Generate recap"
    *  item in the textarea's right-click menu. Disabled when canRecap is
    *  false (e.g. session has never completed a turn). */
@@ -337,6 +341,7 @@ export const Composer = memo(function Composer({
   onCancelQueuedMessage,
   onSteerQueuedMessage,
   focusSignal,
+  initialSelection,
   onRecap,
   canRecap,
   snippets,
@@ -792,8 +797,13 @@ export const Composer = memo(function Composer({
 
   // Focus the editor when the composer (re)mounts for a new session.
   useEffect(() => {
-    editorRef.current?.focus()
-  }, [])
+    const el = editorRef.current
+    if (!el) return
+    el.focus()
+    if (initialSelection) {
+      (el as unknown as RichPromptHandle).selectRange(initialSelection.start, initialSelection.end)
+    }
+  }, [initialSelection])
 
   // Refocus on parent request (e.g. after send, where clicking the Send
   // button moved focus off the editor). A number signal instead of a

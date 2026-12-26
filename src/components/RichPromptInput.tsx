@@ -7,7 +7,7 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
 import { offsetOf, slashWordBefore, atWordBefore, caretOnFirstLine, placeCaretAtOffset } from './richPromptCaret'
 import { isSupportedImageMediaType } from '../../shared/image-media'
-import { selectionOffsets, placeCaretIn, selectAll } from './richPromptApi'
+import { selectionOffsets, placeCaretIn, selectRangeIn, selectAll } from './richPromptApi'
 
 /**
  * Methods attached to the editor DOM element by RichPromptInput.
@@ -45,6 +45,8 @@ export interface RichPromptHandle {
   selectionOffsets(): { start: number; end: number } | null
   /** Focus the element and place a collapsed caret at the given character offset. */
   placeCaretIn(offset: number): void
+  /** Focus the element and select the serialized range [start, end). */
+  selectRange(start: number, end: number): void
   /** Select the whole editor. */
   selectAll(): void
   /** True while an IME composition is in flight. */
@@ -546,6 +548,7 @@ export function RichPromptInput({
     handle.insertQuoteAtCaret = insertQuoteAtCaret
     handle.selectionOffsets = () => selectionOffsets(el)
     handle.placeCaretIn = (offset: number) => placeCaretIn(el, offset)
+    handle.selectRange = (start: number, end: number) => selectRangeIn(el, start, end)
     handle.selectAll = () => selectAll(el)
     handle.isComposing = () => composingRef.current
   }, [value, ref, onChange, disabled])

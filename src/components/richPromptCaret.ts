@@ -36,11 +36,55 @@ export function offsetOf(root: Element, container: Node, offset: number): number
   return count
 }
 
+/** A DOM boundary for a serialized offset: a text-node position, or a side
+ *  of an element segment (a chip / materialised break). */
+interface OffsetBoundary {
+  node: Node
+  offset: number
+  side?: 'before' | 'after'
+}
+
+/** The inverse of `offsetOf`: walk the same segments and find the DOM
+ *  boundary the serialized offset lands on. */
+function locateOffset(root: Element, target: number): OffsetBoundary | null {
+  let remaining = target
+  for (const segment of collectSegments(root)) {
+    if (remaining > segment.text.length) {
+      remaining -= segment.text.length
+      continue
+    }
+    if (segment.textNode) return { node: segment.textNode, offset: remaining }
+    // A chip or a break the browser materialised as an element: there is no
+    // text node to sit in, so anchor against that element. WHICH side
+    // matters — a target landing exactly at the end of this segment means
+    // "after it", and putting the caret before instead sends the next
+    // keystroke to the wrong side of the reference.
+    if (segment.element) {
+      return remaining === segment.text.length
+        ? { node: segment.element, offset: 0, side: 'after' }
+        : { node: segment.element, offset: 0, side: 'before' }
+    }
+    return null
+  }
+  return null
+}
+
+function setBoundary(range: Range, isStart: boolean, boundary: OffsetBoundary): void {
+  if (boundary.side === 'after') {
+    if (isStart) range.setStartAfter(boundary.node)
+    else range.setEndAfter(boundary.node)
+  } else if (boundary.side === 'before') {
+    if (isStart) range.setStartBefore(boundary.node)
+    else range.setEndBefore(boundary.node)
+  } else if (isStart) {
+    range.setStart(boundary.node, boundary.offset)
+  } else {
+    range.setEnd(boundary.node, boundary.offset)
+  }
+}
+
 /**
  * Place the caret at a given serialized character offset within `root`.
- *
- * The inverse of `offsetOf`: walk the same segments and collapse the selection
- * in the one the offset lands in.
  *
  * @returns `true` if the caret was placed, `false` if `target` exceeds the
  *          serialized length.
@@ -49,34 +93,35 @@ export function placeCaretAtOffset(root: Element, target: number): boolean {
   const doc = root.ownerDocument
   const selection = doc.getSelection()
   if (!selection) return false
+  const boundary = locateOffset(root, target)
+  if (!boundary) return false
+  const range = doc.createRange()
+  setBoundary(range, true, boundary)
+  range.collapse(true)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  return true
+}
 
-  let remaining = target
-  for (const segment of collectSegments(root)) {
-    if (remaining > segment.text.length) {
-      remaining -= segment.text.length
-      continue
-    }
-    if (segment.textNode) {
-      selection.collapse(segment.textNode, remaining)
-      return true
-    }
-    // A chip or a break the browser materialised as an element: there is no
-    // text node to sit in, so collapse against that element. WHICH side
-    // matters — a target landing exactly at the end of this segment means
-    // "after it", and putting the caret before instead sends the next
-    // keystroke to the wrong side of the reference.
-    if (segment.element) {
-      const range = doc.createRange()
-      if (remaining === segment.text.length) range.setStartAfter(segment.element)
-      else range.setStartBefore(segment.element)
-      range.collapse(true)
-      selection.removeAllRanges()
-      selection.addRange(range)
-      return true
-    }
-    return false
-  }
-  return false
+/**
+ * Select the serialized character range `[start, end)` in `root`. Used to
+ * pre-select an example request after a prefilled slash command so typing
+ * replaces it. Returns `false` when either boundary is out of range.
+ */
+export function selectRangeAtOffsets(root: Element, start: number, end: number): boolean {
+  if (start < 0 || end < start) return false
+  const doc = root.ownerDocument
+  const selection = doc.getSelection()
+  if (!selection) return false
+  const from = locateOffset(root, start)
+  const to = locateOffset(root, end)
+  if (!from || !to) return false
+  const range = doc.createRange()
+  setBoundary(range, true, from)
+  setBoundary(range, false, to)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  return true
 }
 
 // ---------------------------------------------------------------------------

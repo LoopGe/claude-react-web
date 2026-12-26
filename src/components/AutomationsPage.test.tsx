@@ -28,7 +28,7 @@ vi.mock('../hooks/useAutomations', () => ({
   useAutomations: () => mockApi,
 }))
 
-import { AutomationsModal } from './AutomationsModal'
+import { AutomationsPage } from './AutomationsPage'
 
 const sessions = [
   {
@@ -79,11 +79,18 @@ beforeEach(() => {
   mockApi.listRuns.mockResolvedValue([])
 })
 
-describe('AutomationsModal new-session target', () => {
-  it('creates a new-session automation from the selected session setup', async () => {
-    render(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+describe('AutomationsPage new-session target', () => {
+  it('starts the /automation chat draft from the New automation button', () => {
+    const onNewAutomation = vi.fn()
+    render(<AutomationsPage sessions={sessions} onNewAutomation={onNewAutomation} />)
+    fireEvent.click(screen.getAllByRole('button', { name: /New automation/i })[0])
+    expect(onNewAutomation).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: 'Create' })).toBeNull()
+  })
 
-    fireEvent.click(screen.getByRole('button', { name: /New automation/i }))
+  it('creates a new-session automation from the selected session setup (session context-menu entry)', async () => {
+    render(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} initialSessionId="ses_1" />)
+
     fireEvent.click(screen.getByRole('tab', { name: 'New session each run' }))
 
     const workspace = screen.getByLabelText('Workspace directory') as HTMLInputElement
@@ -127,7 +134,7 @@ describe('AutomationsModal new-session target', () => {
 
   it('edits a new-session automation without resending the unchanged target', async () => {
     mockApi.automations = [newSessionView()]
-    render(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+    render(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} />)
 
     expect(screen.getByText(/New session each run/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
@@ -148,7 +155,7 @@ describe('AutomationsModal new-session target', () => {
   })
 })
 
-describe('AutomationsModal run history drawer', () => {
+describe('AutomationsPage run history drawer', () => {
   const baseView = (): AutomationView => ({
     id: 'aut_1',
     name: 'Nightly',
@@ -206,7 +213,7 @@ describe('AutomationsModal run history drawer', () => {
     mockApi.automations = [baseView()]
     mockApi.listRuns.mockResolvedValueOnce(historyRuns())
     const onOpenSession = vi.fn()
-    render(<AutomationsModal open onClose={() => {}} sessions={sessions} onOpenSession={onOpenSession} />)
+    render(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} onOpenSession={onOpenSession} />)
 
     fireEvent.click(screen.getByRole('button', { name: /History — Nightly/ }))
     await waitFor(() => expect(screen.getByText('Run 2')).toBeTruthy())
@@ -237,7 +244,7 @@ describe('AutomationsModal run history drawer', () => {
   it('filters runs and retries a failed run', async () => {
     mockApi.automations = [baseView()]
     mockApi.listRuns.mockResolvedValueOnce(historyRuns())
-    render(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+    render(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} />)
 
     fireEvent.click(screen.getByRole('button', { name: /History — Nightly/ }))
     await waitFor(() => expect(screen.getByText('Run 2')).toBeTruthy())
@@ -264,17 +271,17 @@ describe('AutomationsModal run history drawer', () => {
     mockApi.automations = [baseView()]
     mockApi.listRuns.mockResolvedValue(historyRuns())
     const { rerender } = render(
-      <AutomationsModal open onClose={() => {}} sessions={sessions} />,
+      <AutomationsPage sessions={sessions} onNewAutomation={() => {}} />,
     )
     fireEvent.click(screen.getByRole('button', { name: /History — Nightly/ }))
     await waitFor(() => expect(mockApi.listRuns).toHaveBeenCalledTimes(1))
 
     mockApi.runUpdate = { automationId: 'other', run: 9, now: 1100 }
-    rerender(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+    rerender(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} />)
     expect(mockApi.listRuns).toHaveBeenCalledTimes(1)
 
     mockApi.runUpdate = { automationId: 'aut_1', run: 3, now: 1200 }
-    rerender(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+    rerender(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} />)
     await waitFor(() => expect(mockApi.listRuns).toHaveBeenCalledTimes(2))
   })
 
@@ -282,14 +289,14 @@ describe('AutomationsModal run history drawer', () => {
     mockApi.automations = [baseView()]
     mockApi.listRuns.mockResolvedValueOnce(historyRuns())
     const { rerender } = render(
-      <AutomationsModal open onClose={() => {}} sessions={sessions} />,
+      <AutomationsPage sessions={sessions} onNewAutomation={() => {}} />,
     )
     fireEvent.click(screen.getByRole('button', { name: /History — Nightly/ }))
     await waitFor(() => expect(screen.getByText('Run 2')).toBeTruthy())
 
     mockApi.listRuns.mockRejectedValueOnce(new Error('offline'))
     mockApi.runUpdate = { automationId: 'aut_1', run: 3, now: 1300 }
-    rerender(<AutomationsModal open onClose={() => {}} sessions={sessions} />)
+    rerender(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} />)
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('Could not load run history: offline'),
     )

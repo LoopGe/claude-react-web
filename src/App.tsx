@@ -146,7 +146,7 @@ const SetupPage = lazy(() => import('./components/SetupPage').then((m) => ({ def
 const SnippetsManagerDialog = lazy(() => import('./components/SnippetsManagerDialog').then((m) => ({ default: m.SnippetsManagerDialog })))
 const PromptDialog = lazy(() => import('./components/PromptDialog').then((m) => ({ default: m.PromptDialog })))
 const UploadsManagerDialog = lazy(() => import('./components/UploadsManagerDialog').then((m) => ({ default: m.UploadsManagerDialog })))
-const AutomationsModal = lazy(() => import('./components/AutomationsModal').then((m) => ({ default: m.AutomationsModal })))
+const AutomationsPage = lazy(() => import('./components/AutomationsPage').then((m) => ({ default: m.AutomationsPage })))
 const StructuredPanel = lazy(() => import('./components/StructuredPanel').then((m) => ({ default: m.StructuredPanel })))
 
 import {
@@ -157,6 +157,7 @@ import {
   SIDEBAR_MAX_DEFAULT,
   LAST_SEEN_TURN_KEY,
 } from './constants/storageKeys'
+import { seedComposerDraft, type ComposerDraftSeed } from './utils/composer-drafts'
 import type { Defaults, ConfigResponse, GlobalPrefs, DisplayPresetPrefs } from './types/config'
 import { DEFAULT_GLOBAL_PREFS, globalPrefsFromConfig, resolveSessionPrefs, sameGlobalPrefs } from './types/config'
 import { onProfilesChanged } from './utils/profiles-events'
@@ -489,10 +490,10 @@ export function App() {
   const [historyPanelOpen, setHistoryPanelOpen] = useState(false)
   const [messageJumpTarget, setMessageJumpTarget] = useState<MessageJumpTarget | null>(null)
   const [globalSettingsOpen, setGlobalSettingsOpen] = useState(false)
-  // Main-column Extensions page (formerly Plugin Center): replaces the chat
-  // workspace in <main>; selecting or creating a session returns to it.
-  // Deliberately not persisted (no URL/localStorage): refresh lands on chat.
-  const [activePage, setActivePage] = useState<'plugins' | null>(null)
+  // Main-column pages (Extensions, Automations): replace the chat workspace in
+  // <main>; selecting or creating a session returns to it. Deliberately not
+  // persisted (no URL/localStorage): refresh lands on chat.
+  const [activePage, setActivePage] = useState<'plugins' | 'automations' | null>(null)
   // One-shot request to open the Extensions page on a specific pane (the
   // agent picker's empty state opens Extensions → Agents). Cleared when the
   // sidebar entry opens the page normally.
@@ -507,13 +508,17 @@ export function App() {
     setPluginCenterPaneRequest({ pane: 'agents', nonce: Date.now() })
     setActivePage('plugins')
   }, [])
-  const [automationsOpen, setAutomationsOpen] = useState(false)
   const [automationsInitialSessionId, setAutomationsInitialSessionId] = useState<string | null>(null)
+  // Bumped on every entry so re-opening the same session's context-menu
+  // create form (or the sidebar entry) remounts the page to its initial view
+  // even when initialSessionId is unchanged.
+  const [automationsPageNonce, setAutomationsPageNonce] = useState(0)
   const openAutomations = useCallback((sessionId?: string) => {
     setAutomationsInitialSessionId(sessionId ?? null)
-    setAutomationsOpen(true)
+    setAutomationsPageNonce((n) => n + 1)
+    setDrawerOpen(false)
+    setActivePage('automations')
   }, [])
-  const closeAutomations = useCallback(() => setAutomationsOpen(false), [])
   const [uploadsDialogOpen, setUploadsDialogOpen] = useState(false)
   // Operational errors and one-shot notifications go through the global
   // toast hub (mounted in main.tsx). Connection state (Reconnecting /
@@ -522,6 +527,7 @@ export function App() {
   const toast = useToast()
   const tNav = useT('nav')
   const tRuntime = useT('runtime')
+  const tAutomations = useT('automations')
   // Theme + accent. Lives in its own hook so App.tsx isn't on the hook for
   // the OS-theme subscription and the accent CSS-var sync.
   const {
@@ -1994,7 +2000,7 @@ export function App() {
   type CreateViewOrigin = { activeGroupId: string | null; focusedId: string | null }
 
   const handleCreate = useCallback(
-    async (form: NewSessionForm, origin?: CreateViewOrigin) => {
+    async (form: NewSessionForm, origin?: CreateViewOrigin, options?: { draft?: ComposerDraftSeed }) => {
       const viewOrigin = origin ?? {
         activeGroupId: activeGroupIdRef.current,
         focusedId: focusedIdRef.current,
@@ -2014,6 +2020,11 @@ export function App() {
           res = await api.post<{ session: SessionInfo }>('/sessions', withoutPreset(rest))
           toast.info(tRuntime('app.presetFallback', { name: rest.preset }))
         }
+        // Seed the new session's composer draft (and optional one-shot
+        // selection) before it mounts; Chat's readDraft() hydrates the text
+        // from the same sessionStorage key. Best-effort — creation still
+        // succeeds when storage is full/blocked.
+        if (options?.draft) seedComposerDraft(res.session.id, options.draft)
         // Add Y to `sessions` locally so openSessions resolves it the instant
         // openIds adopts it below, even if the session-created WS frame lags.
         // The session-created handler refreshes it in place (idempotent — the
@@ -2101,7 +2112,7 @@ export function App() {
   /** Create immediately from the server's defaults, bypassing both the dialog
    *  and its recent-project prefill. Setup and the sidebar's default-session
    *  action share this path so their cwd/model/session-group behavior cannot drift. */
-  const handleCreateDefaultSession = useCallback(async (opts?: { configSource?: 'force' | 'fresh' | 'server' }) => {
+  const handleCreateDefaultSession = useCallback(async (opts?: { configSource?: 'force' | 'fresh' | 'server'; draft?: ComposerDraftSeed }) => {
     if (defaultSessionCreating.current) return
     defaultSessionCreating.current = true
     try {
@@ -2155,7 +2166,7 @@ export function App() {
         permissionMode: DEFAULT_NEW_SESSION_PERMISSION_MODE,
         enabledMcpServers,
         groupId,
-      }, viewOrigin)
+      }, viewOrigin, opts?.draft !== undefined ? { draft: opts.draft } : undefined)
       // Close the drawer only after creation has actually opened a panel.
       // Read the viewport at completion too, since a resize can happen while
       // the create is pending.
@@ -2164,6 +2175,19 @@ export function App() {
       defaultSessionCreating.current = false
     }
   }, [handleCreate, toast, tRuntime])
+
+  /** The Automations page's "New automation" entry (opencode-style): open a
+   *  fresh session in the default project with `/automation <example>`
+   *  prefilled in the composer and the example text selected, so typing
+   *  replaces it and the request is created through the command template +
+   *  tools instead of a structured create form. */
+  const handleNewAutomationDraft = useCallback(() => {
+    const prefix = '/automation '
+    const text = `${prefix}${tAutomations('compose.placeholder')}`
+    void handleCreateDefaultSession({
+      draft: { text, selection: { start: prefix.length, end: text.length } },
+    })
+  }, [handleCreateDefaultSession, tAutomations])
 
   const handleFork = useCallback(
     async (id: string, resumeSessionAt?: string) => {
@@ -2746,7 +2770,7 @@ export function App() {
   const handleOpenAutomationSession = useCallback(
     (sessionId: string, messageUuid?: string) => {
       if (!sessionsRef.current.some((s) => s.id === sessionId)) return
-      setAutomationsOpen(false)
+      setActivePage(null)
       if (messageUuid) {
         openSearchPanel(sessionId)
         setMessageJumpTarget({
@@ -3124,9 +3148,10 @@ export function App() {
     || resumeDialogOpen
     || helpOpen
     || globalSettingsOpen
-    // The Plugins page replaces the chat workspace (the terminal lives inside
-    // the hidden chat), so the same suppression applies while it is shown.
-    || activePage === 'plugins'
+    // The Extensions and Automations pages replace the chat workspace (the
+    // terminal lives inside the hidden chat), so the same suppression applies
+    // while either is shown.
+    || activePage !== null
     || uploadsDialogOpen
     || structuredOpen
     || showSnippetsManager
@@ -3369,6 +3394,9 @@ export function App() {
         {
           combo: 'shift+tab',
           handler: () => {
+            // Main-column pages hide the chat workspace; never cycle the
+            // hidden session's permission mode from under a page.
+            if (activePage !== null) return
             const fid = focusedIdRef.current
             if (!fid) return
             const s = sessionsRef.current.find((x) => x.id === fid)
@@ -3440,6 +3468,10 @@ export function App() {
         {
           combo: 'escape',
           handler: () => {
+            // A main-column page hides the chat workspace (and has no
+            // escape-stack entry of its own): never interrupt or pop the
+            // resume picker for the hidden session from under the page.
+            if (activePage !== null) return
             // Escape is context-sensitive by turn state:
             //   working → interrupt the focused panel's turn
             //   idle    → single clean press opens the resume picker
@@ -3507,7 +3539,7 @@ export function App() {
       // [handleCloseSettings, handleCloseWorktree]), so the omission only
       // affects eslint's static analysis, not runtime behaviour.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, resourcePaneStore, tNav],
+      [groups.length, handleActivateGroup, closeSession, toggleShortcutHelp, handleCloseSettings, handleCloseWorktree, toggleSidebarCollapsed, focusedId, focusedTaskControlSupported, scrollNavRegistry, focusedTerminalSupported, effectiveTerminalOpenFor, terminalModalOpen, activePage, handleOpenTerminal, closeTerminal, notifyTerminalUnsupported, resourcePaneStore, tNav],
     )
   useKeyboardShortcuts(shortcuts)
 
@@ -5412,6 +5444,7 @@ export function App() {
           onCreate={handleCreate}
           onOpenPluginCenter={openPluginCenter}
           pluginCenterActive={activePage === 'plugins'}
+          automationsActive={activePage === 'automations'}
           onOpenAutomations={() => openAutomations()}
           onAutomate={(id) => openAutomations(id)}
           onNewDefaultSession={handleCreateDefaultSession}
@@ -5492,9 +5525,10 @@ export function App() {
         {/* Workspace row: the shown session's chat, then (wide viewports)
             the activity rail + side panel. The header above spans all of
             them — the session tabs select what both columns show. Stays
-            mounted (hidden) while the Plugins page is active so the
-            keep-alive ChatPanels keep their scroll, drafts and WS state. */}
-        <div className="main-workspace" hidden={activePage === 'plugins'}>
+            mounted (hidden) while a main-column page (Extensions,
+            Automations) is active so the keep-alive ChatPanels keep their
+            scroll, drafts and WS state. */}
+        <div className="main-workspace" hidden={activePage !== null}>
         <MainGridDropZone
           bodyRef={bodyRef}
           className="main-body"
@@ -5679,6 +5713,19 @@ export function App() {
             />
           </Suspense>
         )}
+        {activePage === 'automations' && (
+          <Suspense fallback={null}>
+            <AutomationsPage
+              // A session context-menu entry remounts the page on its create
+              // form; the plain sidebar entry mounts the list.
+              key={`${automationsInitialSessionId ?? 'automations'}:${automationsPageNonce}`}
+              sessions={sessions}
+              initialSessionId={automationsInitialSessionId}
+              onNewAutomation={handleNewAutomationDraft}
+              onOpenSession={handleOpenAutomationSession}
+            />
+          </Suspense>
+        )}
       </main>
       </div>
 
@@ -5830,18 +5877,6 @@ export function App() {
             /* Same panel the header's resource-preview eye (beside this
                dialog's opener) manages: the row eye opens upload tabs there. */
             resourceSessionId={focusedId ?? openIds[0] ?? null}
-          />
-        </Suspense>
-      )}
-
-      {automationsOpen && (
-        <Suspense fallback={null}>
-          <AutomationsModal
-            open
-            onClose={closeAutomations}
-            sessions={sessions}
-            initialSessionId={automationsInitialSessionId}
-            onOpenSession={handleOpenAutomationSession}
           />
         </Suspense>
       )}

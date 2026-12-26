@@ -1,10 +1,13 @@
-// Automation manager modal: list, create/edit form, status labels and
-// lifecycle actions.
+// Automations page: list, create/edit form, status labels and lifecycle
+// actions.
 
 export const en = {
   'header.title': 'Automations',
   'header.subtitle': 'Scheduled prompts that run while a host is open',
+  'header.refresh': 'Refresh',
   'header.new': 'New automation',
+  'compose.placeholder': 'Summarize project progress every morning at 9 AM',
+  'list.sectionTitle': 'Configured automations',
   'list.empty': 'No automations yet.',
   'list.emptyHint':
     'Create one to send a prompt to an existing session or start a new session on a schedule. Runs unattended: interactive permission requests are automatically denied.',
@@ -102,6 +105,10 @@ export const en = {
   'schedule.runCount': '{count} runs',
   'form.title.create': 'New automation',
   'form.title.edit': 'Edit automation',
+  'form.section.basic': 'Basics',
+  'form.section.target': 'Target',
+  'form.section.schedule': 'Schedule',
+  'form.section.limits': 'Limits',
   'form.name': 'Name',
   'form.namePlaceholder': 'e.g. Morning test check',
   'form.triggerType': 'Trigger',

@@ -1543,3 +1543,14 @@ describe('Composer queued messages row', () => {
     expect(container.querySelector('.queued-msg')).toBeNull()
   })
 })
+
+describe('Composer initialSelection', () => {
+  it('selects the seeded example text after mount focus', () => {
+    const text = '/automation 每天上午 9 点总结下项目进展'
+    const { container } = render(
+      <Composer {...defaultProps} input={text} initialSelection={{ start: 12, end: text.length }} />,
+    )
+    expect(getEditorValue(getEditor(container))).toBe(text)
+    expect(window.getSelection()?.toString()).toBe('每天上午 9 点总结下项目进展')
+  })
+})

@@ -113,14 +113,34 @@ export function mcpPromptArguments(cmd: NativeCommand, rawArgs: string): Record<
   return args
 }
 
-/** The builtin slash commands. `/init` and `/review` are prompt commands:
- *  neither template carries a `$ARGUMENTS` placeholder, so user arguments ride
- *  the shared substitution contract's `\n\nARGUMENTS: <args>` fallback (see
- *  substituteSkillArguments). `/compact` is a CONTROL ACTION, not a prompt:
- *  it carries no body and is intercepted by the session before command/skill
- *  expansion (the host callback triggers in-place compaction). `/plan` is also
- *  a control action (soft planning on/off), with no body. Reaching
- *  expandCommandBody with a bodyless row is a loud invariant violation. */
+/** `/automation` prompt template: the command is only a template — the model
+ *  turns the user's natural-language request into `automation-tools` calls.
+ *  The request rides inline via `$ARGUMENTS` (empty request → the model lists
+ *  automations), and the tool-missing line covers a session where the
+ *  automation-tools server is disabled. */
+const AUTOMATION_COMMAND_BODY = [
+  "Manage this workspace's automations.",
+  '',
+  'Request: $ARGUMENTS',
+  '',
+  'Use the automation-tools MCP tools (`mcp__automation-tools__*`): `create` adds one; `list`, `update`, `runs`, `pause`, `resume`, `run` and `delete` manage them (find ids with `list`).',
+  'Triggers: {type:"at", at:"in 10 minutes" | "2026-12-27T09:00", tz?}, {type:"every", every:"1 hour", tz?} or {type:"cron", cron:"0 9 * * 1-5", tz?}; use `cron` for wall-clock schedules and omit `tz` for the host\'s local zone.',
+  'A prompt targets this session by default; omit `targetSessionId` and `newSession` unless the user asks for another session or a fresh session each run (`newSession: {}` inherits this session\'s setup).',
+  'Runs are unattended: permission requests, questions, plan reviews and plugin approvals are auto-denied, so mention when the task needs a permissive target-session mode.',
+  "If the request is empty, list this workspace's automations. If the automation tools are unavailable, tell the user to enable the automation-tools MCP server.",
+  'Reply in one line: what changed and when it runs.',
+].join('\n')
+
+/** The builtin slash commands. `/init`, `/review` and `/automation` are
+ *  prompt commands: `/init` and `/review` carry no `$ARGUMENTS` placeholder,
+ *  so user arguments ride the shared substitution contract's
+ *  `\n\nARGUMENTS: <args>` fallback; `/automation` places the request inline
+ *  via `$ARGUMENTS` (see substituteSkillArguments). `/compact` is a CONTROL
+ *  ACTION, not a prompt: it carries no body and is intercepted by the session
+ *  before command/skill expansion (the host callback triggers in-place
+ *  compaction). `/plan` is also a control action (soft planning on/off), with
+ *  no body. Reaching expandCommandBody with a bodyless row is a loud
+ *  invariant violation. */
 export const BUILTIN_COMMANDS: NativeCommand[] = [
   {
     name: 'init',
@@ -153,6 +173,13 @@ export const BUILTIN_COMMANDS: NativeCommand[] = [
       '',
       'Report findings as a prioritized list, each with a file:line reference, what is wrong, and a concrete suggested fix. If the changes look sound, say so plainly.',
     ].join('\n'),
+  },
+  {
+    name: 'automation',
+    description: 'Create, list, update, pause, resume or delete scheduled automations',
+    argumentHint: '[request]',
+    builtin: true,
+    body: AUTOMATION_COMMAND_BODY,
   },
   {
     name: 'compact',

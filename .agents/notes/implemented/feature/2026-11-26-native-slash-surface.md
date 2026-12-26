@@ -74,10 +74,17 @@ createSession`) resolves `claudeConfigDir()` host-side and hands it to
 `NativeSessionOptions.commandsUserRoot`. The neutral core never derives host
 config.
 
-`BUILTIN_COMMANDS` holds `/init` and `/review` as host-authored prompt
-templates (bundled, not generated) and `/compact` as a bodyless control row.
-Neither prompt template carries a `$ARGUMENTS` placeholder, so user arguments
-ride the shared substitution contract's `\n\nARGUMENTS: <args>` fallback.
+`BUILTIN_COMMANDS` holds `/init`, `/review` and `/automation` as host-authored
+prompt templates (bundled, not generated) and `/compact` as a bodyless control
+row. `/init` and `/review` carry no `$ARGUMENTS` placeholder, so user arguments
+ride the shared substitution contract's `\n\nARGUMENTS: <args>` fallback;
+`/automation` places the request inline via `$ARGUMENTS` (an empty request
+stays an explicit empty `Request:` with no appended fallback; the template
+then lists automations). `/automation` is a thin prompt template over the
+`automation-tools` MCP server, deliberately always listed in the builtin
+catalog (it is not gated on `config.automations.enabled` or the tool-server
+toggle; disabled paths are explained by the tool error and the template's
+tool-unavailable line).
 
 ### Expansion reuses the skill machinery
 

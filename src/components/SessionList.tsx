@@ -107,10 +107,12 @@ interface Props {
   /** Opens the global Plugin Center. Rendered as a sidebar action directly
    *  below the New button. Omitted in embedders that do not host it. */
   onOpenPluginCenter?: () => void
-  /** Opens the global Automations manager (sidebar action). */
+  /** Opens the global Automations page (sidebar action). */
   onOpenAutomations?: () => void
   /** Whether the Plugin Center main page is the active main-column page. */
   pluginCenterActive?: boolean
+  /** Whether the Automations page is the active main-column page. */
+  automationsActive?: boolean
   /** Immediately create from server defaults, without opening the dialog. */
   onNewDefaultSession?: () => void
   /** Global first-party tool defaults (server config map) — forwarded to
@@ -237,6 +239,7 @@ export const SessionList = memo(function SessionList({
   onOpenPluginCenter,
   pluginCenterActive,
   onOpenAutomations,
+  automationsActive,
   onNewDefaultSession,
   firstPartyTools,
   onDelete,
@@ -649,7 +652,12 @@ export const SessionList = memo(function SessionList({
         )}
         {onOpenAutomations && (
           <HoverHint label={t('automations.hint')} side="bottom" align="start">
-            <button type="button" className="sidebar-action-btn" onClick={onOpenAutomations}>
+            <button
+              type="button"
+              className={`sidebar-action-btn${automationsActive ? ' active' : ''}`}
+              aria-current={automationsActive ? 'page' : undefined}
+              onClick={onOpenAutomations}
+            >
               <IconClock size={16} />
               {t('automations.open')}
             </button>

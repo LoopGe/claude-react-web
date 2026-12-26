@@ -61,10 +61,11 @@ function frontmatterCommand(description: string, body: string, extra: string[] =
 }
 
 describe('builtin catalog', () => {
-  it('includes /init and /review as builtin with non-empty bodies', () => {
+  it('includes /init, /review and /automation as builtin with non-empty bodies', () => {
     const names = BUILTIN_COMMANDS.map((c) => c.name)
     expect(names).toContain('init')
     expect(names).toContain('review')
+    expect(names).toContain('automation')
     for (const c of BUILTIN_COMMANDS) {
       expect(c.builtin).toBe(true)
       expect(c.description.length).toBeGreaterThan(0)
@@ -74,6 +75,25 @@ describe('builtin catalog', () => {
       if (c.name === 'compact') expect(c.body).toBeUndefined()
       else expect(c.body!.length).toBeGreaterThan(0)
     }
+  })
+
+  it('includes /automation as a prompt template that substitutes the request inline', () => {
+    const automation = BUILTIN_COMMANDS.find((c) => c.name === 'automation')
+    expect(automation).toBeTruthy()
+    expect(automation!.argumentHint).toBe('[request]')
+    expect(automation!.body).toContain('$ARGUMENTS')
+    expect(automation!.body).toContain('mcp__automation-tools__')
+
+    const request = '每个工作日上午 9 点总结未关闭的 PR'
+    const expanded = expandCommandBody(automation!, request)
+    expect(expanded).toContain(`Request: ${request}`)
+    expect(expanded).not.toContain('$ARGUMENTS')
+    expect(expanded).not.toContain('ARGUMENTS: ')
+
+    const empty = expandCommandBody(automation!, '')
+    expect(empty).toContain('Request: \n')
+    expect(empty).not.toContain('$ARGUMENTS')
+    expect(empty).not.toContain('ARGUMENTS:')
   })
 
   it('includes /compact as a bodyless builtin control row', () => {

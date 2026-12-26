@@ -150,6 +150,7 @@ import type { MessageJumpTarget } from '../../shared/message-jump'
 import { LOCAL_COMMANDS, matchLocalCommand } from '../local-commands'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
 import { DRAFT_KEY_PREFIX, DRAFT_BODIES_KEY_PREFIX, DRAFT_WRITE_DEBOUNCE_MS } from '../constants/storageKeys'
+import { clearComposerDraftSeed, peekComposerDraftSeed } from '../utils/composer-drafts'
 
 // Module-level predicates for the three minimize/reopen sets (questions,
 // plan-permissions, non-plan permissions). Stable identity so useMinimizedSet
@@ -532,6 +533,13 @@ export const Chat = memo(function Chat({
   // Restored once per mount: the draft text plus the paste bodies its
   // `[Pasted text #N]` references resolve against.
   const [restoredDraft] = useState(() => readDraft(session.id))
+  // One-shot selection seeded with the draft (e.g. the example request after
+  // a prefilled `/automation ` command). Peek here, clear once mounted so a
+  // later remount restores the plain draft without re-selecting.
+  const [initialDraftSelection] = useState(() => peekComposerDraftSeed(session.id)?.selection ?? null)
+  useEffect(() => {
+    clearComposerDraftSeed(session.id)
+  }, [session.id])
   const [input, setInputState] = useState(restoredDraft.text)
   const [sending, setSending] = useState(false)
   // SettingsPanel is kept mounted (CSS-hidden) once shown so its internal
@@ -2867,6 +2875,7 @@ export const Chat = memo(function Chat({
               onCancelQueuedMessage={handleCancelQueuedMessage}
               onSteerQueuedMessage={session.steeringSupported === false ? undefined : handleSteerQueuedMessage}
               focusSignal={effectiveComposerFocusSignal}
+              initialSelection={initialDraftSelection}
               onRecap={recap.refresh}
               canRecap={!!session.lastTurnAt}
               snippets={snippets}

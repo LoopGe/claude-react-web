@@ -1,8 +1,9 @@
-// Global automations manager: list of persistent scheduled prompts + a
+// Main-column Automations page: list of persistent scheduled prompts + a
 // create/edit form with a live "next runs" preview (shared schedule math with
-// the server). A prompt targets either an existing session or a new ordinary
-// session composed from a saved spawn snapshot; runs are unattended and the
-// form explains the auto-deny policy.
+// the server). Mirrors the Extensions page layout (fixed page header +
+// internally scrolling body). A prompt targets either an existing session or
+// a new ordinary session composed from a saved spawn snapshot; runs are
+// unattended and the form explains the auto-deny policy.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -11,18 +12,17 @@ import { useT } from '../i18n/useT'
 import { useAutomations } from '../hooks/useAutomations'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
-import { Overlay } from './Overlay'
 import { HoverHint } from './HoverHint'
 import { permissionModeLabel } from './permission-mode-display'
 import {
   IconCheck,
+  IconChevronLeft,
   IconClock,
   IconPencil,
   IconPlay,
   IconPlus,
   IconRefresh,
   IconTrash,
-  IconX,
 } from './icons/ToolIcons'
 import {
   localTimeZone,
@@ -44,10 +44,13 @@ import {
 export type AutomationSessionOption = SessionInfo
 
 interface Props {
-  open?: boolean
-  onClose: () => void
   sessions: AutomationSessionOption[]
-  /** Prefills the target session when creating from a session context menu. */
+  /** Opencode-style entry: opens a fresh default-project session with
+   *  `/automation ` prefilled in its composer (the page's create form is only
+   *  reached from the per-session context menu). */
+  onNewAutomation: () => void
+  /** Prefills the target session and opens the create form directly when the
+   *  page is opened from a session context menu. */
   initialSessionId?: string | null
   /** Opens a recorded run's session (and optionally jumps to its message). */
   onOpenSession?: (sessionId: string, messageUuid?: string) => void
@@ -147,13 +150,17 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-export function AutomationsModal({ open = true, onClose, sessions, initialSessionId, onOpenSession }: Props) {
+export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, onOpenSession }: Props) {
   const t = useT('automations')
   const tCommon = useT('common')
-  const api = useAutomations(open)
+  const api = useAutomations(true)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
-  const [form, setForm] = useState<FormState>(EMPTY_FORM)
+  const [creating, setCreating] = useState(() => initialSessionId != null)
+  const [form, setForm] = useState<FormState>(() =>
+    initialSessionId
+      ? { ...EMPTY_FORM, targetSessionId: initialSessionId, newSessionSourceId: initialSessionId }
+      : EMPTY_FORM,
+  )
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -164,9 +171,16 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all')
   const [historyRefresh, setHistoryRefresh] = useState(0)
   const historySeqRef = useRef(0)
+  const pageRef = useRef<HTMLElement | null>(null)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const setBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
   const bodyRefMerged = useMergedRef(bodyRef, setBodyOs)
+
+  // Mirror the Extensions page: move focus to the page root on mount so a
+  // keyboard user lands inside the new page instead of the sidebar trigger.
+  useEffect(() => {
+    pageRef.current?.focus({ preventScroll: true })
+  }, [])
 
   const editingRecord = useMemo(
     () => (editingId ? api.automations.find((a) => a.id === editingId) ?? null : null),
@@ -225,19 +239,6 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
         r.execution === 'unknown',
     )
   }, [historyRuns, historyFilter])
-
-  const openCreate = useCallback(() => {
-    const preferred =
-      initialSessionId ??
-      sessions.find((s) => !s.terminated && s.cwd)?.id ??
-      sessions[0]?.id ??
-      ''
-    setForm({ ...EMPTY_FORM, targetSessionId: preferred, newSessionSourceId: preferred })
-    setEditingId(null)
-    setCreating(true)
-    setFormError(null)
-    api.clearError()
-  }, [api, initialSessionId, sessions])
 
   const selectTargetKind = (kind: TargetKind) => {
     if (kind === form.targetKind) return
@@ -718,21 +719,48 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
   }
 
   const renderForm = () => (
-    <form className="automations-form" onSubmit={(e) => void submit(e)}>
-      <div className="automations-form-title">
-        {editingRecord ? t('form.title.edit') : t('form.title.create')}
-      </div>
-      <label className="automations-field">
-        <span>{t('form.name')}</span>
-        <input
-          className="input"
-          type="text"
-          value={form.name}
-          onChange={(e) => setForm({ ...form, name: e.target.value })}
-          placeholder={t('form.namePlaceholder')}
-          aria-label={t('form.name')}
-        />
-      </label>
+    <form className="automations-form settings-stack" onSubmit={(e) => void submit(e)}>
+      <nav className="automations-breadcrumb" aria-label={t('header.title')}>
+        <button type="button" className="btn btn-icon" onClick={closeForm}>
+          <IconChevronLeft size={14} /> {t('header.title')}
+        </button>
+        <span aria-hidden="true">/</span>
+        <span>{editingRecord ? t('form.title.edit') : t('form.title.create')}</span>
+      </nav>
+      <section className="settings-group">
+        <div className="settings-group-head">
+          <h4>{t('form.section.basic')}</h4>
+        </div>
+        <div className="settings-group-body">
+          <label className="automations-field">
+            <span>{t('form.name')}</span>
+            <input
+              className="input"
+              type="text"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder={t('form.namePlaceholder')}
+              aria-label={t('form.name')}
+            />
+          </label>
+          <label className="automations-field">
+            <span>{t('form.prompt')}</span>
+            <textarea
+              className="textarea automations-prompt"
+              value={form.prompt}
+              onChange={(e) => setForm({ ...form, prompt: e.target.value })}
+              placeholder={t('form.promptPlaceholder')}
+              aria-label={t('form.prompt')}
+              rows={4}
+            />
+          </label>
+        </div>
+      </section>
+      <section className="settings-group">
+        <div className="settings-group-head">
+          <h4>{t('form.section.target')}</h4>
+        </div>
+        <div className="settings-group-body">
       <div className="automations-field">
         <span>{t('form.targetKind')}</span>
         <div className="automations-trigger-tabs" role="tablist">
@@ -825,6 +853,13 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
           </div>
         </>
       )}
+        </div>
+      </section>
+      <section className="settings-group">
+        <div className="settings-group-head">
+          <h4>{t('form.section.schedule')}</h4>
+        </div>
+        <div className="settings-group-body">
       <div className="automations-field">
         <span>{t('form.triggerType')}</span>
         <div className="automations-trigger-tabs" role="tablist">
@@ -893,17 +928,25 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
           aria-label={t('form.tz')}
         />
       </label>
-      <label className="automations-field">
-        <span>{t('form.prompt')}</span>
-        <textarea
-          className="textarea automations-prompt"
-          value={form.prompt}
-          onChange={(e) => setForm({ ...form, prompt: e.target.value })}
-          placeholder={t('form.promptPlaceholder')}
-          aria-label={t('form.prompt')}
-          rows={4}
-        />
-      </label>
+      <div className="automations-preview">
+        <span className="automations-preview-title">{t('form.preview')}</span>
+        {previewRuns.length === 0 ? (
+          <span className="automations-hint">{t('form.previewEmpty')}</span>
+        ) : (
+          <ul className="automations-preview-list">
+            {previewRuns.map((ts) => (
+              <li key={ts}>{new Date(ts).toLocaleString()}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+        </div>
+      </section>
+      <section className="settings-group">
+        <div className="settings-group-head">
+          <h4>{t('form.section.limits')}</h4>
+        </div>
+        <div className="settings-group-body">
       <div className="automations-form-row">
         <label className="automations-field">
           <span>{t('form.expires')}</span>
@@ -940,19 +983,9 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
           />
         </label>
       </div>
-      <div className="automations-preview">
-        <span className="automations-preview-title">{t('form.preview')}</span>
-        {previewRuns.length === 0 ? (
-          <span className="automations-hint">{t('form.previewEmpty')}</span>
-        ) : (
-          <ul className="automations-preview-list">
-            {previewRuns.map((ts) => (
-              <li key={ts}>{new Date(ts).toLocaleString()}</li>
-            ))}
-          </ul>
-        )}
-      </div>
       <div className="automations-hint automations-unattended">{t('form.unattendedNote')}</div>
+        </div>
+      </section>
       {formError && <div className="automations-error" role="alert">{formError}</div>}
       <div className="automations-form-actions">
         <button type="button" className="btn" onClick={closeForm}>
@@ -967,26 +1000,6 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
 
   const renderList = () => (
     <>
-      <div className="automations-toolbar">
-        {!api.loading && (
-          <span className="automations-hint">{t('header.subtitle')}</span>
-        )}
-        <span className="automations-toolbar-spacer" />
-        <HoverHint label={t('action.retry')} side="top">
-          <button
-            type="button"
-            className="btn btn-icon"
-            aria-label={t('action.retry')}
-            onClick={() => void api.refresh().catch(() => {})}
-          >
-            <IconRefresh size={14} />
-          </button>
-        </HoverHint>
-        <button type="button" className="btn btn-primary automations-new-btn" onClick={openCreate}>
-          <IconPlus size={14} />
-          {t('header.new')}
-        </button>
-      </div>
       {api.error && (
         <div className="automations-error" role="alert">
           <span>{api.error.includes('disabled') ? t('list.disabled') : t('error.failed', { error: api.error })}</span>
@@ -995,34 +1008,48 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
           </button>
         </div>
       )}
+      <section className="settings-group">
+        <div className="settings-group-head">
+          <h4>{t('list.sectionTitle')}</h4>
+        </div>
+        <div className="settings-group-body">
       {api.loading ? (
         <div className="automations-empty">{t('list.loading')}</div>
       ) : api.automations.length === 0 ? (
         <div className="automations-empty">
+          <span className="app-plugins-card-icon" aria-hidden="true"><IconClock size={18} /></span>
           <div>{t('list.empty')}</div>
           <div className="automations-hint">{t('list.emptyHint')}</div>
+          <button type="button" className="btn btn-primary automations-empty-cta" onClick={onNewAutomation}>
+            <IconPlus size={14} /> {t('header.new')}
+          </button>
         </div>
       ) : (
-        <div className="automations-list">
+        <ul className="app-plugins-list">
           {api.automations.map((record) => (
-            <div key={record.id} className="automations-item">
-            <div className="automations-row">
-              <div className="automations-row-main">
-                <div className="automations-row-title">
-                  <IconClock size={14} />
-                  <span className="automations-name">{record.name}</span>
-                  <span className={`automations-status automations-status-${record.running ? 'running' : record.status}`}>
-                    {statusLabel(record)}
-                  </span>
+            <li key={record.id} className="app-plugins-row automations-item">
+            <div className="app-plugins-card">
+              <span className="app-plugins-card-icon" aria-hidden="true">
+                <IconClock size={18} />
+              </span>
+              <div className="app-plugins-card-main">
+                <div className="app-plugins-row-head">
+                  <button
+                    type="button"
+                    className="app-plugins-row-toggle"
+                    onClick={() => openEdit(record)}
+                    aria-label={`${t('action.edit')} — ${record.name}`}
+                  >
+                    <span className="app-plugins-name">{record.name}</span>
+                    <span className={`automations-status automations-status-${record.running ? 'running' : record.status}`}>
+                      {statusLabel(record)}
+                    </span>
+                  </button>
                 </div>
-                <div className="automations-meta">
-                  <span>{triggerSummary(record)}</span>
-                  <span className="automations-sep">·</span>
-                  <span>{t('trigger.timezone', { tz: record.tz })}</span>
-                  <span className="automations-sep">·</span>
-                  <span>{targetLabel(record)}</span>
-                </div>
-                <div className="automations-meta">
+                <p className="app-plugins-desc">
+                  {triggerSummary(record)} · {t('trigger.timezone', { tz: record.tz })} · {targetLabel(record)}
+                </p>
+                <div className="app-plugins-meta">
                   <span>
                     {record.status === 'active' && record.nextDueAt !== undefined
                       ? `${t('col.next')}: ${
@@ -1073,7 +1100,7 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
                   )}
                 </div>
               </div>
-              <div className="automations-row-actions">
+              <div className="app-plugins-row-actions automations-row-actions">
                 {confirmDeleteId === record.id ? (
                   <>
                     <span className="automations-hint">{t('confirm.delete', { name: record.name })}</span>
@@ -1164,35 +1191,43 @@ export function AutomationsModal({ open = true, onClose, sessions, initialSessio
               </div>
             </div>
             {renderHistory(record)}
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
+        </div>
+      </section>
     </>
   )
 
   return (
-    <Overlay
-      variant="modal"
-      ariaLabel={t('header.title')}
-      cardClassName="automations-modal"
-      open={open}
-      onClose={onClose}
+    <section
+      ref={pageRef}
+      className="automations-page"
+      aria-label={t('header.title')}
+      tabIndex={-1}
     >
-      <div className="modal-header">
-        <h3>{t('header.title')}</h3>
-        <button
-          type="button"
-          className="btn btn-icon"
-          aria-label={t('action.close')}
-          onClick={onClose}
-        >
-          <IconX size={14} />
-        </button>
+      <div className="automations-page-header">
+        <div className="automations-page-heading">
+          <h1>{t('header.title')}</h1>
+          <p>{t('header.subtitle')}</p>
+        </div>
+        <div className="automations-page-header-actions">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void api.refresh().catch(() => {})}
+          >
+            <IconRefresh size={14} /> {t('header.refresh')}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onNewAutomation}>
+            <IconPlus size={14} /> {t('header.new')}
+          </button>
+        </div>
       </div>
-      <div className="modal-section automations-body" ref={bodyRefMerged}>
+      <div className="automations-page-body" ref={bodyRefMerged}>
         {creating || editingRecord ? renderForm() : renderList()}
       </div>
-    </Overlay>
+    </section>
   )
 }

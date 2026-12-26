@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { slashWordBefore, atWordBefore, caretOnFirstLine, offsetOf, placeCaretAtOffset } from './richPromptCaret'
+import { slashWordBefore, atWordBefore, caretOnFirstLine, offsetOf, placeCaretAtOffset, selectRangeAtOffsets } from './richPromptCaret'
 
 describe('richPromptCaret pure helpers', () => {
   it('reads the /word ending at the caret', () => {
@@ -191,6 +191,34 @@ describe('offsetOf and placeCaretAtOffset round-trip', () => {
       expect(placeCaretAtOffset(el, target)).toBe(true)
       const sel = document.getSelection()!
       expect(offsetOf(el, sel.anchorNode!, sel.anchorOffset)).toBe(target)
+    }
+  })
+})
+
+describe('selectRangeAtOffsets', () => {
+  it('selects the requested range inside a text node', () => {
+    const el = document.createElement('div')
+    const text = '/automation 每天上午 9 点总结下项目进展'
+    el.textContent = text
+    document.body.appendChild(el)
+    try {
+      expect(selectRangeAtOffsets(el, 12, text.length)).toBe(true)
+      expect(document.getSelection()!.toString()).toBe('每天上午 9 点总结下项目进展')
+    } finally {
+      el.remove()
+    }
+  })
+
+  it('returns false for out-of-range or inverted offsets', () => {
+    const el = document.createElement('div')
+    el.textContent = 'abc'
+    document.body.appendChild(el)
+    try {
+      expect(selectRangeAtOffsets(el, 0, 10)).toBe(false)
+      expect(selectRangeAtOffsets(el, 2, 1)).toBe(false)
+      expect(selectRangeAtOffsets(el, -1, 1)).toBe(false)
+    } finally {
+      el.remove()
     }
   })
 })

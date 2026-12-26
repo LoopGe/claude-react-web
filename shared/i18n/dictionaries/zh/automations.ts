@@ -1,11 +1,14 @@
-// 自动任务管理弹窗：列表、创建/编辑表单、状态与生命周期操作。
+// 自动任务页面：列表、创建/编辑表单、状态与生命周期操作。
 
 import type { AutomationsKey } from '../en/automations'
 
 export const zh: Record<AutomationsKey, string> = {
   'header.title': '自动任务',
   'header.subtitle': '在应用运行时按计划向会话发送提示词',
+  'header.refresh': '刷新',
   'header.new': '新建自动任务',
+  'compose.placeholder': '每天上午 9 点总结下项目进展',
+  'list.sectionTitle': '已配置的任务',
   'list.empty': '还没有自动任务。',
   'list.emptyHint': '创建一个自动任务，按计划向已有会话发送提示词或启动新会话。运行时无人值守：交互式权限请求会被自动拒绝。',
   'list.loading': '正在加载自动任务…',
@@ -102,6 +105,10 @@ export const zh: Record<AutomationsKey, string> = {
   'schedule.runCount': '已运行 {count} 次',
   'form.title.create': '新建自动任务',
   'form.title.edit': '编辑自动任务',
+  'form.section.basic': '基本信息',
+  'form.section.target': '目标',
+  'form.section.schedule': '计划',
+  'form.section.limits': '限制',
   'form.name': '名称',
   'form.namePlaceholder': '例如：早间测试检查',
   'form.triggerType': '触发器',
