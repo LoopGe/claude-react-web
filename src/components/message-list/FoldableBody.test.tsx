@@ -579,6 +579,54 @@ describe('FoldableBody height tween', () => {
   })
 })
 
+describe('FoldableBody maxLines / compact (Team card bodies)', () => {
+  it('clamps to maxLines × the measured font-size × body line-height', () => {
+    mockScrollHeight = 200
+    const { container } = render(
+      <FoldableBody expanded={false} onToggle={() => {}} maxLines={2} compact>
+        <p>tall team body</p>
+      </FoldableBody>,
+    )
+    const content = container.querySelector('.fold-content') as HTMLElement
+    const measure = container.querySelector('.fold-measure') as HTMLElement
+    const fontSize = parseFloat(getComputedStyle(measure).fontSize)
+    const size = Number.isFinite(fontSize) && fontSize > 0 ? fontSize : 13
+    expect(content.classList.contains('fold-clamped')).toBe(true)
+    expect(content.style.maxHeight).toBe(`${Math.round(size * 1.55 * 2)}px`)
+    // The line clamp is far below the fixed 12-line user-body threshold.
+    expect(parseInt(content.style.maxHeight, 10)).toBeLessThan(FOLD_MAX_PX)
+    // Compact chrome: left-aligned toggle row + short fade ramp variant.
+    expect(content.classList.contains('fold-compact')).toBe(true)
+    expect(container.querySelector('.fold-toggle-row-compact')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /show more/i })).toBeTruthy()
+  })
+
+  it('offers no toggle when a maxLines body fits under its clamp', () => {
+    mockScrollHeight = 20
+    const { container } = render(
+      <FoldableBody expanded={false} onToggle={() => {}} maxLines={4} compact>
+        <p>short</p>
+      </FoldableBody>,
+    )
+    expect(container.querySelector('.fold-clamped')).toBeNull()
+    expect(container.querySelector('.fold-toggle')).toBeNull()
+    expect(container.querySelector('.fold-compact')).not.toBeNull()
+  })
+
+  it('keeps the fixed FOLD_MAX_PX clamp and default chrome without maxLines', () => {
+    mockScrollHeight = FOLD_MAX_PX + 100
+    const { container } = render(
+      <FoldableBody expanded={false} onToggle={() => {}}>
+        <p>tall</p>
+      </FoldableBody>,
+    )
+    const content = container.querySelector('.fold-content') as HTMLElement
+    expect(content.style.maxHeight).toBe(`${FOLD_MAX_PX}px`)
+    expect(content.classList.contains('fold-compact')).toBe(false)
+    expect(container.querySelector('.fold-toggle-row-compact')).toBeNull()
+  })
+})
+
 describe('userBodyFoldKey', () => {
   function userMsg(uuid: string, text: string, images: string[] = []): SdkMessage {
     return {

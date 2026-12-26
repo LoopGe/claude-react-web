@@ -44,7 +44,13 @@ import { isFileBlock } from '../attachments.js'
 import { splitFileHandleText, type MessageSearchSegment } from './segments.js'
 import { toolResultTextRuns } from '../tool-result-text.js'
 import { parseMonitorEventBatch, monitorEventSearchText, teamMessageOrigin } from '../user-frames.js'
-import { formatTeamDeliveryBlockText, parseTeamDeliveryBatch, type TeamDeliveryBatchBlock } from '../team.js'
+import {
+  formatTeamDeliveryBlockText,
+  parseTeamDeliveryBatch,
+  splitTeamNoticePrefix,
+  teamDeliveryBody,
+  type TeamDeliveryBatchBlock,
+} from '../team.js'
 
 interface SearchableMessage {
   type?: string
@@ -205,6 +211,26 @@ function rawTeamText(content: unknown, blocks: SearchableBlock[] | null): string
   return null
 }
 
+/** Visible text of a single team-notice frame: `Team notice: ` prefix
+ *  restored, completion boilerplate dropped when a summary follows
+ *  (teamDeliveryBody). Takes only the text blocks — the transcript card is
+ *  handed just the frame's text content (userContent), so a notice mixing
+ *  text with other blocks still indexes the text it shows. */
+function teamNoticeVisibleText(content: unknown, blocks: SearchableBlock[] | null): string | null {
+  let raw: string | null = null
+  if (typeof content === 'string') {
+    raw = content
+  } else if (blocks && blocks.length > 0) {
+    const texts = blocks
+      .filter((b) => b.type === 'text' && typeof b.text === 'string')
+      .map((b) => b.text as string)
+    if (texts.length > 0) raw = texts.join('')
+  }
+  if (raw == null) return null
+  const split = splitTeamNoticePrefix(raw)
+  return split.prefix + teamDeliveryBody('notice', split.body)
+}
+
 /** Parsed blocks of a coalesced Team delivery, or null for a single-item or
  *  non-team user frame. Envelope header and per-batch delimiters are framing,
  *  not rendered text, so they are dropped from search/plain views; each block
@@ -233,6 +259,16 @@ export function extractMessagePlainText(msg: SearchableMessage): string | null {
   const blocks = Array.isArray(content) ? content as SearchableBlock[] : null
   const teamBatch = teamDeliveryBatchBlocks(msg, content, blocks)
   if (teamBatch) return teamDeliveryBatchText(teamBatch) || null
+  // Single Team notice: the canonical plain text matches the visible card
+  // body (completion boilerplate dropped when a summary follows), keeping it
+  // consistent with the batch path above.
+  if (msg.type === 'user' && teamMessageOrigin(msg)?.kind === 'team-notice') {
+    const visible = teamNoticeVisibleText(content, blocks)
+    if (visible != null) {
+      const text = extractPlainText(stripHandles(visible))
+      return text || null
+    }
+  }
   if (typeof content === 'string') {
     const text = extractPlainText(stripHandles(content))
     return text || null
@@ -305,6 +341,19 @@ export function extractMessageSearchSegments(msg: SearchableMessage): MessageSea
     }
     return out
   }
+  // Single Team delivery: a completion notice drops its `teammate "…" finished
+  // a turn.` boilerplate from the rendered body (the card label already names
+  // sender and kind), so index only the visible summary — the same text the
+  // card renders — to keep match counts and ordinals aligned.
+  if (msg.type === 'user' && teamMessageOrigin(msg)?.kind === 'team-notice') {
+    const visible = teamNoticeVisibleText(content, blocks)
+    if (visible != null) {
+      const text = extractPlainText(visible)
+      if (text) out.push({ type: 'text', text })
+      return out
+    }
+  }
+
   const isRealUser = msg.type === 'user' && msg.parent_tool_use_id == null &&
     !(blocks?.some((block) => block.type === 'tool_result') ?? false)
   const pushUserText = (raw: string): void => {

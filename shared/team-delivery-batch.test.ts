@@ -8,6 +8,8 @@ import {
   formatTeamStaleTasksNoticeText,
   parseTeamDeliveryBatch,
   selectTeamDeliveryBatch,
+  teamDeliveryBlockBody,
+  teamNoticeDisplayBody,
   TEAM_BATCH_MAX_CHARS,
   TEAM_BATCH_MAX_ITEMS,
   TEAM_BOARD_NAME,
@@ -49,11 +51,29 @@ describe('team delivery batch helpers', () => {
     ])
     expect(formatTeamDeliveryBlockText({ kind: 'message', from: 'lead', body: 'first\nline two' }))
       .toBe(formatTeamMessageText('lead', 'first\nline two'))
+    // The completion boilerplate is dropped from display/search text.
     expect(formatTeamDeliveryBlockText({
       kind: 'notice',
       from: 'worker',
       body: 'teammate "worker" finished a turn.\nfinished the audit',
-    })).toBe(formatTeamNoticeText('worker', 'finished the audit'))
+    })).toBe('Team notice: finished the audit')
+  })
+
+  it('drops the completion-notice boilerplate only when a summary follows', () => {
+    const withSummary = { kind: 'notice' as const, from: 'worker', body: 'teammate "worker" finished a turn.\nfinished the audit' }
+    expect(teamNoticeDisplayBody(withSummary.body)).toBe('finished the audit')
+    expect(teamDeliveryBlockBody(withSummary)).toBe('finished the audit')
+    expect(formatTeamDeliveryBlockText(withSummary)).toBe('Team notice: finished the audit')
+
+    // A bare completion notice keeps the line as its only content.
+    const bare = { kind: 'notice' as const, from: 'worker', body: 'teammate "worker" finished a turn.' }
+    expect(teamNoticeDisplayBody(bare.body)).toBe('teammate "worker" finished a turn.')
+    expect(formatTeamDeliveryBlockText(bare)).toBe('Team notice: teammate "worker" finished a turn.')
+
+    // Non-completion notices and messages pass through verbatim.
+    const approval = formatTeamApprovalNoticeText('worker', 'a Bash command').replace('Team notice: ', '')
+    expect(teamNoticeDisplayBody(approval)).toBe(approval)
+    expect(teamDeliveryBlockBody({ kind: 'message', from: 'lead', body: 'first\nline two' })).toBe('first\nline two')
   })
 
   it('rejects invalid tokens and malformed envelopes', () => {

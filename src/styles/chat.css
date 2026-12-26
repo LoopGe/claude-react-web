@@ -2682,6 +2682,17 @@ button.stats-pill[aria-expanded='true'] {
      and lands the rest state directly); this only covers the chevron. */
   .fold-toggle-chev { transition: none; }
 }
+/* Compact fold variant for Team delivery card bodies (FoldableBody's
+   `compact` prop): a 2-line notice clamp is barely taller than the default
+   44px fade ramp, so the ramp shrinks, and the toggle aligns with the block's
+   left edge so it reads as part of the block rather than a centered bubble
+   affordance. */
+.fold-content.fold-compact {
+  --fold-fade-height: 22px;
+}
+.fold-toggle-row-compact {
+  justify-content: flex-start;
+}
 
 /* Assistant message ?sizes to its content so short replies render as
    compact bubbles instead of full-column blocks. The 900px ceiling

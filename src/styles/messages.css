@@ -307,10 +307,44 @@
   border-top: 1px solid var(--border);
 }
 .team-batch-block-label {
-  margin-bottom: var(--space-1);
+  margin-bottom: var(--space-0-5);
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
   color: var(--fg-muted);
+}
+
+/* Coalesced Team batch card header: a disclosure toggle (ToolCard's
+   `headerToggle`), default collapsed. The trailing chevron rotates with
+   aria-expanded; hover/focus reuse the shared surface + ring grammar. */
+.tool-card-header-toggle {
+  cursor: pointer;
+}
+.tool-card-header-toggle:hover {
+  background: var(--bg-elev-2);
+}
+.tool-card-header-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+.tool-card-toggle-chev {
+  display: inline-flex;
+  align-items: center;
+  /* Owns the right edge when the header has no action cluster; after one, the
+     cluster's own auto margin already pushes (the + rule resets the split). */
+  margin-left: auto;
+  color: var(--fg-muted);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.tool-card-actions + .tool-card-toggle-chev {
+  margin-left: 0;
+}
+.tool-card-header-toggle[aria-expanded="true"] .tool-card-toggle-chev {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-card-toggle-chev {
+    transition: none;
+  }
 }
 
 /* Monitor event batch card (MonitorEventView) — a ToolCard-anatomy member

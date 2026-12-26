@@ -5806,6 +5806,176 @@ describe('long user-message body fold', () => {
   })
 })
 
+describe('team delivery card fold', () => {
+  // Scripted scrollHeight (same pattern as the user-body fold describe): tall
+  // bodies overflow the line clamps, so FoldableBody applies its clamp and
+  // offers the toggle. Installed per test; the Virtuoso scroller's own
+  // instance scrollHeight still wins for follow/pin.
+  let mockScrollHeight = 0
+  const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+  beforeEach(() => {
+    mockScrollHeight = 0
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => mockScrollHeight,
+    })
+  })
+  afterEach(() => {
+    if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', origScrollHeight)
+    else delete (HTMLElement.prototype as { scrollHeight?: unknown }).scrollHeight
+  })
+
+  const batchRaw = [
+    'Team batch (2 queued messages) [id:ab12cd34]:',
+    '--- [1/2] ab12cd34 ---',
+    'Team message from lead:\nAlpha keyword',
+    '',
+    '--- [2/2] ab12cd34 ---',
+    'Team notice: teammate "worker" finished a turn.\nDone keyword',
+  ].join('\n')
+
+  function teamItems(content: string, kind: 'team-message' | 'team-notice' = 'team-message', from = 'lead') {
+    return toItems([
+      makeMsg('user', {
+        uuid: 'team-1',
+        origin: { kind, from },
+        message: { content },
+      }) as SdkMessage,
+    ])
+  }
+
+  it('renders a coalesced batch collapsed and expands it from the header', () => {
+    mockScrollHeight = 400
+    const items = teamItems(batchRaw)
+    const { container } = render(<MessageList items={items} />)
+    const header = container.querySelector('.tool-card-header-toggle') as HTMLElement
+    expect(header.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.team-batch-body')).toBeNull()
+    expect(container.textContent).toContain('Team messages · 2')
+    expect(container.textContent).toContain('lead, worker')
+
+    fireEvent.click(header)
+    expect(header.getAttribute('aria-expanded')).toBe('true')
+    const blocks = container.querySelectorAll('.team-batch-block')
+    expect(blocks).toHaveLength(2)
+    // Both bodies overflow the clamp under the scripted scrollHeight: each
+    // block gets the compact FoldableBody clamp + its own toggle.
+    expect(container.querySelectorAll('.fold-clamped')).toHaveLength(2)
+    expect(container.querySelectorAll('.fold-toggle')).toHaveLength(2)
+    expect(container.querySelectorAll('.fold-toggle-row-compact')).toHaveLength(2)
+    // The notice boilerplate is not rendered (label names sender + kind).
+    expect(container.textContent).not.toContain('finished a turn')
+    // Notice cap (2 lines) is tighter than the message cap (4 lines).
+    const [messageClamp, noticeClamp] = Array.from(
+      container.querySelectorAll('.fold-content.fold-clamped'),
+    ).map((el) => parseInt((el as HTMLElement).style.maxHeight, 10))
+    expect(noticeClamp).toBeGreaterThan(0)
+    expect(messageClamp).toBeGreaterThan(noticeClamp)
+
+    // Per-block toggle expands only that block.
+    fireEvent.click(container.querySelector('.fold-toggle')!)
+    expect(container.querySelector('.fold-toggle')?.textContent).toContain('Show less')
+    expect(container.querySelectorAll('.fold-clamped')).toHaveLength(1)
+
+    // The header collapses the whole batch again.
+    fireEvent.click(header)
+    expect(header.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.team-batch-body')).toBeNull()
+  })
+
+  it('keeps the batch open across a row unmount/remount (state lifted to MessageList)', () => {
+    mockScrollHeight = 400
+    const items = teamItems(batchRaw)
+    const { container, rerender } = render(<MessageList items={items} />)
+    fireEvent.click(container.querySelector('.tool-card-header-toggle')!)
+    expect(container.querySelector('.team-batch-body')).toBeTruthy()
+
+    rerender(<MessageList items={[]} />)
+    rerender(<MessageList items={items} />)
+    const header = container.querySelector('.tool-card-header-toggle') as HTMLElement
+    expect(header.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.team-batch-body')).toBeTruthy()
+  })
+
+  it('clears team folds when the transcript identity changes', () => {
+    mockScrollHeight = 400
+    const items = teamItems(batchRaw)
+    const { container, rerender } = render(
+      <MessageList items={items} transcriptRevealKey="session-a" />,
+    )
+    fireEvent.click(container.querySelector('.tool-card-header-toggle')!)
+    expect(container.querySelector('.team-batch-body')).toBeTruthy()
+
+    rerender(<MessageList items={items} transcriptRevealKey="session-b" />)
+    const header = container.querySelector('.tool-card-header-toggle') as HTMLElement
+    expect(header.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.team-batch-body')).toBeNull()
+  })
+
+  it('opens a matching batch from search and force-opens the matched blocks', () => {
+    mockScrollHeight = 400
+    const items = teamItems(batchRaw)
+    const { container } = render(<MessageList items={items} searchQuery="keyword" />)
+    // No header click: the matching query opens the collapsed batch itself.
+    expect(container.querySelector('.team-batch-body')).toBeTruthy()
+    const blocks = Array.from(container.querySelectorAll('.team-batch-block'))
+    expect(blocks).toHaveLength(2)
+    for (const block of blocks) {
+      expect(block.querySelector('.fold-clamped')).toBeNull()
+      expect(block.querySelector('.fold-toggle')).toBeNull()
+      expect(block.querySelectorAll('mark')).toHaveLength(1)
+    }
+  })
+
+  it('opens a batch on a prefix-only hit but keeps the block clamps (no hidden marks)', () => {
+    mockScrollHeight = 400
+    const items = teamItems(batchRaw)
+    // "lead" matches block 1's sender prefix only (the label is not markdown),
+    // so the batch opens to show the label but neither body paints a mark —
+    // both keep their clamps and toggles.
+    const { container } = render(<MessageList items={items} searchQuery="lead" />)
+    expect(container.querySelector('.team-batch-body')).toBeTruthy()
+    expect(container.querySelectorAll('.team-batch-block')).toHaveLength(2)
+    expect(container.querySelectorAll('mark')).toHaveLength(0)
+    expect(container.querySelectorAll('.fold-clamped')).toHaveLength(2)
+    expect(container.querySelectorAll('.fold-toggle')).toHaveLength(2)
+  })
+
+  it('lets the user collapse a search-opened batch from its header', () => {
+    mockScrollHeight = 400
+    const items = teamItems(batchRaw)
+    const { container } = render(<MessageList items={items} searchQuery="keyword" />)
+    const header = container.querySelector('.tool-card-header-toggle') as HTMLElement
+    expect(header.getAttribute('aria-expanded')).toBe('true')
+    // Explicit user choice overrides the search force-open (tri-state Map).
+    fireEvent.click(header)
+    expect(header.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.team-batch-body')).toBeNull()
+    // Clicking again re-opens it; force-open returns when the choice is gone.
+    fireEvent.click(header)
+    expect(header.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.team-batch-body')).toBeTruthy()
+  })
+
+  it('clamps a single team message card and keeps its expansion across remounts', () => {
+    mockScrollHeight = 400
+    const items = teamItems('Team message from worker:\nA long teammate report', 'team-message', 'worker')
+    const { container, rerender } = render(<MessageList items={items} />)
+    expect(container.querySelector('.tool-card-title')?.textContent).toBe('Team message from worker')
+    expect(container.querySelector('.fold-clamped')).toBeTruthy()
+    const toggle = container.querySelector('.fold-toggle') as HTMLElement
+    expect(toggle.textContent).toContain('Show more')
+    fireEvent.click(toggle)
+    expect(container.querySelector('.fold-toggle')?.textContent).toContain('Show less')
+    expect(container.querySelector('.fold-clamped')).toBeNull()
+
+    rerender(<MessageList items={[]} />)
+    rerender(<MessageList items={items} />)
+    expect(container.querySelector('.fold-toggle')?.textContent).toContain('Show less')
+    expect(container.querySelector('.fold-clamped')).toBeNull()
+  })
+})
+
 describe('shouldArmEnterAnimation', () => {
   it('requires replayReady and a positive delta', () => {
     expect(shouldArmEnterAnimation(false, 1, 1, 4)).toBe(false)

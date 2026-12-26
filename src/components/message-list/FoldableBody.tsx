@@ -1,4 +1,7 @@
-// Controlled fold wrapper for a long real-user message body.
+// Controlled fold wrapper for a long real-user message body. Team delivery
+// cards reuse the same primitive through `maxLines` (line-count clamp instead
+// of FOLD_MAX_PX) and `compact` (left-aligned toggle, short fade ramp) — see
+// TeamDeliveryView; keeping one fold core means one tween/scroll contract.
 //
 // Measurement, not character count: the clamp threshold is a pixel height
 // compared against the MEASUREMENT element's scrollHeight, so images, code
@@ -73,6 +76,25 @@ const TWEEN_TRANSITION = [
   '-webkit-mask-size var(--motion-duration-moderate) var(--motion-ease-standard)',
 ].join(', ')
 
+/** `.md p`'s line-height fallback (messages.css: `line-height: var(--md-lh-p,
+ *  1.55)`). Used to derive a maxLines clamp in px from the measured box's
+ *  computed font-size — the same relation the browser uses for body lines, so
+ *  the clamp follows the user's font-scale setting. */
+const MD_BODY_LINE_HEIGHT = 1.55
+/** `--fs-base` at the default scale: fallback when the box has no computed
+ *  font-size yet (detached / hidden / test DOM). */
+const DEFAULT_BODY_FONT_PX = 13
+
+function clampPxForSize(fontSize: number, maxLines: number): number {
+  const size = Number.isFinite(fontSize) && fontSize > 0 ? fontSize : DEFAULT_BODY_FONT_PX
+  return Math.round(size * MD_BODY_LINE_HEIGHT * maxLines)
+}
+
+function clampPxFor(el: HTMLElement, maxLines: number | undefined): number {
+  if (maxLines == null) return FOLD_MAX_PX
+  return clampPxForSize(parseFloat(getComputedStyle(el).fontSize), maxLines)
+}
+
 interface Props {
   /** Controlled expansion — owned by the parent (MessageList's per-foldKey Set). */
   expanded: boolean
@@ -80,14 +102,34 @@ interface Props {
   forceOpen?: boolean
   /** Toggle callback — parent flips its lifted state; no local copy here. */
   onToggle: () => void
+  /** Clamp height in text lines instead of the fixed FOLD_MAX_PX (Team
+   *  delivery cards clamp notices to 2 lines and messages to 4). */
+  maxLines?: number
+  /** Compact chrome for card-internal bodies: the toggle row aligns left and
+   *  the bottom fade uses a short ramp (the default 44px ramp would cover
+   *  most of a 2-line clamp). */
+  compact?: boolean
   children: ReactNode
 }
 
-export function FoldableBody({ expanded, forceOpen = false, onToggle, children }: Props) {
+export function FoldableBody({
+  expanded,
+  forceOpen = false,
+  onToggle,
+  maxLines,
+  compact = false,
+  children,
+}: Props) {
   const t = useT('transcript')
   const measureRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [overflows, setOverflows] = useState(false)
+  // Pixel clamp for the current mode: FOLD_MAX_PX for the long user body, or
+  // maxLines × measured font-size × line-height for the compact Team card.
+  // Re-derived with each overflow verdict so a font-scale change follows.
+  const [clampPx, setClampPx] = useState(() =>
+    maxLines == null ? FOLD_MAX_PX : clampPxForSize(DEFAULT_BODY_FONT_PX, maxLines),
+  )
   // Stable, page-unique id for the clipped region, so the toggle can point
   // aria-controls at it (mirrors ToolGroupCard's bodyId pattern; multiple
   // folded user bodies can coexist in one transcript).
@@ -107,8 +149,10 @@ export function FoldableBody({ expanded, forceOpen = false, onToggle, children }
     // clips painting only — it does not shrink this child's layout box).
     // +1 absorbs sub-pixel rounding so a body exactly at the threshold
     // stays unfolded.
-    setOverflows(el.scrollHeight > FOLD_MAX_PX + 1)
-  }, [])
+    const px = clampPxFor(el, maxLines)
+    setClampPx(px)
+    setOverflows(el.scrollHeight > px + 1)
+  }, [maxLines])
 
   // Measure before paint so an over-long body never flashes unclamped.
   useLayoutEffect(() => {
@@ -188,8 +232,8 @@ export function FoldableBody({ expanded, forceOpen = false, onToggle, children }
     el.style.maskSize = ''
     el.style.webkitMaskSize = ''
     el.classList.remove('fold-tweening')
-    el.style.maxHeight = clampedRef.current ? `${FOLD_MAX_PX}px` : ''
-  }, [])
+    el.style.maxHeight = clampedRef.current ? `${clampPx}px` : ''
+  }, [clampPx])
 
   // Rest-state clamp, applied imperatively rather than through the style
   // prop. React rewrites style-prop values on every re-render that changes
@@ -265,10 +309,10 @@ export function FoldableBody({ expanded, forceOpen = false, onToggle, children }
     tweenCleanupRef.current = null
 
     const natural = measureEl.scrollHeight
-    const to = open ? natural : FOLD_MAX_PX
+    const to = open ? natural : clampPx
     // Reduced motion, or nothing to grow into: no pin, no transition — the
     // class flip alone does the work.
-    if (natural <= FOLD_MAX_PX || motionSuppressed()) {
+    if (natural <= clampPx || motionSuppressed()) {
       landRest(el)
       return
     }
@@ -375,13 +419,13 @@ export function FoldableBody({ expanded, forceOpen = false, onToggle, children }
       ? liveHeight
       : !open
         ? el.offsetHeight
-        : FOLD_MAX_PX
+        : clampPx
     if (Math.abs(to - from) < 2) {
       landRest(el)
       return
     }
     armTween(from, to, liveMaskSize)
-  }, [open, forceOpen, overflows, landRest])
+  }, [open, forceOpen, overflows, clampPx, landRest])
 
   // Unmount mid-tween (Virtuoso scroll-away unmounts rows): stop the timer
   // and listener so nothing writes styles to a detached node (mirrors
@@ -396,12 +440,12 @@ export function FoldableBody({ expanded, forceOpen = false, onToggle, children }
       <div
         ref={bodyRef}
         id={regionId}
-        className={clamped ? 'fold-content fold-clamped' : 'fold-content'}
+        className={`fold-content${compact ? ' fold-compact' : ''}${clamped ? ' fold-clamped' : ''}`}
       >
         <div ref={measureRef} className="fold-measure">{children}</div>
       </div>
       {showToggle && (
-        <div className="fold-toggle-row">
+        <div className={`fold-toggle-row${compact ? ' fold-toggle-row-compact' : ''}`}>
           <button
             type="button"
             className="fold-toggle"

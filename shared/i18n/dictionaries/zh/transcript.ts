@@ -234,7 +234,7 @@ export const zh = {
   'msg.toolResult': '工具结果',
   'msg.teamMessageFrom': '来自 {from} 的团队消息',
   'msg.teamNoticeFrom': '来自 {from} 的团队通知',
-  'msg.teamBatchTitle': '团队批量消息（{count} 条排队）',
+  'msg.teamBatchTitle': '团队消息 · {count} 条',
   'msg.automationRun': '自动任务 · {name} · 第 {run} 次',
   'msg.showMore': '显示更多',
   'msg.showLess': '收起',

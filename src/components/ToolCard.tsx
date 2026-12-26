@@ -26,6 +26,7 @@ import {
   IconAlertCircle,
   IconArrowDown,
   IconCheck,
+  IconChevronDown,
   IconCopy,
   IconLoader,
 } from './icons/ToolIcons'
@@ -442,6 +443,20 @@ export function ToolTile({
  *  tool_use id, so the click targets exactly this task instead of every
  *  foreground task (which is what Alt+B does). The button disappears on
  *  its own once the tool_result lands — backgrounding includes a result. */
+/** Interactive descendants inside a clickable card surface own their clicks
+ *  (buttons, links, form controls, nested button roles, card actions). */
+const CARD_CLICK_GUARD =
+  'button, a, input, select, textarea, summary, label, [role="button"], [contenteditable="true"], .tool-card-actions'
+
+/** True when a click on a card surface landed on a nested interactive child
+ *  rather than the surface itself. A `role="button"` surface matches its own
+ *  selector, so the surface element itself is never the guard hit. */
+function isNestedCardInteraction(target: EventTarget | null, currentTarget: EventTarget): boolean {
+  if (!(target instanceof Element) || target === currentTarget) return false
+  const hit = target.closest(CARD_CLICK_GUARD)
+  return hit !== null && hit !== currentTarget
+}
+
 export const ToolCard = memo(function ToolCard({
   icon,
   title,
@@ -455,6 +470,7 @@ export const ToolCard = memo(function ToolCard({
   onBackground,
   actions,
   preview,
+  headerToggle,
   className = '',
   children,
   searchQuery,
@@ -489,6 +505,13 @@ export const ToolCard = memo(function ToolCard({
    *  button self-gates on a live resource-link context, so consumers pass it
    *  whenever a path exists, dormant or not. */
   preview?: { path: string; params?: ResourceParams }
+  /** Turn the header row into a disclosure toggle for a synthetic card with
+   *  no tool result (the Team batch card): the header carries button
+   *  semantics (Enter/Space, aria-expanded, aria-controls) and a trailing
+   *  chevron that rotates with `expanded`. Only for synthetic cards with no
+   *  header actions — interactive controls must not nest inside a button
+   *  role; clicks on nested controls are guarded regardless. */
+  headerToggle?: { expanded: boolean; onToggle: () => void; controls?: string }
   className?: string
   children?: ReactNode
   /** Current search query — passed to inline tool result for highlighting. */
@@ -527,14 +550,7 @@ export const ToolCard = memo(function ToolCard({
     setResultOpen((open) => !open)
   }
   const handleCardClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (!result) return
-    const target = event.target
-    if (
-      target instanceof Element &&
-      target.closest('button, a, input, select, textarea, summary, label, [role="button"], [contenteditable="true"], .tool-card-actions')
-    ) {
-      return
-    }
+    if (!result || isNestedCardInteraction(event.target, event.currentTarget)) return
     const selection = window.getSelection?.()
     if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) return
     toggleResult()
@@ -545,6 +561,16 @@ export const ToolCard = memo(function ToolCard({
     event.preventDefault()
     setResultOpen((open) => !open)
   }
+  const handleHeaderClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!headerToggle || isNestedCardInteraction(event.target, event.currentTarget)) return
+    headerToggle.onToggle()
+  }
+  const handleHeaderKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!headerToggle || event.target !== event.currentTarget) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    headerToggle.onToggle()
+  }
   return (
     <div
       className={`file-card tool-card${result ? ' tool-card-expandable' : ''} ${className}`.trim()}
@@ -553,7 +579,16 @@ export const ToolCard = memo(function ToolCard({
       tabIndex={result ? 0 : undefined}
       aria-expanded={result ? resultExpanded : undefined}
     >
-      <div className="tool-card-header" data-text-interaction-exclude="">
+      <div
+        className={`tool-card-header${headerToggle ? ' tool-card-header-toggle' : ''}`}
+        data-text-interaction-exclude=""
+        role={headerToggle ? 'button' : undefined}
+        tabIndex={headerToggle ? 0 : undefined}
+        aria-expanded={headerToggle?.expanded}
+        aria-controls={headerToggle?.controls}
+        onClick={headerToggle ? handleHeaderClick : undefined}
+        onKeyDown={headerToggle ? handleHeaderKeyDown : undefined}
+      >
         <span className="tool-card-icon" aria-hidden>
           {icon}
         </span>
@@ -589,6 +624,13 @@ export const ToolCard = memo(function ToolCard({
             {actions}
             {copyValue && <CopyButton getValue={copyValue} label={copyLabel} />}
             {preview && <PreviewOpenButton path={preview.path} params={preview.params} />}
+          </span>
+        )}
+        {/* The disclosure chevron sits outside .tool-card-actions so a click
+            on it counts as a header click (the actions cluster is guarded). */}
+        {headerToggle && (
+          <span className="tool-card-toggle-chev" aria-hidden="true">
+            <IconChevronDown size={16} />
           </span>
         )}
       </div>

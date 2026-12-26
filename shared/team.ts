@@ -969,6 +969,22 @@ export function formatTeamNoticeText(memberName: string, summary?: string): stri
   return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" finished a turn.\n${clipped}`
 }
 
+/** Completion-notice boilerplate: `formatTeamNoticeText` opens every
+ *  finished-turn notice with `teammate "<name>" finished a turn.` plus an
+ *  optional summary paragraph. The transcript card label already names the
+ *  sender and the notice kind, so display and search drop the boilerplate
+ *  when a summary follows; a bare completion notice (no summary) keeps the
+ *  line as its only content. Non-completion notices (approval, report, board,
+ *  shutdown, config change) never match and pass through verbatim. */
+const TEAM_NOTICE_TURN_END_RE = /^teammate "[^"]+" finished a turn\.(?:\r?\n([\s\S]*))?$/
+
+export function teamNoticeDisplayBody(body: string): string {
+  const match = TEAM_NOTICE_TURN_END_RE.exec(body)
+  if (!match) return body
+  const summary = match[1]?.trim()
+  return summary ? summary : body
+}
+
 /** Model-facing notice injected into the lead when a teammate begins waiting
  *  for a human approval (tool permission / question / plan review / plugin
  *  approval). The lead cannot approve — only the user answers on the Team page. */
@@ -1147,13 +1163,28 @@ export function teamDeliveryBlockPrefix(block: TeamDeliveryBatchBlock): string {
   return block.kind === 'message' ? formatTeamMessageText(block.from, '') : TEAM_NOTICE_PREFIX
 }
 
-/** Model-facing legacy single-delivery text for one parsed batch block (its
- *  sender prefix restored). Shared by search extraction and the transcript
- *  renderer so the indexed text and the rendered block count the same matches. */
+/** Visible body of a Team delivery once its sender prefix is split off:
+ *  completion notices drop their `teammate "<name>" finished a turn.`
+ *  boilerplate when a summary follows (see teamNoticeDisplayBody); messages
+ *  carry the body verbatim. The transcript renderer and search extraction both
+ *  go through this so what is indexed is exactly what the card shows. */
+export function teamDeliveryBody(kind: TeamMessageKind, body: string): string {
+  return kind === 'notice' ? teamNoticeDisplayBody(body) : body
+}
+
+/** `teamDeliveryBody` for one parsed batch block. */
+export function teamDeliveryBlockBody(block: TeamDeliveryBatchBlock): string {
+  return teamDeliveryBody(block.kind, block.body)
+}
+
+/** Legacy single-delivery text for one parsed batch block (sender prefix
+ *  restored, completion-notice boilerplate dropped). Shared by search
+ *  extraction and the transcript renderer so the indexed text and the
+ *  rendered block count the same matches. */
 export function formatTeamDeliveryBlockText(block: TeamDeliveryBatchBlock): string {
   return block.kind === 'message'
     ? formatTeamMessageText(block.from, block.body)
-    : `${TEAM_NOTICE_PREFIX}${block.body}`
+    : `${TEAM_NOTICE_PREFIX}${teamDeliveryBlockBody(block)}`
 }
 
 /** Pick the longest batch prefix within the item/character caps. A single

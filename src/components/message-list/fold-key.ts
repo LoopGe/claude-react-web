@@ -5,6 +5,7 @@
 import { extractUserText } from './rendering'
 import { getBlocks } from '../../session-store/normalize'
 import type { SdkMessage } from '../../types'
+import type { TeamMessageKind } from '../../../shared/team.js'
 
 /** Fold threshold in px (~12 lines at default type scale). Both the
  *  overflow test and the inline max-height read this one constant. */
@@ -48,4 +49,20 @@ export function userBodyFoldKey(msg: SdkMessage): string {
     images += images ? `,${part}` : part
   }
   return images ? `${text} ${images}` : text
+}
+
+/** Content-derived expansion keys for Team delivery cards (the batch card's
+ *  whole-batch disclosure and each block's clamp toggle). Same rationale as
+ *  userBodyFoldKey: expansion lives lifted in MessageList, so the key has to
+ *  survive Virtuoso row unmounts and any row re-keying, and the batch raw
+ *  text / block body is exactly the visible identity the user toggled.
+ *  KNOWN TRADE-OFF: two byte-identical batches (or blocks) share one key, so
+ *  toggling one toggles both — the same accepted cosmetic coupling as the
+ *  user-body fold. */
+export function teamBatchFoldKey(raw: string): string {
+  return `team-batch:${raw}`
+}
+
+export function teamBlockFoldKey(kind: TeamMessageKind, from: string, body: string): string {
+  return `team-block:${kind}:${from}:${body}`
 }

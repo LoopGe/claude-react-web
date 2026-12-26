@@ -44,6 +44,7 @@ import { MentionStatCtx } from './message-list/mention-stat-context'
 import { useMentionStatValue } from '../hooks/useMentionStat'
 import { presentedFilesByResult, sameTurnDeliveries } from './message-list/presented-files'
 import { TurnDeliveriesProvider } from './message-list/turn-deliveries-context'
+import { TeamFoldProvider, type TeamFoldState } from './message-list/team-fold-context'
 import { extractUserText, makeResultConsumed, toolResultConsumedKey } from './message-list/rendering'
 import { MessageView } from './message-list/MessageView'
 import { userBodyFoldKey } from './message-list/fold-key'
@@ -480,6 +481,24 @@ function resolveSplitRoute(
   return null
 }
 
+/** Lifted expansion state: a `ReadonlySet<string>` of expanded fold keys +
+ *  an O(1), idempotent toggle that replaces the Set wholesale so React's
+ *  identity check drives the re-render. Used by the long-user-body fold and
+ *  the Team delivery card folds. */
+function useToggleKeySet(): [ReadonlySet<string>, (foldKey: string) => void, () => void] {
+  const [keys, setKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const toggle = useCallback((foldKey: string) => {
+    setKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(foldKey)) next.delete(foldKey)
+      else next.add(foldKey)
+      return next
+    })
+  }, [])
+  const clear = useCallback(() => setKeys(new Set()), [])
+  return [keys, toggle, clear]
+}
+
 export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, liveStoreId, liveScope, dockQueued = false, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, onDiscardTurn, isDiscardable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail, workRunTurnKey, workRunTurnState }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
@@ -536,15 +555,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   // React's identity check drives the itemContent re-render. Cleared on
   // transcriptRevealKey change (session switch / overlay retarget) —
   // expansions from one transcript are meaningless in the next.
-  const [expandedBodies, setExpandedBodies] = useState<ReadonlySet<string>>(() => new Set())
-  const toggleBodyExpanded = useCallback((foldKey: string) => {
-    setExpandedBodies((prev) => {
-      const next = new Set(prev)
-      if (next.has(foldKey)) next.delete(foldKey)
-      else next.add(foldKey)
-      return next
-    })
-  }, [])
+  const [expandedBodies, toggleBodyExpanded, clearExpandedBodies] = useToggleKeySet()
   // Explicit Work Run open/close overrides. Lifted for the same reason as
   // expandedBodies: Virtuoso unmounts rows, and the choice must survive a
   // scroll-away. A tri-state map is required — a Set could open a closed run
@@ -558,6 +569,34 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       return next
     })
   }, [])
+  // Team delivery card folds: batch cards start collapsed and each body block
+  // clamps, so the lifted state is content-keyed (fold-key.ts):
+  //   - batchChoice is a tri-state Map (key → open). Absent = default
+  //     collapsed / search-forced-open; an explicit false lets the user
+  //     collapse a search-opened batch from its header, like workRunOverrides.
+  //   - teamBlockOpen is the Set of expanded block clamps.
+  // Delivered through TeamFoldProvider — read only by TeamDeliveryView, so a
+  // toggle never re-renders the other transcript rows — and cleared on
+  // transcriptRevealKey changes with expandedBodies below.
+  const [teamBatchChoice, setTeamBatchChoice] =
+    useState<ReadonlyMap<string, boolean>>(() => new Map())
+  const setTeamBatchOpen = useCallback((foldKey: string, open: boolean) => {
+    setTeamBatchChoice((prev) => {
+      const next = new Map(prev)
+      next.set(foldKey, open)
+      return next
+    })
+  }, [])
+  const [teamBlockOpen, toggleTeamBlock, clearTeamBlocks] = useToggleKeySet()
+  const teamFold = useMemo<TeamFoldState>(
+    () => ({
+      batchChoice: teamBatchChoice,
+      blockOpen: teamBlockOpen,
+      setBatchOpen: setTeamBatchOpen,
+      toggleBlock: toggleTeamBlock,
+    }),
+    [teamBatchChoice, teamBlockOpen, setTeamBatchOpen, toggleTeamBlock],
+  )
   // Clear expansions when the transcript identity changes (session switch /
   // overlay retarget). Stale keys from one transcript can never match rows
   // in the next (content-keyed), but they would otherwise accumulate for
@@ -568,8 +607,10 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   const [prevRevealKey, setPrevRevealKey] = useState(transcriptRevealKey)
   if (prevRevealKey !== transcriptRevealKey) {
     setPrevRevealKey(transcriptRevealKey)
-    if (expandedBodies.size > 0) setExpandedBodies(new Set())
+    if (expandedBodies.size > 0) clearExpandedBodies()
     if (workRunOverrides.size > 0) setWorkRunOverrides(new Map())
+    if (teamBatchChoice.size > 0) setTeamBatchChoice(new Map())
+    if (teamBlockOpen.size > 0) clearTeamBlocks()
   }
   // Live-turn text never flows through this component's render: the growing
   // draft card owns `draft.text` as a leaf (DraftTextBody), keeping
@@ -2097,6 +2138,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     <McpAppsProvider sessionId={sessionId}>
     <ResultConsumedCtx.Provider value={resultConsumedCtx}>
     <TurnDeliveriesProvider value={turnDeliveries}>
+    <TeamFoldProvider value={teamFold}>
     <MentionStatCtx.Provider value={mentionStat}>
     {/* data-following mirrors the follow gate for the test suite's
         FOLLOWING/AWAY assertions (see useTranscriptScroll's setFollowing) —
@@ -2238,6 +2280,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       </div>
     </div>
     </MentionStatCtx.Provider>
+    </TeamFoldProvider>
     </TurnDeliveriesProvider>
     </ResultConsumedCtx.Provider>
     </McpAppsProvider>
