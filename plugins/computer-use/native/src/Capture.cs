@@ -31,7 +31,20 @@ namespace Crw.Cua
         public int PixelHeight;
         public double Scale;
         public uint Dpi;
+        public MonitorInfo Monitor;
         public long CapturedAt;
+
+        public WindowGeometry ToGeometry()
+        {
+            return new WindowGeometry
+            {
+                Bounds = Bounds,
+                Width = WindowWidth,
+                Height = WindowHeight,
+                Dpi = Dpi,
+                Monitor = Monitor
+            };
+        }
     }
 
     internal sealed class CaptureStore
@@ -123,8 +136,7 @@ namespace Crw.Cua
             WindowGeometry before = WindowGeometry.Capture(window.Hwnd);
             byte[] rawPng = CaptureWindowBytes(window.Hwnd, before, context);
             WindowGeometry after = WindowGeometry.Capture(window.Hwnd);
-            if (!before.SameGeometry(after))
-                throw new NativeFailure("WINDOW_CHANGED", "The window changed bounds or display scale while it was captured; capture again");
+            WindowGeometry.RequireUnchanged(before, after, GeometryContext.Captured);
 
             long rawBudget = ((long)limits.MaxResponseBytes - 2048L) / 4L * 3L;
             if (rawBudget < 0) rawBudget = 0;
@@ -147,6 +159,7 @@ namespace Crw.Cua
             record.PixelHeight = fitted.Height;
             record.Scale = fitted.Scale;
             record.Dpi = before.Dpi;
+            record.Monitor = before.Monitor;
             record.CapturedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             captures.Add(record);
 
@@ -161,6 +174,8 @@ namespace Crw.Cua
                 "windowHeight", before.Height,
                 "scale", fitted.Scale,
                 "bounds", Json.Map("x", before.Bounds.Left, "y", before.Bounds.Top, "width", before.Width, "height", before.Height),
+                "dpi", before.Dpi,
+                "monitor", before.Monitor != null ? before.Monitor.ToJson() : null,
                 "capturedAt", record.CapturedAt);
             if (preview != null)
             {
@@ -217,15 +232,97 @@ namespace Crw.Cua
             return NativeMethods.GetForegroundWindow() == hwnd;
         }
 
+        // Physical-pixel capture of the window rect from the virtual desktop.
+        // Graphics.CopyFromScreen applies the calling thread's DPI context and
+        // can silently misalign or crop under mixed DPI, so we BitBlt straight
+        // from the physical screen DC instead. The helper manifest is
+        // PerMonitorV2, so the screen DC and the window bounds share the
+        // physical virtual-screen coordinate space (negative origins included).
         private static byte[] CaptureFromScreen(WindowGeometry geometry, RequestContext context)
         {
             context.Check();
-            using (var bitmap = new Bitmap(geometry.Width, geometry.Height, PixelFormat.Format32bppArgb))
-            using (Graphics graphics = Graphics.FromImage(bitmap))
+            int width = geometry.Width;
+            int height = geometry.Height;
+            if (width <= 0 || height <= 0)
+                throw new NativeFailure("SCREENSHOT_FAILED", "The window has no usable capture bounds");
+            NativeMethods.RECT desktop = DisplayService.VirtualDesktopRect();
+            if (!DisplayService.IsRectInsideDesktop(geometry.Bounds, desktop))
+                throw new NativeFailure("DISPLAY_CHANGED", "The window is not fully inside the virtual desktop; move it on-screen or capture again");
+
+            using (var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb))
             {
-                graphics.CopyFromScreen(geometry.Bounds.Left, geometry.Bounds.Top, 0, 0,
-                    new Size(geometry.Width, geometry.Height), CopyPixelOperation.SourceCopy);
+                using (Graphics graphics = Graphics.FromImage(bitmap))
+                {
+                    IntPtr destDc = graphics.GetHdc();
+                    IntPtr screenDc = IntPtr.Zero;
+                    IntPtr memDc = IntPtr.Zero;
+                    IntPtr hBitmap = IntPtr.Zero;
+                    IntPtr oldObject = IntPtr.Zero;
+                    try
+                    {
+                        context.Check();
+                        screenDc = NativeMethods.GetDC(IntPtr.Zero);
+                        if (screenDc == IntPtr.Zero)
+                            throw new NativeFailure("SCREENSHOT_FAILED", "Could not open the screen device context for capture");
+                        memDc = NativeMethods.CreateCompatibleDC(screenDc);
+                        if (memDc == IntPtr.Zero)
+                            throw new NativeFailure("SCREENSHOT_FAILED", "Could not create a capture device context");
+                        hBitmap = NativeMethods.CreateCompatibleBitmap(screenDc, width, height);
+                        if (hBitmap == IntPtr.Zero)
+                            throw new NativeFailure("SCREENSHOT_FAILED", "Could not allocate a capture bitmap");
+                        oldObject = NativeMethods.SelectObject(memDc, hBitmap);
+                        if (oldObject == IntPtr.Zero)
+                            throw new NativeFailure("SCREENSHOT_FAILED", "Could not select the capture bitmap");
+                        bool copied = NativeMethods.BitBlt(memDc, 0, 0, width, height, screenDc,
+                            geometry.Bounds.Left, geometry.Bounds.Top, NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT);
+                        if (!copied)
+                            copied = NativeMethods.BitBlt(memDc, 0, 0, width, height, screenDc,
+                                geometry.Bounds.Left, geometry.Bounds.Top, NativeMethods.SRCCOPY);
+                        if (!copied)
+                            throw new NativeFailure("SCREENSHOT_FAILED", "BitBlt could not read the desktop region (error " +
+                                Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture) + ")");
+                        context.Check();
+                        if (!NativeMethods.BitBlt(destDc, 0, 0, width, height, memDc, 0, 0, NativeMethods.SRCCOPY))
+                            throw new NativeFailure("SCREENSHOT_FAILED", "Could not copy the captured pixels into the output image");
+                    }
+                    finally
+                    {
+                        if (oldObject != IntPtr.Zero && memDc != IntPtr.Zero) NativeMethods.SelectObject(memDc, oldObject);
+                        if (hBitmap != IntPtr.Zero) NativeMethods.DeleteObject(hBitmap);
+                        if (memDc != IntPtr.Zero) NativeMethods.DeleteDC(memDc);
+                        if (screenDc != IntPtr.Zero) NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+                        graphics.ReleaseHdc(destDc);
+                    }
+                }
+                context.Check();
+                MakeOpaque(bitmap);
                 return ImageBudget.EncodePng(bitmap);
+            }
+        }
+
+        // GDI BitBlt leaves the alpha byte untouched (usually 0); force it
+        // opaque so the encoded PNG does not decode as transparent.
+        private static void MakeOpaque(Bitmap bitmap)
+        {
+            BitmapData data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height),
+                ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = data.Stride;
+                if (stride <= 0) return;
+                var bytes = new byte[stride * bitmap.Height];
+                Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+                for (int y = 0; y < bitmap.Height; y++)
+                {
+                    int row = y * stride;
+                    for (int x = 0; x < bitmap.Width; x++)
+                        bytes[row + x * 4 + 3] = 255;
+                }
+                Marshal.Copy(bytes, 0, data.Scan0, bytes.Length);
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
             }
         }
 
@@ -380,7 +477,8 @@ namespace Crw.Cua
                     }
                 }
                 context.Check();
-                Bitmap normalized = NormalizeVirtualizedContent(raw, context);
+                int awareness = DisplayService.WindowDpiAwareness(hwnd);
+                Bitmap normalized = NormalizeVirtualizedContent(raw, awareness, geometry.Dpi, DisplayService.SystemDpi(), context);
                 if (normalized != null)
                 {
                     using (normalized) return ImageBudget.EncodePng(normalized);
@@ -389,11 +487,38 @@ namespace Crw.Cua
             }
         }
 
+        // Logical content scale for PrintWindow output: a DPI-unaware target
+        // renders at 96/dpi of the physical bitmap; a system-DPI-aware target
+        // moved onto a monitor with a different DPI renders at system/dpi.
+        internal static double VirtualizedContentScale(int awareness, uint monitorDpi, uint systemDpi)
+        {
+            uint monitor = monitorDpi >= DisplayService.DefaultDpi ? monitorDpi : DisplayService.DefaultDpi;
+            uint system = systemDpi >= DisplayService.DefaultDpi ? systemDpi : DisplayService.DefaultDpi;
+            if (awareness == DisplayService.DpiAwarenessUnaware)
+                return monitor > DisplayService.DefaultDpi ? DisplayService.DefaultDpi / (double)monitor : 1.0;
+            if (awareness == DisplayService.DpiAwarenessSystemAware)
+                return monitor > system ? system / (double)monitor : 1.0;
+            return 1.0;
+        }
+
         // DPI-unaware targets make PrintWindow paint at their virtualized logical
-        // size in the top-left corner of a physical-size bitmap. Detect that
-        // zero-filled border and scale the painted rect up to physical pixels so
-        // screenshot coordinates match the window bounds.
+        // size in the top-left corner of a physical-size bitmap. With the target's
+        // DPI awareness and monitor DPI we can compute the expected logical rect
+        // (physical * 96 / monitorDpi) and scale it to physical pixels. When the
+        // expectation is unavailable or does not match what was painted, fall
+        // back to detecting the zero-filled border.
         internal static Bitmap NormalizeVirtualizedContent(Bitmap raw, RequestContext context)
+        {
+            return NormalizeVirtualizedContent(raw, DisplayService.DpiAwarenessUnknown,
+                DisplayService.DefaultDpi, DisplayService.DefaultDpi, context);
+        }
+
+        internal static Bitmap NormalizeVirtualizedContent(Bitmap raw, int awareness, uint monitorDpi, RequestContext context)
+        {
+            return NormalizeVirtualizedContent(raw, awareness, monitorDpi, DisplayService.SystemDpi(), context);
+        }
+
+        internal static Bitmap NormalizeVirtualizedContent(Bitmap raw, int awareness, uint monitorDpi, uint systemDpi, RequestContext context)
         {
             int width = raw.Width;
             int height = raw.Height;
@@ -438,17 +563,41 @@ namespace Crw.Cua
             int contentHeight = maxY - minY + 1;
             if (minX == 0 && minY == 0 && contentWidth == width && contentHeight == height) return null;
             if (minX != 0 || minY != 0) return null;
+
+            double expectedScale = VirtualizedContentScale(awareness, monitorDpi, systemDpi);
+            if (expectedScale < 0.999)
+            {
+                int expectedWidth = Math.Max(1, (int)Math.Round(width * expectedScale));
+                int expectedHeight = Math.Max(1, (int)Math.Round(height * expectedScale));
+                if (MatchesExpectedContent(contentWidth, contentHeight, expectedWidth, expectedHeight))
+                    return ScaleRegion(raw, width, height, 0, 0, expectedWidth, expectedHeight, context);
+            }
+
             if (contentWidth < width * 0.15 || contentHeight < height * 0.15) return null;
             double rawRatio = (double)width / height;
             double contentRatio = (double)contentWidth / contentHeight;
             if (Math.Abs(rawRatio - contentRatio) / rawRatio > 0.2) return null;
+            return ScaleRegion(raw, width, height, minX, minY, contentWidth, contentHeight, context);
+        }
+
+        private static bool MatchesExpectedContent(int observedWidth, int observedHeight, int expectedWidth, int expectedHeight)
+        {
+            int toleranceWidth = Math.Max(3, expectedWidth / 10);
+            int toleranceHeight = Math.Max(3, expectedHeight / 10);
+            return Math.Abs(observedWidth - expectedWidth) <= toleranceWidth &&
+                   Math.Abs(observedHeight - expectedHeight) <= toleranceHeight;
+        }
+
+        private static Bitmap ScaleRegion(Bitmap raw, int width, int height, int sourceX, int sourceY, int sourceWidth, int sourceHeight, RequestContext context)
+        {
+            context.Check();
             var scaled = new Bitmap(width, height, PixelFormat.Format32bppArgb);
             using (Graphics graphics = Graphics.FromImage(scaled))
             {
                 graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
                 graphics.DrawImage(raw, new Rectangle(0, 0, width, height),
-                    new Rectangle(minX, minY, contentWidth, contentHeight), GraphicsUnit.Pixel);
+                    new Rectangle(sourceX, sourceY, sourceWidth, sourceHeight), GraphicsUnit.Pixel);
             }
             return scaled;
         }

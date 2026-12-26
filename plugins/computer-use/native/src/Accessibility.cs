@@ -49,7 +49,27 @@ namespace Crw.Cua
         public int WindowWidth;
         public int WindowHeight;
         public uint Dpi;
+        public MonitorInfo Monitor;
+        public double UiaScale = 1.0;
         public Dictionary<string, SnapshotElement> Elements = new Dictionary<string, SnapshotElement>(StringComparer.Ordinal);
+
+        public WindowGeometry ToGeometry()
+        {
+            return new WindowGeometry
+            {
+                Bounds = new NativeMethods.RECT
+                {
+                    Left = WindowLeft,
+                    Top = WindowTop,
+                    Right = WindowLeft + WindowWidth,
+                    Bottom = WindowTop + WindowHeight
+                },
+                Width = WindowWidth,
+                Height = WindowHeight,
+                Dpi = Dpi,
+                Monitor = Monitor
+            };
+        }
     }
 
     internal sealed class SnapshotStore
@@ -63,6 +83,15 @@ namespace Crw.Cua
         {
             string id = "s" + (++_nextId).ToString(CultureInfo.InvariantCulture);
             return new SnapshotRecord { Id = id, WindowId = windowId, WindowWidth = width, WindowHeight = height, Dpi = dpi };
+        }
+
+        public SnapshotRecord Create(string windowId, WindowGeometry geometry)
+        {
+            SnapshotRecord record = Create(windowId, geometry.Width, geometry.Height, geometry.Dpi);
+            record.WindowLeft = geometry.Bounds.Left;
+            record.WindowTop = geometry.Bounds.Top;
+            record.Monitor = geometry.Monitor;
+            return record;
         }
 
         public void Add(SnapshotRecord record)
@@ -114,6 +143,7 @@ namespace Crw.Cua
         public bool Truncated;
         public bool Unreadable;
         public bool Stopped;
+        public double UiaScale = 1.0;
     }
 
     internal static class AccessibilityService
@@ -166,22 +196,24 @@ namespace Crw.Cua
 
             long responseBudget = Math.Max(1024L, (long)limits.MaxResponseBytes - 8192L);
             int byteBudget = (int)Math.Min((long)DefaultSnapshotByteBudget, responseBudget);
-            SnapshotRecord record = snapshots.Create(windowId, before.Width, before.Height, before.Dpi);
+            SnapshotRecord record = snapshots.Create(windowId, before);
             record.WindowLeft = before.Bounds.Left;
             record.WindowTop = before.Bounds.Top;
+            double uiaScale = ResolveUiaScale(root, before, window.Hwnd);
+            record.UiaScale = uiaScale;
             var state = new TraversalState
             {
                 Record = record,
                 WindowBounds = before.Bounds,
                 MaxNodes = maxNodes,
                 MaxDepth = maxDepth,
-                ByteBudget = byteBudget
+                ByteBudget = byteBudget,
+                UiaScale = uiaScale
             };
             Walk(root, null, 0, cache, state, context);
 
             WindowGeometry after = WindowGeometry.Capture(window.Hwnd);
-            if (!before.SameGeometry(after))
-                throw new NativeFailure("WINDOW_CHANGED", "The window changed bounds or display scale while it was observed; observe again");
+            WindowGeometry.RequireUnchanged(before, after, GeometryContext.Observed);
             snapshots.Add(state.Record);
             List<object> projected;
             int matchedCount;
@@ -202,11 +234,43 @@ namespace Crw.Cua
                 "bounds", Json.Map("x", before.Bounds.Left, "y", before.Bounds.Top, "width", before.Width, "height", before.Height),
                 "width", before.Width,
                 "height", before.Height,
+                "dpi", before.Dpi,
+                "monitor", before.Monitor != null ? before.Monitor.ToJson() : null,
                 "truncated", state.Truncated,
                 "hasUnreadableElements", state.Unreadable,
                 "nodeCount", state.Nodes.Count,
                 "matchedCount", matchedCount,
                 "elements", projected);
+        }
+
+        // UIA normally reports physical screen pixels to a PerMonitorV2 client.
+        // If the target's DPI awareness indicates virtualized coordinates and
+        // the window's root bounds confirm it, elements are scaled back to
+        // physical pixels before bounds are computed or clicks are resolved.
+        private static double ResolveUiaScale(AutomationElement root, WindowGeometry geometry, IntPtr hwnd)
+        {
+            try
+            {
+                int awareness = DisplayService.WindowDpiAwareness(hwnd);
+                if (awareness != DisplayService.DpiAwarenessUnaware &&
+                    awareness != DisplayService.DpiAwarenessSystemAware)
+                    return 1.0;
+                object rootBounds = root.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty, true);
+                if (!(rootBounds is Rect)) return 1.0;
+                Rect rect = (Rect)rootBounds;
+                if (rect.IsEmpty || rect.Width <= 0 || rect.Height <= 0 ||
+                    double.IsNaN(rect.X) || double.IsNaN(rect.Y) ||
+                    double.IsNaN(rect.Width) || double.IsNaN(rect.Height) ||
+                    double.IsInfinity(rect.X) || double.IsInfinity(rect.Y) ||
+                    double.IsInfinity(rect.Width) || double.IsInfinity(rect.Height))
+                    return 1.0;
+                return UiaCoordinates.ResolveScale(geometry.Bounds, true, rect.X, rect.Y, rect.Width, rect.Height,
+                    awareness, geometry.Dpi, DisplayService.SystemDpi());
+            }
+            catch (Exception)
+            {
+                return 1.0;
+            }
         }
 
         private static List<object> ApplyQuery(List<object> elements, Dictionary<string, object> parameters, out int matchedCount)
@@ -423,9 +487,7 @@ namespace Crw.Cua
         public static void RequireGeometryUnchanged(SnapshotRecord record, ResolvedWindow window)
         {
             WindowGeometry geometry = WindowGeometry.Capture(window.Hwnd);
-            if (geometry.Bounds.Left != record.WindowLeft || geometry.Bounds.Top != record.WindowTop ||
-                geometry.Width != record.WindowWidth || geometry.Height != record.WindowHeight || geometry.Dpi != record.Dpi)
-                throw new NativeFailure("WINDOW_CHANGED", "The window changed bounds or display scale since the snapshot; observe again");
+            WindowGeometry.RequireUnchanged(record.ToGeometry(), geometry, GeometryContext.Observation);
         }
 
         private static CacheRequest CreateCacheRequest()
@@ -574,13 +636,16 @@ namespace Crw.Cua
                         !double.IsInfinity(rect.X) && !double.IsInfinity(rect.Y) &&
                         !double.IsInfinity(rect.Width) && !double.IsInfinity(rect.Height))
                     {
+                        double physicalX, physicalY, physicalWidth, physicalHeight;
+                        UiaCoordinates.ToPhysical(rect.X, rect.Y, rect.Width, rect.Height, state.UiaScale,
+                            out physicalX, out physicalY, out physicalWidth, out physicalHeight);
                         node.HasBounds = true;
-                        node.BoundsX = (int)Math.Round(rect.X - state.WindowBounds.Left);
-                        node.BoundsY = (int)Math.Round(rect.Y - state.WindowBounds.Top);
-                        node.BoundsWidth = (int)Math.Round(rect.Width);
-                        node.BoundsHeight = (int)Math.Round(rect.Height);
-                        node.CenterX = rect.X + rect.Width / 2 - state.WindowBounds.Left;
-                        node.CenterY = rect.Y + rect.Height / 2 - state.WindowBounds.Top;
+                        node.BoundsX = (int)Math.Round(physicalX - state.WindowBounds.Left);
+                        node.BoundsY = (int)Math.Round(physicalY - state.WindowBounds.Top);
+                        node.BoundsWidth = (int)Math.Round(physicalWidth);
+                        node.BoundsHeight = (int)Math.Round(physicalHeight);
+                        node.CenterX = physicalX + physicalWidth / 2 - state.WindowBounds.Left;
+                        node.CenterY = physicalY + physicalHeight / 2 - state.WindowBounds.Top;
                     }
                 }
                 return node;

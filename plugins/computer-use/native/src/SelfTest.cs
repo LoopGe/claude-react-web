@@ -27,6 +27,11 @@ namespace Crw.Cua
                 ImageBudgetScales();
                 InputPrimitives();
                 NativeLayoutIsSane();
+                DisplayGeometryClassification();
+                DisplayMonitorInfo();
+                PointerMappingRoundTrips();
+                UiaCoordinateConversion();
+                VirtualizedContentDpi();
                 Console.Out.WriteLine("SELFTEST OK " + _passed);
                 return 0;
             }
@@ -305,6 +310,306 @@ namespace Crw.Cua
             Check(IntPtr.Size == 8, "helper must run as 64-bit");
             int? rid = Integrity.HelperIntegrityRid();
             Check(!rid.HasValue || (rid.Value >= 0x1000 && rid.Value <= 0x5000), "helper integrity rid is readable");
+        }
+
+        private static MonitorInfo TestMonitor(string id, int left, int top, int width, int height, uint dpi, bool primary)
+        {
+            return new MonitorInfo
+            {
+                Id = id,
+                DeviceName = id,
+                Bounds = new NativeMethods.RECT { Left = left, Top = top, Right = left + width, Bottom = top + height },
+                Dpi = dpi,
+                Scale = DisplayService.ScaleForDpi(dpi),
+                Primary = primary
+            };
+        }
+
+        private static WindowGeometry TestGeometry(NativeMethods.RECT bounds, uint dpi, MonitorInfo monitor)
+        {
+            return new WindowGeometry
+            {
+                Bounds = bounds,
+                Width = bounds.Right - bounds.Left,
+                Height = bounds.Bottom - bounds.Top,
+                Dpi = dpi,
+                Monitor = monitor
+            };
+        }
+
+        private static void DisplayGeometryClassification()
+        {
+            MonitorInfo primary = TestMonitor("\\\\.\\DISPLAY1", 0, 0, 1920, 1080, 96, true);
+            MonitorInfo secondary = TestMonitor("\\\\.\\DISPLAY2", 1920, 0, 2560, 1440, 144, false);
+            NativeMethods.RECT rect = new NativeMethods.RECT { Left = 100, Top = 100, Right = 900, Bottom = 700 };
+            WindowGeometry baseline = TestGeometry(rect, 96, primary);
+
+            Check(WindowGeometry.ClassifyChange(baseline, TestGeometry(rect, 96, primary)) == null, "same geometry classifies as unchanged");
+            Check(WindowGeometry.ClassifyChange(baseline, TestGeometry(new NativeMethods.RECT { Left = 120, Top = 100, Right = 920, Bottom = 700 }, 96, primary)) == WindowGeometry.ChangeWindow, "move is WINDOW_CHANGED");
+            Check(WindowGeometry.ClassifyChange(baseline, TestGeometry(new NativeMethods.RECT { Left = 100, Top = 100, Right = 1000, Bottom = 700 }, 96, primary)) == WindowGeometry.ChangeWindow, "resize is WINDOW_CHANGED");
+            Check(WindowGeometry.ClassifyChange(baseline, TestGeometry(rect, 144, primary)) == WindowGeometry.ChangeDisplay, "dpi change is DISPLAY_CHANGED");
+            Check(WindowGeometry.ClassifyChange(baseline, TestGeometry(rect, 96, TestMonitor("\\\\.\\DISPLAY3", 0, 0, 1920, 1080, 96, true))) == WindowGeometry.ChangeDisplay, "monitor id change is DISPLAY_CHANGED");
+            Check(WindowGeometry.ClassifyChange(baseline, TestGeometry(rect, 96, TestMonitor("\\\\.\\DISPLAY1", 0, 0, 2560, 1440, 96, true))) == WindowGeometry.ChangeDisplay, "monitor bounds change is DISPLAY_CHANGED");
+            Check(WindowGeometry.ClassifyChange(baseline, TestGeometry(rect, 144, TestMonitor("\\\\.\\DISPLAY1", 0, 0, 2048, 1152, 120, true))) == WindowGeometry.ChangeDisplay, "dpi change wins over bounds change");
+            Check(WindowGeometry.ClassifyChange(baseline, TestGeometry(new NativeMethods.RECT { Left = 500, Top = 100, Right = 1300, Bottom = 700 }, 96, secondary)) == WindowGeometry.ChangeDisplay, "cross-monitor move is DISPLAY_CHANGED");
+
+            ExpectChangeFailure(WindowGeometry.ChangeDisplay, "display or DPI changed while it was observed; observe again",
+                delegate { WindowGeometry.RequireUnchanged(baseline, TestGeometry(rect, 144, primary), GeometryContext.Observed); });
+            ExpectChangeFailure(WindowGeometry.ChangeDisplay, "display or DPI changed while it was captured; capture again",
+                delegate { WindowGeometry.RequireUnchanged(baseline, TestGeometry(rect, 144, primary), GeometryContext.Captured); });
+            ExpectChangeFailure(WindowGeometry.ChangeDisplay, "display or DPI changed since the observation; observe again",
+                delegate { WindowGeometry.RequireUnchanged(baseline, TestGeometry(rect, 144, primary), GeometryContext.Observation); });
+            ExpectChangeFailure(WindowGeometry.ChangeDisplay, "display or DPI changed since the screenshot; take a new screenshot",
+                delegate { WindowGeometry.RequireUnchanged(baseline, TestGeometry(rect, 144, primary), GeometryContext.Screenshot); });
+            ExpectChangeFailure(WindowGeometry.ChangeWindow, "moved or resized since the observation; observe again",
+                delegate { WindowGeometry.RequireUnchanged(baseline, TestGeometry(new NativeMethods.RECT { Left = 101, Top = 100, Right = 901, Bottom = 700 }, 96, primary), GeometryContext.Observation); });
+            ExpectChangeFailure(WindowGeometry.ChangeWindow, "moved or resized since the screenshot; take a new screenshot",
+                delegate { WindowGeometry.RequireUnchanged(baseline, TestGeometry(new NativeMethods.RECT { Left = 101, Top = 100, Right = 901, Bottom = 700 }, 96, primary), GeometryContext.Screenshot); });
+            WindowGeometry.RequireUnchanged(baseline, TestGeometry(rect, 96, primary), GeometryContext.Observation);
+            _passed++;
+        }
+
+        private static void ExpectChangeFailure(string code, string messageFragment, Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (NativeFailure failure)
+            {
+                Check(failure.Code == code, "expected " + code + ", got " + failure.Code);
+                Check(failure.Message.IndexOf(messageFragment, StringComparison.Ordinal) >= 0,
+                    "unexpected message: " + failure.Message);
+                return;
+            }
+            throw new Exception("expected NativeFailure " + code);
+        }
+
+        private static void DisplayMonitorInfo()
+        {
+            Check(Marshal.SizeOf(typeof(NativeMethods.MONITORINFOEX)) == 104, "MONITORINFOEX size");
+            List<MonitorInfo> monitors = DisplayService.EnumerateMonitors();
+            Check(monitors.Count >= 1, "at least one monitor enumerated");
+            bool hasPrimary = false;
+            bool monitorsValid = true;
+            foreach (MonitorInfo monitor in monitors)
+            {
+                if (string.IsNullOrEmpty(monitor.Id) || monitor.DeviceName != monitor.Id) monitorsValid = false;
+                if (monitor.Dpi < 96) monitorsValid = false;
+                if (Math.Abs(monitor.Scale - Math.Round(monitor.Dpi / 96.0, 3)) > 0.0001) monitorsValid = false;
+                if (monitor.Width <= 0 || monitor.Height <= 0) monitorsValid = false;
+                if (monitor.Primary) hasPrimary = true;
+            }
+            Check(monitorsValid, "monitor metadata is sane");
+            Check(hasPrimary, "a primary monitor is reported");
+
+            MonitorInfo fallback = DisplayService.MonitorForWindow(IntPtr.Zero);
+            Check(fallback != null && fallback.Dpi >= 96 && fallback.Width > 0 && fallback.Height > 0, "monitor fallback is sane");
+
+            NativeMethods.RECT desktop = DisplayService.VirtualDesktopRect();
+            Check(desktop.Right > desktop.Left && desktop.Bottom > desktop.Top, "virtual desktop rect is valid");
+            Check(DisplayService.IsRectInsideDesktop(new NativeMethods.RECT { Left = desktop.Left, Top = desktop.Top, Right = desktop.Right, Bottom = desktop.Bottom }, desktop), "virtual desktop contains itself");
+            Check(!DisplayService.IsRectInsideDesktop(new NativeMethods.RECT { Left = desktop.Left - 1, Top = desktop.Top, Right = desktop.Right, Bottom = desktop.Bottom }, desktop), "rect outside virtual desktop rejected");
+
+            NativeMethods.RECT negativeDesktop = new NativeMethods.RECT { Left = -1920, Top = -1080, Right = 3840, Bottom = 2160 };
+            Check(DisplayService.IsRectInsideDesktop(new NativeMethods.RECT { Left = -100, Top = -50, Right = 100, Bottom = 50 }, negativeDesktop), "negative-origin window inside desktop");
+            Check(!DisplayService.IsRectInsideDesktop(new NativeMethods.RECT { Left = -1930, Top = 0, Right = 100, Bottom = 100 }, negativeDesktop), "negative-origin overflow rejected");
+            Check(!DisplayService.IsRectInsideDesktop(new NativeMethods.RECT { Left = 0, Top = 2100, Right = 100, Bottom = 2200 }, negativeDesktop), "bottom overflow rejected");
+
+            int awareness = DisplayService.WindowDpiAwareness(IntPtr.Zero);
+            Check(awareness >= DisplayService.DpiAwarenessUnknown && awareness <= DisplayService.DpiAwarenessPerMonitor, "dpi awareness query degrades safely");
+
+            Dictionary<string, object> environment = HelperServer.BuildEnvironment();
+            Check(environment.ContainsKey("monitors") && environment.ContainsKey("primaryDpi") &&
+                  environment.ContainsKey("mixedDpi") && environment.ContainsKey("monitorScales"), "environment has display fields");
+            int monitorCount = Convert.ToInt32(environment["monitors"]);
+            Check(monitorCount >= 1, "environment monitor count");
+            uint primaryDpi = Convert.ToUInt32(environment["primaryDpi"]);
+            Check(primaryDpi >= 96, "environment primary dpi");
+            Check(environment["mixedDpi"] is bool, "environment mixed dpi is boolean");
+            var scales = environment["monitorScales"] as List<object>;
+            Check(scales != null && scales.Count >= 1, "environment monitor scales present");
+            double previousScale = 0;
+            foreach (object item in scales)
+            {
+                double scale = Convert.ToDouble(item);
+                Check(scale >= previousScale, "monitor scales are ascending");
+                previousScale = scale;
+            }
+            bool mixedFromScales = false;
+            foreach (MonitorInfo monitor in monitors)
+                if (monitor.Dpi != monitors[0].Dpi) mixedFromScales = true;
+            Check((bool)environment["mixedDpi"] == mixedFromScales, "mixed dpi flag matches monitor list");
+
+            Dictionary<string, object> capabilities = HelperServer.BuildCapabilities();
+            Check(object.Equals(capabilities["dpiAwareness"], "perMonitorV2"), "capabilities report perMonitorV2 dpi awareness");
+        }
+
+        private static void PointerMappingRoundTrips()
+        {
+            int[] widths = { 1920, 1921, 2560, 3840, 5760, 7680 };
+            int[] origins = { 0, -1920, -3840, -7680 };
+            foreach (int origin in origins)
+            {
+                foreach (int width in widths)
+                {
+                    bool roundTrips = true;
+                    bool inRange = true;
+                    int previous = -1;
+                    int stride = width > 4096 ? 7 : 1;
+                    for (int offset = 0; offset < width; offset += stride)
+                    {
+                        int x = origin + offset;
+                        int normalized = InputService.NormalizeAbsolute(x, origin, width);
+                        if (normalized < 0 || normalized > 65535) inRange = false;
+                        if (normalized < previous) roundTrips = false;
+                        previous = normalized;
+                        int mapped = InputService.MapAbsoluteToPixel(normalized, origin, width);
+                        if (mapped != x) roundTrips = false;
+                    }
+                    // Always include the far right pixel and the pixel just before it.
+                    foreach (int offset in new int[] { width - 2, width - 1 })
+                    {
+                        int x = origin + offset;
+                        int normalized = InputService.NormalizeAbsolute(x, origin, width);
+                        if (normalized < 0 || normalized > 65535) inRange = false;
+                        if (InputService.MapAbsoluteToPixel(normalized, origin, width) != x) roundTrips = false;
+                    }
+                    Check(inRange, "normalized range for origin " + origin + " width " + width);
+                    Check(roundTrips, "pixel round-trip for origin " + origin + " width " + width);
+                }
+            }
+            Check(InputService.MapAbsoluteToPixel(0, -1920, 3840) == -1920, "normalized 0 maps to negative-origin left edge");
+            Check(InputService.MapAbsoluteToPixel(65535, -1920, 3840) == 1919, "normalized 65535 maps to far right pixel");
+            Check(InputService.NormalizeAbsolute(-1921, -1920, 3840) == 0, "left clamp");
+            Check(InputService.NormalizeAbsolute(99999, -1920, 3840) == 65535, "right clamp");
+            Check(InputService.NormalizeAbsolute(0, 0, 0) == 0, "zero-size virtual screen");
+            Check(InputService.NormalizeAbsolute(-2000, -1920, 3840) == 0, "negative overflow clamps to 0");
+
+            Check(InputService.IsPointInVirtualDesktop(-1920, -1080, -1920, -1080, 5760, 3240), "negative-origin point accepted");
+            Check(InputService.IsPointInVirtualDesktop(3839, 2159, -1920, -1080, 5760, 3240), "far corner point accepted");
+            Check(!InputService.IsPointInVirtualDesktop(-1921, 0, -1920, -1080, 5760, 3240), "left-of-desktop point rejected");
+            Check(!InputService.IsPointInVirtualDesktop(3840, 0, -1920, -1080, 5760, 3240), "right-of-desktop point rejected");
+            Check(!InputService.IsPointInVirtualDesktop(0, 0, 0, 0, 0, 0), "empty desktop rejects points");
+        }
+
+        private static void UiaCoordinateConversion()
+        {
+            Check(UiaCoordinates.LogicalToPhysicalScale(DisplayService.DpiAwarenessPerMonitor, 144, 96) == 1.0, "per-monitor UIA stays physical");
+            Check(UiaCoordinates.LogicalToPhysicalScale(DisplayService.DpiAwarenessUnknown, 144, 96) == 1.0, "unknown awareness stays physical");
+            Check(Math.Abs(UiaCoordinates.LogicalToPhysicalScale(DisplayService.DpiAwarenessUnaware, 120, 96) - 1.25) < 0.0001, "unaware 125% scale");
+            Check(Math.Abs(UiaCoordinates.LogicalToPhysicalScale(DisplayService.DpiAwarenessUnaware, 144, 96) - 1.5) < 0.0001, "unaware 150% scale");
+            Check(UiaCoordinates.LogicalToPhysicalScale(DisplayService.DpiAwarenessUnaware, 96, 96) == 1.0, "unaware 100% scale");
+            Check(Math.Abs(UiaCoordinates.LogicalToPhysicalScale(DisplayService.DpiAwarenessSystemAware, 144, 96) - 1.5) < 0.0001, "system-aware on higher-dpi monitor");
+            Check(UiaCoordinates.LogicalToPhysicalScale(DisplayService.DpiAwarenessSystemAware, 144, 144) == 1.0, "system-aware on system-dpi monitor");
+
+            NativeMethods.RECT physicalWindow = new NativeMethods.RECT { Left = 0, Top = 0, Right = 480, Bottom = 360 };
+            double virtualized = UiaCoordinates.ResolveScale(physicalWindow, true, 0, 0, 320, 240,
+                DisplayService.DpiAwarenessUnaware, 144, 96);
+            Check(Math.Abs(virtualized - 1.5) < 0.0001, "virtualized unaware root resolves to 1.5");
+            double alreadyPhysical = UiaCoordinates.ResolveScale(physicalWindow, true, 0, 0, 480, 360,
+                DisplayService.DpiAwarenessUnaware, 144, 96);
+            Check(alreadyPhysical == 1.0, "physical unaware root keeps scale 1");
+            double perMonitor = UiaCoordinates.ResolveScale(physicalWindow, true, 0, 0, 320, 240,
+                DisplayService.DpiAwarenessPerMonitor, 144, 96);
+            Check(perMonitor == 1.0, "per-monitor target keeps physical coordinates");
+            double noRoot = UiaCoordinates.ResolveScale(physicalWindow, false, 0, 0, 0, 0,
+                DisplayService.DpiAwarenessUnaware, 144, 96);
+            Check(noRoot == 1.0, "missing root bounds keeps physical coordinates");
+            double chromeRoot = UiaCoordinates.ResolveScale(new NativeMethods.RECT { Left = 100, Top = 100, Right = 580, Bottom = 460 },
+                true, 100, 100, 484, 364, DisplayService.DpiAwarenessUnaware, 144, 96);
+            Check(chromeRoot == 1.0, "slightly larger physical root stays physical");
+            double chromeVirtualized = UiaCoordinates.ResolveScale(new NativeMethods.RECT { Left = 100, Top = 100, Right = 580, Bottom = 460 },
+                true, 100, 100, 323, 243, DisplayService.DpiAwarenessUnaware, 144, 96);
+            Check(Math.Abs(chromeVirtualized - 1.5) < 0.0001, "virtualized root with chrome resolves to 1.5");
+
+            NativeMethods.POINT physicalPoint = UiaCoordinates.CenterPoint(100, 100, 40, 20, 1.0);
+            Check(physicalPoint.X == 120 && physicalPoint.Y == 110, "physical element center");
+            NativeMethods.POINT scaledPoint = UiaCoordinates.CenterPoint(100, 100, 40, 20, 1.5);
+            Check(scaledPoint.X == 180 && scaledPoint.Y == 165, "virtualized element center scaled to physical");
+            double px, py, pw, ph;
+            UiaCoordinates.ToPhysical(10, 20, 30, 40, 1.25, out px, out py, out pw, out ph);
+            Check(px == 12.5 && py == 25 && pw == 37.5 && ph == 50, "rect scale conversion");
+            UiaCoordinates.ToPhysical(10, 20, 30, 40, 0, out px, out py, out pw, out ph);
+            Check(px == 10 && py == 20 && pw == 30 && ph == 40, "invalid scale defaults to physical");
+        }
+
+        private static void VirtualizedContentDpi()
+        {
+            var context = new RequestContext(default(System.Threading.CancellationToken));
+            Check(Math.Abs(CaptureService.VirtualizedContentScale(DisplayService.DpiAwarenessUnaware, 120, 96) - 0.8) < 0.0001, "125% unaware content scale");
+            Check(Math.Abs(CaptureService.VirtualizedContentScale(DisplayService.DpiAwarenessUnaware, 144, 96) - (96.0 / 144.0)) < 0.0001, "150% unaware content scale");
+            Check(CaptureService.VirtualizedContentScale(DisplayService.DpiAwarenessUnaware, 96, 96) == 1.0, "100% unaware content scale");
+            Check(CaptureService.VirtualizedContentScale(DisplayService.DpiAwarenessPerMonitor, 144, 96) == 1.0, "per-monitor content scale");
+            Check(Math.Abs(CaptureService.VirtualizedContentScale(DisplayService.DpiAwarenessSystemAware, 144, 96) - (96.0 / 144.0)) < 0.0001, "system-aware content scale");
+
+            // 125% (120 dpi) DPI-unaware target paints an 80x40 logical rect in a 100x50 physical bitmap.
+            using (var raw = new Bitmap(100, 50, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics graphics = Graphics.FromImage(raw))
+                using (var brush = new SolidBrush(Color.Red))
+                {
+                    graphics.Clear(Color.Transparent);
+                    graphics.FillRectangle(brush, 0, 0, 80, 40);
+                }
+                using (Bitmap normalized = CaptureService.NormalizeVirtualizedContent(raw, DisplayService.DpiAwarenessUnaware, 120, context))
+                {
+                    Check(normalized != null && normalized.Width == 100 && normalized.Height == 50, "125% unaware content normalized");
+                    if (normalized != null) Check(normalized.GetPixel(90, 40).A > 0 && normalized.GetPixel(95, 45).A > 0, "125% normalized content fills physical bounds");
+                }
+            }
+            // 150% (144 dpi) DPI-unaware target paints a 67x33 logical rect in a 100x50 physical bitmap.
+            using (var raw = new Bitmap(100, 50, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics graphics = Graphics.FromImage(raw))
+                using (var brush = new SolidBrush(Color.Red))
+                {
+                    graphics.Clear(Color.Transparent);
+                    graphics.FillRectangle(brush, 0, 0, 67, 33);
+                }
+                using (Bitmap normalized = CaptureService.NormalizeVirtualizedContent(raw, DisplayService.DpiAwarenessUnaware, 144, context))
+                {
+                    Check(normalized != null && normalized.Width == 100 && normalized.Height == 50, "150% unaware content normalized");
+                    if (normalized != null) Check(normalized.GetPixel(90, 40).A > 0 && normalized.GetPixel(95, 45).A > 0, "150% normalized content fills physical bounds");
+                }
+            }
+            // A target that actually painted physical-size content must not be scaled or cropped.
+            using (var raw = new Bitmap(100, 50, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            using (Graphics graphics = Graphics.FromImage(raw))
+            {
+                graphics.Clear(Color.Blue);
+                Check(CaptureService.NormalizeVirtualizedContent(raw, DisplayService.DpiAwarenessUnaware, 144, context) == null,
+                    "physical full-size content stays unchanged for unaware target");
+            }
+            // Mismatched expectation falls back to the zero-border heuristic.
+            using (var raw = new Bitmap(100, 50, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics graphics = Graphics.FromImage(raw))
+                using (var brush = new SolidBrush(Color.Red))
+                {
+                    graphics.Clear(Color.Transparent);
+                    graphics.FillRectangle(brush, 0, 0, 60, 30);
+                }
+                using (Bitmap normalized = CaptureService.NormalizeVirtualizedContent(raw, DisplayService.DpiAwarenessUnaware, 120, context))
+                {
+                    Check(normalized != null && normalized.Width == 100 && normalized.Height == 50, "mismatched unaware content falls back to heuristic");
+                    if (normalized != null) Check(normalized.GetPixel(90, 40).A > 0, "heuristic fallback fills physical bounds");
+                }
+            }
+            // Per-monitor target: explicit scale is 1, heuristic still handles a virtualized-looking image.
+            using (var raw = new Bitmap(100, 50, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics graphics = Graphics.FromImage(raw))
+                using (var brush = new SolidBrush(Color.Red))
+                {
+                    graphics.Clear(Color.Transparent);
+                    graphics.FillRectangle(brush, 0, 0, 60, 30);
+                }
+                using (Bitmap normalized = CaptureService.NormalizeVirtualizedContent(raw, DisplayService.DpiAwarenessPerMonitor, 144, context))
+                {
+                    Check(normalized != null && normalized.Width == 100 && normalized.Height == 50, "per-monitor content normalizes through heuristic");
+                }
+            }
         }
 
         private sealed class ChunkedStream : Stream

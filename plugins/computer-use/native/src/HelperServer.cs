@@ -59,17 +59,23 @@ namespace Crw.Cua
                 "captureBackends", Json.Map("wgc", wgc, "printWindow", true),
                 "uiaPatterns", Json.List("Invoke", "Toggle", "SelectionItem", "ExpandCollapse", "Value", "RangeValue", "ScrollItem"),
                 "inputForegroundOnly", true,
-                "metadata", Json.Map("aumid", true, "packageFamily", true, "ownerWindow", true));
+                "metadata", Json.Map("aumid", true, "packageFamily", true, "ownerWindow", true),
+                "dpiAwareness", "perMonitorV2");
         }
 
-        private static Dictionary<string, object> BuildEnvironment()
+        internal static Dictionary<string, object> BuildEnvironment()
         {
             int? rid = Integrity.HelperIntegrityRid();
+            Dictionary<string, object> display = DisplayService.EnvironmentSummary();
             return Json.Map(
                 "sessionId", Process.GetCurrentProcess().SessionId,
                 "integrity", Integrity.Label(rid),
                 "elevated", rid.HasValue && rid.Value >= 0x3000,
-                "interactiveDesktop", DesktopSession.IsInteractive());
+                "interactiveDesktop", DesktopSession.IsInteractive(),
+                "monitors", display["monitors"],
+                "primaryDpi", display["primaryDpi"],
+                "mixedDpi", display["mixedDpi"],
+                "monitorScales", display["monitorScales"]);
         }
 
         public int Run()

@@ -136,6 +136,8 @@ namespace Crw.Cua
             public IntPtr RootOwnerHwnd;
             public string Aumid;
             public string PackageFamilyName;
+            public uint Dpi;
+            public MonitorInfo Monitor;
         }
 
         public static Dictionary<string, object> ListWindows(WindowRegistry registry, RequestContext context)
@@ -184,6 +186,7 @@ namespace Crw.Cua
                     int separator = aumid.IndexOf('!');
                     if (separator > 0) packageFamily = aumid.Substring(0, separator);
                 }
+                MonitorInfo monitor = DisplayService.MonitorForWindow(hwnd);
                 listed.Add(new ListedWindow
                 {
                     Hwnd = hwnd,
@@ -199,7 +202,9 @@ namespace Crw.Cua
                     OwnerHwnd = NativeMethods.GetWindow(hwnd, NativeMethods.GW_OWNER),
                     RootOwnerHwnd = NativeMethods.GetWindow(hwnd, NativeMethods.GA_ROOTOWNER),
                     Aumid = string.IsNullOrWhiteSpace(aumid) ? null : aumid.Trim(),
-                    PackageFamilyName = string.IsNullOrWhiteSpace(packageFamily) ? null : packageFamily.Trim()
+                    PackageFamilyName = string.IsNullOrWhiteSpace(packageFamily) ? null : packageFamily.Trim(),
+                    Dpi = monitor != null ? monitor.Dpi : DisplayService.DpiForWindow(hwnd),
+                    Monitor = monitor
                 });
             }
 
@@ -231,7 +236,9 @@ namespace Crw.Cua
                     "maximized", window.Maximized,
                     "foreground", window.Foreground,
                     "elevated", window.Process.Elevated.HasValue ? (object)window.Process.Elevated.Value : null,
-                    "integrity", Integrity.Label(window.Process.IntegrityRid)
+                    "integrity", Integrity.Label(window.Process.IntegrityRid),
+                    "dpi", window.Dpi,
+                    "monitor", window.Monitor != null ? window.Monitor.ToJson() : null
                 ));
             }
             return Json.Map("windows", windows, "truncated", truncated);

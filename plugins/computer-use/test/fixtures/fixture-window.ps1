@@ -1,5 +1,10 @@
 param(
-  [string]$Title = 'CRW CUA Fixture'
+  [string]$Title = 'CRW CUA Fixture',
+  # Optional physical placement. Without these arguments the form keeps its
+  # original CenterScreen behaviour so existing tests are unaffected.
+  [int]$X = -2147483648,
+  [int]$Y = -2147483648,
+  [int]$MonitorIndex = -1
 )
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -10,6 +15,24 @@ $form.Text = $Title
 $form.Width = 460
 $form.Height = 300
 $form.StartPosition = 'CenterScreen'
+
+if ($MonitorIndex -ge 0) {
+  $screens = [System.Windows.Forms.Screen]::AllScreens
+  if ($MonitorIndex -lt $screens.Length) {
+    $area = $screens[$MonitorIndex].WorkingArea
+    $left = $area.Left + [int](($area.Width - $form.Width) / 2)
+    $top = $area.Top + [int](($area.Height - $form.Height) / 2)
+    $form.StartPosition = 'Manual'
+    $form.Location = New-Object System.Drawing.Point($left, $top)
+  }
+} elseif ($X -ne -2147483648 -or $Y -ne -2147483648) {
+  $left = 0
+  $top = 0
+  if ($X -ne -2147483648) { $left = $X }
+  if ($Y -ne -2147483648) { $top = $Y }
+  $form.StartPosition = 'Manual'
+  $form.Location = New-Object System.Drawing.Point($left, $top)
+}
 
 $nameBox = New-Object System.Windows.Forms.TextBox
 $nameBox.Name = 'NameBox'

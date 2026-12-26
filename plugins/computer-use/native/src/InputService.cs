@@ -71,9 +71,8 @@ namespace Crw.Cua
                     double.IsNaN(liveRect.X) || double.IsNaN(liveRect.Y) || double.IsNaN(liveRect.Width) || double.IsNaN(liveRect.Height) ||
                     double.IsInfinity(liveRect.X) || double.IsInfinity(liveRect.Y) || double.IsInfinity(liveRect.Width) || double.IsInfinity(liveRect.Height))
                     throw new NativeFailure("ELEMENT_NOT_CLICKABLE", "The element is offscreen or has no usable bounds; observe again or use a screenshot coordinate");
-                NativeMethods.POINT point;
-                point.X = (int)Math.Round(liveRect.X + liveRect.Width / 2);
-                point.Y = (int)Math.Round(liveRect.Y + liveRect.Height / 2);
+                NativeMethods.POINT point = UiaCoordinates.CenterPoint(
+                    liveRect.X, liveRect.Y, liveRect.Width, liveRect.Height, record.UiaScale);
                 int right = record.WindowLeft + record.WindowWidth;
                 int bottom = record.WindowTop + record.WindowHeight;
                 if (point.X < record.WindowLeft || point.X >= right || point.Y < record.WindowTop || point.Y >= bottom)
@@ -86,9 +85,7 @@ namespace Crw.Cua
             if (capture.WindowId != windowId)
                 throw new NativeFailure("STALE_SNAPSHOT", "The capture belongs to another window; take a screenshot of this window");
             WindowGeometry geometry = WindowGeometry.Capture(window.Hwnd);
-            if (geometry.Bounds.Left != capture.Bounds.Left || geometry.Bounds.Top != capture.Bounds.Top ||
-                geometry.Width != capture.WindowWidth || geometry.Height != capture.WindowHeight || geometry.Dpi != capture.Dpi)
-                throw new NativeFailure("WINDOW_CHANGED", "The window changed bounds or display scale since the screenshot; take a new screenshot");
+            WindowGeometry.RequireUnchanged(capture.ToGeometry(), geometry, GeometryContext.Screenshot);
             double x = Arg.Number(target, "x");
             double y = Arg.Number(target, "y");
             if (x < 0 || y < 0 || x >= capture.PixelWidth || y >= capture.PixelHeight)
@@ -461,13 +458,44 @@ namespace Crw.Cua
             throw new NativeFailure("ACTIVATION_FAILED", "Could not bring the target window to the foreground");
         }
 
+        // SendInput MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK takes dx/dy
+        // in [0, 65535] mapped linearly over the physical virtual-desktop rect,
+        // where 0 is the origin pixel and 65535 is the far-edge pixel
+        // (origin + size - 1). The kernel maps a normalized value n back with
+        // origin + floor(n * (size - 1) / 65535) (rounding yields the same
+        // pixel at realistic widths). Rounding the forward value can fall
+        // below the pixel's bucket and land one pixel short after truncation,
+        // so we take the ceiling: it is the smallest normalized value that maps
+        // back onto the requested pixel, and for size <= 32768 it still maps
+        // back exactly under rounding. Negative origins (monitors left of or
+        // above the primary) work because the offset is relative to origin.
         public static int NormalizeAbsolute(int coordinate, int origin, int size)
         {
             if (size <= 1) return 0;
-            double normalized = (coordinate - origin) * 65535.0 / (size - 1);
-            if (normalized <= 0) return 0;
-            if (normalized >= 65535) return 65535;
-            return (int)Math.Round(normalized);
+            long offset = (long)coordinate - origin;
+            if (offset <= 0) return 0;
+            if (offset >= size - 1) return 65535;
+            double normalized = offset * 65535.0 / (size - 1);
+            int value = (int)Math.Ceiling(normalized);
+            if (value < 0) return 0;
+            if (value > 65535) return 65535;
+            return value;
+        }
+
+        // Model of the kernel's normalized-to-pixel mapping, used by the
+        // self-test to prove NormalizeAbsolute round-trips every pixel.
+        public static int MapAbsoluteToPixel(int normalized, int origin, int size)
+        {
+            if (size <= 1) return origin;
+            if (normalized <= 0) return origin;
+            if (normalized >= 65535) return origin + size - 1;
+            return origin + (int)((long)normalized * (size - 1) / 65535);
+        }
+
+        public static bool IsPointInVirtualDesktop(int x, int y, int left, int top, int width, int height)
+        {
+            if (width <= 0 || height <= 0) return false;
+            return x >= left && x < left + width && y >= top && y < top + height;
         }
 
         private static bool IsForeground(IntPtr hwnd)
@@ -577,11 +605,9 @@ namespace Crw.Cua
 
         private static void ValidateScreenPoint(NativeMethods.POINT point)
         {
-            int left = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
-            int top = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
-            int width = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN);
-            int height = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN);
-            if (point.X < left || point.X >= left + width || point.Y < top || point.Y >= top + height)
+            NativeMethods.RECT desktop = DisplayService.VirtualDesktopRect();
+            if (!IsPointInVirtualDesktop(point.X, point.Y, desktop.Left, desktop.Top,
+                desktop.Right - desktop.Left, desktop.Bottom - desktop.Top))
                 throw new NativeFailure("INVALID_ARGUMENT", "point is outside the virtual desktop");
         }
 
@@ -602,10 +628,11 @@ namespace Crw.Cua
 
         private static NativeMethods.INPUT MoveEvent(int screenX, int screenY)
         {
-            int left = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
-            int top = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
-            int width = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN);
-            int height = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN);
+            NativeMethods.RECT desktop = DisplayService.VirtualDesktopRect();
+            int left = desktop.Left;
+            int top = desktop.Top;
+            int width = desktop.Right - desktop.Left;
+            int height = desktop.Bottom - desktop.Top;
             var input = new NativeMethods.INPUT { type = NativeMethods.INPUT_MOUSE };
             input.U.mi = new NativeMethods.MOUSEINPUT
             {
