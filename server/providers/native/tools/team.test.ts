@@ -309,6 +309,53 @@ describe('createTeamTools', () => {
     await expect(tool.run({ name: 'worker', permissionMode: 3 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
     await expect(tool.run({ name: 'worker', permissionMode: 'acceptEdits' }, CTX)).rejects.toBeInstanceOf(ToolInputError)
     await expect(tool.run({ name: 'worker', permissionMode: 'bogus' }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ name: 'worker', context: 'branch' }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    await expect(tool.run({ name: 'worker', context: 5 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+  })
+
+  it('team_spawn forwards context fresh/fork only when provided and maps TEAM_FORK_UNAVAILABLE', async () => {
+    const port = fakePort()
+    const tool = toolOf(port, 'team_spawn')
+    expect(tool.schema).toMatchObject({
+      properties: { context: { type: 'string', enum: ['fresh', 'fork'] } },
+      additionalProperties: false,
+    })
+    expect(tool.description).toContain('context')
+    expect(tool.description).toContain('fork')
+    expect(tool.guidance).toContain('context')
+
+    await tool.run({ name: 'worker', context: 'fork', prompt: 'audit' }, CTX)
+    expect(port.spawnMember).toHaveBeenLastCalledWith('lead-1', {
+      name: 'worker', context: 'fork', prompt: 'audit',
+    })
+    await tool.run({ name: 'worker', context: 'fresh' }, CTX)
+    expect(port.spawnMember).toHaveBeenLastCalledWith('lead-1', { name: 'worker', context: 'fresh' })
+
+    // Omitted context is NOT forwarded to the port.
+    vi.mocked(port.spawnMember).mockClear()
+    await tool.run({ name: 'worker' }, CTX)
+    expect(vi.mocked(port.spawnMember).mock.calls[0][1]).toEqual({ name: 'worker' })
+    expect(vi.mocked(port.spawnMember).mock.calls[0][1]).not.toHaveProperty('context')
+
+    // Invalid context is rejected before the port is called.
+    vi.mocked(port.spawnMember).mockClear()
+    await expect(tool.run({ name: 'worker', context: 'branch' }, CTX))
+      .rejects.toThrow('context must be "fresh" or "fork"')
+    await expect(tool.run({ name: 'worker', context: 5 }, CTX)).rejects.toBeInstanceOf(ToolInputError)
+    expect(port.spawnMember).not.toHaveBeenCalled()
+
+    const failing = fakePort({
+      spawnMember: vi.fn(async () => {
+        throw new TeamToolError('TEAM_FORK_UNAVAILABLE', 'the lead has no completed turn to fork from')
+      }),
+    })
+    const out = await toolOf(failing, 'team_spawn').run({ name: 'worker', context: 'fork' }, CTX)
+    expect(out).toEqual({
+      text: JSON.stringify({
+        error: { code: 'TEAM_FORK_UNAVAILABLE', message: 'the lead has no completed turn to fork from' },
+      }),
+      isError: true,
+    })
   })
 
   it('team_list_agents and team_send_message call the port', async () => {
@@ -1229,12 +1276,16 @@ describe('renderTeamPolicy', () => {
     expect(leadText).toContain('must not be broader than your own')
     expect(leadText).toContain('pins permissionMode')
     expect(leadText).toContain('approves or rejects on the Team page')
+    expect(leadText).toContain('`context`')
+    expect(leadText).toContain('`"fork"` inherits your completed conversation history')
+    expect(leadText).toContain('needs at least one completed turn and costs more tokens')
     expect(leadText).not.toContain('Auto-claim is ON')
     expect(leadText).not.toContain('Stale reminders are ON')
 
     const memberText = renderTeamPolicy(member)
     expect(memberText).toContain('You are teammate "worker"')
     expect(memberText).toContain('You cannot spawn more teammates')
+    expect(memberText).not.toContain('team_spawn')
     expect(memberText).toContain('cannot manage members')
     expect(memberText).toContain('shared team task board')
     expect(memberText).toContain('team_report')

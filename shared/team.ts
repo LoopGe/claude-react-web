@@ -527,6 +527,17 @@ export interface TeamMemberComposition {
   permissionMode?: TeamMemberPermissionMode
 }
 
+/** How a teammate's initial conversation context is seeded at spawn:
+ *  `fresh` (default) starts empty; `fork` inherits the lead's completed
+ *  conversation history up to now (requires at least one completed lead
+ *  turn; copies the whole completed history, not an earlier branch point). */
+export const TEAM_SPAWN_CONTEXTS = ['fresh', 'fork'] as const
+export type TeamSpawnContext = (typeof TEAM_SPAWN_CONTEXTS)[number]
+
+export function isTeamSpawnContext(value: unknown): value is TeamSpawnContext {
+  return typeof value === 'string' && (TEAM_SPAWN_CONTEXTS as readonly string[]).includes(value)
+}
+
 export interface TeamMemberSpawnInput extends TeamMemberComposition {
   name: string
   /** Initial task delivered to the new teammate as its first user message. */
@@ -536,6 +547,28 @@ export interface TeamMemberSpawnInput extends TeamMemberComposition {
    *  the member its own git worktree + branch cut from the lead's current
    *  workspace HEAD. */
   isolation?: TeamIsolationMode
+  /** Conversation context seed: `fresh` (default) starts empty; `fork`
+   *  inherits the lead's completed conversation history up to now. */
+  context?: TeamSpawnContext
+}
+
+/** Partial post-spawn member configuration edit (Team page). All fields are
+ *  optional, but at least one must be present; `null` resets the base value
+ *  (model → the lead's current model; effort → the model default; agent →
+ *  no persona). Validation mirrors the `team_spawn` composition rules. */
+export interface TeamMemberConfigPatch {
+  model?: string | null
+  effort?: ReasoningEffortId | null
+  agent?: string | null
+}
+
+/** Base configuration fields that changed after a member config edit. */
+export interface TeamMemberConfigChange {
+  model?: string
+  /** `null` means the explicit effort was cleared back to the model default. */
+  effort?: ReasoningEffortId | null
+  /** `null` means the agent persona was cleared. */
+  agent?: string | null
 }
 
 /** Lead-side member lifecycle actions: stop the current turn, sleep an idle
@@ -864,6 +897,8 @@ export type TeamErrorCode =
   | 'TEAM_ISOLATION_INVALID'
   | 'TEAM_ISOLATION_FAILED'
   | 'TEAM_MEMBER_CONFIG_INVALID'
+  | 'TEAM_MEMBER_CONFIG_APPLY_FAILED'
+  | 'TEAM_FORK_UNAVAILABLE'
   | 'TEAM_SETTINGS_INVALID'
   | 'TEAM_WORKTREE_INVALID'
   | 'TEAM_WORKTREE_UNAVAILABLE'
@@ -996,6 +1031,16 @@ export function formatTeamPermissionDecisionText(
  *  mode proposal for that member). */
 export function formatTeamPermissionModeChangeText(memberName: string, mode: TeamMemberPermissionMode): string {
   return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" permission mode was changed to ${mode} by the user; any pending permission-mode request for this teammate was superseded.`
+}
+
+/** Lead notice for a user member-config edit (Team page): lists the base
+ *  fields that changed; `null` effort/agent render as their reset target. */
+export function formatTeamMemberConfigChangeText(memberName: string, change: TeamMemberConfigChange): string {
+  const parts: string[] = []
+  if (change.model !== undefined) parts.push(`model → ${change.model}`)
+  if (change.effort !== undefined) parts.push(`effort → ${change.effort ?? 'model default'}`)
+  if (change.agent !== undefined) parts.push(`agent → ${change.agent ?? 'none'}`)
+  return `${TEAM_NOTICE_PREFIX}teammate "${memberName}" configuration was changed by the user (${parts.join(', ')}).`
 }
 
 /** A queued team delivery held in the TeamService inbox while its target is

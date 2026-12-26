@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  resolveTeamMemberConfigPatch,
   resolveTeamMemberSpawnConfig,
   type TeamMemberAgentDefinitionLike,
+  type TeamMemberConfigPatchContext,
   type TeamMemberSpawnConfigContext,
 } from './team-member-config.js'
 import { TeamError } from './team-service.js'
-import type { TeamMemberComposition } from '../shared/team.js'
+import type { TeamMemberComposition, TeamMemberConfigPatch } from '../shared/team.js'
 
 const PROFILE = {
   modelList: ['m-cheap', 'm-strong'] as readonly string[],
@@ -263,5 +265,175 @@ describe('resolveTeamMemberSpawnConfig', () => {
   it('rejects explicit agents when no agent store is mounted', () => {
     const ctx = makeCtx({ agentStore: undefined })
     expectInvalid(() => resolve({ agent: 'reviewer' }, ctx), 'agent "reviewer" is not defined')
+  })
+})
+
+function makePatchCtx(overrides: Partial<TeamMemberConfigPatchContext> = {}): TeamMemberConfigPatchContext {
+  return {
+    profile: PROFILE,
+    agentStore: {
+      get: (name) => AGENTS.get(name),
+      has: (name) => AGENTS.has(name),
+    },
+    current: { model: 'm-cheap', effortLevel: 'high' },
+    lead: { model: 'm-cheap' },
+    ...overrides,
+  }
+}
+
+function resolvePatch(patch: TeamMemberConfigPatch, ctx = makePatchCtx()) {
+  return resolveTeamMemberConfigPatch(patch, ctx)
+}
+
+describe('resolveTeamMemberConfigPatch', () => {
+  it('rejects an empty patch', () => {
+    expectInvalid(() => resolvePatch({}), 'config patch must include at least one of model, effort, or agent')
+  })
+
+  it('applies partial effort-only edits and validates the offered levels', () => {
+    const out = resolvePatch({ effort: 'low' })
+    expect(out).toMatchObject({
+      model: 'm-cheap', effortLevel: 'low', agent: undefined,
+      effective: { model: 'm-cheap', effortLevel: 'low' },
+      changed: { effort: 'low' },
+    })
+    const cleared = resolvePatch({ effort: null })
+    expect(cleared).toMatchObject({
+      effortLevel: undefined, changed: { effort: null },
+      effective: { model: 'm-cheap', effortLevel: undefined },
+    })
+
+    expectInvalid(() => resolvePatch({ effort: 'bogus id' }), 'effort must be a valid reasoning level id')
+    expectInvalid(
+      () => resolvePatch({ effort: 'max' }),
+      'model m-cheap does not offer reasoning level max',
+    )
+  })
+
+  it('changes models, clears inherited effort unless effort is given, and validates the model list', () => {
+    const dropped = resolvePatch({ model: 'm-strong' })
+    expect(dropped).toMatchObject({
+      model: 'm-strong', effortLevel: undefined,
+      changed: { model: 'm-strong', effort: null },
+      effective: { model: 'm-strong', effortLevel: undefined },
+    })
+    const explicit = resolvePatch({ model: 'm-strong', effort: 'max' })
+    expect(explicit).toMatchObject({
+      model: 'm-strong', effortLevel: 'max',
+      changed: { model: 'm-strong', effort: 'max' },
+      effective: { model: 'm-strong', effortLevel: 'max' },
+    })
+    const sameModelKeepsEffort = resolvePatch({ model: 'm-cheap' })
+    expect(sameModelKeepsEffort).toMatchObject({
+      model: 'm-cheap', effortLevel: 'high', changed: {},
+    })
+
+    expectInvalid(
+      () => resolvePatch({ model: 'm-other' }),
+      'model override "m-other" is not one of this session\'s available models (m-cheap, m-strong). Use the member\'s current model or one from the list.',
+    )
+    expectInvalid(() => resolvePatch({ model: '   ' }), 'model must be a non-empty string')
+  })
+
+  it('inherits the lead model when model is null (falling back to the profile default)', () => {
+    const ctx = makePatchCtx({
+      current: { model: 'm-strong', effortLevel: undefined },
+      lead: { model: 'm-cheap' },
+    })
+    const out = resolvePatch({ model: null }, ctx)
+    expect(out).toMatchObject({
+      model: 'm-cheap', effortLevel: undefined,
+      changed: { model: 'm-cheap' },
+      effective: { model: 'm-cheap', effortLevel: undefined },
+    })
+
+    const noLeadModel = makePatchCtx({
+      current: { model: 'm-strong' },
+      lead: {},
+    })
+    expect(resolvePatch({ model: null }, noLeadModel).model).toBe('m-cheap')
+  })
+
+  it('switches agents, validates enabled/unknown names and clears with null', () => {
+    const out = resolvePatch({ agent: 'scribe' })
+    expect(out).toMatchObject({
+      agent: 'scribe', changed: { agent: 'scribe' },
+      effective: { model: 'm-cheap', effortLevel: 'high' },
+    })
+    const cleared = resolvePatch({ agent: null }, makePatchCtx({
+      current: { model: 'm-cheap', effortLevel: 'high', agent: 'scribe' },
+    }))
+    expect(cleared).toMatchObject({ agent: undefined, changed: { agent: null } })
+    expectInvalid(() => resolvePatch({ agent: 'missing' }), 'agent "missing" is not defined')
+    expectInvalid(() => resolvePatch({ agent: 'disabled' }), 'agent "disabled" is disabled')
+    expectInvalid(() => resolvePatch({ agent: '   ' }), 'agent must be a non-empty string')
+    expectInvalid(() => resolvePatch({ agent: 42 as never }), 'agent must be a non-empty string')
+  })
+
+  it('rejects explicit overrides of fields pinned by the selected or current agent', () => {
+    expectInvalid(
+      () => resolvePatch({ agent: 'reviewer', model: 'm-cheap' }),
+      'agent "reviewer" pins model "m-strong"; omit model or use an agent preset without a model pin',
+    )
+    expectInvalid(
+      () => resolvePatch({ agent: 'reviewer', effort: 'high' }),
+      'agent "reviewer" pins effort "max"; omit effort or use an agent preset without an effort pin',
+    )
+    expectInvalid(
+      () => resolvePatch({ agent: 'reviewer', effort: null }),
+      'agent "reviewer" pins effort "max"; omit effort or use an agent preset without an effort pin',
+    )
+    // A currently-selected pinned agent also blocks edits to its pinned fields.
+    const pinnedCurrent = makePatchCtx({
+      current: { model: 'm-cheap', agent: 'reviewer' },
+    })
+    expectInvalid(
+      () => resolvePatch({ model: null }, pinnedCurrent),
+      'agent "reviewer" pins model "m-strong"; omit model or use an agent preset without a model pin',
+    )
+    expectInvalid(
+      () => resolvePatch({ effort: 'high' }, pinnedCurrent),
+      'agent "reviewer" pins effort "max"; omit effort or use an agent preset without an effort pin',
+    )
+  })
+
+  it('lets the agent preset pin the effective model/effort and validates effort against that model', () => {
+    const pinned = resolvePatch({ agent: 'reviewer' })
+    expect(pinned).toMatchObject({
+      model: 'm-cheap', effortLevel: 'high', agent: 'reviewer',
+      changed: { agent: 'reviewer' },
+      effective: { model: 'm-strong', effortLevel: 'max' },
+    })
+
+    // m-strong offers max even though the base model (m-cheap) does not.
+    const out = resolvePatch({ agent: 'strong-no-effort', effort: 'max' })
+    expect(out).toMatchObject({
+      agent: 'strong-no-effort', effortLevel: 'max',
+      changed: { agent: 'strong-no-effort', effort: 'max' },
+      effective: { model: 'm-strong', effortLevel: 'max' },
+    })
+    // The selected agent pins model "m-strong", so even an explicit null
+    // (inherit) model is refused.
+    expectInvalid(
+      () => resolvePatch({ agent: 'strong-no-effort', model: null }),
+      'agent "strong-no-effort" pins model "m-strong"; omit model or use an agent preset without a model pin',
+    )
+  })
+
+  it('returns an empty changed object when nothing differs', () => {
+    const ctx = makePatchCtx({
+      current: { model: 'm-cheap', effortLevel: 'high', agent: 'scribe' },
+    })
+    const out = resolvePatch({ model: 'm-cheap', effort: 'high', agent: 'scribe' }, ctx)
+    expect(out.changed).toEqual({})
+    expect(out).toMatchObject({
+      model: 'm-cheap', effortLevel: 'high', agent: 'scribe',
+      effective: { model: 'm-cheap', effortLevel: 'high' },
+    })
+  })
+
+  it('rejects malformed patch field types', () => {
+    expectInvalid(() => resolvePatch({ model: 42 as never }), 'model must be a non-empty string')
+    expectInvalid(() => resolvePatch({ effort: 42 as never }), 'effort must be a valid reasoning level id')
   })
 })

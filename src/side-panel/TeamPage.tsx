@@ -7,13 +7,14 @@
 // per mutation) with a REST seed on mount. Members are NOT part of the
 // snapshot: they are derived from SessionInfo.team on the sessions prop.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import type { SessionInfo } from '../types'
 import {
   TEAM_LEAD_NAME,
   TEAM_MEMBER_PERMISSION_MODES,
   isTeamMemberPermissionMode,
   isValidTeamMemberName,
+  type TeamMemberConfigPatch,
   type TeamMemberPermissionMode,
   type TeamMessage,
   type TeamReportOutcome,
@@ -34,10 +35,16 @@ import { formatFullTimestamp, formatRelativeFromMsLocalized } from '../utils/for
 import { useToast } from '../hooks/useToast'
 import { shortenModel, statusLabel, teamMemberDotModifier, type SessionDotStatus } from '../utils/session-status'
 import { permissionModeLabel } from '../components/permission-mode-display'
-import { reasoningEffortName } from '../../shared/model-capability'
+import {
+  reasoningEffortName,
+  resolveModelCapabilities,
+  type ReasoningEffortId,
+} from '../../shared/model-capability'
 import { canonicalModeForPreset, presetForMode } from '../../shared/permission-modes'
 import { TEAM_SHUTDOWN_REASON_MAX } from '../../shared/team'
 import { deriveTeamTaskStale, isTeamMemberActiveForStale, teamTaskOpenBlockers } from '../../shared/team'
+import { useModelOptions } from '../hooks/useModelOptions'
+import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { TeamWorktreesCard } from './TeamWorktreesCard'
@@ -94,6 +101,34 @@ function verificationDecisionLabel(t: TFunction<'chat'>, decision: TeamTaskVerif
   return decision === 'accepted'
     ? t('team.verificationAccepted')
     : t('team.verificationChangesRequested')
+}
+
+/** The single inline member panel open at a time (one per page, under that
+ *  member's row). */
+type MemberPanelKind = 'rename' | 'config' | 'permission' | 'shutdown' | 'remove'
+
+interface MemberPanel {
+  memberId: string
+  kind: MemberPanelKind
+}
+
+interface MemberConfigDraft {
+  /** '' = inherit the lead's current model (`model: null` on the wire). */
+  model: string
+  /** '' = model default / no explicit effort (`effort: null`). */
+  effort: string
+  /** '' = no persona (`agent: null`). */
+  agent: string
+}
+
+const EMPTY_CONFIG_DRAFT = (): MemberConfigDraft => ({ model: '', effort: '', agent: '' })
+
+function memberConfigDraft(member: SessionInfo): MemberConfigDraft {
+  return {
+    model: member.model ?? '',
+    effort: member.effortLevel ?? '',
+    agent: member.agent ?? '',
+  }
 }
 
 /** Canonical mode for a member's persisted permissionMode (legacy SDK modes
@@ -308,6 +343,10 @@ function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
       return t('team.error.isolationFailed', { error: detail })
     case 'TEAM_SETTINGS_INVALID':
       return t('team.error.settingsInvalid')
+    case 'TEAM_MEMBER_CONFIG_INVALID':
+      return t('team.error.memberConfigInvalid', { error: detail })
+    case 'TEAM_MEMBER_CONFIG_APPLY_FAILED':
+      return t('team.error.memberConfigApplyFailed', { error: detail })
     case 'TEAM_SHUTDOWN_INVALID':
       return t('team.error.shutdownInvalid')
     case 'TEAM_SHUTDOWN_NOT_FOUND':
@@ -464,25 +503,39 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [messageText, setMessageText] = useState('')
   const [messageSteer, setMessageSteer] = useState(false)
   const [memberMenu, setMemberMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null)
-  const [removeConfirmId, setRemoveConfirmId] = useState<string | null>(null)
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null)
   const [memberError, setMemberError] = useState<string | null>(null)
-  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [memberPanel, setMemberPanel] = useState<MemberPanel | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [renameError, setRenameError] = useState<string | null>(null)
-  const [shutdownTargetId, setShutdownTargetId] = useState<string | null>(null)
   const [shutdownReason, setShutdownReason] = useState('')
   const [shutdownError, setShutdownError] = useState<string | null>(null)
   const [disbandConfirmOpen, setDisbandConfirmOpen] = useState(false)
   const [disbandBusy, setDisbandBusy] = useState(false)
   const [disbandError, setDisbandError] = useState<string | null>(null)
-  const [permModeTargetId, setPermModeTargetId] = useState<string | null>(null)
   const [permModeDraft, setPermModeDraft] = useState<TeamMemberPermissionMode>('default')
   const [permModeError, setPermModeError] = useState<string | null>(null)
+  const [configDraft, setConfigDraft] = useState<MemberConfigDraft>(EMPTY_CONFIG_DRAFT)
+  const [configError, setConfigError] = useState<string | null>(null)
   // Wall clock for stale-badge ages, ticked once a minute while mounted.
   const [now, setNow] = useState(() => Date.now())
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const taskMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  /** Single owner of the inline member panel: closes the open panel and clears
+   *  every per-panel draft/error. Opening another panel (or another member's)
+   *  always goes through this first, so only one panel exists per page. */
+  const closeMemberPanels = useCallback(() => {
+    setMemberPanel(null)
+    setRenameDraft('')
+    setRenameError(null)
+    setShutdownReason('')
+    setShutdownError(null)
+    setPermModeDraft('default')
+    setPermModeError(null)
+    setConfigDraft(EMPTY_CONFIG_DRAFT())
+    setConfigError(null)
+  }, [])
 
   const members = useMemo(
     () =>
@@ -537,13 +590,10 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       if (!snap.enabled || snap.failure) {
         setTaskMenu(null)
         setDeleteConfirmId(null)
-        setShutdownTargetId(null)
-        setShutdownReason('')
-        setShutdownError(null)
+        setMemberMenu(null)
+        closeMemberPanels()
         setDisbandConfirmOpen(false)
         setDisbandError(null)
-        setPermModeTargetId(null)
-        setPermModeError(null)
       }
     })
     const release = hub.subscribeTeam(rootId)
@@ -565,7 +615,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       off()
       release()
     }
-  }, [hub, rootId, session.id])
+  }, [hub, rootId, session.id, closeMemberPanels])
 
   const maxSeq = teamMessageMaxSeq(snapshot)
   useEffect(() => {
@@ -592,13 +642,10 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       if (!res.team.enabled) {
         setTaskMenu(null)
         setDeleteConfirmId(null)
-        setShutdownTargetId(null)
-        setShutdownReason('')
-        setShutdownError(null)
+        setMemberMenu(null)
+        closeMemberPanels()
         setDisbandConfirmOpen(false)
         setDisbandError(null)
-        setPermModeTargetId(null)
-        setPermModeError(null)
       }
     } catch (err) {
       setError(t('team.toggleFailed', { error: err instanceof Error ? err.message : String(err) }))
@@ -643,6 +690,41 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     ? t('team.taskWriteScopesEnforced')
     : t('team.taskWriteScopes')
   const attention = useTeamAttention(rootId)
+
+  // Member configuration editor options: same model list / capability resolver
+  // as the composer picker, plus the enabled agent presets.
+  const modelOptions = useModelOptions('', memberPanel?.kind === 'config', session.profileId)
+  const { agents: agentDefinitions } = useAgentDefinitions()
+  const enabledAgentDefinitions = useMemo(
+    () => agentDefinitions.filter((def) => def.enabled),
+    [agentDefinitions],
+  )
+  const configAgentDef = configDraft.agent === ''
+    ? undefined
+    : agentDefinitions.find((def) => def.name === configDraft.agent)
+  // A selected agent preset that pins model / effort locks that field (the
+  // server remains authoritative and rejects conflicting explicit patches).
+  const configModelPinned = configAgentDef?.model !== undefined && configAgentDef.model !== ''
+  const configEffortPinned = typeof configAgentDef?.effort === 'string'
+    && configAgentDef.effort !== ''
+  const leadModelId = lead?.model ?? modelOptions.defaultModel ?? ''
+  const configEffectiveModel = configModelPinned && configAgentDef?.model
+    ? configAgentDef.model
+    : (configDraft.model !== '' ? configDraft.model : leadModelId)
+  const configEffortOptions = resolveModelCapabilities(
+    { modelCapabilities: modelOptions.modelCapabilities },
+    configEffectiveModel,
+  ).reasoning.efforts
+  const configEffortValue = configDraft.effort !== ''
+    && configEffortOptions.some((option) => option.id === configDraft.effort)
+    ? configDraft.effort
+    : ''
+  const configModelIds = useMemo(() => {
+    const ids = modelOptions.models.map((model) => model.id)
+    // Keep a legacy / off-list current model selectable so the prefill shows.
+    if (configDraft.model !== '' && !ids.includes(configDraft.model)) ids.push(configDraft.model)
+    return ids
+  }, [modelOptions.models, configDraft.model])
 
   // Unread = messages addressed to the lead newer than the browser-local read
   // watermark (same rule the attention store's unread counter uses).
@@ -992,12 +1074,22 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }
 
+  const openMemberPanel = (member: SessionInfo, kind: MemberPanelKind) => {
+    closeMemberPanels()
+    setMemberError(null)
+    if (kind === 'rename') setRenameDraft(member.team?.name ?? member.title ?? '')
+    if (kind === 'permission') setPermModeDraft(canonicalMemberMode(member.permissionMode))
+    if (kind === 'config') setConfigDraft(memberConfigDraft(member))
+    setMemberPanel({ memberId: member.id, kind })
+  }
+
   const removeMember = async (member: SessionInfo) => {
     if (memberBusyId !== null) return
     setMemberBusyId(member.id)
     setMemberError(null)
     try {
       await api.delete(`/sessions/${encodeURIComponent(member.id)}`)
+      closeMemberPanels()
     } catch (err) {
       const message = writeErrorMessage(t, err)
       setMemberError(message)
@@ -1008,20 +1100,6 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   }
 
   /* ── graceful shutdown + disband ─────────────────────────────────── */
-
-  const closeShutdownRequest = () => {
-    setShutdownTargetId(null)
-    setShutdownReason('')
-    setShutdownError(null)
-  }
-
-  const startShutdownRequest = (member: SessionInfo) => {
-    closePermissionMode()
-    setShutdownTargetId(member.id)
-    setShutdownReason('')
-    setShutdownError(null)
-    setMemberError(null)
-  }
 
   const submitShutdownRequest = async (member: SessionInfo) => {
     if (memberBusyId !== null) return
@@ -1034,7 +1112,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         reason ? { reason } : {},
       )
       if (res?.team) mergeTeam(res.team)
-      closeShutdownRequest()
+      closeMemberPanels()
       toast.success(t('team.shutdown.requestedToast', { name: teamMemberDisplayName(member) }))
     } catch (err) {
       setShutdownError(writeErrorMessage(t, err))
@@ -1055,10 +1133,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       if (res?.team) mergeTeam(res.team)
       else void refreshSnapshot()
       setDisbandConfirmOpen(false)
-      closeShutdownRequest()
-      setRenamingId(null)
-      setRenameError(null)
-      setRemoveConfirmId(null)
+      closeMemberPanels()
       setMemberMenu(null)
       toast.success(t('team.disband.success'))
     } catch (err) {
@@ -1070,21 +1145,6 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
 
   /* ── member permission mode ──────────────────────────────────────── */
 
-  const closePermissionMode = () => {
-    setPermModeTargetId(null)
-    setPermModeError(null)
-  }
-
-  const startPermissionMode = (member: SessionInfo) => {
-    closeShutdownRequest()
-    setRenamingId(null)
-    setRenameError(null)
-    setPermModeTargetId(member.id)
-    setPermModeDraft(canonicalMemberMode(member.permissionMode))
-    setPermModeError(null)
-    setMemberError(null)
-  }
-
   const commitPermissionMode = async (member: SessionInfo) => {
     if (memberBusyId !== null) return
     setMemberBusyId(member.id)
@@ -1095,7 +1155,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         { mode: permModeDraft },
       )
       if (res?.team) mergeTeam(res.team)
-      closePermissionMode()
+      closeMemberPanels()
       toast.success(t('team.permission.modeChangedToast', {
         name: teamMemberDisplayName(member),
         mode: permissionModeLabel(permModeDraft, tCommon),
@@ -1109,13 +1169,44 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     }
   }
 
-  const startRename = (member: SessionInfo) => {
-    closePermissionMode()
-    closeShutdownRequest()
-    setRenamingId(member.id)
-    setRenameDraft(member.team?.name ?? member.title ?? '')
-    setRenameError(null)
-    setMemberError(null)
+  /* ── member configuration (model / effort / agent) ───────────────── */
+
+  const commitMemberConfig = async (member: SessionInfo) => {
+    if (memberBusyId !== null) return
+    // Send ONLY the fields that differ from the member's current values.
+    const patch: TeamMemberConfigPatch = {}
+    if (configDraft.model !== (member.model ?? '')) {
+      patch.model = configDraft.model === '' ? null : configDraft.model
+    }
+    // An agent that pins effort rejects any explicit effort (even null) —
+    // omit it and let the pin win.
+    if (!configEffortPinned && configDraft.effort !== (member.effortLevel ?? '')) {
+      patch.effort = configDraft.effort === '' ? null : (configDraft.effort as ReasoningEffortId)
+    }
+    if (configDraft.agent !== (member.agent ?? '')) {
+      patch.agent = configDraft.agent === '' ? null : configDraft.agent
+    }
+    if (patch.model === undefined && patch.effort === undefined && patch.agent === undefined) {
+      closeMemberPanels()
+      return
+    }
+    setMemberBusyId(member.id)
+    setConfigError(null)
+    try {
+      const res = await api.patch<{ session?: SessionInfo; team: TeamSnapshot }>(
+        `/sessions/${encodeURIComponent(rootId)}/team/members/${encodeURIComponent(member.id)}/config`,
+        patch,
+      )
+      if (res?.team) mergeTeam(res.team)
+      closeMemberPanels()
+      toast.success(t('team.memberConfig.changedToast', { name: teamMemberDisplayName(member) }))
+    } catch (err) {
+      const message = writeErrorMessage(t, err)
+      setConfigError(message)
+      toast.error(message)
+    } finally {
+      setMemberBusyId(null)
+    }
   }
 
   const commitRename = async (member: SessionInfo) => {
@@ -1135,8 +1226,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       return
     }
     if (next === current) {
-      setRenamingId(null)
-      setRenameError(null)
+      closeMemberPanels()
       return
     }
     setMemberBusyId(member.id)
@@ -1148,8 +1238,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         { name: next },
       )
       mergeTeam(res.team)
-      setRenamingId(null)
-      setRenameDraft('')
+      closeMemberPanels()
     } catch (err) {
       const message = writeErrorMessage(t, err)
       setRenameError(message)
@@ -1162,17 +1251,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const openMemberMenu = (event: ReactMouseEvent<HTMLButtonElement>, member: SessionInfo) => {
     if (memberMenu?.sessionId === member.id) {
       setMemberMenu(null)
-      setRemoveConfirmId(null)
       return
     }
     const rect = event.currentTarget.getBoundingClientRect()
     menuTriggerRef.current = event.currentTarget
     setTaskMenu(null)
-    setRemoveConfirmId(null)
-    setRenamingId(null)
-    setRenameError(null)
-    closeShutdownRequest()
-    closePermissionMode()
+    closeMemberPanels()
     setMemberMenu({ sessionId: member.id, x: rect.right, y: rect.bottom + 4 })
   }
 
@@ -1180,10 +1264,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
 
   const buildMemberMenuItems = (member: SessionInfo): ContextMenuItem[] => {
     const items: ContextMenuItem[] = []
-    const close = () => {
-      setMemberMenu(null)
-      setRemoveConfirmId(null)
-    }
+    const close = () => setMemberMenu(null)
     if (member.running && member.working) {
       items.push({
         label: t('team.memberStop'),
@@ -1210,25 +1291,29 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     items.push({
       label: t('team.memberRename'),
       disabled: !canWrite,
-      onClick: canWrite ? () => { close(); startRename(member) } : undefined,
+      onClick: canWrite ? () => { close(); openMemberPanel(member, 'rename') } : undefined,
     })
-    const permModeDisabled = !canWrite || isMember || member.terminated
+    const panelDisabled = !canWrite || isMember || member.terminated
+    items.push({
+      label: t('team.memberConfig.menuItem'),
+      disabled: panelDisabled,
+      onClick: panelDisabled ? undefined : () => { close(); openMemberPanel(member, 'config') },
+    })
     items.push({
       label: t('team.permission.menuItem'),
-      disabled: permModeDisabled,
-      onClick: permModeDisabled ? undefined : () => { close(); startPermissionMode(member) },
+      disabled: panelDisabled,
+      onClick: panelDisabled ? undefined : () => { close(); openMemberPanel(member, 'permission') },
     })
-    const shutdownDisabled = !canWrite || isMember || member.terminated
     items.push({
       label: t('team.shutdown.menuItem'),
-      disabled: shutdownDisabled,
-      onClick: shutdownDisabled ? undefined : () => { close(); startShutdownRequest(member) },
+      disabled: panelDisabled,
+      onClick: panelDisabled ? undefined : () => { close(); openMemberPanel(member, 'shutdown') },
     })
     items.push({ label: '' })
     items.push({
       label: t('team.memberRemove'),
       danger: true,
-      onClick: () => setRemoveConfirmId(member.id),
+      onClick: () => { close(); openMemberPanel(member, 'remove') },
     })
     return items
   }
@@ -1914,49 +1999,11 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               const busy = memberBusyId === s.id
               const memberStats = formatMemberStats(s, statsById[s.id], t, locale)
               const shutdown = isMemberRow ? activeShutdowns.get(s.id) : undefined
-              if (renamingId === s.id) {
-                return (
-                  <li key={s.id} className="team-member-item">
-                    <div className="team-member-rename">
-                      <input
-                        className="input"
-                        aria-label={t('team.memberRenameLabel')}
-                        value={renameDraft}
-                        disabled={busy}
-                        onChange={(e) => setRenameDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            if (e.nativeEvent.isComposing) return
-                            e.preventDefault()
-                            void commitRename(s)
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault()
-                            setRenamingId(null)
-                            setRenameError(null)
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        disabled={busy}
-                        onClick={() => void commitRename(s)}
-                      >
-                        {t('team.save')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={busy}
-                        onClick={() => { setRenamingId(null); setRenameError(null) }}
-                      >
-                        {t('team.cancel')}
-                      </button>
-                    </div>
-                    {renameError && <p className="side-card-empty team-error team-member-error" role="alert">{renameError}</p>}
-                  </li>
-                )
-              }
+              // Only one inline member panel exists per page; it renders under
+              // its own member's row (a removed member has no row, so no panel).
+              const panel = memberPanel !== null && members.some((m) => m.id === memberPanel.memberId)
+                ? memberPanel
+                : null
               return (
                 <li key={s.id} className="team-member-item">
                   <div className="side-list-row team-member-row">
@@ -2030,31 +2077,130 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                       </span>
                     </div>
                   )}
-                  {isMemberRow && shutdownTargetId === s.id && (
-                    <div className="team-member-shutdown-form">
+                  {panel?.memberId === s.id && panel.kind === 'rename' && (
+                    <div className="team-member-panel team-member-rename">
                       <label className="team-field">
-                        <span>{t('team.shutdown.reasonLabel')}</span>
+                        <span>{t('team.memberRenameLabel')}</span>
                         <input
                           className="input"
-                          value={shutdownReason}
-                          placeholder={t('team.shutdown.reasonPlaceholder')}
+                          aria-label={t('team.memberRenameLabel')}
+                          value={renameDraft}
                           disabled={busy}
-                          maxLength={TEAM_SHUTDOWN_REASON_MAX}
-                          onChange={(e) => setShutdownReason(e.target.value)}
+                          onChange={(e) => setRenameDraft(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            if (e.key === 'Enter') {
+                              if (e.nativeEvent.isComposing) return
                               e.preventDefault()
-                              void submitShutdownRequest(s)
+                              void commitRename(s)
                             } else if (e.key === 'Escape') {
                               e.preventDefault()
-                              closeShutdownRequest()
+                              closeMemberPanels()
                             }
                           }}
                         />
                       </label>
-                      {shutdownError && (
+                      {renameError && (
+                        <p className="side-card-empty team-error team-member-error" role="alert">{renameError}</p>
+                      )}
+                      <div className="team-form-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={busy}
+                          onClick={() => void commitRename(s)}
+                        >
+                          {t('team.save')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={closeMemberPanels}
+                        >
+                          {t('team.cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {panel?.memberId === s.id && panel.kind === 'config' && (
+                    <div className="team-member-panel team-member-config-form">
+                      <span className="team-member-panel-title">
+                        {t('team.memberConfig.panelLabel', { name })}
+                      </span>
+                      <label className="team-field">
+                        <span>{t('team.memberConfig.modelLabel')}</span>
+                        <select
+                          className="input"
+                          value={configDraft.model}
+                          disabled={busy || configModelPinned}
+                          onChange={(e) => {
+                            const model = e.target.value
+                            // Changing the base model drops the explicit effort
+                            // (server rule) — reflect that in the draft, unless
+                            // the selected agent pins effort (the pin wins and an
+                            // explicit effort would be rejected).
+                            setConfigDraft((prev) => ({
+                              ...prev,
+                              model,
+                              effort: configEffortPinned || model === prev.model ? prev.effort : '',
+                            }))
+                          }}
+                        >
+                          <option value="">
+                            {leadModelId !== ''
+                              ? t('team.memberConfig.inheritLeadModel', { model: leadModelId })
+                              : t('team.memberConfig.inheritLead')}
+                          </option>
+                          {configModelIds.map((id) => (
+                            <option key={id} value={id}>
+                              {modelOptions.models.find((model) => model.id === id)?.displayName ?? id}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {configModelPinned && (
+                        <p className="side-card-empty">{t('team.memberConfig.pinnedHint')}</p>
+                      )}
+                      <label className="team-field">
+                        <span>{t('team.memberConfig.effortLabel')}</span>
+                        <select
+                          className="input"
+                          value={configEffortValue}
+                          disabled={busy || configEffortPinned}
+                          onChange={(e) => setConfigDraft((prev) => ({ ...prev, effort: e.target.value }))}
+                        >
+                          <option value="">{t('team.memberConfig.effortDefault')}</option>
+                          {configEffortOptions.map((option) => (
+                            <option key={option.id} value={option.id}>{option.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {configEffortPinned && (
+                        <p className="side-card-empty">{t('team.memberConfig.pinnedHint')}</p>
+                      )}
+                      <label className="team-field">
+                        <span>{t('team.memberConfig.agentLabel')}</span>
+                        <select
+                          className="input"
+                          value={configDraft.agent}
+                          disabled={busy}
+                          onChange={(e) => setConfigDraft((prev) => ({ ...prev, agent: e.target.value }))}
+                        >
+                          <option value="">{t('team.memberConfig.agentNone')}</option>
+                          {enabledAgentDefinitions.map((def) => (
+                            <option key={def.name} value={def.name}>
+                              {def.description ? `${def.name} — ${def.description}` : def.name}
+                            </option>
+                          ))}
+                          {configDraft.agent !== ''
+                            && !enabledAgentDefinitions.some((def) => def.name === configDraft.agent) && (
+                            <option value={configDraft.agent}>{configDraft.agent}</option>
+                          )}
+                        </select>
+                      </label>
+                      {configError && (
                         <p className="side-card-empty team-error team-member-error" role="alert">
-                          {shutdownError}
+                          {configError}
                         </p>
                       )}
                       <div className="team-form-actions">
@@ -2062,23 +2208,23 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                           type="button"
                           className="btn btn-sm btn-primary"
                           disabled={busy}
-                          onClick={() => void submitShutdownRequest(s)}
+                          onClick={() => void commitMemberConfig(s)}
                         >
-                          {t('team.shutdown.confirm')}
+                          {t('team.save')}
                         </button>
                         <button
                           type="button"
                           className="btn btn-sm"
                           disabled={busy}
-                          onClick={closeShutdownRequest}
+                          onClick={closeMemberPanels}
                         >
                           {t('team.cancel')}
                         </button>
                       </div>
                     </div>
                   )}
-                  {isMemberRow && permModeTargetId === s.id && (
-                    <div className="team-permission-form">
+                  {panel?.memberId === s.id && panel.kind === 'permission' && (
+                    <div className="team-member-panel team-permission-form">
                       <label className="team-field">
                         <span>{t('team.permission.panelLabel', { name })}</span>
                         <select
@@ -2115,15 +2261,62 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                           type="button"
                           className="btn btn-sm"
                           disabled={busy}
-                          onClick={closePermissionMode}
+                          onClick={closeMemberPanels}
                         >
                           {t('team.cancel')}
                         </button>
                       </div>
                     </div>
                   )}
-                  {removeConfirmId === s.id && (
-                    <div className="team-member-remove-confirm">
+                  {panel?.memberId === s.id && panel.kind === 'shutdown' && (
+                    <div className="team-member-panel team-member-shutdown-form">
+                      <label className="team-field">
+                        <span>{t('team.shutdown.reasonLabel')}</span>
+                        <input
+                          className="input"
+                          value={shutdownReason}
+                          placeholder={t('team.shutdown.reasonPlaceholder')}
+                          disabled={busy}
+                          maxLength={TEAM_SHUTDOWN_REASON_MAX}
+                          onChange={(e) => setShutdownReason(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                              e.preventDefault()
+                              void submitShutdownRequest(s)
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              closeMemberPanels()
+                            }
+                          }}
+                        />
+                      </label>
+                      {shutdownError && (
+                        <p className="side-card-empty team-error team-member-error" role="alert">
+                          {shutdownError}
+                        </p>
+                      )}
+                      <div className="team-form-actions">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={busy}
+                          onClick={() => void submitShutdownRequest(s)}
+                        >
+                          {t('team.shutdown.confirm')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={busy}
+                          onClick={closeMemberPanels}
+                        >
+                          {t('team.cancel')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {panel?.memberId === s.id && panel.kind === 'remove' && (
+                    <div className="team-member-panel team-member-remove-confirm">
                       <p className="side-card-empty">{t('team.memberRemoveConfirm', { name })}</p>
                       <p className="side-card-empty">{t('team.memberRemoveHint')}</p>
                       <div className="team-form-actions">
@@ -2131,7 +2324,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                           type="button"
                           className="btn btn-sm btn-primary"
                           disabled={busy}
-                          onClick={() => { setRemoveConfirmId(null); void removeMember(s) }}
+                          onClick={() => void removeMember(s)}
                         >
                           {t('team.memberRemoveConfirmAction')}
                         </button>
@@ -2139,7 +2332,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                           type="button"
                           className="btn btn-sm"
                           disabled={busy}
-                          onClick={() => setRemoveConfirmId(null)}
+                          onClick={closeMemberPanels}
                         >
                           {t('team.cancel')}
                         </button>

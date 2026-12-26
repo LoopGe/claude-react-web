@@ -120,6 +120,11 @@ export interface CreateSessionOptions {
   forwardSubagentText?: boolean
   resume?: string
   forkSession?: boolean
+  /** When forking, ignore the source log's agent selection / base snapshot and
+   *  apply this spawn's own composition (`agent`/model/permissionMode/effort)
+   *  instead. Used by team member forks so the lead's composition does not
+   *  override the member's resolved config. */
+  forkFreshAgentSelection?: boolean
   /** When forking (forkSession + resume), truncate the fork's loaded history
    *  to (and including) this assistant message uuid. Without it the CLI
    *  doesn't know where to cut and the fork subprocess hangs. SDK option. */

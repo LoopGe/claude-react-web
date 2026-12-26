@@ -4,6 +4,7 @@ import {
   formatTaskAutoClaimText,
   formatTeamDeliveryBatch,
   formatTeamDeliveryBlockText,
+  formatTeamMemberConfigChangeText,
   formatTeamPermissionDecisionText,
   formatTeamPermissionModeChangeText,
   formatTeamStaleTasksNoticeText,
@@ -254,5 +255,35 @@ describe('permission collaboration contract helpers', () => {
     ])
     expect(formatTeamDeliveryBlockText(parsed![0]!)).toBe(approved)
     expect(formatTeamDeliveryBlockText(parsed![2]!)).toBe(changed)
+  })
+})
+
+describe('member config change notice', () => {
+  it('formats model, effort (including null) and agent (including null) changes', () => {
+    expect(formatTeamMemberConfigChangeText('worker', { model: 'm-strong' }))
+      .toBe('Team notice: teammate "worker" configuration was changed by the user (model → m-strong).')
+    expect(formatTeamMemberConfigChangeText('worker', { effort: null }))
+      .toBe('Team notice: teammate "worker" configuration was changed by the user (effort → model default).')
+    expect(formatTeamMemberConfigChangeText('worker', { agent: null }))
+      .toBe('Team notice: teammate "worker" configuration was changed by the user (agent → none).')
+    expect(formatTeamMemberConfigChangeText('worker', {
+      model: 'm-strong', effort: 'max', agent: 'reviewer',
+    })).toBe(
+      'Team notice: teammate "worker" configuration was changed by the user (model → m-strong, effort → max, agent → reviewer).',
+    )
+  })
+
+  it('round-trips the config change notice through the batch parser', () => {
+    const notice = formatTeamMemberConfigChangeText('worker', { model: 'm-strong', effort: null, agent: 'scribe' })
+    const batch = formatTeamDeliveryBatch([
+      { kind: 'notice', from: 'worker', text: notice },
+      { kind: 'message', from: 'lead', text: 'got it' },
+    ], 'ab12cd34')
+    const parsed = parseTeamDeliveryBatch(batch)
+    expect(parsed).toEqual([
+      { kind: 'notice', from: 'worker', body: notice.slice('Team notice: '.length) },
+      { kind: 'message', from: 'lead', body: 'got it' },
+    ])
+    expect(formatTeamDeliveryBlockText(parsed![0]!)).toBe(notice)
   })
 })

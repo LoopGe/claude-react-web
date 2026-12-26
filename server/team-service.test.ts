@@ -33,6 +33,7 @@ import {
   formatTaskChangesRequestedText,
   formatTeamApprovalNoticeText,
   formatTeamMessageText,
+  formatTeamMemberConfigChangeText,
   formatTeamNoticeText,
   formatTeamPermissionDecisionText,
   formatTeamPermissionModeChangeText,
@@ -43,7 +44,10 @@ import {
   parseTeamDeliveryBatch,
   type TeamErrorCode,
   type TeamMemberComposition,
+  type TeamMemberConfigChange,
+  type TeamMemberConfigPatch,
   type TeamMemberPermissionMode,
+  type TeamSpawnContext,
   type TeamPermissionRequest,
   type TeamShutdownRequest,
   type TeamWorktreeDiscardResult,
@@ -54,7 +58,13 @@ import {
 class FakeTeamHost implements TeamHost {
   readonly sessions = new Map<string, TeamHostSessionState>()
   readonly deliveries: TeamDeliveryRequest[] = []
-  readonly created: Array<{ rootId: string; name: string; isolation?: string; sessionId: string } & TeamMemberComposition> = []
+  readonly created: Array<{
+    rootId: string
+    name: string
+    isolation?: string
+    context?: TeamSpawnContext
+    sessionId: string
+  } & TeamMemberComposition> = []
   readonly deleted: string[] = []
   readonly renamed: Array<{ sessionId: string; name: string }> = []
   readonly interrupted: string[] = []
@@ -93,7 +103,7 @@ class FakeTeamHost implements TeamHost {
   }
 
   async createMember(
-    input: { rootId: string; name: string; isolation?: 'shared' | 'worktree' } & TeamMemberComposition,
+    input: { rootId: string; name: string; isolation?: 'shared' | 'worktree'; context?: TeamSpawnContext } & TeamMemberComposition,
   ): Promise<{ sessionId: string }> {
     const sessionId = `member-${this.nextId++}`
     this.created.push({ ...input, sessionId })
@@ -278,6 +288,17 @@ class FakeTeamHost implements TeamHost {
       const current = state.additionalDirectories ?? []
       if (!current.includes(path)) state.additionalDirectories = [...current, path]
     }
+  }
+
+  // Member config edit stubs (Phase C-4).
+  readonly memberConfigCalls: Array<{ memberId: string; patch: TeamMemberConfigPatch }> = []
+  memberConfigResult: TeamMemberConfigChange = {}
+  memberConfigError?: Error
+
+  async updateMemberConfig(memberId: string, patch: TeamMemberConfigPatch): Promise<TeamMemberConfigChange> {
+    this.memberConfigCalls.push({ memberId, patch })
+    if (this.memberConfigError) throw this.memberConfigError
+    return this.memberConfigResult
   }
 }
 
@@ -515,6 +536,29 @@ describe('TeamService', () => {
       await expectCode(service.spawnMember(LEAD, { name: 'wt', isolation: 'remote' as never }), 'TEAM_ISOLATION_INVALID', 400)
       const res = await service.spawnMember(LEAD, { name: 'wt', isolation: 'worktree' })
       expect(host.created.at(-1)).toMatchObject({ rootId: ROOT, name: 'wt', isolation: 'worktree', sessionId: res.sessionId })
+    })
+
+    it('validates and forwards the spawn context', async () => {
+      await expectCode(
+        service.spawnMember(LEAD, { name: 'bad-context', context: 'branch' } as never),
+        'TEAM_MEMBER_CONFIG_INVALID',
+        400,
+      )
+      expect(host.created.some((entry) => entry.name === 'bad-context')).toBe(false)
+
+      const res = await service.spawnMember(LEAD, { name: 'forked', context: 'fork' })
+      expect(host.created.at(-1)).toMatchObject({
+        rootId: ROOT,
+        name: 'forked',
+        isolation: 'shared',
+        context: 'fork',
+        sessionId: res.sessionId,
+      })
+      await service.spawnMember(LEAD, { name: 'fresh-one', context: 'fresh' })
+      expect(host.created.at(-1)).toMatchObject({ name: 'fresh-one', context: 'fresh' })
+      await service.spawnMember(LEAD, { name: 'default-one' })
+      expect(host.created.at(-1)?.context).toBeUndefined()
+      expect(host.created.at(-1)).not.toHaveProperty('context')
     })
 
     it('forwards composition overrides to the host without inventing defaults', async () => {
@@ -4290,6 +4334,111 @@ describe('TeamService', () => {
       expect((await service.snapshotForSession(LEAD)).messages.at(-1)).toMatchObject({
         delivered: false, error: 'offline',
       })
+    })
+  })
+
+  describe('member configuration edit (C-4)', () => {
+    it('validates lead-only access, member existence and target state', async () => {
+      await expectCode(service.setMemberConfig(WORKER, WORKER, { model: 'm-strong' }), 'TEAM_LEAD_REQUIRED', 403)
+      await expectCode(service.setMemberConfig(LEAD, 'missing-member', { model: 'm-strong' }), 'TEAM_MEMBER_NOT_FOUND', 404)
+      host.sessions.get(WORKER)!.terminated = true
+      await expectCode(service.setMemberConfig(LEAD, WORKER, { model: 'm-strong' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.terminated = false
+      host.sessions.get(WORKER)!.hostedElsewhere = true
+      await expectCode(service.setMemberConfig(LEAD, WORKER, { model: 'm-strong' }), 'TEAM_TARGET_UNAVAILABLE', 409)
+      host.sessions.get(WORKER)!.hostedElsewhere = false
+      host.sessions.get(LEAD)!.teamMode = false
+      await expectCode(service.setMemberConfig(LEAD, WORKER, { model: 'm-strong' }), 'TEAM_DISABLED', 409)
+      host.sessions.get(LEAD)!.teamMode = true
+      expect(host.memberConfigCalls).toEqual([])
+      expect(host.deliveries).toEqual([])
+    })
+
+    it('forwards the patch, sends one lead notice outside the lock, and never touches team records', async () => {
+      const change: TeamMemberConfigChange = { model: 'm-strong', effort: null, agent: 'reviewer' }
+      host.memberConfigResult = change
+      const before = (await store.read(ROOT))!
+      const originalRunExclusive = service.runExclusive.bind(service)
+      let depth = 0
+      let applyDepth: number | undefined
+      let deliveryDepth: number | undefined
+      const runSpy = vi.spyOn(service, 'runExclusive').mockImplementation((rootId, fn) =>
+        originalRunExclusive(rootId, async () => {
+          depth += 1
+          try {
+            return await fn()
+          } finally {
+            depth -= 1
+          }
+        }),
+      )
+      const originalUpdate = host.updateMemberConfig.bind(host)
+      const hostSpy = vi.spyOn(host, 'updateMemberConfig').mockImplementation(async (memberId, patch) => {
+        applyDepth = depth
+        return originalUpdate(memberId, patch)
+      })
+      host.deliverHook = async (input) => {
+        if (input.sessionId === ROOT && input.origin.kind === 'team-notice' && input.origin.from === 'worker') {
+          deliveryDepth = depth
+        }
+      }
+      try {
+        await service.setMemberConfig(LEAD, WORKER, { model: 'm-strong', effort: null, agent: 'reviewer' })
+      } finally {
+        runSpy.mockRestore()
+        hostSpy.mockRestore()
+        host.deliverHook = undefined
+      }
+
+      expect(applyDepth).toBe(1)
+      expect(deliveryDepth).toBe(0)
+      expect(host.memberConfigCalls).toEqual([{
+        memberId: WORKER,
+        patch: { model: 'm-strong', effort: null, agent: 'reviewer' },
+      }])
+      const text = formatTeamMemberConfigChangeText('worker', change)
+      expect(host.deliveries).toEqual([expect.objectContaining({
+        sessionId: LEAD, text, origin: { kind: 'team-notice', from: 'worker' },
+      })])
+      const after = (await store.read(ROOT))!
+      expect(after.tasks).toEqual(before.tasks)
+      expect(after.permissionRequests).toBeUndefined()
+      expect(after.shutdownRequests).toBeUndefined()
+      expect(after.messages).toHaveLength(before.messages.length + 1)
+      expect(after.messages.at(-1)).toMatchObject({
+        kind: 'notice', from: 'worker', to: TEAM_LEAD_NAME, text, delivered: true,
+      })
+    })
+
+    it('sends no notice and writes nothing when the host reports no change', async () => {
+      host.memberConfigResult = {}
+      const before = (await store.read(ROOT))!.rev
+      await service.setMemberConfig(LEAD, WORKER, { model: 'm-strong' })
+      expect(host.memberConfigCalls).toEqual([{ memberId: WORKER, patch: { model: 'm-strong' } }])
+      expect(host.deliveries).toEqual([])
+      expect((await store.read(ROOT))!.rev).toBe(before)
+      expect((await service.snapshotForSession(LEAD)).messages).toEqual([])
+    })
+
+    it('propagates host validation and apply errors without notifying', async () => {
+      host.memberConfigError = new TeamError('TEAM_MEMBER_CONFIG_INVALID', 'model override bad', 400)
+      await expectCode(service.setMemberConfig(LEAD, WORKER, { model: 'bad' }), 'TEAM_MEMBER_CONFIG_INVALID', 400)
+      host.memberConfigError = new TeamError('TEAM_MEMBER_CONFIG_APPLY_FAILED', 'failed to update', 409)
+      await expectCode(service.setMemberConfig(LEAD, WORKER, { model: 'm-strong' }), 'TEAM_MEMBER_CONFIG_APPLY_FAILED', 409)
+      expect(host.deliveries).toEqual([])
+      expect((await service.snapshotForSession(LEAD)).messages).toEqual([])
+    })
+
+    it('does not fail the edit when the lead notice cannot be delivered', async () => {
+      host.memberConfigResult = { model: 'm-strong' }
+      host.deliveryResult = { ok: false, error: 'lead offline' }
+      try {
+        await expect(service.setMemberConfig(LEAD, WORKER, { model: 'm-strong' })).resolves.toBeUndefined()
+      } finally {
+        host.deliveryResult = { ok: true }
+      }
+      const after = await service.snapshotForSession(LEAD)
+      expect(after.messages.at(-1)).toMatchObject({ delivered: false, error: 'lead offline' })
     })
   })
 

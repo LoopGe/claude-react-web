@@ -31,8 +31,9 @@ import { SessionManager } from './session-manager.js'
 import { SessionStore } from './persistence.js'
 import { McpConfigStore } from './mcp-config.js'
 import { buildSessionRouter } from './routes/sessions.js'
-import { createErrorHandler } from './errors.js'
+import { HttpError, createErrorHandler } from './errors.js'
 import { TeamError, type TeamHost } from './team-service.js'
+import { encodeCwd } from './subagent-watcher.js'
 import type { TeamToolPort } from './providers/team-port.js'
 import {
   parseTeamDeliveryBatch,
@@ -1639,6 +1640,251 @@ describe('SessionManager Agent Team lifecycle', () => {
     expect(proposed).toMatchObject({ permissionMode: 'auto', state: 'pending' })
   }, 40_000)
 
+  it('edits a live member configuration through the REST route (model, effort, agent)', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'claude-sonnet-4-6', effort: 'low' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    expect(sm.get(sessionId).model).toBe('claude-sonnet-4-6')
+    expect(sm.get(sessionId).effortLevel).toBe('low')
+    const modeBefore = sm.get(sessionId).permissionMode
+    const handle = mockHandles[1]
+    const configUrl = `/sessions/${lead.id}/team/members/${sessionId}/config`
+    const sendConfig = (body: unknown) => app.request(configUrl, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+
+    // Model change only → inherited explicit effort is dropped.
+    const modelRes = await sendConfig({ model: 'claude-opus-4-7' })
+    expect(modelRes.status).toBe(200)
+    expect(await modelRes.json()).toMatchObject({
+      session: { id: sessionId, model: 'claude-opus-4-7' },
+      team: { rootId: lead.id },
+    })
+    expect(sm.get(sessionId).model).toBe('claude-opus-4-7')
+    expect(sm.get(sessionId).effortLevel).toBeUndefined()
+    expect(handle.setModel).toHaveBeenCalledWith('claude-opus-4-7')
+    expect(handle.applyFlagSettings).toHaveBeenCalledWith({ effortLevel: null })
+    // Lead, permission mode and member name are untouched.
+    expect(sm.get(lead.id).model).toBe('claude-sonnet-4-6')
+    expect(sm.get(sessionId).permissionMode).toBe(modeBefore)
+    expect(store.get(sessionId)?.teamName).toBe('worker')
+
+    // Effort-only edit.
+    const effortRes = await sendConfig({ effort: 'xhigh' })
+    expect(effortRes.status).toBe(200)
+    expect(sm.get(sessionId).effortLevel).toBe('xhigh')
+    expect(handle.applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: 'xhigh' })
+
+    // Agent edit.
+    const agentRes = await sendConfig({ agent: 'scribe' })
+    expect(agentRes.status).toBe(200)
+    expect(sm.get(sessionId).agent).toBe('scribe')
+    expect(handle.applyFlagSettings).toHaveBeenLastCalledWith({ agent: 'scribe' })
+
+    // Combined all-three edit: model + explicit effort + agent cleared.
+    const allRes = await sendConfig({ model: 'claude-sonnet-4-6', effort: 'low', agent: null })
+    expect(allRes.status).toBe(200)
+    expect(sm.get(sessionId)).toMatchObject({ model: 'claude-sonnet-4-6', effortLevel: 'low' })
+    expect(sm.get(sessionId).agent).toBeUndefined()
+    expect(handle.setModel).toHaveBeenLastCalledWith('claude-sonnet-4-6')
+    expect(handle.applyFlagSettings).toHaveBeenCalledWith({ agent: null })
+    expect(handle.applyFlagSettings).toHaveBeenLastCalledWith({ effortLevel: 'low' })
+
+    const configNotices = async () => (await sm.getTeamSnapshot(lead.id)).messages.filter(
+      (message) => message.kind === 'notice' && message.from === 'worker'
+        && message.text.includes('configuration was changed by the user'),
+    )
+    const notices = await configNotices()
+    expect(notices).toHaveLength(4)
+    expect(notices[0]!.text).toContain('(model → claude-opus-4-7, effort → model default)')
+    expect(notices[1]!.text).toContain('(effort → xhigh)')
+    expect(notices[2]!.text).toContain('(agent → scribe)')
+    expect(notices[3]!.text).toContain('(model → claude-sonnet-4-6, effort → low, agent → none)')
+    expect(await waitFor(() => historyText(sm, lead.id).includes('configuration was changed by the user'))).toBe(true)
+
+    // A no-op edit sends no additional notice.
+    const noop = await sendConfig({ model: 'claude-sonnet-4-6' })
+    expect(noop.status).toBe(200)
+    expect(await configNotices()).toHaveLength(4)
+
+    // Permission mode, member name and the task board were never touched.
+    expect(sm.get(sessionId).permissionMode).toBe(modeBefore)
+    expect(store.get(sessionId)?.teamName).toBe('worker')
+    expect((await sm.getTeamSnapshot(lead.id)).tasks).toEqual([])
+  }, 40_000)
+
+  it('validates member configuration edits and target state through REST', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'claude-sonnet-4-6' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const pinned = await sm.spawnTeamMember(lead.id, { name: 'rev', agent: 'reviewer' })
+    const otherLead = await sm.create({ cwd: dir, model: 'claude-sonnet-4-6' })
+    await sm.setTeamMode(otherLead.id, true)
+    const otherWorker = await sm.spawnTeamMember(otherLead.id, { name: 'outsider' })
+    const send = (memberId: string, body: unknown) => app.request(
+      `/sessions/${lead.id}/team/members/${memberId}/config`,
+      { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+    )
+
+    for (const [target, body, pattern] of [
+      [sessionId, { effort: 'xhigh' }, /does not offer reasoning level xhigh/],
+      [sessionId, { effort: 'bad id' }, /valid reasoning level id/],
+      [sessionId, { agent: 'disabled' }, /is disabled/],
+      [sessionId, { agent: 'missing' }, /is not defined/],
+      [pinned.sessionId, { model: 'claude-sonnet-4-6' }, /pins model/],
+      [pinned.sessionId, { effort: 'high' }, /pins effort/],
+    ] as const) {
+      const res = await send(target, body)
+      expect(res.status).toBe(400)
+      const json = await res.json() as { code: string; error: string }
+      expect(json.code).toBe('TEAM_MEMBER_CONFIG_INVALID')
+      expect(json.error).toMatch(pattern)
+    }
+
+    for (const body of [
+      {},
+      { model: '' },
+      { model: 5 },
+      { effort: 5 },
+      { agent: '' },
+      { agent: 5 },
+      { model: 'claude-opus-4-7', extra: 1 },
+    ]) {
+      const res = await send(sessionId, body)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID' })
+    }
+
+    const unknown = await send('missing-member', { model: 'claude-opus-4-7' })
+    expect(unknown.status).toBe(404)
+    expect(await unknown.json()).toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
+    const crossTeam = await send(otherWorker.sessionId, { model: 'claude-opus-4-7' })
+    expect(crossTeam.status).toBe(404)
+    expect(await crossTeam.json()).toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
+
+    // Terminated / hosted-elsewhere targets are refused.
+    await sm.unload(sessionId)
+    store.patch(sessionId, { terminated: true })
+    const terminated = await send(sessionId, { model: 'claude-opus-4-7' })
+    expect(terminated.status).toBe(409)
+    expect(await terminated.json()).toMatchObject({ code: 'TEAM_TARGET_UNAVAILABLE' })
+    store.patch(sessionId, { terminated: false })
+    provider.heldElsewhere.add(sessionId)
+    const held = await send(sessionId, { model: 'claude-opus-4-7' })
+    expect(held.status).toBe(409)
+    expect(await held.json()).toMatchObject({ code: 'TEAM_TARGET_UNAVAILABLE' })
+    provider.heldElsewhere.delete(sessionId)
+  }, 40_000)
+
+  it('edits a dormant member configuration by patching stored meta', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'claude-sonnet-4-6' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    await sm.unload(sessionId)
+    expect(liveSessionsOf(sm).has(sessionId)).toBe(false)
+    const send = (body: unknown) => app.request(
+      `/sessions/${lead.id}/team/members/${sessionId}/config`,
+      { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+    )
+
+    const set = await send({ model: 'claude-opus-4-7', effort: 'max', agent: 'scribe' })
+    expect(set.status).toBe(200)
+    expect(await set.json()).toMatchObject({
+      session: { id: sessionId, model: 'claude-opus-4-7', effortLevel: 'max', agent: 'scribe' },
+      team: { rootId: lead.id },
+    })
+    expect(store.get(sessionId)).toMatchObject({
+      model: 'claude-opus-4-7', effortLevel: 'max', agent: 'scribe',
+    })
+
+    const cleared = await send({ model: null, effort: null, agent: null })
+    expect(cleared.status).toBe(200)
+    expect(await cleared.json()).toMatchObject({ session: { id: sessionId, model: 'claude-sonnet-4-6' } })
+    expect(sm.get(sessionId).model).toBe('claude-sonnet-4-6')
+    expect(sm.get(sessionId).effortLevel).toBeUndefined()
+    expect(sm.get(sessionId).agent).toBeUndefined()
+    expect(sm.get(lead.id).model).toBe('claude-sonnet-4-6')
+
+    const notices = (await sm.getTeamSnapshot(lead.id)).messages.filter(
+      (message) => message.kind === 'notice' && message.from === 'worker'
+        && message.text.includes('configuration was changed by the user'),
+    )
+    expect(notices).toHaveLength(2)
+    expect(notices[0]!.text).toContain('(model → claude-opus-4-7, effort → max, agent → scribe)')
+    expect(notices[1]!.text).toContain(
+      '(model → claude-sonnet-4-6, effort → model default, agent → none)',
+    )
+  }, 40_000)
+
+  it('rolls back already-applied live config fields when a later setter fails', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'claude-sonnet-4-6' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
+    const setAgentSpy = vi.spyOn(sm, 'setAgent')
+    const setModelSpy = vi.spyOn(sm, 'setModel').mockRejectedValueOnce(new Error('model switch exploded'))
+    let agentCalls: unknown[] = []
+    let res: Response
+    try {
+      res = await app.request(`/sessions/${lead.id}/team/members/${sessionId}/config`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ agent: 'scribe', model: 'claude-opus-4-7' }),
+      })
+      agentCalls = setAgentSpy.mock.calls.map((call) => call[1])
+    } finally {
+      setAgentSpy.mockRestore()
+      setModelSpy.mockRestore()
+    }
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: 'TEAM_MEMBER_CONFIG_APPLY_FAILED' })
+    // setAgent applied 'scribe', then setModel threw; rollback restores the agent.
+    expect(agentCalls).toEqual(['scribe', null])
+    expect(sm.get(sessionId).agent).toBeUndefined()
+    expect(sm.get(sessionId).model).toBe('claude-sonnet-4-6')
+    const notices = (await sm.getTeamSnapshot(lead.id)).messages.filter(
+      (message) => message.kind === 'notice' && message.from === 'worker'
+        && message.text.includes('configuration was changed'),
+    )
+    expect(notices).toHaveLength(0)
+  }, 40_000)
+
+  it('rolls back a partially applied model switch when setModel throws after switching', async () => {
+    const app = routerApp(sm)
+    const lead = await sm.create({ cwd: dir, model: 'claude-sonnet-4-6' })
+    await sm.setTeamMode(lead.id, true)
+    const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker', model: 'claude-opus-4-7' })
+    expect(sm.get(sessionId).model).toBe('claude-opus-4-7')
+    const live = liveSessionOf(sm, sessionId)
+    const originalSetModel = sm.setModel.bind(sm)
+    let first = true
+    const spy = vi.spyOn(sm, 'setModel').mockImplementation(async (id, model, effort) => {
+      if (first) {
+        first = false
+        // Simulate the model landing before the effort apply/persist throws.
+        ;(live.meta as { model?: string }).model = 'claude-sonnet-4-6'
+        throw new Error('effort apply failed')
+      }
+      return originalSetModel(id, model, effort)
+    })
+    let res: Response
+    try {
+      res = await app.request(`/sessions/${lead.id}/team/members/${sessionId}/config`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'claude-sonnet-4-6', effort: 'low' }),
+      })
+    } finally {
+      spy.mockRestore()
+    }
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: 'TEAM_MEMBER_CONFIG_APPLY_FAILED' })
+    // The attempted (partially-applied) model step was rolled back to prev.
+    expect(sm.get(sessionId).model).toBe('claude-opus-4-7')
+  }, 40_000)
+
   it('refuses delivery to a dormant team target held by another host', async () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     await sm.setTeamMode(lead.id, true)
@@ -1707,6 +1953,205 @@ describe('SessionManager Agent Team lifecycle', () => {
     // Main repo stayed where it was.
     expect(git(repo, ['rev-parse', 'HEAD'])).toBe(mainHead)
   }, 20_000)
+
+  it('spawns a forked teammate that inherits the lead completed history', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'claude-sonnet-4-6' })
+    await sm.setTeamMode(lead.id, true)
+    await sm.send(lead.id, 'Explain the migration plan')
+    mockHandles[0].emit({
+      type: 'assistant', uuid: 'a-lead-1', parent_tool_use_id: null,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'LEAD_ANSWER_PREFIX' }] },
+    })
+    mockHandles[0].emit({
+      type: 'result', subtype: 'success', uuid: 'res-lead-1', session_id: lead.id,
+      num_turns: 1, result: 'LEAD_ANSWER_PREFIX', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => Boolean(store.get(lead.id)?.lastTurnAt))).toBe(true)
+    const leadInfoBefore = sm.get(lead.id)
+
+    // The fake provider's history reader looks under CLAUDE_CONFIG_DIR; give
+    // the lead a persisted JSONL log so preseedForkTranscript composes it.
+    const prevConfigDir = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = dir
+    const projectDir = join(dir, 'projects', encodeCwd(dir))
+    mkdirSync(projectDir, { recursive: true })
+    writeFileSync(join(projectDir, `${lead.id}.jsonl`), [
+      JSON.stringify({
+        type: 'user', uuid: 'u-lead-1', sessionId: lead.id, parent_tool_use_id: null,
+        message: { role: 'user', content: 'Explain the migration plan' },
+      }),
+      JSON.stringify({
+        type: 'assistant', uuid: 'a-lead-1', sessionId: lead.id, parent_tool_use_id: null,
+        message: { role: 'assistant', content: [{ type: 'text', text: 'LEAD_ANSWER_PREFIX' }] },
+      }),
+      '',
+    ].join('\n'))
+
+    try {
+      const forked = await sm.spawnTeamMember(lead.id, {
+        name: 'forked', context: 'fork', prompt: 'Continue from here',
+      })
+      const memberId = forked.sessionId
+      expect(memberId).not.toBe(lead.id)
+      expect(store.get(memberId)).toMatchObject({
+        teamRootId: lead.id, teamName: 'forked', teamParentId: lead.id,
+      })
+      expect(store.get(memberId)?.teamMode).toBeUndefined()
+      expect(sm.get(memberId).team).toMatchObject({
+        rootId: lead.id, name: 'forked', role: 'member', enabled: true,
+      })
+      expect(sm.get(lead.id)).toMatchObject({ model: leadInfoBefore.model, team: leadInfoBefore.team })
+
+      // The member handle forks the lead log (resume=lead + forkSession pin).
+      const forkHandle = mockHandles.at(-1)!
+      expect(forkHandle.options.resume).toBe(lead.id)
+      expect(forkHandle.options.forkSession).toBe(true)
+      expect((forkHandle.options as unknown as { forkFreshAgentSelection?: boolean }).forkFreshAgentSelection)
+        .toBe(true)
+      expect((forkHandle.options as unknown as { resumeSessionAt?: string }).resumeSessionAt).toBe('a-lead-1')
+      expect(forkHandle.options.sessionId).toBe(memberId)
+      expect(mockHandles).toHaveLength(2)
+
+      // The member transcript carries the lead's completed history prefix + prompt.
+      expect(await waitFor(() => historyText(sm, memberId).includes('LEAD_ANSWER_PREFIX'))).toBe(true)
+      expect(historyText(sm, memberId)).toContain('Explain the migration plan')
+      expect(await waitFor(() => teamFrames(sm, memberId).some(
+        (frame) => frame.content === 'Team message from lead:\nContinue from here',
+      ))).toBe(true)
+
+      // team_spawn runs inside the lead's own turn: the fork cuts at the last
+      // completed anchor and never copies the in-progress turn.
+      await sm.send(lead.id, 'follow-up in progress')
+      mockHandles[0].emit({
+        type: 'assistant', uuid: 'a-lead-2', parent_tool_use_id: null,
+        message: { role: 'assistant', content: [{ type: 'text', text: 'LEAD_PARTIAL' }] },
+      })
+      const second = await sm.spawnTeamMember(lead.id, { name: 'forked2', context: 'fork' })
+      const secondHandle = mockHandles.at(-1)!
+      expect((secondHandle.options as unknown as { resumeSessionAt?: string }).resumeSessionAt).toBe('a-lead-1')
+      expect((secondHandle.options as unknown as { forkFreshAgentSelection?: boolean }).forkFreshAgentSelection)
+        .toBe(true)
+      expect(second.sessionId).not.toBe(memberId)
+      mockHandles[0].emit({
+        type: 'result', subtype: 'success', uuid: 'res-lead-2', session_id: lead.id,
+        num_turns: 1, result: 'LEAD_PARTIAL', is_error: false,
+        usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+      })
+    } finally {
+      if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = prevConfigDir
+    }
+  }, 40_000)
+
+  it('refuses a fork spawn without a completed lead turn or with an unavailable transcript', async () => {
+    const lead = await sm.create({ cwd: dir, model: 'claude-sonnet-4-6' })
+    await sm.setTeamMode(lead.id, true)
+    await expect(sm.spawnTeamMember(lead.id, { name: 'forked', context: 'fork' }))
+      .rejects.toMatchObject({
+        code: 'TEAM_FORK_UNAVAILABLE',
+        status: 409,
+        message: expect.stringContaining('no completed turns'),
+      })
+    expect(mockHandles).toHaveLength(1)
+    expect(store.list().filter((meta) => meta.teamParentId === lead.id)).toHaveLength(0)
+
+    await sm.send(lead.id, 'hello')
+    mockHandles[0].emit({
+      type: 'assistant', uuid: 'a-lead-refuse', parent_tool_use_id: null,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
+    })
+    mockHandles[0].emit({
+      type: 'result', subtype: 'success', uuid: 'res-lead', session_id: lead.id,
+      num_turns: 1, result: 'done', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => Boolean(store.get(lead.id)?.lastTurnAt))).toBe(true)
+    const transcriptStore = transcriptOf(sm).transcriptStores.get(lead.id)!
+
+    transcriptStore.degraded = true
+    await expect(sm.spawnTeamMember(lead.id, { name: 'forked', context: 'fork' }))
+      .rejects.toMatchObject({ code: 'TEAM_FORK_UNAVAILABLE', status: 409 })
+    transcriptStore.degraded = false
+
+    transcriptStore.rebuildAdmissionPending = true
+    await expect(sm.spawnTeamMember(lead.id, { name: 'forked', context: 'fork' }))
+      .rejects.toMatchObject({ code: 'TEAM_FORK_UNAVAILABLE', status: 409 })
+    transcriptStore.rebuildAdmissionPending = false
+
+    expect(mockHandles).toHaveLength(1)
+    expect(store.list().filter((meta) => meta.teamParentId === lead.id)).toHaveLength(0)
+  }, 40_000)
+
+  it('maps a missing fork source or preseed admission error to TEAM_FORK_UNAVAILABLE and cleans up', async () => {
+    const repo = join(dir, 'repo')
+    seedGitRepo(repo)
+    const lead = await sm.create({ cwd: repo, model: 'claude-sonnet-4-6' })
+    await sm.setTeamMode(lead.id, true)
+    await sm.send(lead.id, 'hello')
+    mockHandles[0].emit({
+      type: 'assistant', uuid: 'a-lead-refuse', parent_tool_use_id: null,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
+    })
+    mockHandles[0].emit({
+      type: 'result', subtype: 'success', uuid: 'res-lead', session_id: lead.id,
+      num_turns: 1, result: 'done', is_error: false,
+      usage: { input_tokens: 1, iterations: [] }, modelUsage: {},
+    })
+    expect(await waitFor(() => Boolean(store.get(lead.id)?.lastTurnAt))).toBe(true)
+
+    const handlesBefore = mockHandles.length
+    const spawnSpy = vi.spyOn(sm as unknown as { spawn: (...args: unknown[]) => unknown }, 'spawn')
+      .mockImplementationOnce(() => {
+        const err = new Error('no session log to fork from at /tmp/missing.jsonl')
+        err.name = 'NativeSessionStorageError'
+        Object.assign(err, { kind: 'missing' })
+        throw err
+      })
+    try {
+      await expect(sm.spawnTeamMember(lead.id, {
+        name: 'forked', isolation: 'worktree', context: 'fork',
+      })).rejects.toMatchObject({
+        code: 'TEAM_FORK_UNAVAILABLE',
+        status: 409,
+        message: expect.stringContaining('no session log to fork from'),
+      })
+    } finally {
+      spawnSpy.mockRestore()
+    }
+    expect(mockHandles).toHaveLength(handlesBefore)
+    expect(store.list().filter((meta) => meta.teamParentId === lead.id)).toHaveLength(0)
+    const worktreesDir = join(dir, 'worktrees')
+    expect(existsSync(worktreesDir) ? readdirSync(worktreesDir) : []).toEqual([])
+    expect(git(repo, ['worktree', 'list', '--porcelain'])).not.toContain('worktrees')
+    expect(git(repo, ['branch', '--list', 'crw/*'])).toContain('crw/')
+
+    // A thrown HttpError from the transcript preseed maps to FORK_UNAVAILABLE too.
+    const coordinator = transcriptOf(sm) as unknown as {
+      preseedForkTranscript: (...args: unknown[]) => Promise<unknown>
+    }
+    const preseedSpy = vi.spyOn(coordinator, 'preseedForkTranscript')
+      .mockRejectedValueOnce(new HttpError(423, 'transcript-degraded'))
+    try {
+      await expect(sm.spawnTeamMember(lead.id, { name: 'forked-two', context: 'fork' }))
+        .rejects.toMatchObject({ code: 'TEAM_FORK_UNAVAILABLE', status: 409 })
+    } finally {
+      preseedSpy.mockRestore()
+    }
+    expect(mockHandles).toHaveLength(handlesBefore)
+
+    // Unrelated spawn errors are not masked as TEAM_FORK_UNAVAILABLE.
+    const otherSpy = vi.spyOn(sm as unknown as { spawn: (...args: unknown[]) => unknown }, 'spawn')
+      .mockImplementationOnce(() => { throw new Error('spawn boom') })
+    try {
+      await expect(sm.spawnTeamMember(lead.id, { name: 'forked-three', context: 'fork' }))
+        .rejects.toThrow('spawn boom')
+    } finally {
+      otherSpy.mockRestore()
+    }
+    expect(mockHandles).toHaveLength(handlesBefore)
+    expect(store.list().filter((meta) => meta.teamParentId === lead.id)).toHaveLength(0)
+  }, 40_000)
 
   it('cleans up the provisioned worktree when spawn fails (branch kept)', async () => {
     const repo = join(dir, 'repo')

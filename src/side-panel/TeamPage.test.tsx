@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { SessionInfo } from '../types'
 import type { TeamSnapshot } from '../../shared/team'
 import type { SessionStats } from '../../shared/session-stats'
@@ -27,8 +27,42 @@ const mocks = vi.hoisted(() => {
   return { hub, api }
 })
 
+const configHooks = vi.hoisted(() => ({
+  modelOptions: {
+    models: [
+      { id: 'm-lead' },
+      { id: 'm-strong', displayName: 'Strong' },
+      { id: 'm-cheap' },
+    ],
+    recents: [],
+    defaultModel: 'm-lead',
+    modelCapabilities: {
+      'm-lead': { reasoningEfforts: { low: 'low', high: 'high' } },
+      'm-strong': { reasoningEfforts: { high: 'high', max: 'max' } },
+      'm-cheap': { reasoningEfforts: { low: 'low', medium: 'medium' } },
+    },
+  },
+  agents: [] as Array<{
+    name: string
+    enabled: boolean
+    description: string
+    model?: string
+    effort?: string | number
+  }>,
+}))
+
 vi.mock('../hooks/useWsHub', () => ({ useWsHub: () => mocks.hub }))
 vi.mock('../hooks/useApi', () => ({ api: mocks.api }))
+vi.mock('../hooks/useModelOptions', () => ({ useModelOptions: () => configHooks.modelOptions }))
+vi.mock('../hooks/useAgentDefinitions', () => ({
+  useAgentDefinitions: () => ({
+    agents: configHooks.agents,
+    error: null,
+    refresh: vi.fn(),
+    toggleEnabled: vi.fn(),
+    remove: vi.fn(),
+  }),
+}))
 
 import { TeamPage } from './TeamPage'
 
@@ -66,6 +100,7 @@ beforeEach(() => {
   mocks.api.post.mockReset()
   mocks.api.patch.mockReset()
   mocks.api.delete.mockReset()
+  configHooks.agents = []
   localStorage.clear()
 })
 
@@ -2128,6 +2163,8 @@ describe('TeamPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Actions for gone' }))
     const goneItem = await screen.findByRole('menuitem', { name: 'Change permission mode' }) as HTMLButtonElement
     expect(goneItem.disabled).toBe(true)
+    const goneConfig = await screen.findByRole('menuitem', { name: 'Change configuration' }) as HTMLButtonElement
+    expect(goneConfig.disabled).toBe(true)
     leadView.unmount()
 
     mocks.api.get.mockReset()
@@ -2137,6 +2174,8 @@ describe('TeamPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
     const memberItem = await screen.findByRole('menuitem', { name: 'Change permission mode' }) as HTMLButtonElement
     expect(memberItem.disabled).toBe(true)
+    const memberConfigItem = await screen.findByRole('menuitem', { name: 'Change configuration' }) as HTMLButtonElement
+    expect(memberConfigItem.disabled).toBe(true)
   })
 
   it('shows localized errors when changing a member permission mode fails', async () => {
@@ -2249,5 +2288,490 @@ describe('TeamPage', () => {
       {},
     ))
     await waitFor(() => expect(screen.queryByText('Set permission mode to Ask when needed')).toBeNull())
+  })
+
+  function memberRow(name: string): HTMLElement {
+    const li = screen.getByRole('button', { name: `Open ${name}` }).closest('li')
+    if (!li) throw new Error(`no member row for ${name}`)
+    return li as HTMLElement
+  }
+
+  it('renders rename as an inline panel and submits on Enter or closes on Escape', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockResolvedValue({
+      session: { ...worker, title: 'renamed', team: { ...worker.team!, name: 'renamed' } },
+      team: { ...initial, rev: 2 },
+    })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    const input = await screen.findByLabelText('Teammate name') as HTMLInputElement
+    // The member row stays visible alongside the inline panel.
+    expect(within(memberRow('worker')).getByRole('button', { name: 'Open worker' })).toBeTruthy()
+    expect(input.value).toBe('worker')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByLabelText('Teammate name')).toBeNull()
+    expect(mocks.api.patch).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    const next = await screen.findByLabelText('Teammate name')
+    fireEvent.change(next, { target: { value: 'renamed' } })
+    fireEvent.keyDown(next, { key: 'Enter' })
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1',
+      { name: 'renamed' },
+    ))
+    await waitFor(() => expect(screen.queryByLabelText('Teammate name')).toBeNull())
+  })
+
+  it('keeps exactly one member panel open across kinds and members', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const closer = session({
+      id: 'member-2',
+      title: 'closer',
+      team: { rootId: 'lead-1', name: 'closer', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker, closer]} />)
+    await screen.findByRole('button', { name: 'Open worker' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    expect(within(memberRow('worker')).getByLabelText('Model')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Request shutdown' }))
+    expect(within(memberRow('worker')).getByLabelText('Reason (optional)')).toBeTruthy()
+    expect(screen.queryByLabelText('Model')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change permission mode' }))
+    expect(within(memberRow('worker')).getByLabelText('Permission mode for worker')).toBeTruthy()
+    expect(screen.queryByLabelText('Reason (optional)')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove teammate' }))
+    expect(within(memberRow('worker')).getByText('Remove worker?')).toBeTruthy()
+    expect(screen.queryByLabelText('Permission mode for worker')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    expect(within(memberRow('worker')).getByLabelText('Teammate name')).toBeTruthy()
+    expect(screen.queryByText('Remove worker?')).toBeNull()
+
+    // Opening a panel on another member closes the first member's panel.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for closer' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    expect(within(memberRow('closer')).getByLabelText('Model')).toBeTruthy()
+    expect(screen.queryByLabelText('Teammate name')).toBeNull()
+  })
+
+  it('closes member panels on disband, removal, disabled snapshots and member disappearance', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const wrap = (ui: Parameters<typeof renderPage>[0]) => <ToastProvider>{ui}</ToastProvider>
+
+    // Disband clears the open panel.
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.post.mockResolvedValue({
+      session: { ...lead, team: undefined },
+      team: { ...EMPTY, enabled: false, rev: 5 },
+    })
+    const first = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
+    expect(await screen.findByLabelText('Teammate name')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Disband team' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disband' }))
+    expect(await screen.findByRole('button', { name: 'Enable Team mode' })).toBeTruthy()
+    expect(screen.queryByLabelText('Teammate name')).toBeNull()
+    first.unmount()
+
+    // A snapshot flipping disabled/failed clears the open panel.
+    mocks.api.get.mockReset()
+    mocks.api.post.mockReset()
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    const second = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    expect(await screen.findByLabelText('Model')).toBeTruthy()
+    act(() => {
+      mocks.hub.emit({
+        kind: 'team-snapshot',
+        rootId: 'lead-1',
+        rev: 2,
+        enabled: false,
+        writeScopesMode: 'advisory',
+        autoClaim: false,
+        staleReminders: false,
+        tasks: [],
+        messages: [],
+      })
+    })
+    await waitFor(() => expect(screen.queryByLabelText('Model')).toBeNull())
+    second.unmount()
+
+    // Removing the member closes its panel after success.
+    mocks.api.get.mockReset()
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.delete.mockResolvedValue({})
+    const third = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove teammate' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm remove' }))
+    await waitFor(() => expect(mocks.api.delete).toHaveBeenCalledWith('/sessions/member-1'))
+    await waitFor(() => expect(screen.queryByText('Remove worker?')).toBeNull())
+    third.unmount()
+
+    // The member disappearing from sessions leaves no panel behind.
+    mocks.api.get.mockReset()
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    const fourth = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    expect(await screen.findByLabelText('Model')).toBeTruthy()
+    fourth.rerender(wrap(<TeamPage session={lead} sessions={[lead]} />))
+    expect(screen.queryByLabelText('Model')).toBeNull()
+    fourth.unmount()
+  })
+
+  it('prefills the configuration panel from the member and falls back to inherit/default/none', async () => {
+    configHooks.agents = [
+      { name: 'reviewer', enabled: true, description: 'Reviews code' },
+      { name: 'disabled-agent', enabled: false, description: 'Hidden' },
+    ]
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      model: 'm-lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      model: 'm-strong',
+      effortLevel: 'high',
+      agent: 'reviewer',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const plain = session({
+      id: 'member-2',
+      title: 'plain',
+      team: { rootId: 'lead-1', name: 'plain', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const legacy = session({
+      id: 'member-3',
+      title: 'legacy',
+      model: 'm-legacy',
+      team: { rootId: 'lead-1', name: 'legacy', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker, plain, legacy]} />)
+    await screen.findByRole('button', { name: 'Open worker' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    const workerRow = memberRow('worker')
+    expect(within(workerRow).getByText('Configuration for worker')).toBeTruthy()
+    const model = within(workerRow).getByLabelText('Model') as HTMLSelectElement
+    expect(model.value).toBe('m-strong')
+    expect([...model.options].map((option) => option.value)).toEqual(['', 'm-lead', 'm-strong', 'm-cheap'])
+    expect(model.options[0].textContent).toBe('Inherit lead (m-lead)')
+    const effort = within(workerRow).getByLabelText('Reasoning effort') as HTMLSelectElement
+    expect(effort.value).toBe('high')
+    expect([...effort.options].map((option) => option.value)).toEqual(['', 'high', 'max'])
+    const agent = within(workerRow).getByLabelText('Agent') as HTMLSelectElement
+    expect(agent.value).toBe('reviewer')
+    // Disabled agent definitions are not offered.
+    expect([...agent.options].map((option) => option.value)).toEqual(['', 'reviewer'])
+
+    // Empty values fall back to inherit / model default / none.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for plain' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    const plainRow = memberRow('plain')
+    expect((within(plainRow).getByLabelText('Model') as HTMLSelectElement).value).toBe('')
+    expect((within(plainRow).getByLabelText('Reasoning effort') as HTMLSelectElement).value).toBe('')
+    expect((within(plainRow).getByLabelText('Agent') as HTMLSelectElement).value).toBe('')
+
+    // An off-list legacy model is preserved as a selected option.
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for legacy' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    const legacyModel = within(memberRow('legacy')).getByLabelText('Model') as HTMLSelectElement
+    expect(legacyModel.value).toBe('m-legacy')
+    expect([...legacyModel.options].map((option) => option.value)).toContain('m-legacy')
+  })
+
+  it('patches only changed member configuration fields and merges the returned snapshot', async () => {
+    configHooks.agents = [
+      { name: 'reviewer', enabled: true, description: 'Reviews code' },
+      { name: 'scribe', enabled: true, description: 'Writes notes' },
+    ]
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      model: 'm-lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      model: 'm-strong',
+      effortLevel: 'high',
+      agent: 'reviewer',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    const msg = {
+      seq: 1, kind: 'message' as const, from: 'lead', to: 'worker', text: 'Config saved', createdAt: 1, delivered: true,
+    }
+    mocks.api.get.mockResolvedValue(initial)
+    mocks.api.patch.mockResolvedValue({ session: worker, team: { ...initial, rev: 2, messages: [msg] } })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    fireEvent.change(within(memberRow('worker')).getByLabelText('Model'), { target: { value: 'm-cheap' } })
+    fireEvent.change(within(memberRow('worker')).getByLabelText('Reasoning effort'), { target: { value: 'medium' } })
+    fireEvent.click(within(memberRow('worker')).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1/config',
+      { model: 'm-cheap', effort: 'medium' },
+    ))
+    expect(mocks.api.patch).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('Config saved')).toBeTruthy()
+    expect(screen.queryByLabelText('Model')).toBeNull()
+  })
+
+  it('sends nulls for cleared fields, supports agent-only changes, and skips no-op saves', async () => {
+    configHooks.agents = [
+      { name: 'reviewer', enabled: true, description: 'Reviews code' },
+      { name: 'scribe', enabled: true, description: 'Writes notes' },
+    ]
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      model: 'm-lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const initial: TeamSnapshot = { ...EMPTY, enabled: true, rev: 1 }
+    mocks.api.get.mockResolvedValue(initial)
+
+    // Effort clear → null (model unchanged).
+    const effortWorker = session({
+      id: 'member-1',
+      title: 'worker',
+      model: 'm-strong',
+      effortLevel: 'high',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.patch.mockResolvedValueOnce({ session: effortWorker, team: { ...initial, rev: 2 } })
+    const a = renderPage(<TeamPage session={lead} sessions={[lead, effortWorker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    fireEvent.change(within(memberRow('worker')).getByLabelText('Reasoning effort'), { target: { value: '' } })
+    fireEvent.click(within(memberRow('worker')).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1/config',
+      { effort: null },
+    ))
+    a.unmount()
+
+    // Model inherit → null; changing the base model also clears the explicit
+    // effort draft (server rule), so effort: null rides the same patch.
+    mocks.api.patch.mockReset()
+    mocks.api.patch.mockResolvedValueOnce({ session: effortWorker, team: { ...initial, rev: 2 } })
+    const b = renderPage(<TeamPage session={lead} sessions={[lead, effortWorker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    fireEvent.change(within(memberRow('worker')).getByLabelText('Model'), { target: { value: '' } })
+    fireEvent.click(within(memberRow('worker')).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1/config',
+      { model: null, effort: null },
+    ))
+    b.unmount()
+
+    // Agent-only change (reviewer → scribe).
+    const agentWorker = session({
+      id: 'member-1',
+      title: 'worker',
+      agent: 'reviewer',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.patch.mockReset()
+    mocks.api.patch.mockResolvedValueOnce({ session: agentWorker, team: { ...initial, rev: 2 } })
+    const c = renderPage(<TeamPage session={lead} sessions={[lead, agentWorker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    fireEvent.change(within(memberRow('worker')).getByLabelText('Agent'), { target: { value: 'scribe' } })
+    fireEvent.click(within(memberRow('worker')).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1/config',
+      { agent: 'scribe' },
+    ))
+    c.unmount()
+
+    // Agent clear → null.
+    mocks.api.patch.mockReset()
+    mocks.api.patch.mockResolvedValueOnce({ session: agentWorker, team: { ...initial, rev: 2 } })
+    const d = renderPage(<TeamPage session={lead} sessions={[lead, agentWorker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    fireEvent.change(within(memberRow('worker')).getByLabelText('Agent'), { target: { value: '' } })
+    fireEvent.click(within(memberRow('worker')).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1/config',
+      { agent: null },
+    ))
+    d.unmount()
+
+    // No change → panel closes without a PATCH.
+    mocks.api.patch.mockReset()
+    const e = renderPage(<TeamPage session={lead} sessions={[lead, agentWorker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    fireEvent.click(within(memberRow('worker')).getByRole('button', { name: 'Save' }))
+    expect(screen.queryByLabelText('Model')).toBeNull()
+    expect(mocks.api.patch).not.toHaveBeenCalled()
+    e.unmount()
+  })
+
+  it('shows localized errors when saving the member configuration fails', async () => {
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      model: 'm-lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.patch.mockRejectedValueOnce(Object.assign(new Error('model "m-x" is not available'), {
+      code: 'TEAM_MEMBER_CONFIG_INVALID',
+      status: 400,
+    }))
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    fireEvent.change(within(memberRow('worker')).getByLabelText('Model'), { target: { value: 'm-cheap' } })
+    fireEvent.click(within(memberRow('worker')).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      'Invalid member configuration: model "m-x" is not available',
+    )
+    expect(screen.getByLabelText('Model')).toBeTruthy()
+
+    mocks.api.patch.mockRejectedValueOnce(Object.assign(new Error('rollback failed'), {
+      code: 'TEAM_MEMBER_CONFIG_APPLY_FAILED',
+      status: 409,
+    }))
+    fireEvent.click(within(memberRow('worker')).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Could not apply the member configuration: rollback failed'))
+  })
+
+  it('disables model and effort while the selected agent pins them', async () => {
+    configHooks.agents = [
+      { name: 'pinned', enabled: true, description: 'Pinned agent', model: 'm-pin', effort: 'max' },
+      { name: 'free', enabled: true, description: 'Free agent' },
+    ]
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      model: 'm-lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      agent: 'pinned',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    const row = memberRow('worker')
+    expect((within(row).getByLabelText('Model') as HTMLSelectElement).disabled).toBe(true)
+    expect((within(row).getByLabelText('Reasoning effort') as HTMLSelectElement).disabled).toBe(true)
+    expect(within(row).getAllByText('Pinned by the selected agent preset.')).toHaveLength(2)
+
+    fireEvent.change(within(row).getByLabelText('Agent'), { target: { value: '' } })
+    expect((within(row).getByLabelText('Model') as HTMLSelectElement).disabled).toBe(false)
+    expect((within(row).getByLabelText('Reasoning effort') as HTMLSelectElement).disabled).toBe(false)
+    expect(within(row).queryAllByText('Pinned by the selected agent preset.')).toHaveLength(0)
+
+    fireEvent.change(within(row).getByLabelText('Agent'), { target: { value: 'pinned' } })
+    expect((within(row).getByLabelText('Model') as HTMLSelectElement).disabled).toBe(true)
+    expect((within(row).getByLabelText('Reasoning effort') as HTMLSelectElement).disabled).toBe(true)
+  })
+
+  it('omits effort when changing the model of an agent-pinned-effort member', async () => {
+    configHooks.agents = [
+      { name: 'effort-pinned', enabled: true, description: 'Effort pin only', effort: 'high' },
+    ]
+    const lead = session({
+      id: 'lead-1',
+      title: 'Lead',
+      model: 'm-lead',
+      team: { rootId: 'lead-1', name: 'lead', role: 'lead', enabled: true },
+    })
+    const worker = session({
+      id: 'member-1',
+      title: 'worker',
+      model: 'm-strong',
+      effortLevel: 'high',
+      agent: 'effort-pinned',
+      team: { rootId: 'lead-1', name: 'worker', parentId: 'lead-1', role: 'member', enabled: true },
+    })
+    mocks.api.get.mockResolvedValue({ ...EMPTY, enabled: true, rev: 1 })
+    mocks.api.patch.mockResolvedValueOnce({
+      session: { ...worker, model: 'm-cheap' },
+      team: { ...EMPTY, enabled: true, rev: 2 },
+    })
+    renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions for worker' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Change configuration' }))
+    const row = memberRow('worker')
+    expect((within(row).getByLabelText('Model') as HTMLSelectElement).disabled).toBe(false)
+    expect((within(row).getByLabelText('Reasoning effort') as HTMLSelectElement).disabled).toBe(true)
+    fireEvent.change(within(row).getByLabelText('Model'), { target: { value: 'm-cheap' } })
+    fireEvent.click(within(row).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mocks.api.patch).toHaveBeenCalledWith(
+      '/sessions/lead-1/team/members/member-1/config',
+      { model: 'm-cheap' },
+    ))
   })
 })

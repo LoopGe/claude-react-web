@@ -1505,30 +1505,7 @@ body.resizing-col .side-panel {
   cursor: default;
 }
 
-.team-member-rename {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.team-member-rename .input {
-  flex: 1;
-  min-width: 0;
-}
-
 .team-member-error {
-  margin-top: var(--space-1);
-}
-
-.team-member-remove-confirm {
-  margin: var(--space-1) var(--space-1) var(--space-1-5);
-  padding: var(--space-1-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
-}
-
-.team-member-remove-confirm .side-card-empty + .side-card-empty {
   margin-top: var(--space-1);
 }
 
@@ -1555,13 +1532,18 @@ body.resizing-col .side-panel {
   background: color-mix(in srgb, var(--ok) 14%, transparent);
 }
 
-/* Recessed inline member panels (graceful shutdown request, permission-mode
-   switch) share one geometry. */
+/* Recessed inline member panels (rename, configuration, permission mode,
+   shutdown request, remove confirm) share one shell and geometry. */
+.team-member-panel,
+.team-member-rename,
+.team-member-config-form,
+.team-permission-form,
 .team-member-shutdown-form,
-.team-permission-form {
+.team-member-remove-confirm {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
+  min-width: 0;
   margin: var(--space-1) var(--space-1) var(--space-1-5);
   padding: var(--space-1-5);
   border: 1px solid var(--border);
@@ -1569,9 +1551,19 @@ body.resizing-col .side-panel {
   background: var(--bg-elev-2);
 }
 
+.team-member-panel .side-card-empty,
+.team-member-rename .side-card-empty,
+.team-member-config-form .side-card-empty,
+.team-permission-form .side-card-empty,
 .team-member-shutdown-form .side-card-empty,
-.team-permission-form .side-card-empty {
+.team-member-remove-confirm .side-card-empty {
   margin: 0;
+}
+
+.team-member-panel-title {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--fg);
 }
 
 /* Permission collaboration (Phase C-2): pending permission-request rows in

@@ -25,6 +25,7 @@ import {
   formatTaskAutoClaimText,
   formatTaskChangesRequestedText,
   formatTeamApprovalNoticeText,
+  formatTeamMemberConfigChangeText,
   formatTeamMessageText,
   formatTeamNoticeText,
   formatTeamPermissionDecisionText,
@@ -40,6 +41,7 @@ import {
   isTeamMemberUpdateAction,
   isTeamReportOutcome,
   isTeamShutdownDecision,
+  isTeamSpawnContext,
   isTeamWaitEventKind,
   isTeamWriteScopesMode,
   normalizeTeamWriteScopesMode,
@@ -86,6 +88,8 @@ import {
   type TeamDisbandResult,
   type TeamIsolationMode,
   type TeamMemberComposition,
+  type TeamMemberConfigChange,
+  type TeamMemberConfigPatch,
   type TeamMemberPermissionMode,
   type TeamMemberSpawnInput,
   type TeamMemberUpdateAction,
@@ -105,6 +109,7 @@ import {
   type TeamShutdownRequestState,
   type TeamShutdownResponseInput,
   type TeamSnapshot,
+  type TeamSpawnContext,
   type TeamStaleNoticeItem,
   type TeamTask,
   type TeamTaskCreateInput,
@@ -192,7 +197,12 @@ export interface TeamHost {
   listMembers(rootId: string): TeamMemberBinding[]
   isTeamEnabled(rootId: string): boolean
   createMember(
-    input: { rootId: string; name: string; isolation?: TeamIsolationMode } & TeamMemberComposition,
+    input: {
+      rootId: string
+      name: string
+      isolation?: TeamIsolationMode
+      context?: TeamSpawnContext
+    } & TeamMemberComposition,
   ): Promise<{ sessionId: string }>
   deleteMember(sessionId: string): Promise<void>
   /** Persist a teammate rename on the host session (teamName binding and the
@@ -239,6 +249,11 @@ export interface TeamHost {
   setMemberPermissionMode(memberId: string, mode: TeamMemberPermissionMode): Promise<void>
   /** Apply a user-approved extra allowed directory to a teammate session. */
   addMemberAllowedPath(memberId: string, path: string): Promise<void>
+  /** Resolve + apply a user's post-spawn config patch (model/effort/agent) to
+   *  a teammate session, returning the base fields that actually changed
+   *  ({} = no-op). Validation errors throw TEAM_MEMBER_CONFIG_INVALID 400;
+   *  apply failures throw TEAM_MEMBER_CONFIG_APPLY_FAILED 409 after rollback. */
+  updateMemberConfig(memberId: string, patch: TeamMemberConfigPatch): Promise<TeamMemberConfigChange>
 }
 
 interface TeamActor {
@@ -1430,6 +1445,10 @@ export class TeamService {
     if (!isTeamIsolationMode(isolation)) {
       throw new TeamError('TEAM_ISOLATION_INVALID', 'isolation must be "shared" or "worktree"', 400)
     }
+    const context = input.context
+    if (context !== undefined && !isTeamSpawnContext(context)) {
+      throw new TeamError('TEAM_MEMBER_CONFIG_INVALID', 'context must be "fresh" or "fork"', 400)
+    }
     // Optional per-member composition overrides; the host resolves and
     // validates them (model list, reasoning level, agent preset, permission
     // mode) BEFORE creating the session or provisioning a worktree.
@@ -1452,7 +1471,13 @@ export class TeamService {
       if (members.some((m) => m.name === name)) {
         throw new TeamError('TEAM_NAME_TAKEN', `teammate "${name}" already exists`, 409)
       }
-      const { sessionId } = await this.host.createMember({ rootId: actor.rootId, name, isolation, ...composition })
+      const { sessionId } = await this.host.createMember({
+        rootId: actor.rootId,
+        name,
+        isolation,
+        ...(context !== undefined ? { context } : {}),
+        ...composition,
+      })
       if (!rawPrompt) return { sessionId, name }
       try {
         const delivery = await this.deliverAndRecord(actor.rootId, {
@@ -3319,6 +3344,49 @@ export class TeamService {
       )
     }
     return this.buildSnapshot(actor.rootId)
+  }
+
+  /** User-only post-spawn member configuration edit (Phase C-4): forwards the
+   *  patch to the host under the root-exclusive section (the host resolves,
+   *  validates and applies it to the member session or stored meta), then
+   *  notifies the lead outside the lock when any base field changed. Never
+   *  mutates the team record, permission mode, name or tasks. */
+  async setMemberConfig(
+    callerId: string,
+    memberId: string,
+    patch: TeamMemberConfigPatch,
+  ): Promise<void> {
+    const actor = this.requireEnabledActor(callerId)
+    this.requireLead(actor)
+    const member = this.host.listMembers(actor.rootId).find((candidate) => candidate.id === memberId)
+    if (!member) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
+    this.assertPermissionMemberState(this.host.sessionState(memberId), member.name, 'TEAM_MEMBER_NOT_FOUND')
+
+    let changed: TeamMemberConfigChange = {}
+    let noticeName = member.name
+    await this.runExclusive(actor.rootId, async () => {
+      if (!this.host.isTeamEnabled(actor.rootId)) {
+        throw new TeamError('TEAM_DISABLED', 'team mode is not enabled', 409)
+      }
+      const current = this.host.listMembers(actor.rootId).find((candidate) => candidate.id === memberId)
+      if (!current) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
+      this.assertPermissionMemberState(
+        this.host.sessionState(memberId),
+        current.name,
+        'TEAM_MEMBER_NOT_FOUND',
+      )
+      noticeName = current.name
+      changed = await this.host.updateMemberConfig(memberId, patch)
+    })
+
+    if (Object.keys(changed).length > 0) {
+      await this.notifyPermissionDecision(
+        actor.rootId,
+        noticeName,
+        formatTeamMemberConfigChangeText(noticeName, changed),
+        'member config change',
+      )
+    }
   }
 
   /** User-only approval of a pending permission request: applies the host

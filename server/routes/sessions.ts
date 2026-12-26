@@ -17,7 +17,7 @@ import type { SdkAgentPermissionMode } from '../../shared/permission-modes.js'
 import { formatHooksValidationErrors, toSdkHooksSettings, validateSessionHooksConfig } from '../../shared/hooks.js'
 import { coerceThinkingSetting } from '../../shared/session-info.js'
 import { coerceTaskBudget } from '../persistence.js'
-import { isValidEffortId } from '../../shared/model-capability.js'
+import { isValidEffortId, type ReasoningEffortId } from '../../shared/model-capability.js'
 import { coerceToolProfile } from '../../shared/tool-profile.js'
 import { isBlockedEnvVar } from '../session-env.js'
 import { createLogger } from '../log.js'
@@ -46,6 +46,7 @@ import {
   TEAM_SHUTDOWN_REASON_MAX,
   TEAM_TASK_UPDATE_ACTIONS,
   isTeamMemberPermissionMode,
+  type TeamMemberConfigPatch,
   type TeamTaskCreateInput,
   type TeamTaskUpdateAction,
   type TeamTaskUpdateInput,
@@ -1702,6 +1703,42 @@ export function buildSessionRouter(
       )
     }
     return c.json(await sm.setTeamMemberPermissionModeAsUser(id, memberId, body.mode))
+  })
+
+  // Phase C-4 member configuration edit (Team page config panel): partial
+  // model/effort/agent patch. Shape errors are 400 TEAM_MEMBER_CONFIG_INVALID;
+  // the service/host resolver validates model list, effort support and agent
+  // pins using the same rules as spawn.
+  app.patch('/sessions/:id/team/members/:memberId/config', async (c) => {
+    const id = c.req.param('id')
+    const memberId = c.req.param('memberId')
+    const body = await safeJson<Record<string, unknown>>(c.req)
+    const invalidConfig = (error: string) =>
+      c.json({ error, code: 'TEAM_MEMBER_CONFIG_INVALID' }, 400)
+    const allowed = new Set(['model', 'effort', 'agent'])
+    for (const key of Object.keys(body)) {
+      if (!allowed.has(key)) return invalidConfig(`unknown member config field: ${key}`)
+    }
+    const patch: TeamMemberConfigPatch = {}
+    if (body.model !== undefined) {
+      if (body.model === null) patch.model = null
+      else if (typeof body.model === 'string' && body.model.trim() !== '') patch.model = body.model.trim()
+      else return invalidConfig('model must be a non-empty string or null')
+    }
+    if (body.effort !== undefined) {
+      if (body.effort === null) patch.effort = null
+      else if (typeof body.effort === 'string') patch.effort = body.effort as ReasoningEffortId
+      else return invalidConfig('effort must be a string or null')
+    }
+    if (body.agent !== undefined) {
+      if (body.agent === null) patch.agent = null
+      else if (typeof body.agent === 'string' && body.agent.trim() !== '') patch.agent = body.agent.trim()
+      else return invalidConfig('agent must be a non-empty string or null')
+    }
+    if (body.model === undefined && body.effort === undefined && body.agent === undefined) {
+      return invalidConfig('config patch must include at least one of model, effort, or agent')
+    }
+    return c.json(await sm.setTeamMemberConfigAsUser(id, memberId, patch))
   })
 
   app.post('/sessions/:id/team/permission-requests/:requestId/approve', async (c) => {

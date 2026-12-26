@@ -659,6 +659,9 @@ export interface NativeSessionOptions {
   resume?: string
   /** Fork from `resume`'s log into `id` instead of resuming it. */
   forkSession?: boolean
+  /** Fork: ignore the source log's session/agent selection and base snapshot
+   *  and seed this session's own composition instead (team member forks). */
+  forkFreshAgentSelection?: boolean
   /** Fork cut point: the assistant message uuid to keep, inclusive. */
   resumeSessionAt?: string
   model?: string
@@ -1975,24 +1978,53 @@ export class NativeSession implements NativeSessionCore {
     // seed. `forkSeed.events` is the NEUTRAL seed list, not a legacy read view.
     const seedEvents = forkSeed.events
     const seed: NativeSeed = forkSeed
-    const firstSelection = neutralEventsOf(source).find(
-      (event): event is SessionEvent<'session/agent'> => event.type === 'session/agent',
-    )
-    if (firstSelection && !agentSelectionFromEvents(seedEvents)) {
-      // The cut predates the persona, but later source metadata must not leak
-      // into the child. Preserve the pre-persona base carried by the FIRST
-      // selection and synchronously seed an explicit neutral clear for replay.
+    if (opts.forkFreshAgentSelection) {
+      // Team member forks keep their OWN resolved composition: the copied lead
+      // history must not restore the lead's agent selection / base snapshot
+      // (model, permissionMode, effort, skills, tool profile). A final neutral
+      // selection event overrides the source's last selection now and on any
+      // later resume of this member log.
+      const agentDef = opts.agent !== undefined
+        ? (() => {
+          const reason = agentUnusableReason(opts.agentStore, opts.agent)
+          if (reason) throw new Error(reason)
+          const def = opts.agentStore!.get(opts.agent)!
+          assertAgentProfileSupported(def)
+          return def
+        })()
+        : undefined
       const timestamp = new Date().toISOString()
       seedEvents.push({
         seq: seedEvents.length,
         type: 'session/agent',
         time: Date.parse(timestamp),
         data: {
-          name: null,
-          base: structuredClone(firstSelection.data.base),
+          name: agentDef ? agentDef.name : null,
+          ...(agentDef ? { definition: structuredClone(agentDef) } : {}),
+          base: this.agentBaseSnapshot(),
           timestamp,
         },
       })
+    } else {
+      const firstSelection = neutralEventsOf(source).find(
+        (event): event is SessionEvent<'session/agent'> => event.type === 'session/agent',
+      )
+      if (firstSelection && !agentSelectionFromEvents(seedEvents)) {
+        // The cut predates the persona, but later source metadata must not leak
+        // into the child. Preserve the pre-persona base carried by the FIRST
+        // selection and synchronously seed an explicit neutral clear for replay.
+        const timestamp = new Date().toISOString()
+        seedEvents.push({
+          seq: seedEvents.length,
+          type: 'session/agent',
+          time: Date.parse(timestamp),
+          data: {
+            name: null,
+            base: structuredClone(firstSelection.data.base),
+            timestamp,
+          },
+        })
+      }
     }
     const log = NativeSessionLog.open({
       stateDir: opts.stateDir,

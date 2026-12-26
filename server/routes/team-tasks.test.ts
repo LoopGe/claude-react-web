@@ -30,6 +30,10 @@ function makeApp() {
       request: { id: requestId, state: 'rejected', ...(input.reason !== undefined ? { responseReason: input.reason } : {}) },
       team: { rootId: 'lead', rev: 2, enabled: true, writeScopesMode: 'advisory', autoClaim: false, staleReminders: false, tasks: [], messages: [] },
     })),
+    setTeamMemberConfigAsUser: vi.fn(async (_id: string, memberId: string, patch: Record<string, unknown>) => ({
+      session: { id: memberId, ...patch },
+      team: { rootId: 'lead', rev: 2, enabled: true, writeScopesMode: 'advisory', autoClaim: false, staleReminders: false, tasks: [], messages: [] },
+    })),
   }
   const app = new Hono()
   app.onError(createErrorHandler('[team-tasks-test]'))
@@ -208,5 +212,56 @@ describe('team permission collaboration routes', () => {
       expect(await bad.json()).toMatchObject({ code: 'TEAM_PERMISSION_INVALID' })
     }
     expect(sm.rejectTeamPermissionRequestAsUser).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('team member config route', () => {
+  it('forwards a model/effort/agent patch and rejects malformed bodies', async () => {
+    const { app, sm } = makeApp()
+    const ok = await patch(app, '/sessions/lead/team/members/member-1/config', {
+      model: 'm-strong', effort: null, agent: 'reviewer',
+    })
+    expect(ok.status).toBe(200)
+    expect(sm.setTeamMemberConfigAsUser).toHaveBeenCalledWith('lead', 'member-1', {
+      model: 'm-strong', effort: null, agent: 'reviewer',
+    })
+    expect(await ok.json()).toMatchObject({ session: { id: 'member-1' }, team: { rootId: 'lead' } })
+
+    const inherit = await patch(app, '/sessions/lead/team/members/member-1/config', { model: null })
+    expect(inherit.status).toBe(200)
+    expect(sm.setTeamMemberConfigAsUser).toHaveBeenLastCalledWith('lead', 'member-1', { model: null })
+
+    for (const body of [
+      {},
+      { model: '' },
+      { model: '   ' },
+      { model: 5 },
+      { effort: 5 },
+      { effort: 'low', unknown: true },
+      { agent: '' },
+      { agent: 5 },
+    ]) {
+      const res = await patch(app, '/sessions/lead/team/members/member-1/config', body)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID' })
+    }
+    expect(sm.setTeamMemberConfigAsUser).toHaveBeenCalledTimes(2)
+  })
+
+  it('trims string fields and surfaces service validation errors', async () => {
+    const { app, sm } = makeApp()
+    const trimmed = await patch(app, '/sessions/lead/team/members/member-1/config', {
+      model: ' m-strong ', agent: ' reviewer ',
+    })
+    expect(trimmed.status).toBe(200)
+    expect(sm.setTeamMemberConfigAsUser).toHaveBeenLastCalledWith('lead', 'member-1', {
+      model: 'm-strong', agent: 'reviewer',
+    })
+    sm.setTeamMemberConfigAsUser.mockRejectedValueOnce(
+      new TeamError('TEAM_MEMBER_CONFIG_INVALID', 'model override "bad" is not one of this session\'s available models', 400),
+    )
+    const bad = await patch(app, '/sessions/lead/team/members/member-1/config', { model: 'bad' })
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toMatchObject({ code: 'TEAM_MEMBER_CONFIG_INVALID' })
   })
 })

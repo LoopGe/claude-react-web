@@ -3528,6 +3528,111 @@ describe('NativeSession', () => {
     await forked.destroy()
   })
 
+  it('ignores the source selection for forkFreshAgentSelection so the fork keeps its own composition', async () => {
+    const dir = await tempDir('native-preset-fork-fresh-')
+    const leadDef = agentDefinition({ prompt: 'LEAD-PERSONA', model: 'lead-model', permissionMode: 'bypassPermissions' })
+    const memberDef = agentDefinition({ prompt: 'MEMBER-PERSONA', model: 'member-model', tools: ['Read'] })
+    const seed = NativeSessionLog.open({ stateDir: dir, id: 'source-lead', cwd: dir, resume: false })
+    seed.append({ type: 'session/context', text: 'ctx' })
+    seed.append({
+      type: 'session/agent',
+      name: 'reviewer',
+      definition: leadDef,
+      base: { model: 'lead-model', permissionMode: 'bypassPermissions', effortLevel: 'max' },
+      timestamp: '2026-11-11T00:00:00.000Z',
+    })
+    await seed.flush()
+    await seed.close()
+
+    const provider = new NativeProvider({
+      stateDir: dir,
+      agentStore: agentStoreOf({ reviewer: memberDef }),
+      ports: makeNativePorts({ stateDir: dir }),
+    })
+    const requests: CapturedRequest[] = []
+    ;(provider as unknown as { _testStream: unknown })._testStream = capturingStreamer(
+      [textTurn('forked-with-agent'), textTurn('forked-no-agent'), textTurn('forked-legacy')],
+      requests,
+    )
+
+    // With an explicit member agent + model override.
+    const forked = provider.createSession({
+      id: 'fork-fresh-agent',
+      cwd: dir,
+      resume: 'source-lead',
+      forkSession: true,
+      forkFreshAgentSelection: true,
+      agent: 'reviewer',
+      model: 'fork-option-model',
+      permissionMode: 'default',
+    })
+    const frames: Frame[] = []
+    void (async () => { for await (const frame of forked.messages) frames.push(frame as Frame) })()
+    forked.enqueueUserMessage(userMsg('next') as never)
+    await vi.waitFor(() => expect(frames.some((frame) => frame.type === 'result')).toBe(true))
+    expect(effectiveSettingsOf(forked)).toMatchObject({ model: 'member-model', agent: 'reviewer' })
+    expect(requests[0].model).toBe('member-model')
+    expect(requests[0].system).toContain('MEMBER-PERSONA')
+    expect(requests[0].system).not.toContain('LEAD-PERSONA')
+    await forked.destroy()
+
+    // Without an agent: the source's persona is cleared and its base ignored.
+    const plain = provider.createSession({
+      id: 'fork-fresh-plain',
+      cwd: dir,
+      resume: 'source-lead',
+      forkSession: true,
+      forkFreshAgentSelection: true,
+      model: 'fork-option-model',
+      permissionMode: 'default',
+    })
+    const plainFrames: Frame[] = []
+    void (async () => { for await (const frame of plain.messages) plainFrames.push(frame as Frame) })()
+    plain.enqueueUserMessage(userMsg('next') as never)
+    await vi.waitFor(() => expect(plainFrames.some((frame) => frame.type === 'result')).toBe(true))
+    expect(effectiveSettingsOf(plain)).toMatchObject({
+      model: 'fork-option-model', permissionMode: 'default', agent: null,
+    })
+    expect(requests[1].model).toBe('fork-option-model')
+    expect(requests[1].system).not.toContain('LEAD-PERSONA')
+    await plain.destroy()
+
+    // A lead agent that no longer exists (disabled preset in the copied log)
+    // never blocks or leaks into the fork: the source selection is ignored.
+    const legacySeed = NativeSessionLog.open({ stateDir: dir, id: 'source-legacy', cwd: dir, resume: false })
+    legacySeed.append({ type: 'session/context', text: 'ctx' })
+    legacySeed.append({
+      type: 'session/agent',
+      name: 'legacy',
+      definition: agentDefinition({
+        name: 'legacy', prompt: 'LEGACY-PERSONA', model: 'legacy-model', permissionMode: 'bypassPermissions',
+      }),
+      base: { model: 'legacy-model', permissionMode: 'bypassPermissions' },
+      timestamp: '2026-11-11T00:00:00.000Z',
+    })
+    await legacySeed.flush()
+    await legacySeed.close()
+    const fresh = provider.createSession({
+      id: 'fork-fresh-legacy',
+      cwd: dir,
+      resume: 'source-legacy',
+      forkSession: true,
+      forkFreshAgentSelection: true,
+      model: 'fork-option-model',
+      permissionMode: 'default',
+    })
+    const freshFrames: Frame[] = []
+    void (async () => { for await (const frame of fresh.messages) freshFrames.push(frame as Frame) })()
+    fresh.enqueueUserMessage(userMsg('next') as never)
+    await vi.waitFor(() => expect(freshFrames.some((frame) => frame.type === 'result')).toBe(true))
+    expect(effectiveSettingsOf(fresh)).toMatchObject({
+      model: 'fork-option-model', permissionMode: 'default', agent: null,
+    })
+    expect(requests[2].model).toBe('fork-option-model')
+    expect(requests[2].system).not.toContain('LEGACY-PERSONA')
+    await fresh.destroy()
+  })
+
   it('seeds an explicit pre-persona clear when a fork cut precedes the first selection', async () => {
     const dir = await tempDir('native-preset-fork-before-selection-')
     const definition = agentDefinition({

@@ -466,6 +466,7 @@ export class NativeProvider implements AgentProvider {
         preparedImages,
         resume: opts.resume,
         forkSession: opts.forkSession,
+        forkFreshAgentSelection: opts.forkFreshAgentSelection,
         resumeSessionAt: opts.resumeSessionAt,
         model: opts.model,
         agent: opts.agent,

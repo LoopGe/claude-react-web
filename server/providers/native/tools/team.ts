@@ -21,12 +21,14 @@ import {
   isTeamMemberUpdateAction,
   isTeamReportOutcome,
   isTeamShutdownDecision,
+  isTeamSpawnContext,
   isTeamWaitEventKind,
   TEAM_LEAD_NAME,
   TEAM_MEMBER_PERMISSION_MODES,
   TEAM_MEMBER_UPDATE_ACTIONS,
   TEAM_REPORT_OUTCOMES,
   TEAM_SHUTDOWN_DECISIONS,
+  TEAM_SPAWN_CONTEXTS,
   TEAM_TASK_STATUSES,
   TEAM_TASK_UPDATE_ACTIONS,
   TEAM_WAIT_EVENT_KINDS,
@@ -92,7 +94,7 @@ export const TEAM_LEAD_ONLY_TOOL_NAMES: ReadonlySet<string> = new Set([
   'team_permission_request',
 ])
 
-export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later; optionally compose per-member model, effort, agent preset and permission mode.'
+export const TEAM_SPAWN_GUIDANCE = 'Spawn a named standalone teammate session that works asynchronously and can be messaged later; optionally compose per-member model, effort, agent preset, permission mode and context (fresh default, or fork to seed the lead\'s completed conversation history).'
 export const TEAM_MEMBER_UPDATE_GUIDANCE = 'Lead-only: stop a teammate\'s current turn, sleep an idle teammate, wake a dormant/slept teammate without starting a turn, rename a teammate (pass name), or request a graceful shutdown (pass reason; the member answers with team_shutdown_response).'
 export const TEAM_REMOVE_MEMBER_GUIDANCE = 'Lead-only, destructive: permanently remove a teammate and delete its session; its open team tasks return to the unowned pending pool. Use only when the user agrees or the teammate is done.'
 export const TEAM_LIST_AGENTS_GUIDANCE = 'List the team lead and teammates with their roles, session ids and live status.'
@@ -217,7 +219,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
   const teamSpawn: ToolDef<Record<string, unknown>> = {
     name: 'team_spawn',
     description:
-      'Spawn a durable teammate as an independent session with its own transcript and context. By default the teammate shares this working directory and inherits your session configuration; pass isolation "worktree" to give it its own git worktree and branch cut from your current workspace HEAD. Optional per-member overrides: model (an exact id from this profile\'s model list), effort (a level the effective model offers; null clears your inherited level — changing the model also drops it), agent (an enabled personal agent preset; null clears your inherited persona) and permissionMode ("default" = Ask, "auto", "bypassPermissions"; never broader than your own). An agent preset\'s own model/effort/permissionMode pins win at runtime and conflict with an explicit override of the same field — use a preset without the pin instead. The teammate runs asynchronously and can be messaged later with team_send_message. Only the lead can spawn teammates. Use Agent/Task instead for a one-shot nested subtask whose only output is a final report.',
+      'Spawn a durable teammate as an independent session with its own transcript and context. By default the teammate shares this working directory and inherits your session configuration; pass isolation "worktree" to give it its own git worktree and branch cut from your current workspace HEAD. Optional per-member overrides: model (an exact id from this profile\'s model list), effort (a level the effective model offers; null clears your inherited level — changing the model also drops it), agent (an enabled personal agent preset; null clears your inherited persona), permissionMode ("default" = Ask, "auto", "bypassPermissions"; never broader than your own) and context ("fresh" default starts the teammate with an empty conversation; "fork" seeds it with your completed conversation history up to now — requires at least one completed lead turn and uses more context tokens; prefer "fresh" unless the teammate needs prior context). An agent preset\'s own model/effort/permissionMode pins win at runtime and conflict with an explicit override of the same field — use a preset without the pin instead. The teammate runs asynchronously and can be messaged later with team_send_message. Only the lead can spawn teammates. Use Agent/Task instead for a one-shot nested subtask whose only output is a final report.',
     guidance: TEAM_SPAWN_GUIDANCE,
     promptOrder: TEAM_PROMPT_ORDER,
     schema: {
@@ -253,6 +255,11 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
           enum: [...TEAM_MEMBER_PERMISSION_MODES],
           description: 'Optional permission mode: "default" (Ask), "auto" or "bypassPermissions". May not be broader than the lead\'s own mode. Omit to inherit.',
         },
+        context: {
+          type: 'string',
+          enum: [...TEAM_SPAWN_CONTEXTS],
+          description: 'Conversation context seed: fresh (default) starts empty; fork inherits the lead\'s completed conversation history up to now — requires the lead to have at least one completed turn and uses more context tokens.',
+        },
       },
       required: ['name'],
       additionalProperties: false,
@@ -275,6 +282,10 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
       if (permissionMode !== undefined && !isTeamMemberPermissionMode(permissionMode)) {
         throw new ToolInputError(`permissionMode must be one of ${TEAM_MEMBER_PERMISSION_MODES.join(', ')}`)
       }
+      const context = asOptionalString(input.context, 'context')
+      if (context !== undefined && !isTeamSpawnContext(context)) {
+        throw new ToolInputError('context must be "fresh" or "fork"')
+      }
       const request: TeamMemberSpawnInput = {
         name,
         ...(prompt !== undefined ? { prompt } : {}),
@@ -283,6 +294,7 @@ export function createTeamTools(port: TeamToolPort, sessionId: string, hooks?: T
         ...(effort !== undefined ? { effort } : {}),
         ...(agent !== undefined ? { agent } : {}),
         ...(permissionMode !== undefined ? { permissionMode } : {}),
+        ...(context !== undefined ? { context } : {}),
       }
       return invoke(async () => {
         const spawned = await port.spawnMember(sessionId, request)
@@ -1102,7 +1114,7 @@ export function renderTeamPolicy(ctx: TeamToolContext): string {
         '- You alone can call `team_spawn` to create teammates. Each teammate is a durable independent session with its own transcript, context and history — it is not a one-shot nested subagent.',
         '- Spawn a teammate when work can proceed independently or should continue across later messages. Use `Agent`/`Task` for a one-shot nested subtask that only returns a final report.',
         '- Give every spawned teammate a complete, self-contained initial task; teammates cannot see your conversation. Follow up with `team_send_message`.',
-        '- Per-member composition: `team_spawn` optionally overrides `model` (a model from this profile\'s list), `effort` (a level the effective model offers; `null` clears your inherited level — changing the model also drops it), `agent` (an enabled personal agent preset; `null` clears your inherited persona) and `permissionMode` (`default` = Ask, `auto`, `bypassPermissions`; never broader than your own). Unspecified fields inherit your session. An agent preset\'s own model/effort/permissionMode pins win and conflict with an explicit override of the same field — use a preset without the pin instead. Use personal agent presets for custom prompts, tools, skills, MCP, hooks or maxTurns; there are no raw per-spawn tool overrides.',
+        '- Per-member composition: `team_spawn` optionally overrides `model` (a model from this profile\'s list), `effort` (a level the effective model offers; `null` clears your inherited level — changing the model also drops it), `agent` (an enabled personal agent preset; `null` clears your inherited persona), `permissionMode` (`default` = Ask, `auto`, `bypassPermissions`; never broader than your own) and `context` (`"fresh"` default starts empty; `"fork"` inherits your completed conversation history — needs at least one completed turn and costs more tokens). Unspecified fields inherit your session. An agent preset\'s own model/effort/permissionMode pins win and conflict with an explicit override of the same field — use a preset without the pin instead. Use personal agent presets for custom prompts, tools, skills, MCP, hooks or maxTurns; there are no raw per-spawn tool overrides.',
         '- You alone can manage teammates with `team_member_update`: `stop` interrupts a teammate\'s current turn or queued input (queued team messages stay pending for a later idle boundary instead of starting a new turn; no turn in flight — idle, dormant, or only background work — is a no-op), `sleep` unloads an idle teammate to release its resources (refused while working — wait for its work to finish, or stop an in-flight turn first), `wake` restores a dormant/slept teammate without starting a turn, `rename` changes the member name (pass `name`; task owners follow it), and `shutdown_request` asks a teammate to wrap up gracefully (optional `reason`; the member answers with `team_shutdown_response`, and an approved member finishes its current turn and then sleeps). An idle/dormant stop or sleep and a live wake are no-ops.',
         '- `team_remove_member` permanently deletes a teammate and its session and releases its open tasks to the unowned pending pool. It is destructive and requires user permission unless permissions are bypassed, so use it only when the user agrees or the teammate is done.',
         '- Verify teammate work: when an owner reports `done` the task enters `pending_review`. Review it (the report and evidence stay on the task — read it with `team_task_get`) and call `team_task_update` with `action: "accept"` (optional `feedback`) or `action: "request_changes"` (`feedback` required — it is sent to the owner and the task returns to `in_progress`). You alone can accept or request changes.',

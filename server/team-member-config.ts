@@ -29,6 +29,8 @@ import {
   isTeamMemberPermissionMode,
   TEAM_MEMBER_PERMISSION_MODES,
   type TeamMemberComposition,
+  type TeamMemberConfigChange,
+  type TeamMemberConfigPatch,
   type TeamMemberPermissionMode,
 } from '../shared/team.js'
 import type { ProviderProfile } from '../shared/profile.js'
@@ -88,6 +90,67 @@ function nonEmptyString(raw: unknown, label: string): string {
   return raw.trim()
 }
 
+// ── shared validation helpers (spawn + post-spawn config patches) ────
+
+function validateAgentName(agentStore: TeamMemberAgentLookup | undefined, raw: unknown): string {
+  const name = nonEmptyString(raw, 'agent')
+  const reason = agentUnusableReason(agentStore, name)
+  if (reason) invalid(reason)
+  return name
+}
+
+function validateModelList(
+  model: string,
+  profile: Pick<ProviderProfile, 'modelList' | 'modelCapabilities'>,
+  hint: string,
+): void {
+  const modelList = profile.modelList
+  if (modelList.length > 0 && !modelList.includes(model)) {
+    invalid(
+      `model override "${model}" is not one of this session's available models (${modelList.join(', ')}). ${hint}`,
+    )
+  }
+}
+
+function assertModelNotPinnedByAgent(
+  selectedAgent: string | undefined,
+  def: TeamMemberAgentDefinitionLike | undefined,
+): void {
+  if (def?.model !== undefined) {
+    invalid(`agent "${selectedAgent}" pins model "${def.model}"; omit model or use an agent preset without a model pin`)
+  }
+}
+
+function assertEffortNotPinnedByAgent(
+  selectedAgent: string | undefined,
+  def: TeamMemberAgentDefinitionLike | undefined,
+): void {
+  if (typeof def?.effort === 'string') {
+    invalid(`agent "${selectedAgent}" pins effort "${def.effort}"; omit effort or use an agent preset without an effort pin`)
+  }
+}
+
+function validateEffortValue(raw: unknown): ReasoningEffortId | undefined {
+  if (raw === null || raw === undefined) return undefined
+  if (typeof raw !== 'string' || !isValidEffortId(raw)) {
+    invalid('effort must be a valid reasoning level id')
+  }
+  return raw
+}
+
+function validateOfferedEffort(
+  effort: ReasoningEffortId | undefined,
+  effectiveModel: string | undefined,
+  profile: Pick<ProviderProfile, 'modelList' | 'modelCapabilities'>,
+): void {
+  if (effort === undefined) return
+  if (!isValidEffortId(effort)) invalid('effort must be a valid reasoning level id')
+  const offered = resolveModelCapabilities(profile, effectiveModel).reasoning.efforts
+  if (!offered.some((option) => option.id === effort)) {
+    invalid(`model ${effectiveModel ?? '(default)'} does not offer reasoning level ${effort}`)
+  }
+}
+
 /**
  * Resolve + validate `team_spawn` composition overrides against the lead's
  * effective configuration, the lead profile's model list/capabilities, and
@@ -105,10 +168,7 @@ export function resolveTeamMemberSpawnConfig(
   } else if (input.agent === null) {
     selectedAgent = undefined
   } else {
-    const name = nonEmptyString(input.agent, 'agent')
-    const reason = agentUnusableReason(ctx.agentStore, name)
-    if (reason) invalid(reason)
-    selectedAgent = name
+    selectedAgent = validateAgentName(ctx.agentStore, input.agent)
   }
   const def = selectedAgent !== undefined ? ctx.agentStore?.get(selectedAgent) : undefined
 
@@ -116,29 +176,15 @@ export function resolveTeamMemberSpawnConfig(
   let explicitModel: string | undefined
   if (input.model !== undefined) {
     explicitModel = nonEmptyString(input.model, 'model')
-    if (def?.model !== undefined) {
-      invalid(`agent "${selectedAgent}" pins model "${def.model}"; omit model or use an agent preset without a model pin`)
-    }
-    const modelList = ctx.profile.modelList
-    if (modelList.length > 0 && !modelList.includes(explicitModel)) {
-      invalid(
-        `model override "${explicitModel}" is not one of this session's available models (${modelList.join(', ')}). Omit model to inherit the lead's model.`,
-      )
-    }
+    assertModelNotPinnedByAgent(selectedAgent, def)
+    validateModelList(explicitModel, ctx.profile, "Omit model to inherit the lead's model.")
   }
 
   // ── effort override ─────────────────────────────────────────────────
   let explicitEffort: ReasoningEffortId | undefined
   if (input.effort !== undefined) {
-    if (input.effort !== null) {
-      if (typeof input.effort !== 'string' || !isValidEffortId(input.effort)) {
-        invalid('effort must be a valid reasoning level id')
-      }
-      explicitEffort = input.effort
-    }
-    if (typeof def?.effort === 'string') {
-      invalid(`agent "${selectedAgent}" pins effort "${def.effort}"; omit effort or use an agent preset without an effort pin`)
-    }
+    explicitEffort = validateEffortValue(input.effort)
+    assertEffortNotPinnedByAgent(selectedAgent, def)
   }
 
   // ── permission mode override ────────────────────────────────────────
@@ -177,13 +223,7 @@ export function resolveTeamMemberSpawnConfig(
   }
   const defEffort = typeof def?.effort === 'string' ? def.effort : undefined
   const effectiveEffort = defEffort ?? baseEffort
-  if (effectiveEffort !== undefined) {
-    if (!isValidEffortId(effectiveEffort)) invalid('effort must be a valid reasoning level id')
-    const offered = resolveModelCapabilities(ctx.profile, effectiveModel).reasoning.efforts
-    if (!offered.some((option) => option.id === effectiveEffort)) {
-      invalid(`model ${effectiveModel ?? '(default)'} does not offer reasoning level ${effectiveEffort}`)
-    }
-  }
+  validateOfferedEffort(effectiveEffort, effectiveModel, ctx.profile)
 
   // ── effective permission mode ───────────────────────────────────────
   const basePermissionMode = explicitPermissionMode ?? ctx.lead.permissionMode
@@ -199,5 +239,109 @@ export function resolveTeamMemberSpawnConfig(
       effortLevel: effectiveEffort,
       permissionMode: effectivePermissionMode,
     },
+  }
+}
+
+// ── post-spawn member configuration edit (Phase C-4) ─────────────────
+
+export interface TeamMemberConfigPatchCurrent {
+  model?: string
+  effortLevel?: ReasoningEffortId
+  agent?: string
+}
+
+export interface TeamMemberConfigPatchContext {
+  profile: Pick<ProviderProfile, 'modelList' | 'modelCapabilities'>
+  agentStore?: TeamMemberAgentLookup
+  current: TeamMemberConfigPatchCurrent
+  lead: { model?: string }
+}
+
+export interface ResolvedTeamMemberConfigPatch {
+  /** Base session config fields to persist. */
+  model?: string
+  effortLevel?: ReasoningEffortId
+  agent?: string
+  /** What will actually run once the selected agent preset's pins apply. */
+  effective: {
+    model?: string
+    effortLevel?: ReasoningEffortId
+  }
+  /** Base fields that actually differ from `current` ({} = no-op). */
+  changed: TeamMemberConfigChange
+}
+
+/**
+ * Resolve + validate a user's post-spawn member configuration patch (Team
+ * page). Shares the spawn validation rules and messages: the lead profile's
+ * model list/capabilities, enabled agent presets, and preset pin precedence
+ * (a pinned field cannot be overridden explicitly). Throws
+ * TeamError('TEAM_MEMBER_CONFIG_INVALID') before any session is touched.
+ */
+export function resolveTeamMemberConfigPatch(
+  patch: TeamMemberConfigPatch,
+  ctx: TeamMemberConfigPatchContext,
+): ResolvedTeamMemberConfigPatch {
+  if (patch.model === undefined && patch.effort === undefined && patch.agent === undefined) {
+    invalid('config patch must include at least one of model, effort, or agent')
+  }
+
+  // ── agent preset selection ──────────────────────────────────────────
+  let selectedAgent: string | undefined
+  if (patch.agent === undefined) {
+    selectedAgent = ctx.current.agent
+  } else if (patch.agent === null) {
+    selectedAgent = undefined
+  } else {
+    selectedAgent = validateAgentName(ctx.agentStore, patch.agent)
+  }
+  const def = selectedAgent !== undefined ? ctx.agentStore?.get(selectedAgent) : undefined
+
+  // ── model ───────────────────────────────────────────────────────────
+  const profileDefault = ctx.profile.modelList[0]
+  const leadEffectiveModel = ctx.lead.model ?? (profileDefault || undefined)
+  let newModel: string | undefined
+  if (patch.model !== undefined) {
+    assertModelNotPinnedByAgent(selectedAgent, def)
+    if (patch.model === null) {
+      // null = fall back to inheriting the lead's current effective model.
+      newModel = leadEffectiveModel
+    } else {
+      newModel = nonEmptyString(patch.model, 'model')
+      validateModelList(newModel, ctx.profile, "Use the member's current model or one from the list.")
+    }
+  } else {
+    newModel = ctx.current.model
+  }
+
+  // ── effort ──────────────────────────────────────────────────────────
+  let newEffort: ReasoningEffortId | undefined
+  if (patch.effort !== undefined) {
+    newEffort = validateEffortValue(patch.effort)
+    assertEffortNotPinnedByAgent(selectedAgent, def)
+  } else if (newModel !== ctx.current.model) {
+    // Changing the base model drops the explicit effort so the target model's
+    // default applies (same rule as switching a session's model).
+    newEffort = undefined
+  } else {
+    newEffort = ctx.current.effortLevel
+  }
+  const defEffort = typeof def?.effort === 'string' ? def.effort : undefined
+  const effectiveModel = def?.model ?? newModel
+  const effectiveEffort = defEffort ?? newEffort
+  validateOfferedEffort(effectiveEffort, effectiveModel, ctx.profile)
+
+  // ── changed base fields ─────────────────────────────────────────────
+  const changed: TeamMemberConfigChange = {}
+  if (newModel !== undefined && newModel !== ctx.current.model) changed.model = newModel
+  if (newEffort !== ctx.current.effortLevel) changed.effort = newEffort ?? null
+  if (selectedAgent !== ctx.current.agent) changed.agent = selectedAgent ?? null
+
+  return {
+    model: newModel,
+    effortLevel: newEffort,
+    agent: selectedAgent,
+    effective: { model: effectiveModel, effortLevel: effectiveEffort },
+    changed,
   }
 }
