@@ -10,6 +10,7 @@ const HOST_TOOL_SERVER_ICONS: Record<string, string> = {
   'agent-tools': '/tool-server-icons/agent-tools.svg',
   appdebug: '/tool-server-icons/appdebug.svg',
   'history-tools': '/tool-server-icons/history-tools.svg',
+  'automation-tools': '/tool-server-icons/automation-tools.svg',
 }
 const HOST_TOOL_SERVER_DEFAULT_ICON = '/tool-server-icons/default.svg'
 
