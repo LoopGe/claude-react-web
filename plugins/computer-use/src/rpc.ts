@@ -41,6 +41,16 @@ export function createComputerUseRpc(service: ComputerUseService): PluginCommand
       case 'deleteRule':
         data = { ok: true, changed: service.deleteRule(rpc.sessionId, requireString(params, 'ruleId')) }
         break
+      case 'streamStart':
+        data = await service.startStream(rpc.sessionId, {
+          target: params.target,
+          monitorId: params.monitorId,
+          fps: params.fps,
+        })
+        break
+      case 'streamStop':
+        data = { ok: true, stream: await service.stopStream(rpc.sessionId, 'user') }
+        break
       case 'revokeSession':
         data = {
           ok: true,

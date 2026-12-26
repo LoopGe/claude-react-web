@@ -1,6 +1,7 @@
 // Transport for the Windows CUA helper process: framed JSON over stdio,
 // a single-flight queue, cancellation, timeouts, and crash safe restarts.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { MonitorInfo, PanelStreamCapabilities } from './rpc-types.js'
 
 export const PROTOCOL_VERSION = 1
 export const FRAME_HEADER_BYTES = 4
@@ -29,6 +30,9 @@ export const DEFAULT_HELPER_TIMEOUTS: Readonly<Record<string, number>> = {
   pressKey: 5_000,
   invokeElement: 10_000,
   setValue: 10_000,
+  streamStart: 5_000,
+  streamFrame: 3_000,
+  streamStop: 2_000,
   shutdown: 2_000,
 }
 
@@ -58,6 +62,8 @@ export interface CuaHelperCapabilities {
   dpiAwareness?: string
   /** Input modes the helper supports, e.g. ["unicode"]. */
   inputModes?: string[]
+  /** Live screen-stream capability when the helper supports it (additive). */
+  stream?: PanelStreamCapabilities
 }
 
 export interface CuaHelperEnvironment {
@@ -69,6 +75,8 @@ export interface CuaHelperEnvironment {
   primaryDpi?: number
   mixedDpi?: boolean
   monitorScales?: number[]
+  /** Per-monitor descriptors for stream targeting (additive). */
+  displays?: MonitorInfo[]
 }
 
 export interface CuaHelperLimits {
@@ -167,6 +175,59 @@ function requireBooleanField(record: Record<string, unknown>, key: string, what:
   const value = record[key]
   if (typeof value !== 'boolean') throw new CuaHelperError('PROTOCOL_ERROR', `Helper hello response has an invalid ${what}`)
   return value
+}
+
+function finiteNonNegative(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+/** Parse the additive stream capability; malformed or unsupported shapes are
+ *  tolerated so older helpers keep working. */
+function parseStreamCapabilities(value: unknown): PanelStreamCapabilities | undefined {
+  const record = asRecord(value)
+  if (!record || typeof record.supported !== 'boolean') return undefined
+  return {
+    supported: record.supported,
+    maxFps: finiteNonNegative(record.maxFps),
+    maxSide: finiteNonNegative(record.maxSide),
+    maxFrameBytes: finiteNonNegative(record.maxFrameBytes),
+    formats: stringList(record.formats),
+    targets: stringList(record.targets),
+  }
+}
+
+function parseMonitorInfo(value: unknown): MonitorInfo | null {
+  const record = asRecord(value)
+  if (!record) return null
+  if (typeof record.id !== 'string' || record.id.length === 0) return null
+  if (typeof record.deviceName !== 'string') return null
+  const bounds = asRecord(record.bounds)
+  if (!bounds) return null
+  const x = bounds.x
+  const y = bounds.y
+  const width = bounds.width
+  const height = bounds.height
+  if (
+    typeof x !== 'number' || !Number.isFinite(x)
+    || typeof y !== 'number' || !Number.isFinite(y)
+    || typeof width !== 'number' || !Number.isFinite(width)
+    || typeof height !== 'number' || !Number.isFinite(height)
+  ) return null
+  if (typeof record.dpi !== 'number' || !Number.isFinite(record.dpi)) return null
+  if (typeof record.scale !== 'number' || !Number.isFinite(record.scale) || record.scale <= 0) return null
+  if (typeof record.primary !== 'boolean') return null
+  return {
+    id: record.id,
+    deviceName: record.deviceName,
+    bounds: { x, y, width, height },
+    dpi: record.dpi,
+    scale: record.scale,
+    primary: record.primary,
+  }
 }
 
 export function encodeFrame(value: unknown): Buffer {
@@ -524,7 +585,13 @@ export class CuaHelperClient {
     const limits = requireRecordField(hello, 'limits', 'limits')
     const captureBackends = asRecord(capabilities.captureBackends)
     const metadata = asRecord(capabilities.metadata)
+    const stream = parseStreamCapabilities(capabilities.stream)
     const environment = asRecord(hello.environment)
+    const displays = environment && Array.isArray(environment.displays)
+      ? environment.displays
+          .map((item) => parseMonitorInfo(item))
+          .filter((item): item is MonitorInfo => item !== null)
+      : undefined
     return {
       protocol,
       name,
@@ -569,6 +636,7 @@ export class CuaHelperClient {
         ...(Array.isArray(capabilities.inputModes)
           ? { inputModes: capabilities.inputModes.filter((item): item is string => typeof item === 'string') }
           : {}),
+        ...(stream ? { stream } : {}),
       },
       ...(environment
         ? {
@@ -595,6 +663,7 @@ export class CuaHelperClient {
                     ),
                   }
                 : {}),
+              ...(displays ? { displays } : {}),
             },
           }
         : {}),

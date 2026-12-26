@@ -67,6 +67,48 @@ export interface PanelDisplayState {
   primaryDpi: number
   mixedDpi: boolean
   monitorScales: number[]
+  /** Per-monitor descriptors when the helper reports them (additive). */
+  displays?: MonitorInfo[]
+}
+
+/** Live screen-stream capability reported by the helper hello (additive). */
+export interface PanelStreamCapabilities {
+  supported: boolean
+  maxFps: number
+  maxSide: number
+  maxFrameBytes: number
+  formats: string[]
+  targets: string[]
+}
+
+export type ScreenStreamState = 'starting' | 'active' | 'stopped' | 'error'
+export type ScreenStreamTarget = 'desktop' | 'monitor'
+
+/** Status view of the panel-initiated live screen stream for one session. */
+export interface ScreenStreamView {
+  active: boolean
+  state: ScreenStreamState
+  target: ScreenStreamTarget
+  monitorId: string | null
+  fps: number
+  width: number
+  height: number
+  seq: number
+  startedAt: number
+  expiresAt: number
+  reason?: string
+  lastError?: { code: string; message: string } | null
+}
+
+/** Binary screen frame published over the host panel-media channel. */
+export interface PanelMediaFrame {
+  streamId: string
+  seq: number
+  mimeType: 'image/jpeg'
+  width: number
+  height: number
+  capturedAt: number
+  bytes: Uint8Array
 }
 
 export type CapabilityState = 'ready' | 'degraded' | 'unavailable' | 'unknown'
@@ -90,6 +132,8 @@ export interface PanelHelperInfo {
   dpiAwareness?: string
   /** Input modes supported by the helper (e.g. unicode text). */
   inputModes?: string[]
+  /** Live screen-stream capability when reported by the helper (additive). */
+  stream?: PanelStreamCapabilities
 }
 
 export interface WatchRuleView {
@@ -127,6 +171,8 @@ export interface PanelStatus {
   windowDisplay?: WindowDisplayState | null
   /** Latest text-input/IME state from a typeText call. */
   ime?: ImeState | null
+  /** Panel-initiated live screen stream state (null when none was started). */
+  stream: ScreenStreamView | null
 }
 
 /** Panel stream state: same status shape without preview bytes. */

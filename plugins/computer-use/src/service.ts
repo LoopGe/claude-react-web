@@ -3,6 +3,7 @@ import { sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { definePlugin, defineToolServer } from '@claude-react-web/plugin-api'
 import { ComputerUseService } from './computer-use-service.js'
+import type { PanelMediaFrame } from './rpc-types.js'
 import { createComputerUseAdminCommands } from './admin.js'
 import { createComputerUseRpc } from './rpc.js'
 import { buildComputerUseTools } from './tools.js'
@@ -50,6 +51,17 @@ export default definePlugin({
           panelState?.publish?.('computer-use', sessionId, state)
         } catch (error) {
           ctx.log.warn(`panel state publish failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      },
+      publishPanelMedia: (sessionId, frame) => {
+        try {
+          const panelMedia = (ctx as {
+            panelMedia?: { publish?: (panelId: string, sessionId: string, frame: PanelMediaFrame) => boolean }
+          }).panelMedia
+          return panelMedia?.publish?.('computer-use', sessionId, frame) ?? false
+        } catch (error) {
+          ctx.log.warn(`panel media publish failed: ${error instanceof Error ? error.message : String(error)}`)
+          return false
         }
       },
     })

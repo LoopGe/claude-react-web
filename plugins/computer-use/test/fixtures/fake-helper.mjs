@@ -8,9 +8,40 @@ import { clearTimeout, setTimeout } from 'node:timers'
 
 const mode = process.argv[2] ?? 'normal'
 const logPath = process.argv[3] ?? ''
+const STREAM_MODES = new Set(['stream', 'streamStopped', 'streamMalformed'])
+const streamCapable = STREAM_MODES.has(mode)
+const TINY_JPEG_BASE64 = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')
+const STREAM_DISPLAYS = [
+  {
+    id: 'MON-A',
+    deviceName: '\\\\.\\DISPLAY1',
+    bounds: { x: 0, y: 0, width: 2560, height: 1440 },
+    dpi: 144,
+    scale: 1.5,
+    primary: true,
+  },
+  {
+    id: 'MON-B',
+    deviceName: '\\\\.\\DISPLAY2',
+    bounds: { x: 2560, y: 0, width: 1920, height: 1080 },
+    dpi: 96,
+    scale: 1,
+    primary: false,
+  },
+]
+const STREAM_CAPABILITY = {
+  supported: true,
+  maxFps: 8,
+  maxSide: 480,
+  maxFrameBytes: 131072,
+  formats: ['image/jpeg'],
+  targets: ['desktop', 'monitor'],
+}
 
 let buffer = Buffer.alloc(0)
 const timers = new Map()
+const streams = new Map()
+let streamCounter = 0
 let activeSlow = 0
 let maxActiveSlow = 0
 
@@ -56,9 +87,44 @@ function helloResult(params = {}) {
       capture: 'printWindow',
       input: 'sendInput',
       ...(mode === 'extended' ? { dpiAwareness: 'perMonitorV2', inputModes: ['unicode'] } : {}),
+      ...(streamCapable ? { stream: STREAM_CAPABILITY } : {}),
+      ...(mode === 'streamMalformed'
+        ? {
+            stream: {
+              supported: true,
+              maxFps: 'fast',
+              maxSide: -5,
+              maxFrameBytes: null,
+              formats: ['image/jpeg', 7],
+              targets: 'desktop',
+            },
+          }
+        : {}),
     },
     ...(mode === 'extended'
       ? { environment: { monitors: 2, primaryDpi: 96, mixedDpi: true, monitorScales: [1, 1.5] } }
+      : {}),
+    ...(streamCapable && mode !== 'streamMalformed'
+      ? {
+          environment: {
+            monitors: 2,
+            primaryDpi: 144,
+            mixedDpi: true,
+            monitorScales: [1.5, 1],
+            displays: STREAM_DISPLAYS,
+          },
+        }
+      : {}),
+    ...(mode === 'streamMalformed'
+      ? {
+          environment: {
+            monitors: 2,
+            primaryDpi: 96,
+            mixedDpi: false,
+            monitorScales: [1],
+            displays: [STREAM_DISPLAYS[0], { id: 'broken' }, null, 'nope'],
+          },
+        }
       : {}),
     limits: {
       maxRequestBytes: 1024 * 1024,
@@ -159,6 +225,106 @@ function handle(message) {
     case 'exitAfterReply':
       send({ id, ok: true, result: { bye: true } }, () => process.exit(0))
       return
+    case 'streamStart': {
+      if (!streamCapable) {
+        send({ id, ok: false, error: { code: 'UNKNOWN_METHOD', message: `Unknown method: ${method}` } })
+        return
+      }
+      const streamId = `stream-${++streamCounter}`
+      const target = params.target === 'monitor' ? 'monitor' : 'desktop'
+      const monitorId = typeof params.monitorId === 'string' && params.monitorId.length > 0
+        ? params.monitorId
+        : undefined
+      const fps = Number.isFinite(Number(params.fps)) ? Number(params.fps) : 4
+      const maxSide = Number.isFinite(Number(params.maxSide)) ? Number(params.maxSide) : 480
+      const maxFrameBytes = Number.isFinite(Number(params.maxFrameBytes)) ? Number(params.maxFrameBytes) : 131072
+      streams.set(streamId, { streamId, target, monitorId, fps, seq: 0, calls: 0 })
+      send({
+        id,
+        ok: true,
+        result: {
+          streamId,
+          target,
+          ...(monitorId ? { monitorId } : {}),
+          fps,
+          maxSide,
+          maxFrameBytes,
+          width: target === 'monitor' ? 1920 : 2560,
+          height: target === 'monitor' ? 1080 : 1440,
+          sources: [
+            {
+              monitorId: 'MON-A',
+              bounds: { x: 0, y: 0, width: 2560, height: 1440 },
+              dpi: 144,
+              scale: 1.5,
+            },
+          ],
+        },
+      })
+      return
+    }
+    case 'streamFrame': {
+      if (!streamCapable) {
+        send({ id, ok: false, error: { code: 'UNKNOWN_METHOD', message: `Unknown method: ${method}` } })
+        return
+      }
+      const stream = streams.get(params.streamId)
+      if (!stream) {
+        send({ id, ok: false, error: { code: 'STREAM_NOT_FOUND', message: 'The stream is not active.' } })
+        return
+      }
+      if (mode === 'streamStopped' && stream.calls > 0) {
+        send({
+          id,
+          ok: true,
+          result: {
+            streamId: stream.streamId,
+            active: false,
+            state: 'error',
+            reason: 'desktop_locked',
+            seq: stream.seq,
+            error: { code: 'DESKTOP_LOCKED', message: 'The desktop is locked.' },
+          },
+        })
+        return
+      }
+      stream.calls += 1
+      const sinceSeq = typeof params.sinceSeq === 'number' ? params.sinceSeq : -1
+      if (sinceSeq === stream.seq && stream.seq > 0) {
+        send({
+          id,
+          ok: true,
+          result: { streamId: stream.streamId, active: true, state: 'active', seq: stream.seq },
+        })
+        return
+      }
+      stream.seq += 1
+      send({
+        id,
+        ok: true,
+        result: {
+          streamId: stream.streamId,
+          active: true,
+          state: 'active',
+          seq: stream.seq,
+          width: 480,
+          height: 270,
+          mimeType: 'image/jpeg',
+          capturedAt: Date.now(),
+          data: TINY_JPEG_BASE64,
+        },
+      })
+      return
+    }
+    case 'streamStop': {
+      if (!streamCapable) {
+        send({ id, ok: false, error: { code: 'UNKNOWN_METHOD', message: `Unknown method: ${method}` } })
+        return
+      }
+      const stopped = streams.delete(params.streamId)
+      send({ id, ok: true, result: { stopped } })
+      return
+    }
     case 'errorDetails':
       send({
         id,

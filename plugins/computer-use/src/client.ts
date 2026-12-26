@@ -14,6 +14,7 @@ import type {
   PanelStreamState,
   PanelStreamStatus,
   PermissionStateView,
+  ScreenStreamView,
   SessionAppView,
   WatchRuleView,
 } from './rpc-types.js'
@@ -52,9 +53,51 @@ const STYLE = `
 .cua-diag[data-state=degraded] .cua-diag-state { color:var(--warn-text); }
 .cua-diag[data-state=unavailable] .cua-diag-state { color:var(--danger-text); }
 .cua-rules-toolbar { display:flex; align-items:center; gap:6px; }
+.cua-stream-controls { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.cua-stream-confirm { display:flex; flex-direction:column; gap:6px; padding:7px 8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-elev); }
+.cua-stream-confirm-actions { display:flex; align-items:center; gap:6px; }
+.cua-stream-status { color:var(--fg-muted); overflow-wrap:anywhere; }
+.cua-stream-status[data-kind=error] { color:var(--danger-text); }
+.cua-stream-view { display:flex; flex-direction:column; gap:6px; }
+.cua-stream-image { display:block; width:100%; height:auto; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-elev); }
 `
 
 type Translate = (key: string, fallback: string, params?: Record<string, string | number>) => string
+
+interface PanelMediaFrameMessage {
+  streamId: string
+  seq: number
+  mimeType: string
+  width: number
+  height: number
+  capturedAt: number
+  bytes: Uint8Array
+}
+
+type WatchPanelMedia = (
+  pluginId: string,
+  panelId: string,
+  listener: (frame: PanelMediaFrameMessage) => void,
+) => () => void
+
+const STREAM_REASON_FALLBACKS: Record<string, string> = {
+  user: 'Stopped by you.',
+  replaced: 'Stopped because a new screen stream started.',
+  idle: 'Stopped after 10 seconds without a viewer.',
+  expired: 'Stopped after the 30-minute limit.',
+  helper_restarted: 'Stopped because the helper restarted.',
+  desktop_locked: 'The desktop was locked or is not interactive.',
+  monitor_changed: 'The capture monitor changed or was disconnected.',
+  capture_failed: 'Screen capture failed.',
+  error: 'The screen stream stopped because of an error.',
+  stopped: 'The screen stream stopped.',
+}
+
+function streamReasonText(reason: string, t: Translate): string {
+  const fallback = STREAM_REASON_FALLBACKS[reason]
+  if (fallback) return t(`cua.stream.reason.${reason}`, fallback)
+  return t('cua.stream.reason.other', 'Stopped ({reason}).', { reason })
+}
 
 const AUDIT_ACTION_COPY: Record<AuditAction, { key: string; fallback: string }> = {
   'allow-session': { key: 'cua.audit.allowSession', fallback: 'Allowed for session' },
@@ -124,6 +167,7 @@ function formatTime(ts: number): string {
 
 function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: PluginPanelContext): () => void {
   const t = makeT(ctx.services)
+  const watchMedia = (ctx.services as { watchPanelMedia?: WatchPanelMedia } | undefined)?.watchPanelMedia
 
   const root = h('div', 'cua-root')
   root.append(styleNode())
@@ -173,6 +217,56 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   const rulesList = h('div', 'cua-list')
   rulesSection.append(rulesTitle, rulesToolbar, rulesStatus, rulesList)
 
+  const streamSection = h('section', 'cua-section cua-stream')
+  const streamTitle = h('div', 'cua-section-title', t('cua.stream.title', 'Screen stream'))
+  const streamTarget = h('select', 'cua-stream-target')
+  streamTarget.setAttribute('aria-label', t('cua.stream.targetLabel', 'Capture target'))
+  const streamFps = h('select', 'cua-stream-fps')
+  streamFps.setAttribute('aria-label', t('cua.stream.fpsLabel', 'Frame rate'))
+  for (const value of ['2', '4', '8']) {
+    const option = h('option', undefined, t('cua.stream.fpsOption', '{fps} fps', { fps: value }))
+    option.value = value
+    streamFps.append(option)
+  }
+  streamFps.value = '4'
+  const streamStartButton = actionButton(t('cua.stream.start', 'Start'), () => onStreamStartClick())
+  streamStartButton.classList.add('cua-stream-start')
+  const streamStopButton = actionButton(t('cua.stream.stop', 'Stop'), () => void stopScreenStream())
+  streamStopButton.classList.add('cua-stream-stop')
+  streamStopButton.hidden = true
+  const streamControls = h('div', 'cua-stream-controls')
+  streamControls.append(streamTarget, streamFps, streamStartButton, streamStopButton)
+
+  const streamConfirm = h('div', 'cua-stream-confirm')
+  streamConfirm.hidden = true
+  const streamConfirmText = h(
+    'div',
+    'cua-stream-confirm-text',
+    t(
+      'cua.stream.confirm',
+      'This captures the whole desktop or the selected monitor. Frames stay in memory and are sent only to this panel. You can stop at any time.',
+    ),
+  )
+  const streamConfirmButton = actionButton(t('cua.stream.confirmStart', 'Start streaming'), () => onStreamConfirm())
+  streamConfirmButton.classList.add('cua-stream-confirm-start')
+  const streamCancelButton = actionButton(t('cua.stream.cancel', 'Cancel'), () => {
+    streamConfirm.hidden = true
+  })
+  streamCancelButton.classList.add('cua-stream-cancel')
+  const streamConfirmActions = h('div', 'cua-stream-confirm-actions')
+  streamConfirmActions.append(streamConfirmButton, streamCancelButton)
+  streamConfirm.append(streamConfirmText, streamConfirmActions)
+
+  const streamStatusLine = h('div', 'cua-stream-status')
+  const streamViewBox = h('div', 'cua-stream-view')
+  streamViewBox.hidden = true
+  const streamImage = h('img', 'cua-stream-image')
+  streamImage.alt = t('cua.stream.imageAlt', 'Live screen stream frame')
+  const streamCaption = h('div', 'cua-caption cua-stream-caption')
+  streamViewBox.append(streamImage, streamCaption)
+  streamSection.append(streamTitle, streamControls, streamConfirm, streamStatusLine, streamViewBox)
+  streamSection.hidden = true
+
   const previewBox = h('div', 'cua-preview-box')
   const previewTitle = h('div', 'cua-section-title', t('cua.preview', 'Latest screenshot'))
   const previewImage = h('img', 'cua-preview')
@@ -198,6 +292,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     diagnosticsSection,
     authSection,
     rulesSection,
+    streamSection,
     previewBox,
     previewEmpty,
     activitySection,
@@ -212,6 +307,12 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   let previewCaptureId: string | null = null
   let previewSeq = 0
   let stateEpoch = 0
+  let currentStream: ScreenStreamView | null = null
+  let streamConfirmed = false
+  let streamImageUrl: string | null = null
+  let streamPreviousUrl: string | null = null
+  let lastStreamActive = false
+  let lastTargetSignature = ''
 
   function renderActivity(entries: ActivityEntry[]): void {
     activityList.replaceChildren()
@@ -374,6 +475,211 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     }
   }
 
+  function streamUrlApi(): typeof URL | null {
+    return typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' ? URL : null
+  }
+
+  function revokeStreamUrl(url: string | null): void {
+    if (!url) return
+    if (typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') return
+    try {
+      URL.revokeObjectURL(url)
+    } catch {
+      // Revoking a stale object URL is best effort.
+    }
+  }
+
+  function clearStreamImage(): void {
+    revokeStreamUrl(streamPreviousUrl)
+    revokeStreamUrl(streamImageUrl)
+    streamPreviousUrl = null
+    streamImageUrl = null
+    streamImage.removeAttribute('src')
+    streamCaption.textContent = ''
+    streamViewBox.hidden = true
+  }
+
+  function handleStreamFrame(frame: PanelMediaFrameMessage): void {
+    if (closed) return
+    if (streamSection.hidden || document.hidden) return
+    if (currentStream?.active !== true) return
+    const fpsValue = currentStream.fps || Number(streamFps.value) || 4
+    streamCaption.textContent = t(
+      'cua.stream.caption',
+      'Live · {fps} fps · {width}×{height} · seq {seq}',
+      { fps: fpsValue, width: frame.width, height: frame.height, seq: frame.seq },
+    )
+    const api = streamUrlApi()
+    if (!api || typeof Blob === 'undefined') return
+    let url: string
+    try {
+      const bytes = new Uint8Array(frame.bytes)
+      const blob = new Blob([bytes], { type: frame.mimeType || 'image/jpeg' })
+      url = api.createObjectURL(blob)
+    } catch {
+      return
+    }
+    revokeStreamUrl(streamPreviousUrl)
+    streamPreviousUrl = streamImageUrl
+    streamImageUrl = url
+    streamImage.src = url
+    streamViewBox.hidden = false
+  }
+
+  function renderStreamTargets(): void {
+    const displays = currentStatus?.display?.displays ?? []
+    const options: Array<{ value: string; label: string }> = [
+      { value: 'desktop', label: t('cua.stream.targetDesktop', 'All monitors') },
+      ...displays.map((display) => ({
+        value: `monitor:${display.id}`,
+        label: t('cua.stream.monitorOption', '{name} · {scale}%', {
+          name: display.deviceName || display.id,
+          scale: Math.round((Number.isFinite(display.scale) ? display.scale : 1) * 100),
+        }),
+      })),
+    ]
+    const signature = options.map((option) => `${option.value}=${option.label}`).join('\n')
+    const previous = streamTarget.value || 'desktop'
+    if (signature !== lastTargetSignature) {
+      lastTargetSignature = signature
+      streamTarget.replaceChildren(...options.map((option) => {
+        const element = h('option', undefined, option.label)
+        element.value = option.value
+        return element
+      }))
+    }
+    const values = options.map((option) => option.value)
+    let selected = values.includes(previous) ? previous : 'desktop'
+    const stream = currentStream
+    if (stream?.active) {
+      const targetValue = stream.target === 'monitor' && stream.monitorId
+        ? `monitor:${stream.monitorId}`
+        : 'desktop'
+      if (values.includes(targetValue)) selected = targetValue
+      const fpsKey = String(stream.fps)
+      if (fpsKey === '2' || fpsKey === '4' || fpsKey === '8') streamFps.value = fpsKey
+    }
+    streamTarget.value = selected
+  }
+
+  function renderStream(): void {
+    const helperStream = currentStatus?.helper?.stream
+    const supported = typeof watchMedia === 'function' && helperStream?.supported === true
+    streamSection.hidden = !supported
+    if (!supported) {
+      streamConfirm.hidden = true
+      streamStopButton.hidden = true
+      streamStartButton.hidden = false
+      if (lastStreamActive) clearStreamImage()
+      lastStreamActive = false
+      setLine(streamStatusLine, '')
+      return
+    }
+    const view = currentStream
+    const active = view?.active === true
+    renderStreamTargets()
+    if (!active && lastStreamActive) clearStreamImage()
+    lastStreamActive = active
+    streamStartButton.hidden = active
+    streamStopButton.hidden = !active
+    streamStartButton.disabled = active
+    streamStopButton.disabled = !active
+    streamTarget.disabled = active
+    streamFps.disabled = active
+    if (active) {
+      streamConfirm.hidden = true
+      setLine(streamStatusLine, t('cua.stream.active', 'Streaming'))
+    } else if (view) {
+      const reason = view.reason ?? (view.state === 'error' ? 'error' : 'stopped')
+      const suffix = view.lastError ? ` · ${view.lastError.code}: ${view.lastError.message}` : ''
+      setLine(streamStatusLine, `${streamReasonText(reason, t)}${suffix}`, view.state === 'error' ? 'error' : undefined)
+    } else {
+      setLine(streamStatusLine, '')
+    }
+  }
+
+  function onStreamStartClick(): void {
+    if (closed || currentStream?.active === true) return
+    if (streamConfirmed) {
+      void startScreenStream()
+      return
+    }
+    streamConfirm.hidden = false
+  }
+
+  function onStreamConfirm(): void {
+    streamConfirmed = true
+    streamConfirm.hidden = true
+    void startScreenStream()
+  }
+
+  async function startScreenStream(): Promise<void> {
+    if (closed) return
+    const selected = streamTarget.value
+    const target: 'desktop' | 'monitor' = selected.startsWith('monitor:') ? 'monitor' : 'desktop'
+    const monitorId = target === 'monitor' ? selected.slice('monitor:'.length) : undefined
+    const fps = Number(streamFps.value) || 4
+    const params: Record<string, unknown> = { target, fps }
+    if (monitorId) params.monitorId = monitorId
+    setLine(streamStatusLine, '')
+    try {
+      const view = (await host.sessionRpc(ctx.sessionId, 'streamStart', params)) as ScreenStreamView | null
+      if (closed) return
+      streamConfirm.hidden = true
+      currentStream = view && typeof view === 'object' ? view : null
+      renderStream()
+      await refresh({ silent: true })
+    } catch (error) {
+      if (!closed) {
+        setLine(
+          streamStatusLine,
+          t('cua.stream.startFailed', 'Could not start the screen stream: {message}', { message: messageOf(error) }),
+          'error',
+        )
+      }
+    }
+  }
+
+  async function stopScreenStream(): Promise<void> {
+    if (closed) return
+    const previous = currentStream
+    if (previous?.active) currentStream = { ...previous, active: false, state: 'stopped', reason: 'user' }
+    clearStreamImage()
+    lastStreamActive = false
+    renderStream()
+    try {
+      const result = (await host.sessionRpc(ctx.sessionId, 'streamStop')) as {
+        ok?: boolean
+        stream?: ScreenStreamView | null
+      } | null
+      if (closed) return
+      if (result && typeof result === 'object' && 'stream' in result) {
+        currentStream = result.stream ?? null
+      }
+      renderStream()
+      await refresh({ silent: true })
+    } catch (error) {
+      if (closed) return
+      if (previous?.active) currentStream = previous
+      renderStream()
+      setLine(
+        streamStatusLine,
+        t('cua.stream.stopFailed', 'Could not stop the screen stream: {message}', { message: messageOf(error) }),
+        'error',
+      )
+    }
+  }
+
+  function onVisibilityChange(): void {
+    if (closed) return
+    if (!document.hidden) return
+    if (currentStream?.active === true) {
+      void stopScreenStream()
+      return
+    }
+    clearStreamImage()
+  }
+
   function renderDeviceInfo(status: PanelStatus | PanelStreamStatus): void {
     const displayPieces: string[] = []
     const windowDisplay = status.windowDisplay ?? null
@@ -451,6 +757,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
 
   function render(status: PanelStatus | PanelStreamStatus): void {
     currentStatus = status
+    currentStream = status.stream ?? null
     if (!status.supported) {
       setLine(statusLine, status.problem ?? t('cua.helperUnsupported', 'Helper unavailable'), 'error')
     } else if (status.running && status.helper) {
@@ -516,6 +823,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       previewEmpty.hidden = false
       previewCaptureId = null
     }
+    renderStream()
     renderActivity(status.activity)
   }
 
@@ -536,7 +844,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     }
   }
 
-  const stopStream = host.effect(() => {
+  const stopPanelState = host.effect(() => {
     const watch = ctx.services?.watchPanelState
     if (!watch) return () => {}
     return watch(ctx.pluginId, ctx.panelId, (update) => {
@@ -551,6 +859,19 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       if (gap) void refresh({ silent: true })
     })
   })
+
+  const stopMedia = host.effect(() => {
+    if (typeof watchMedia !== 'function') return () => {}
+    return watchMedia(ctx.pluginId, ctx.panelId, handleStreamFrame)
+  })
+
+  streamImage.addEventListener('load', () => {
+    if (streamPreviousUrl) {
+      revokeStreamUrl(streamPreviousUrl)
+      streamPreviousUrl = null
+    }
+  })
+  document.addEventListener('visibilitychange', onVisibilityChange)
 
   async function revokeSession(app: SessionAppView): Promise<void> {
     if (closed) return
@@ -581,7 +902,13 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
 
   return () => {
     closed = true
-    stopStream()
+    if (currentStream?.active === true) {
+      void Promise.resolve(host.sessionRpc(ctx.sessionId, 'streamStop')).catch(() => undefined)
+    }
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+    clearStreamImage()
+    stopPanelState()
+    stopMedia()
     stopPolling()
     root.remove()
   }

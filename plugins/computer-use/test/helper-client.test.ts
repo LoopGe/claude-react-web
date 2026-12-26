@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   CuaHelperClient,
   CuaHelperError,
+  DEFAULT_HELPER_TIMEOUTS,
   FRAME_HEADER_BYTES,
   FrameDecoder,
   encodeFrame,
@@ -261,13 +262,158 @@ describe('CuaHelperClient', () => {
     const info = await extended.start()
     expect(info.capabilities.dpiAwareness).toBe('perMonitorV2')
     expect(info.capabilities.inputModes).toEqual(['unicode'])
+    expect(info.capabilities.stream).toBeUndefined()
     expect(info.environment).toEqual({ monitors: 2, primaryDpi: 96, mixedDpi: true, monitorScales: [1, 1.5] })
 
     const legacy = createClient('normal')
     const legacyInfo = await legacy.start()
     expect(legacyInfo.capabilities.dpiAwareness).toBeUndefined()
     expect(legacyInfo.capabilities.inputModes).toBeUndefined()
+    expect(legacyInfo.capabilities.stream).toBeUndefined()
     expect(legacyInfo.environment).toBeUndefined()
+  })
+
+  it('parses stream capabilities and displays and forwards stream methods', async () => {
+    const client = createClient('stream')
+    const info = await client.start()
+    expect(info.capabilities.stream).toEqual({
+      supported: true,
+      maxFps: 8,
+      maxSide: 480,
+      maxFrameBytes: 131072,
+      formats: ['image/jpeg'],
+      targets: ['desktop', 'monitor'],
+    })
+    expect(info.environment?.displays).toEqual([
+      {
+        id: 'MON-A',
+        deviceName: '\\\\.\\DISPLAY1',
+        bounds: { x: 0, y: 0, width: 2560, height: 1440 },
+        dpi: 144,
+        scale: 1.5,
+        primary: true,
+      },
+      {
+        id: 'MON-B',
+        deviceName: '\\\\.\\DISPLAY2',
+        bounds: { x: 2560, y: 0, width: 1920, height: 1080 },
+        dpi: 96,
+        scale: 1,
+        primary: false,
+      },
+    ])
+
+    const started = await client.call<{
+      streamId: string
+      target: string
+      monitorId?: string
+      fps: number
+      width: number
+      height: number
+      sources: Array<{ monitorId: string }>
+    }>('streamStart', {
+      target: 'monitor',
+      monitorId: 'MON-A',
+      fps: 4,
+      maxSide: 480,
+      quality: 60,
+      maxFrameBytes: 131072,
+    })
+    expect(started).toMatchObject({
+      streamId: 'stream-1',
+      target: 'monitor',
+      monitorId: 'MON-A',
+      fps: 4,
+      width: 1920,
+      height: 1080,
+    })
+    expect(started.sources[0]?.monitorId).toBe('MON-A')
+
+    const frame = await client.call<{
+      streamId: string
+      active: boolean
+      state: string
+      seq: number
+      width?: number
+      height?: number
+      mimeType?: string
+      capturedAt?: number
+      data?: string
+    }>('streamFrame', { streamId: started.streamId, sinceSeq: 0 })
+    expect(frame).toMatchObject({
+      streamId: 'stream-1',
+      active: true,
+      state: 'active',
+      seq: 1,
+      width: 480,
+      height: 270,
+      mimeType: 'image/jpeg',
+    })
+    expect(frame.data).toBeTypeOf('string')
+    expect(Buffer.from(frame.data ?? '', 'base64')).toEqual(Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+    expect(typeof frame.capturedAt).toBe('number')
+
+    const unchanged = await client.call<{ seq: number; data?: string }>('streamFrame', {
+      streamId: started.streamId,
+      sinceSeq: 1,
+    })
+    expect(unchanged.seq).toBe(1)
+    expect(unchanged.data).toBeUndefined()
+
+    const stopped = await client.call<{ stopped: boolean }>('streamStop', { streamId: started.streamId })
+    expect(stopped.stopped).toBe(true)
+  })
+
+  it('surfaces helper stream stopped/error states', async () => {
+    const client = createClient('streamStopped')
+    await client.start()
+    const started = await client.call<{ streamId: string }>('streamStart', { target: 'desktop', fps: 2 })
+    const first = await client.call<{ seq: number; data?: string }>('streamFrame', {
+      streamId: started.streamId,
+      sinceSeq: 0,
+    })
+    expect(first.data).toBeTypeOf('string')
+    const stopped = await client.call<{
+      active: boolean
+      state: string
+      reason?: string
+      error?: { code: string; message: string }
+    }>('streamFrame', { streamId: started.streamId, sinceSeq: 1 })
+    expect(stopped).toMatchObject({
+      active: false,
+      state: 'error',
+      reason: 'desktop_locked',
+      error: { code: 'DESKTOP_LOCKED', message: 'The desktop is locked.' },
+    })
+  })
+
+  it('tolerates malformed stream capabilities and display entries', async () => {
+    const client = createClient('streamMalformed')
+    const info = await client.start()
+    expect(info.capabilities.stream).toEqual({
+      supported: true,
+      maxFps: 0,
+      maxSide: 0,
+      maxFrameBytes: 0,
+      formats: ['image/jpeg'],
+      targets: [],
+    })
+    expect(info.environment?.displays).toEqual([
+      {
+        id: 'MON-A',
+        deviceName: '\\\\.\\DISPLAY1',
+        bounds: { x: 0, y: 0, width: 2560, height: 1440 },
+        dpi: 144,
+        scale: 1.5,
+        primary: true,
+      },
+    ])
+  })
+
+  it('defines stream helper timeouts', () => {
+    expect(DEFAULT_HELPER_TIMEOUTS.streamStart).toBe(5_000)
+    expect(DEFAULT_HELPER_TIMEOUTS.streamFrame).toBe(3_000)
+    expect(DEFAULT_HELPER_TIMEOUTS.streamStop).toBe(2_000)
   })
 
   it('surfaces spawn failures and refuses unsupported platforms', async () => {
