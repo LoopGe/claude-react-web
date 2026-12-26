@@ -38,7 +38,7 @@ export interface Bounds {
   height: number
 }
 
-/** Display a window was last observed/captured on (helper M5 additive field). */
+/** Display a window was last observed/captured on (additive helper field). */
 export interface MonitorInfo {
   id: string
   deviceName: string

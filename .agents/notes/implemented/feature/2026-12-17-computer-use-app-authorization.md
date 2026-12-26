@@ -33,10 +33,13 @@ mode, and lives in the plugin's service half.
   without a readable AUMID or executable path degrades to
   `sha256("windows-process\0" + processName)` marked weak and never offers
   persistent choices; a window with neither metadata nor process name fails
-  `APP_IDENTITY_UNAVAILABLE`. `listWindows` also reports `ownerWindowId` for
-  visible owned windows/dialogs; an owned window whose own metadata cannot
-  identify it (missing or weak process-name-only) inherits its owner's
-  identity (depth-capped, cycle-safe).
+  `APP_IDENTITY_UNAVAILABLE`. `listWindows` also reports
+  `ownerWindowId`/`rootOwnerWindowId` and `modal` for visible owned
+  windows/dialogs; an owned window whose own metadata cannot identify it
+  (missing or weak process-name-only) inherits its owner's identity
+  (depth-capped, cycle-safe). A visible owned modal dialog blocks its owner
+  with `OWNED_MODAL_OPEN` naming the dialog window to operate instead;
+  identity/consent rules are unchanged by the modal block.
 - **Window mapping** (`src/computer-use-service.ts`): `listWindows` metadata
   feeds a window-id→identity cache scoped to the helper process; a pid change
   clears that cache and every session's cached window/snapshot/capture target,

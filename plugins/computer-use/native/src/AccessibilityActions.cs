@@ -19,6 +19,7 @@ namespace Crw.Cua
             string elementId = Arg.String(parameters, "elementId");
             ResolvedWindow window = registry.Resolve(windowId);
             InputService.RequireInputAllowed(window);
+            InputService.RequireNoBlockingModal(window);
             SnapshotRecord record;
             SnapshotElement element = AccessibilityService.RequireElementForWindow(
                 snapshots, snapshotId, elementId, windowId, out record);
@@ -99,6 +100,7 @@ namespace Crw.Cua
                 throw new NativeFailure("INVALID_ARGUMENT", "value exceeds 10000 characters");
             ResolvedWindow window = registry.Resolve(windowId);
             InputService.RequireInputAllowed(window);
+            InputService.RequireNoBlockingModal(window);
             SnapshotRecord record;
             SnapshotElement element = AccessibilityService.RequireElementForWindow(
                 snapshots, snapshotId, elementId, windowId, out record);

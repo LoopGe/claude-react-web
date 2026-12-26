@@ -32,8 +32,9 @@ namespace Crw.Cua
     }
 
     // Monitor enumeration, per-window DPI awareness and virtual-desktop lookup.
-    // Every entry point degrades to a sane default instead of throwing: the
-    // helper must keep working on single-monitor, headless and RDP desktops.
+    // APIs are checked by return value: a missing monitor handle or failed
+    // query falls back to the primary/96 DPI path, so single-monitor, headless
+    // and RDP desktops keep working.
     internal static class DisplayService
     {
         public const int DpiAwarenessUnknown = -1;
@@ -56,85 +57,62 @@ namespace Crw.Cua
 
         public static MonitorInfo MonitorForWindow(IntPtr hwnd)
         {
-            try
+            if (hwnd != IntPtr.Zero)
             {
-                if (hwnd != IntPtr.Zero)
+                IntPtr handle = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                if (handle != IntPtr.Zero)
                 {
-                    IntPtr handle = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
-                    if (handle != IntPtr.Zero)
-                    {
-                        MonitorInfo monitor = FromHandle(handle, hwnd);
-                        if (monitor != null) return monitor;
-                    }
+                    MonitorInfo monitor = FromHandle(handle, hwnd);
+                    if (monitor != null) return monitor;
                 }
             }
-            catch (EntryPointNotFoundException) { }
-            catch (DllNotFoundException) { }
-            catch (Exception) { }
             return FallbackMonitor(hwnd);
         }
 
         public static List<MonitorInfo> EnumerateMonitors()
         {
             var monitors = new List<MonitorInfo>();
-            try
+            NativeMethods.MonitorEnumProc callback = delegate(IntPtr hMonitor, IntPtr hdc, IntPtr lprcMonitor, IntPtr lParam)
             {
-                NativeMethods.MonitorEnumProc callback = delegate(IntPtr hMonitor, IntPtr hdc, IntPtr lprcMonitor, IntPtr lParam)
-                {
-                    MonitorInfo monitor = FromHandle(hMonitor, IntPtr.Zero);
-                    if (monitor != null) monitors.Add(monitor);
-                    return true;
-                };
-                NativeMethods.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, callback, IntPtr.Zero);
-            }
-            catch (EntryPointNotFoundException) { }
-            catch (DllNotFoundException) { }
-            catch (Exception) { }
+                MonitorInfo monitor = FromHandle(hMonitor, IntPtr.Zero);
+                if (monitor != null) monitors.Add(monitor);
+                return true;
+            };
+            NativeMethods.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, callback, IntPtr.Zero);
             if (monitors.Count == 0) monitors.Add(FallbackMonitor(IntPtr.Zero));
             return monitors;
         }
 
         private static MonitorInfo FromHandle(IntPtr handle, IntPtr hwndForDpi)
         {
-            try
+            var info = new NativeMethods.MONITORINFOEX();
+            info.cbSize = Marshal.SizeOf(typeof(NativeMethods.MONITORINFOEX));
+            if (!NativeMethods.GetMonitorInfoW(handle, ref info)) return null;
+            string device = info.szDevice;
+            if (string.IsNullOrEmpty(device)) device = FallbackMonitorId;
+            uint dpi = DpiForMonitorHandle(handle, hwndForDpi);
+            return new MonitorInfo
             {
-                var info = new NativeMethods.MONITORINFOEX();
-                info.cbSize = Marshal.SizeOf(typeof(NativeMethods.MONITORINFOEX));
-                if (!NativeMethods.GetMonitorInfoW(handle, ref info)) return null;
-                string device = info.szDevice;
-                if (string.IsNullOrEmpty(device)) device = FallbackMonitorId;
-                uint dpi = DpiForMonitorHandle(handle, hwndForDpi);
-                return new MonitorInfo
-                {
-                    Id = device,
-                    DeviceName = device,
-                    Bounds = info.rcMonitor,
-                    Dpi = dpi,
-                    Scale = ScaleForDpi(dpi),
-                    Primary = (info.dwFlags & NativeMethods.MONITORINFOF_PRIMARY) != 0
-                };
-            }
-            catch (EntryPointNotFoundException) { return null; }
-            catch (DllNotFoundException) { return null; }
-            catch (Exception) { return null; }
+                Id = device,
+                DeviceName = device,
+                Bounds = info.rcMonitor,
+                Dpi = dpi,
+                Scale = ScaleForDpi(dpi),
+                Primary = (info.dwFlags & NativeMethods.MONITORINFOF_PRIMARY) != 0
+            };
         }
 
         // Effective monitor DPI: GetDpiForMonitor (MDT_EFFECTIVE_DPI), falling
         // back to GetDpiForWindow for windows and the system DPI otherwise.
         public static uint DpiForMonitorHandle(IntPtr handle, IntPtr hwndForDpi)
         {
-            uint dpiX, dpiY;
-            try
+            uint dpiX;
+            uint dpiY;
+            if (handle != IntPtr.Zero)
             {
-                if (handle != IntPtr.Zero)
-                {
-                    int hr = NativeMethods.GetDpiForMonitor(handle, NativeMethods.MDT_EFFECTIVE_DPI, out dpiX, out dpiY);
-                    if (hr == 0 && dpiX >= DefaultDpi) return dpiX;
-                }
+                int hr = NativeMethods.GetDpiForMonitor(handle, NativeMethods.MDT_EFFECTIVE_DPI, out dpiX, out dpiY);
+                if (hr == 0 && dpiX >= DefaultDpi) return dpiX;
             }
-            catch (EntryPointNotFoundException) { }
-            catch (DllNotFoundException) { }
-            catch (Exception) { }
             if (hwndForDpi != IntPtr.Zero) return DpiForWindow(hwndForDpi);
             return SystemDpi();
         }
@@ -143,42 +121,25 @@ namespace Crw.Cua
         {
             if (hwnd != IntPtr.Zero)
             {
-                try
-                {
-                    uint dpi = NativeMethods.GetDpiForWindow(hwnd);
-                    if (dpi >= DefaultDpi) return dpi;
-                }
-                catch (EntryPointNotFoundException) { }
-                catch (DllNotFoundException) { }
-                catch (Exception) { }
+                uint dpi = NativeMethods.GetDpiForWindow(hwnd);
+                if (dpi >= DefaultDpi) return dpi;
             }
             return SystemDpi();
         }
 
         public static uint SystemDpi()
         {
-            try
+            int dpi = NativeMethods.GetDpiForSystem();
+            if (dpi >= DefaultDpi) return (uint)dpi;
+            IntPtr primary = NativeMethods.MonitorFromPoint(0, 0, NativeMethods.MONITOR_DEFAULTTOPRIMARY);
+            if (primary != IntPtr.Zero)
             {
-                int dpi = NativeMethods.GetDpiForSystem();
-                if (dpi >= DefaultDpi) return (uint)dpi;
+                uint dpiX;
+                uint dpiY;
+                if (NativeMethods.GetDpiForMonitor(primary, NativeMethods.MDT_EFFECTIVE_DPI, out dpiX, out dpiY) == 0 &&
+                    dpiX >= DefaultDpi)
+                    return dpiX;
             }
-            catch (EntryPointNotFoundException) { }
-            catch (DllNotFoundException) { }
-            catch (Exception) { }
-            try
-            {
-                IntPtr primary = NativeMethods.MonitorFromPoint(0, 0, NativeMethods.MONITOR_DEFAULTTOPRIMARY);
-                if (primary != IntPtr.Zero)
-                {
-                    uint dpiX, dpiY;
-                    if (NativeMethods.GetDpiForMonitor(primary, NativeMethods.MDT_EFFECTIVE_DPI, out dpiX, out dpiY) == 0 &&
-                        dpiX >= DefaultDpi)
-                        return dpiX;
-                }
-            }
-            catch (EntryPointNotFoundException) { }
-            catch (DllNotFoundException) { }
-            catch (Exception) { }
             return DefaultDpi;
         }
 
@@ -201,22 +162,16 @@ namespace Crw.Cua
         }
 
         // DPI awareness of a target window: 0 unaware, 1 system aware,
-        // 2 per-monitor aware, -1 unknown (API unavailable or failed).
+        // 2 per-monitor aware, -1 unknown (zero handle or unexpected value).
         public static int WindowDpiAwareness(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero) return DpiAwarenessUnknown;
-            try
-            {
-                IntPtr context = NativeMethods.GetWindowDpiAwarenessContext(hwnd);
-                if (context == IntPtr.Zero) return DpiAwarenessUnknown;
-                int awareness = NativeMethods.GetAwarenessFromDpiAwarenessContext(context);
-                if (awareness < DpiAwarenessUnaware || awareness > DpiAwarenessPerMonitor)
-                    return DpiAwarenessUnknown;
-                return awareness;
-            }
-            catch (EntryPointNotFoundException) { return DpiAwarenessUnknown; }
-            catch (DllNotFoundException) { return DpiAwarenessUnknown; }
-            catch (Exception) { return DpiAwarenessUnknown; }
+            IntPtr context = NativeMethods.GetWindowDpiAwarenessContext(hwnd);
+            if (context == IntPtr.Zero) return DpiAwarenessUnknown;
+            int awareness = NativeMethods.GetAwarenessFromDpiAwarenessContext(context);
+            if (awareness < DpiAwarenessUnaware || awareness > DpiAwarenessPerMonitor)
+                return DpiAwarenessUnknown;
+            return awareness;
         }
 
         // Virtual desktop bounding rect in physical pixels.

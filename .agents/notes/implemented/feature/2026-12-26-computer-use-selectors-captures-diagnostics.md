@@ -19,7 +19,8 @@ which capability was degraded. The panel also polled the service every 3 s
   `eq`, `ne`, `in`, `contains`, `startsWith`, or case-insensitive `matches`,
   AND-combined in `where`, plus optional `orderBy`/`offset`/`limit`. No
   expressions are evaluated. `cua_list_windows` accepts `query` (applied in
-  the plugin service over ≤300 windows); `cua_observe` accepts `query`,
+  the plugin service over ≤300 windows; window fields include additive
+  `rootOwnerWindowId`, `modal`, `dpi`, and `monitor.*`); `cua_observe` accepts `query`,
   `fields`, and `detail` (`minimal`/`default`/`full`), validated in TS before
   approval and applied by the helper after retaining the full snapshot so
   element ids stay operable. Invalid selectors fail with `INVALID_ARGUMENT`
@@ -45,8 +46,12 @@ which capability was degraded. The panel also polled the service every 3 s
   the service computes `CapabilityDiagnostic[]` entries (`helper`, `desktop`,
   `capture`, `uia`, `input`, `metadata`, `preview`, `clipboard`) with
   `ready`/`degraded`/`unavailable`/`unknown`, reason codes, detail text, and
-  last error. Tool failures are mapped by error code to the owning capability
-  (`tools.run` calls `service.recordError`), and the panel renders the matrix.
+  last error. `desktop` detail appends monitor count/scales/mixed DPI and
+  `input` detail appends `inputModes` when reported; expected state changes
+  (`DISPLAY_CHANGED`, `OWNED_MODAL_OPEN`, `WINDOW_CHANGED`) are not recorded as
+  capability `lastError`. Tool failures are mapped by error code to the owning
+  capability (`tools.run` calls `service.recordError`), and the panel renders
+  the matrix.
 
 ## Alternatives considered
 

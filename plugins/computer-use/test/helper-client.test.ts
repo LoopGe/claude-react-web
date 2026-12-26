@@ -256,7 +256,7 @@ describe('CuaHelperClient', () => {
     })
   })
 
-  it('parses additive M5 capabilities and environment fields and degrades for old helpers', async () => {
+  it('parses additive display/input capabilities and environment fields and degrades for old helpers', async () => {
     const extended = createClient('extended')
     const info = await extended.start()
     expect(info.capabilities.dpiAwareness).toBe('perMonitorV2')

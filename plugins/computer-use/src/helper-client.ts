@@ -123,7 +123,7 @@ function toHelperError(value: unknown, fallbackCode: string, fallbackMessage: st
     const record = value as Record<string, unknown>
     const code = typeof record.code === 'string' && record.code.length > 0 ? record.code : fallbackCode
     const message = typeof record.message === 'string' && record.message.length > 0 ? record.message : fallbackMessage
-    // Additive error details (M5): preserve structured context such as
+    // Additive error details: preserve structured context such as
     // `popupWindowId` for OWNED_MODAL_OPEN when the helper sends it.
     return new CuaHelperError(code, message, record.details)
   }

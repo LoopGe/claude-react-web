@@ -267,7 +267,15 @@ namespace Crw.Cua
                 return UiaCoordinates.ResolveScale(geometry.Bounds, true, rect.X, rect.Y, rect.Width, rect.Height,
                     awareness, geometry.Dpi, DisplayService.SystemDpi());
             }
-            catch (Exception)
+            catch (ElementNotAvailableException)
+            {
+                return 1.0;
+            }
+            catch (InvalidOperationException)
+            {
+                return 1.0;
+            }
+            catch (COMException)
             {
                 return 1.0;
             }

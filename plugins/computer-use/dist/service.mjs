@@ -69,7 +69,7 @@ function toHelperError(value, fallbackCode, fallbackMessage) {
     const record = value;
     const code = typeof record.code === "string" && record.code.length > 0 ? record.code : fallbackCode;
     const message = typeof record.message === "string" && record.message.length > 0 ? record.message : fallbackMessage;
-    return new CuaHelperError(code, message);
+    return new CuaHelperError(code, message, record.details);
   }
   return new CuaHelperError(fallbackCode, fallbackMessage);
 }
@@ -471,14 +471,24 @@ var CuaHelperClient = class {
             ...typeof metadata.packageFamily === "boolean" ? { packageFamily: metadata.packageFamily } : {},
             ...typeof metadata.ownerWindow === "boolean" ? { ownerWindow: metadata.ownerWindow } : {}
           }
-        } : {}
+        } : {},
+        ...typeof capabilities.dpiAwareness === "string" && capabilities.dpiAwareness.length > 0 ? { dpiAwareness: capabilities.dpiAwareness } : {},
+        ...Array.isArray(capabilities.inputModes) ? { inputModes: capabilities.inputModes.filter((item) => typeof item === "string") } : {}
       },
       ...environment ? {
         environment: {
           ...typeof environment.sessionId === "number" && Number.isFinite(environment.sessionId) ? { sessionId: environment.sessionId } : {},
           ...typeof environment.integrity === "string" ? { integrity: environment.integrity } : {},
           ...typeof environment.elevated === "boolean" ? { elevated: environment.elevated } : {},
-          ...typeof environment.interactiveDesktop === "boolean" ? { interactiveDesktop: environment.interactiveDesktop } : {}
+          ...typeof environment.interactiveDesktop === "boolean" ? { interactiveDesktop: environment.interactiveDesktop } : {},
+          ...typeof environment.monitors === "number" && Number.isFinite(environment.monitors) ? { monitors: environment.monitors } : {},
+          ...typeof environment.primaryDpi === "number" && Number.isFinite(environment.primaryDpi) ? { primaryDpi: environment.primaryDpi } : {},
+          ...typeof environment.mixedDpi === "boolean" ? { mixedDpi: environment.mixedDpi } : {},
+          ...Array.isArray(environment.monitorScales) ? {
+            monitorScales: environment.monitorScales.filter(
+              (item) => typeof item === "number" && Number.isFinite(item)
+            )
+          } : {}
         }
       } : {},
       limits: {
@@ -1613,15 +1623,27 @@ var WINDOW_FIELDS = /* @__PURE__ */ new Set([
   "aumid",
   "packageFamilyName",
   "ownerWindowId",
+  "rootOwnerWindowId",
+  "modal",
   "minimized",
   "maximized",
   "foreground",
   "elevated",
   "integrity",
+  "dpi",
   "bounds.x",
   "bounds.y",
   "bounds.width",
-  "bounds.height"
+  "bounds.height",
+  "monitor.id",
+  "monitor.deviceName",
+  "monitor.bounds.x",
+  "monitor.bounds.y",
+  "monitor.bounds.width",
+  "monitor.bounds.height",
+  "monitor.dpi",
+  "monitor.scale",
+  "monitor.primary"
 ]);
 var ELEMENT_FIELDS = /* @__PURE__ */ new Set([
   "elementId",
@@ -1805,6 +1827,14 @@ function applySelector(items, selector) {
 }
 
 // plugins/computer-use/src/computer-use-service.ts
+function invalidateObservation(state) {
+  state.snapshotId = null;
+  state.captureId = null;
+  state.preview = null;
+  state.panelPreview = null;
+  state.captures.clear();
+  state.windowDisplay = null;
+}
 var MAX_SESSIONS = 100;
 var MAX_ACTIVITY = 50;
 var MAX_CAPTURES = 5;
@@ -2040,9 +2070,18 @@ var ComputerUseService = class {
       if (selector) params.query = selector;
       if (projection.fields) params.fields = projection.fields;
       if (projection.detail) params.detail = projection.detail;
-      const result = await this.dispatchForState(state, lease, call.signal, "observe", params, { retryOnExit: true });
+      const result = await this.dispatchForState(
+        state,
+        call.sessionId,
+        lease,
+        call.signal,
+        "observe",
+        params,
+        { retryOnExit: true }
+      );
       this.applyTarget(state, result.windowId, result.title, lease.app);
       state.snapshotId = result.snapshotId;
+      this.updateWindowDisplay(state, result);
       this.schedulePanelState(call.sessionId);
       return result;
     } catch (error) {
@@ -2058,12 +2097,21 @@ var ComputerUseService = class {
     const lease = await this.authorizeWindowApp(call, windowId, app, "operate", state);
     const params = { windowId, preview: true };
     if (args.maxSide !== void 0) params.maxSide = args.maxSide;
-    const result = await this.dispatchForState(state, lease, call.signal, "screenshot", params, { retryOnExit: true });
+    const result = await this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "screenshot",
+      params,
+      { retryOnExit: true }
+    );
     if (args.background) {
       this.recordPanelPreview(state, result.captureId, result.preview, result.capturedAt);
     } else {
       if (state.windowId !== result.windowId) this.applyTarget(state, result.windowId, void 0, lease.app);
       this.registerCapture(state, result);
+      this.updateWindowDisplay(state, result);
     }
     this.schedulePanelState(call.sessionId);
     return result;
@@ -2076,6 +2124,7 @@ var ComputerUseService = class {
     const lease = await this.authorizeWindowApp(call, target, app, "operate", state);
     const result = await this.dispatchForState(
       state,
+      call.sessionId,
       lease,
       call.signal,
       "activateWindow",
@@ -2129,7 +2178,7 @@ var ComputerUseService = class {
     if (args.count !== void 0) params.count = args.count;
     if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers;
     const lease = await this.authorizeActive(call, app, state);
-    return this.dispatchForState(state, lease, call.signal, "click", params);
+    return this.dispatchForState(state, call.sessionId, lease, call.signal, "click", params);
   }
   async drag(call, args) {
     this.requireClient();
@@ -2149,7 +2198,7 @@ var ComputerUseService = class {
     if (args.button !== void 0) params.button = args.button;
     if (args.durationMs !== void 0) params.durationMs = args.durationMs;
     const lease = await this.authorizeActive(call, app, state);
-    return this.dispatchForState(state, lease, call.signal, "drag", params);
+    return this.dispatchForState(state, call.sessionId, lease, call.signal, "drag", params);
   }
   async scroll(call, args) {
     this.requireClient();
@@ -2176,7 +2225,7 @@ var ComputerUseService = class {
     if (args.dy !== void 0) params.dy = args.dy;
     if (at) params.at = at;
     const lease = await this.authorizeActive(call, app, state);
-    return this.dispatchForState(state, lease, call.signal, "scroll", params);
+    return this.dispatchForState(state, call.sessionId, lease, call.signal, "scroll", params);
   }
   async typeText(call, text) {
     this.requireClient();
@@ -2189,7 +2238,16 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     const lease = await this.authorizeActive(call, app, state);
-    return this.dispatchForState(state, lease, call.signal, "typeText", { windowId, text });
+    const result = await this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "typeText",
+      { windowId, text }
+    );
+    this.updateImeState(state, result);
+    return result;
   }
   async pressKey(call, chord) {
     this.requireClient();
@@ -2197,7 +2255,14 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     const lease = await this.authorizeActive(call, app, state);
-    return this.dispatchForState(state, lease, call.signal, "pressKey", { windowId, chord });
+    return this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "pressKey",
+      { windowId, chord }
+    );
   }
   async invoke(call, elementId) {
     this.requireClient();
@@ -2210,6 +2275,7 @@ var ComputerUseService = class {
     const lease = await this.authorizeActive(call, app, state);
     return this.dispatchForState(
       state,
+      call.sessionId,
       lease,
       call.signal,
       "invokeElement",
@@ -2236,6 +2302,7 @@ var ComputerUseService = class {
     const lease = await this.authorizeActive(call, app, state);
     return this.dispatchForState(
       state,
+      call.sessionId,
       lease,
       call.signal,
       "setValue",
@@ -2315,12 +2382,13 @@ var ComputerUseService = class {
     } else {
       const desktop = info.environment?.interactiveDesktop ?? info.capabilities.interactiveDesktop;
       const effectiveDesktop = this.desktopAvailable !== null && this.desktopAvailableForPid === info.pid ? this.desktopAvailable : desktop;
-      diagnostics.push(effectiveDesktop ? entry("desktop", "ready", void 0, "Interactive desktop") : entry("desktop", "unavailable", "DESKTOP_LOCKED", "Desktop is locked or not interactive"));
+      const monitorDetail = describeMonitors(info.environment);
+      diagnostics.push(effectiveDesktop ? entry("desktop", "ready", void 0, monitorDetail ? `Interactive desktop \xB7 ${monitorDetail}` : "Interactive desktop") : entry("desktop", "unavailable", "DESKTOP_LOCKED", "Desktop is locked or not interactive"));
       const capture = info.capabilities.capture;
       const backends = info.capabilities.captureBackends;
       diagnostics.push(capture === "wgc" ? entry("capture", "ready", "WGC", backends?.printWindow === false ? "Windows Graphics Capture" : "Windows Graphics Capture (PrintWindow fallback available)") : entry("capture", "degraded", "PRINTWINDOW_FALLBACK", "Windows Graphics Capture is unavailable; using PrintWindow"));
       diagnostics.push(info.capabilities.uia ? entry("uia", "ready", void 0, info.capabilities.uiaPatterns?.length ? `UI Automation: ${info.capabilities.uiaPatterns.join(", ")}` : "UI Automation") : entry("uia", "unavailable", "UIA_UNAVAILABLE"));
-      diagnostics.push(entry("input", "ready", void 0, info.capabilities.inputForegroundOnly === false ? info.capabilities.input : `${info.capabilities.input} (foreground only)`));
+      diagnostics.push(entry("input", "ready", void 0, describeInput(info.capabilities)));
       const meta = info.capabilities.metadata;
       if (meta) {
         const missing = [
@@ -2353,7 +2421,9 @@ var ComputerUseService = class {
         capture: info.capabilities.capture,
         input: info.capabilities.input,
         interactiveDesktop,
-        maxImageSide: info.limits.maxImageSide
+        maxImageSide: info.limits.maxImageSide,
+        ...info.capabilities.dpiAwareness ? { dpiAwareness: info.capabilities.dpiAwareness } : {},
+        ...info.capabilities.inputModes ? { inputModes: info.capabilities.inputModes } : {}
       } : null,
       appId: state.app?.id ?? null,
       appName: state.app?.name ?? null,
@@ -2365,7 +2435,10 @@ var ComputerUseService = class {
       preview: state.panelPreview?.preview ?? null,
       activity: state.activity.slice(-30),
       diagnostics: this.diagnostics(sessionId),
-      rules: Array.from(state.rules.values()).map(ruleView)
+      rules: Array.from(state.rules.values()).map(ruleView),
+      display: displayState(info?.environment),
+      windowDisplay: state.windowDisplay,
+      ime: state.ime
     };
   }
   /** Current preview bytes for a session (optionally pinned to a captureId). */
@@ -2652,7 +2725,9 @@ var ComputerUseService = class {
         panelPreview: null,
         activity: [],
         captures: /* @__PURE__ */ new Map(),
-        rules: /* @__PURE__ */ new Map()
+        rules: /* @__PURE__ */ new Map(),
+        ime: null,
+        windowDisplay: null
       };
       this.sessions.set(sessionId, state);
       return state;
@@ -2671,6 +2746,8 @@ var ComputerUseService = class {
       state.preview = null;
       state.panelPreview = null;
       state.captures.clear();
+      state.windowDisplay = null;
+      state.ime = null;
     } else {
       if (title !== void 0) state.windowTitle = title;
       if (app) state.app = app;
@@ -2685,6 +2762,8 @@ var ComputerUseService = class {
     state.preview = null;
     state.panelPreview = null;
     state.captures.clear();
+    state.windowDisplay = null;
+    state.ime = null;
   }
   rememberWindows(windows) {
     this.syncWindowCachePid();
@@ -2791,16 +2870,37 @@ var ComputerUseService = class {
     );
   }
   /** A window operation whose lease lost access resets the cached target so
-   *  stale snapshots/captures cannot be reused after a revocation. */
-  async dispatchForState(state, lease, signal, method, params, options = {}) {
+   *  stale snapshots/captures cannot be reused after a revocation. A display
+   *  change for the active window invalidates observations/captures but keeps
+   *  the target so the caller only has to re-observe. */
+  async dispatchForState(state, sessionId, lease, signal, method, params, options = {}) {
     try {
       return await this.callHelper(lease, signal, method, params, options);
     } catch (error) {
       if (isAccessLost(error) && state.app?.id === lease.appId) {
         this.resetTarget(state);
+      } else if (error instanceof CuaHelperError && error.code === "DISPLAY_CHANGED" && typeof params.windowId === "string" && state.windowId === params.windowId) {
+        invalidateObservation(state);
+        this.schedulePanelState(sessionId);
       }
       throw error;
     }
+  }
+  updateWindowDisplay(state, result) {
+    if (result.windowId !== state.windowId) return;
+    if (typeof result.dpi !== "number" || !Number.isFinite(result.dpi)) return;
+    const monitor = result.monitor;
+    if (!monitor || typeof monitor !== "object") return;
+    state.windowDisplay = { dpi: result.dpi, monitor };
+  }
+  updateImeState(state, result) {
+    if (typeof result.inputMode !== "string" || result.inputMode.length === 0) return;
+    state.ime = {
+      inputMode: result.inputMode,
+      keyboardLayout: typeof result.keyboardLayout === "string" ? result.keyboardLayout : null,
+      imeOpen: typeof result.imeOpen === "boolean" ? result.imeOpen : null,
+      imeLikely: result.imeLikely === true
+    };
   }
   validateLaunchPath(path) {
     if (typeof path !== "string" || !isFullyQualifiedWindowsPath(path)) {
@@ -2889,9 +2989,37 @@ function ruleView(rule) {
     ...rule.lastError ? { lastError: rule.lastError } : {}
   };
 }
+function describeMonitors(environment) {
+  if (!environment || typeof environment.monitors !== "number" || !Number.isFinite(environment.monitors)) return null;
+  const count = Math.max(0, Math.trunc(environment.monitors));
+  const scales = Array.isArray(environment.monitorScales) ? environment.monitorScales.filter((value) => typeof value === "number" && Number.isFinite(value)).map((value) => `${Math.round(value * 100)}%`) : [];
+  const pieces = [...scales];
+  if (environment.mixedDpi === true) pieces.push("mixed DPI");
+  const label = `${count} monitor${count === 1 ? "" : "s"}`;
+  return pieces.length > 0 ? `${label} (${pieces.join(", ")})` : label;
+}
+function describeInput(capabilities) {
+  const foregroundOnly = capabilities.inputForegroundOnly !== false;
+  const modes = Array.isArray(capabilities.inputModes) ? capabilities.inputModes.filter((mode) => typeof mode === "string" && mode.length > 0) : [];
+  const parts = [
+    ...foregroundOnly ? ["foreground only"] : [],
+    ...modes
+  ];
+  return parts.length > 0 ? `${capabilities.input} (${parts.join("; ")})` : capabilities.input;
+}
+function displayState(environment) {
+  if (!environment || typeof environment.monitors !== "number" || !Number.isFinite(environment.monitors)) return null;
+  return {
+    monitors: environment.monitors,
+    primaryDpi: typeof environment.primaryDpi === "number" && Number.isFinite(environment.primaryDpi) ? environment.primaryDpi : 0,
+    mixedDpi: environment.mixedDpi === true,
+    monitorScales: Array.isArray(environment.monitorScales) ? environment.monitorScales.filter((value) => typeof value === "number" && Number.isFinite(value)) : []
+  };
+}
 function capabilityForError(error) {
   if (!(error instanceof CuaHelperError)) return null;
   const code = error.code;
+  if (code === "DISPLAY_CHANGED" || code === "OWNED_MODAL_OPEN" || code === "WINDOW_CHANGED") return null;
   if (code.startsWith("HELPER_") || code === "UNSUPPORTED" || code === "PROTOCOL_ERROR" || code === "PROTOCOL_MISMATCH") return "helper";
   if (code === "NO_INTERACTIVE_DESKTOP") return "desktop";
   if (code.startsWith("SCREENSHOT_") || code === "WINDOW_MINIMIZED") return "capture";
@@ -2994,6 +3122,10 @@ function formatWindows(result) {
       parts.push(`at ${window.bounds.x},${window.bounds.y} ${window.bounds.width}x${window.bounds.height}`);
     }
     if (window.ownerWindowId) parts.push(`owner=${window.ownerWindowId}`);
+    if (typeof window.rootOwnerWindowId === "string" && window.rootOwnerWindowId.length > 0 && window.rootOwnerWindowId !== window.ownerWindowId) {
+      parts.push(`rootOwner=${window.rootOwnerWindowId}`);
+    }
+    if (window.modal === true) parts.push("modal");
     if (window.foreground) parts.push("foreground");
     if (window.minimized) parts.push("minimized");
     if (window.maximized) parts.push("maximized");
@@ -3096,11 +3228,11 @@ function buildComputerUseTools(z, defineTool, service) {
     limit: z.number().describe("Maximum records to return.").optional(),
     offset: z.number().describe("Records to skip.").optional()
   });
-  const selectorDescription = "Optional data selector: where[] conditions over whitelisted fields (windows: windowId, title, processName, executablePath, aumid, ownerWindowId, bounds.x/y/width/height, foreground, minimized, maximized, elevated, integrity, pid, className; elements: elementId, parentId, role, name, value, automationId, className, enabled, focused, password, offscreen, patterns, bounds.x/y/width/height), optional orderBy, offset, limit.";
+  const selectorDescription = "Optional data selector: where[] conditions over whitelisted fields (windows: windowId, title, processName, executablePath, aumid, ownerWindowId, rootOwnerWindowId, modal, dpi, monitor.id, monitor.deviceName, monitor.bounds.x/y/width/height, monitor.dpi, monitor.scale, monitor.primary, bounds.x/y/width/height, foreground, minimized, maximized, elevated, integrity, pid, className; elements: elementId, parentId, role, name, value, automationId, className, enabled, focused, password, offscreen, patterns, bounds.x/y/width/height), optional orderBy, offset, limit.";
   return [
     defineTool({
       name: "cua_list_windows",
-      description: "List visible top-level desktop windows with ids, titles, apps, owner window ids, bounds, and focus/elevation flags. Optional query filters/sorts/limits windows server-side (see field list in query description). Windows owned by another window show owner=<id>; operate an owned dialog as its own window (when the dialog's own metadata cannot identify an application, it shares the owning application's consent). Listing is metadata only and does not grant access to operate a window.",
+      description: "List visible top-level desktop windows with ids, titles, apps, owner/root owner window ids (ownerWindowId, rootOwnerWindowId), bounds, focus/elevation flags, modal flags (modal), and display/DPI metadata (dpi, monitor). Optional query filters/sorts/limits windows server-side (see field list in query description). Windows owned by another window show owner=<id> (and rootOwner=<id> when rootOwnerWindowId differs); operate an owned dialog as its own window (when the dialog's own metadata cannot identify an application, it shares the owning application's consent). A visible modal dialog (modal=true) blocks its owner: operating the owner fails with OWNED_MODAL_OPEN naming the dialog to operate instead. Listing is metadata only and does not grant access to operate a window.",
       input: {
         query: selectorSchema.describe(selectorDescription).optional()
       },
@@ -3112,7 +3244,7 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_observe",
-      description: `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. ${APPROVAL_NOTE}`,
+      description: `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. Results include display metadata (dpi, monitor); if the window's DPI or monitor changes, actions fail with DISPLAY_CHANGED and require a fresh observation. ${APPROVAL_NOTE}`,
       input: {
         window_id: windowIdParam,
         max_nodes: z.number().describe("Maximum elements to traverse (1-2000, default 500).").optional(),
@@ -3144,7 +3276,7 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_screenshot",
-      description: `Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot. ${APPROVAL_NOTE}`,
+      description: `Capture the active window (or window_id) as an image and make it the active window. Coordinates for cua_click, cua_drag, and cua_scroll target this screenshot. Results include display metadata (dpi, monitor); a display change invalidates the capture with DISPLAY_CHANGED. ${APPROVAL_NOTE}`,
       input: {
         window_id: z.string().describe("Window id from cua_list_windows; defaults to the active window.").optional(),
         max_side: z.number().describe("Longest image side in pixels; clamped to the configured max side.").optional()
@@ -3276,14 +3408,17 @@ function buildComputerUseTools(z, defineTool, service) {
     }),
     defineTool({
       name: "cua_type",
-      description: `Type Unicode text into the focused control of the active window. Click a field first; input bypasses IME composition. ${APPROVAL_NOTE}`,
+      description: `Type Unicode text into the focused control of the active window. Click a field first; direct Unicode injection does not drive IME composition \u2014 prefer cua_set_value for writable controls. Clipboard paste is not available. ${APPROVAL_NOTE}`,
       input: {
         text: z.string().describe("Text to type (1-8000 characters per call).")
       },
       handler: async (args, ctx) => run(ctx, "cua_type", `text(${args.text.length} chars)`, async (call) => {
         const result = await service.typeText(call, args.text);
+        const base = `Typed ${String(result.typed ?? args.text.length)} characters.`;
+        const hint = typeof result.hint === "string" && result.hint.trim().length > 0 ? result.hint : "";
         return {
-          result: { content: [{ type: "text", text: `Typed ${String(result.typed ?? args.text.length)} characters.` }] },
+          result: { content: [{ type: "text", text: hint ? `${base}
+${hint}` : base }] },
           summary: `${args.text.length} chars`
         };
       })

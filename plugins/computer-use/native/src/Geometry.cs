@@ -37,18 +37,6 @@ namespace Crw.Cua
             return geometry;
         }
 
-        public bool SameGeometry(WindowGeometry other)
-        {
-            return other != null &&
-                   Bounds.Left == other.Bounds.Left && Bounds.Top == other.Bounds.Top &&
-                   Width == other.Width && Height == other.Height && Dpi == other.Dpi;
-        }
-
-        public bool SameSize(WindowGeometry other)
-        {
-            return other != null && Width == other.Width && Height == other.Height;
-        }
-
         // Classifies a geometry delta between two captures of the same window.
         // A DPI or monitor change is reported as DISPLAY_CHANGED even when the
         // bounds also changed; position/size-only changes are WINDOW_CHANGED.
@@ -113,11 +101,6 @@ namespace Crw.Cua
                 }
             }
             throw new NativeFailure(change, message);
-        }
-
-        public static uint DpiForWindow(IntPtr hwnd)
-        {
-            return DisplayService.DpiForWindow(hwnd);
         }
     }
 }

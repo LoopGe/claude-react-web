@@ -198,7 +198,7 @@ namespace Crw.Cua
             }
             catch (NativeFailure failure)
             {
-                if (failure.Code == "WINDOW_MINIMIZED" || failure.Code == "WINDOW_CHANGED") throw;
+                if (failure.Code == "WINDOW_MINIMIZED" || failure.Code == "WINDOW_CHANGED" || failure.Code == "DISPLAY_CHANGED") throw;
                 wgcFailure = failure.Message;
             }
             catch (Exception error)
@@ -209,6 +209,13 @@ namespace Crw.Cua
             try
             {
                 if (IsForeground(hwnd)) return CaptureFromScreen(geometry, context);
+            }
+            catch (NativeFailure failure)
+            {
+                // A window outside the virtual desktop must not silently fall
+                // through to a different backend: report the display change.
+                if (failure.Code == "DISPLAY_CHANGED") throw;
+                screenFailure = failure.Message;
             }
             catch (Exception error)
             {

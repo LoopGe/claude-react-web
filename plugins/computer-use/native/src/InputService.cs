@@ -589,6 +589,16 @@ namespace Crw.Cua
             throw new NativeFailure("ACTIVATION_FAILED", "Could not bring the target window to the foreground");
         }
 
+        // Modal check for operations that do not bring the target to the
+        // foreground (UIA invoke/set-value on an owner blocked by a dialog).
+        public static void RequireNoBlockingModal(ResolvedWindow target)
+        {
+            IntPtr directOwner = NativeMethods.GetWindow(target.Hwnd, NativeMethods.GW_OWNER);
+            bool targetHasOwner = directOwner != IntPtr.Zero && directOwner != target.Hwnd;
+            List<IntPtr> ownerChain = ModalWindows.OwnerChain(target.Hwnd, ModalWindows.OwnerOf);
+            RequireNoBlockingModal(target, targetHasOwner, ownerChain);
+        }
+
         // Throws OWNED_MODAL_OPEN when a visible owned modal popup blocks the
         // target. The popup id is resolved through the registry (interning the
         // popup when it was not listed yet) so the model can target it.
