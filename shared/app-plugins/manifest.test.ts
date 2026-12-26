@@ -6,4 +6,8 @@ describe('plugin API version', () => {
   it('pins the published SDK version to the host API version', () => {
     expect(PLUGIN_API_VERSION).toBe(HOST_PLUGIN_API_VERSION)
   })
+
+  it('carries the current 2.10 panel UI kit contract', () => {
+    expect(HOST_PLUGIN_API_VERSION).toBe('2.10.0')
+  })
 })

@@ -52,6 +52,31 @@ describe('createPluginHostApi', () => {
     expect(pluginPanelRegistry.get('com.example.ui', 'git')).toBeNull()
   })
 
+  it('exposes the host UI builders and registers a panel view with a disposer', () => {
+    const api = createPluginHostApi('com.example.ui', '1.0.0', { scope: new EffectScope() })
+    expect(api.ui.page({ viewKey: 'list', children: api.ui.header({ title: 'Demo' }) })).toMatchObject({
+      type: 'page',
+      props: { viewKey: 'list' },
+    })
+    const definition = { create: () => ({ render: () => api.ui.page({ children: 'body' }) }) }
+    const dispose = api.registerPanelView('tree', definition)
+    expect(pluginPanelRegistry.getView('com.example.ui', 'tree')).toBe(definition)
+    expect(pluginPanelRegistry.get('com.example.ui', 'tree')).toBeNull()
+    dispose()
+    expect(pluginPanelRegistry.getView('com.example.ui', 'tree')).toBeNull()
+  })
+
+  it('ignores panel view registration after teardown', () => {
+    const scope = new EffectScope()
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    const api = createPluginHostApi('com.example.ui', '1.0.0', { scope, logger })
+    scope.abort()
+    const dispose = api.registerPanelView('late', { create: () => ({ render: () => ({ type: 'page', props: {} }) }) })
+    expect(pluginPanelRegistry.getView('com.example.ui', 'late')).toBeNull()
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("panel view 'late' registered after teardown"))
+    dispose()
+  })
+
   it('binds effect() and signal to the activation scope', async () => {
     const scope = new EffectScope()
     const api = createPluginHostApi('com.example.ui', '1.0.0', { scope })

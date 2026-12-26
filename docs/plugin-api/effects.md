@@ -73,7 +73,7 @@ started, a late call never creates a registration:
 | `ctx.widgets.update` | Ignored with a warning; no widget event is emitted. |
 | `ctx.panelState.publish` | Ignored with a warning; no panel-state frame is emitted. |
 | `ctx.sessionBadges.set` / `clear` | Ignored with a warning; no badge state changes. |
-| `host.registerPanel` | Refused with a warning; returns a no-op disposer; no panel is registered. |
+| `host.registerPanel` / `host.registerPanelView` | Refused with a warning; returns a no-op disposer; no panel is registered. |
 
 ## Signal patterns
 

@@ -8,7 +8,7 @@
 import { useCallback, useMemo } from 'react'
 import { useToast } from '../hooks/useToast'
 import { useOptionalWsHub } from '../hooks/useWsHub'
-import { useT } from '../i18n/useT'
+import { useLocale, useT } from '../i18n/useT'
 import type { Params } from '../../shared/i18n/translate'
 import type { PluginPanelKey } from '../../shared/i18n/dictionaries/en/pluginPanels'
 import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
@@ -17,13 +17,15 @@ import type { PluginPanelServices } from './panel-registry'
 /** Translation-only services shared by panels and settings-page mounts. */
 export function usePluginTranslateServices(): PluginPanelServices {
   const tPlugins = useT('pluginPanels')
+  const locale = useLocale()
   return useMemo(
     () => ({
+      locale,
       translate: (key: string, params?: Params) => tPlugins(key as PluginPanelKey, params),
       translatePlural: (base: string, count: number, params?: Params) =>
         tPlugins.plural(base as Parameters<typeof tPlugins.plural>[0], count, params),
     }),
-    [tPlugins],
+    [tPlugins, locale],
   )
 }
 

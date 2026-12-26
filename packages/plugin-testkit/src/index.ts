@@ -7,9 +7,14 @@ import type {
   CallToolResult,
   PluginApprovalRequest,
   PluginApprovalResult,
+  PluginClientHostApi,
   PluginContributionSource,
   PluginCtx,
   PluginDisposable,
+  PluginPanelChild,
+  PluginPanelNode,
+  PluginPanelUiKit,
+  PluginPanelViewDefinition,
   PluginToolContext,
   PluginToolDefinition,
   PluginToolServerLease,
@@ -308,4 +313,134 @@ export function createTestPluginContext(options: {
     dispose: () => scope.dispose(),
   }
   return ctx
+}
+
+// ── Host-rendered panel tree helpers (plugin API 2.10) ────────────────
+
+function panelNode(
+  type: string,
+  input: object | undefined,
+  children?: PluginPanelChild,
+): PluginPanelNode {
+  const props: Record<string, unknown> = { ...(input ?? {}) }
+  if (children === undefined) return { type, props }
+  // `children` is a structural field on the node, not a prop.
+  delete props.children
+  return { type, props, children }
+}
+
+/** DOM-free typed `host.ui` builders for plugin unit tests. Each builder
+ *  returns a plain `PluginPanelNode` (`{ type, props, children? }`) with the
+ *  same input shape as the real host kit, so a test can drive
+ *  `registerPanelView` / view code and assert on the returned tree without a
+ *  browser or React. It does not render — the host's own tests cover
+ *  rendering. */
+export function createTestPanelUiKit(): PluginPanelUiKit {
+  return {
+    page: (input) => panelNode('page', input, input.children),
+    header: (input) => panelNode('header', input),
+    iconButton: (input) => panelNode('iconButton', input),
+    button: (input) => panelNode('button', input),
+    copyButton: (input) => panelNode('copyButton', input),
+    card: (input) => panelNode('card', input, input.children),
+    cardHead: (input) => panelNode('cardHead', input),
+    badge: (input) => panelNode('badge', input),
+    dot: (tone = 'neutral') => panelNode('dot', { tone }),
+    note: (input) => panelNode('note', input),
+    caption: (input) => panelNode('caption', input),
+    divider: () => panelNode('divider', {}),
+    searchField: (input) => panelNode('searchField', input),
+    chips: (input) => panelNode('chips', input),
+    list: (input) => panelNode('list', input, input.children),
+    group: (input) => panelNode('group', input, input.children),
+    row: (input) => panelNode('row', input),
+    distribution: (input) => panelNode('distribution', input),
+    copyField: (input) => panelNode('copyField', input),
+    detailHeader: (input) => panelNode('detailHeader', input),
+    markdown: (input) => panelNode('markdown', input),
+    emptyState: (input) => panelNode('emptyState', input),
+    skeleton: (input) => panelNode('skeleton', input ?? {}),
+    icon: (input) => panelNode('icon', input),
+  }
+}
+
+export interface TestClientHostApiOptions {
+  pluginId?: string
+  version?: string
+  /** Override the panel UI kit builders (defaults to `createTestPanelUiKit()`). */
+  ui?: PluginPanelUiKit
+}
+
+export interface TestClientHostApi extends PluginClientHostApi {
+  readonly registeredPanels: Array<{ panelId: string; mount: unknown }>
+  readonly registeredPanelViews: Array<{ panelId: string; definition: PluginPanelViewDefinition }>
+  readonly registeredSettingsPages: Array<{ pageId: string; mount: unknown }>
+  readonly logs: Array<{ level: string; message: string }>
+  /** Abort the activation signal and run registered effect cleanups LIFO. */
+  dispose(): Promise<void>
+}
+
+/** DOM-free client host API for `activate(host)` tests: records panel /
+ *  panel-view / settings-page registrations and logs, provides the typed
+ *  `createTestPanelUiKit()` builders, and backs `effect` / `signal` with a
+ *  small recording scope. Network entry points (`executeCommand`,
+ *  `sessionRpc`) reject until a test supplies its own stub. */
+export function createTestClientHostApi(options: TestClientHostApiOptions = {}): TestClientHostApi {
+  const pluginId = options.pluginId ?? 'test.plugin'
+  const registeredPanels: Array<{ panelId: string; mount: unknown }> = []
+  const registeredPanelViews: Array<{ panelId: string; definition: PluginPanelViewDefinition }> = []
+  const registeredSettingsPages: Array<{ pageId: string; mount: unknown }> = []
+  const logs: Array<{ level: string; message: string }> = []
+  const scope = new RecordingScope()
+  let closed = false
+
+  return {
+    pluginId,
+    version: options.version ?? '2.10.0',
+    signal: scope.signal,
+    ui: options.ui ?? createTestPanelUiKit(),
+    registeredPanels,
+    registeredPanelViews,
+    registeredSettingsPages,
+    logs,
+    effect: (execute, label) => scope.effect(execute, label),
+    async executeCommand() {
+      throw new Error('createTestClientHostApi: executeCommand is not stubbed')
+    },
+    async sessionRpc() {
+      throw new Error('createTestClientHostApi: sessionRpc is not stubbed')
+    },
+    log(level, message) {
+      logs.push({ level, message })
+    },
+    registerPanel(panelId, mount) {
+      if (closed) return () => {}
+      registeredPanels.push({ panelId, mount })
+      return () => {
+        const index = registeredPanels.findIndex((entry) => entry.panelId === panelId)
+        if (index >= 0) registeredPanels.splice(index, 1)
+      }
+    },
+    registerSettingsPage(pageId, mount) {
+      if (closed) return () => {}
+      registeredSettingsPages.push({ pageId, mount })
+      return () => {
+        const index = registeredSettingsPages.findIndex((entry) => entry.pageId === pageId)
+        if (index >= 0) registeredSettingsPages.splice(index, 1)
+      }
+    },
+    registerPanelView(panelId, definition) {
+      if (closed) return () => {}
+      registeredPanelViews.push({ panelId, definition })
+      return () => {
+        const index = registeredPanelViews.findIndex((entry) => entry.panelId === panelId)
+        if (index >= 0) registeredPanelViews.splice(index, 1)
+      }
+    },
+    async dispose() {
+      if (closed) return
+      closed = true
+      await scope.dispose()
+    },
+  }
 }

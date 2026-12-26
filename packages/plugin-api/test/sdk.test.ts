@@ -8,6 +8,9 @@ import {
   ok,
   type CallToolResult,
   PLUGIN_API_VERSION,
+  type PluginPanelNode,
+  type PluginPanelViewContext,
+  type PluginPanelViewDefinition,
   z,
 } from '../src/index.js'
 
@@ -24,7 +27,7 @@ describe('plugin SDK v2', () => {
       contributes: {},
     })
     expect(manifest.id).toBe('com.example.hello')
-    expect(PLUGIN_API_VERSION).toBe('2.9.0')
+    expect(PLUGIN_API_VERSION).toBe('2.10.0')
   })
 
   it('rejects a v1 manifest and a manifest without a runtime entry', () => {
@@ -76,5 +79,36 @@ describe('plugin SDK v2', () => {
     const json = ok({ a: 1 }).content[0]
     expect(json?.type === 'text' ? json.text : null).toBe('{\n  "a": 1\n}')
     expect(fail('boom').isError).toBe(true)
+  })
+
+  it('declares the 2.10 host-rendered panel view surface', () => {
+    const definition: PluginPanelViewDefinition = {
+      create(context: PluginPanelViewContext) {
+        expect(context.pluginId).toBe('com.example.panel')
+        expect(context.panelId).toBe('memory')
+        expect(context.sessionId).toBe('s-1')
+        expect(context.cwd).toBe('/repo')
+        expect(context.services?.locale).toBe('en')
+        return {
+          render: (): PluginPanelNode => ({
+            type: 'page',
+            props: { viewKey: 'list' },
+            children: [{ type: 'header', props: { title: 'Memory' } }, 'row'],
+          }),
+        }
+      },
+    }
+    const view = definition.create({
+      pluginId: 'com.example.panel',
+      panelId: 'memory',
+      sessionId: 's-1',
+      cwd: '/repo',
+      services: { locale: 'en' },
+      invalidate: () => {},
+      close: () => {},
+    })
+    const tree = view.render()
+    expect(tree.type).toBe('page')
+    expect(tree.children).toHaveLength(2)
   })
 })

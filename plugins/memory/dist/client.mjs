@@ -1,38 +1,140 @@
 // src/client.ts
-function localeIsZh() {
-  return typeof navigator !== "undefined" && (navigator.language ?? "").toLowerCase().startsWith("zh");
+var MEMORY_COPY = {
+  "memory.title": "Memory",
+  "memory.refresh": "Refresh",
+  "memory.loading": "Loading\u2026",
+  "memory.loadingSubtitle": "Reading the memory store\u2026",
+  "memory.subtitle": "Learned long-term memory",
+  "memory.updatedAt": "Updated {ago}",
+  "memory.indexLabel": "Memory index",
+  "memory.indexBadge": "Index",
+  "memory.indexMeta": "{lines} lines \xB7 {bytes}",
+  "memory.indexMissing": "MEMORY.md \u2014 missing",
+  "memory.truncated": "truncated",
+  "memory.pathOwn": "This project",
+  "memory.copyContent": "Copy content",
+  "memory.searchPlaceholder": "Search file names or descriptions\u2026",
+  "memory.searchAria": "Search memory",
+  "memory.filterAria": "Filter by type",
+  "memory.filterAll": "All",
+  "memory.typeBreakdown": "Memory types",
+  "memory.type.project": "Project",
+  "memory.type.feedback": "Feedback",
+  "memory.type.reference": "Reference",
+  "memory.type.user": "User",
+  "memory.type.other": "Other",
+  "memory.filesTitle": "Memory files",
+  "memory.noMatch": "No matching memories",
+  "memory.noMatchDesc": "Try another keyword, or clear the type filter.",
+  "memory.emptyTitle": "No memories yet",
+  "memory.emptyDesc": "The assistant saves durable preferences, project conventions and references here during conversation, and recalls them in later sessions.",
+  "memory.back": "All memories",
+  "memory.footer": "Read-only view \xB7 Memories are written by the assistant in conversation",
+  "memory.truncatedNote": "Preview truncated ({bytes} total).",
+  "memory.fileNotFound": "File not found.",
+  "memory.fileLoadError": "Could not load this memory file.",
+  "memory.loadError": "Could not load the memory store.",
+  "memory.retry": "Retry",
+  "memory.justNow": "just now"
+};
+var MEMORY_TYPES = ["project", "feedback", "reference", "user"];
+var TYPE_ORDER = [...MEMORY_TYPES, "other"];
+var TYPE_META = {
+  project: { icon: "folder", tone: "accent" },
+  feedback: { icon: "message", tone: "warn" },
+  reference: { icon: "book", tone: "alt" },
+  user: { icon: "user", tone: "ok" },
+  other: { icon: "file", tone: "neutral" }
+};
+function isMemoryType(value) {
+  return typeof value === "string" && MEMORY_TYPES.includes(value);
 }
-function makeT(services) {
-  return (key, fallback, params) => {
-    const translated = services?.translate?.(key, params);
-    const template = translated && translated !== key ? translated : fallback;
-    if (!params) return template;
-    return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
-      const value = params[name];
-      return value === void 0 ? match : String(value);
-    });
-  };
+function displayTypeOf(file) {
+  return isMemoryType(file.memoryType) ? file.memoryType : "other";
 }
-function el(tag, text) {
-  const node = document.createElement(tag);
-  if (text !== void 0) node.textContent = text;
-  return node;
+function typeCounts(files) {
+  const counts = { all: files.length, project: 0, feedback: 0, reference: 0, user: 0, other: 0 };
+  for (const file of files) counts[displayTypeOf(file)] += 1;
+  return counts;
+}
+function filterFiles(files, filter, query) {
+  const q = query.trim().toLowerCase();
+  const filtered = files.filter((file) => {
+    if (filter !== "all" && displayTypeOf(file) !== filter) return false;
+    if (q === "") return true;
+    return `${file.filename} ${file.description ?? ""}`.toLowerCase().includes(q);
+  });
+  const groups = [];
+  for (const type of TYPE_ORDER) {
+    const group = filtered.filter((file) => displayTypeOf(file) === type);
+    if (group.length > 0) groups.push({ type, files: group });
+  }
+  return { filtered, groups };
+}
+function interpolate(template, params) {
+  if (!params) return template;
+  return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
+    const value = params[name];
+    return value === void 0 ? match : String(value);
+  });
+}
+function translate(context, key, params) {
+  const translated = context.services?.translate?.(key, params);
+  const template = translated && translated !== key ? translated : MEMORY_COPY[key];
+  return interpolate(template, params);
+}
+function typeLabel(context, type) {
+  return translate(context, `memory.type.${type}`);
 }
 function formatBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
-function titleText(title, fallback) {
-  if (typeof title === "string") return title;
-  if (title && typeof title === "object") {
-    const rec = title;
-    const preferred = localeIsZh() ? rec.zh : rec.en;
-    if (typeof preferred === "string" && preferred !== "") return preferred;
-    if (typeof rec.en === "string" && rec.en !== "") return rec.en;
-    if (typeof rec.zh === "string" && rec.zh !== "") return rec.zh;
+function localizedText(value, locale) {
+  if (typeof value === "string") return value.trim() === "" ? void 0 : value;
+  if (!value || typeof value !== "object") return void 0;
+  const entries = Object.entries(value).filter(
+    (entry) => typeof entry[1] === "string" && entry[1].trim() !== ""
+  );
+  if (entries.length === 0) return void 0;
+  const lang = locale.split("-")[0].toLowerCase();
+  const exact = entries.find(([tag]) => tag.toLowerCase() === locale.toLowerCase());
+  if (exact) return exact[1];
+  const sameLanguage = entries.find(([tag]) => tag.split("-")[0].toLowerCase() === lang);
+  if (sameLanguage) return sameLanguage[1];
+  const base = entries.find(([tag]) => tag.toLowerCase() === "en");
+  return base ? base[1] : entries[0][1];
+}
+function relativeTime(context, ms, now, locale) {
+  const diff = Math.max(0, now - ms);
+  if (diff < 6e4) return translate(context, "memory.justNow");
+  try {
+    const rtf = new Intl.RelativeTimeFormat(locale || "en", { numeric: "auto" });
+    const minutes = Math.floor(diff / 6e4);
+    if (minutes < 60) return rtf.format(-minutes, "minute");
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return rtf.format(-hours, "hour");
+    const days = Math.floor(hours / 24);
+    if (days < 30) return rtf.format(-days, "day");
+    const months = Math.floor(days / 30);
+    if (months < 12) return rtf.format(-months, "month");
+    return rtf.format(-Math.floor(months / 12), "year");
+  } catch {
+    return new Date(ms).toLocaleDateString(locale || "en");
   }
-  return fallback;
+}
+function stripFrontmatter(content) {
+  const normalized = content.replace(/^\uFEFF/, "");
+  if (!/^---\s*\r?\n/.test(normalized)) return content;
+  const lines = normalized.split(/\r?\n/);
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line === "---" || line === "...") {
+      return lines.slice(i + 1).join("\n").replace(/^\n+/, "");
+    }
+  }
+  return content;
 }
 async function rpc(host, sessionId, op, params) {
   const data = await host.sessionRpc(sessionId, op, params);
@@ -41,144 +143,438 @@ async function rpc(host, sessionId, op, params) {
   }
   return data;
 }
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+function rowFocusId(file) {
+  return `memory-file:${file.source}:${file.filename}`;
+}
+function createMemoryView(host, context) {
+  const ui = host.ui;
+  let disposed = false;
+  let snapshot = null;
+  let auditLoading = true;
+  let auditError = null;
+  let query = "";
+  let filter = "all";
+  let view = { kind: "list" };
+  let detail = { status: "loading", content: null, truncated: false, bytes: 0, error: null };
+  let auditSeq = 0;
+  let fileSeq = 0;
+  const invalidate = () => {
+    if (!disposed) context.invalidate();
+  };
+  const locale = () => {
+    const value = context.services?.locale;
+    return typeof value === "string" && value.trim() !== "" ? value : "en";
+  };
+  const sourceLabel = (file, loc) => {
+    if (file.source === "own") return translate(context, "memory.pathOwn");
+    const store = snapshot?.externalStores.find((entry) => entry.id === file.source);
+    return store && localizedText(store.title, loc) || store?.id || file.source;
+  };
+  const isCurrentDetail = (file) => view.kind === "detail" && view.file.source === file.source && view.file.filename === file.filename;
+  async function loadAudit() {
+    const seq = ++auditSeq;
+    auditLoading = true;
+    auditError = null;
+    invalidate();
+    try {
+      const next = await rpc(host, context.sessionId, "audit");
+      if (disposed || seq !== auditSeq) return;
+      snapshot = next;
+      auditLoading = false;
+      auditError = null;
+      if (filter !== "all" && (typeCounts(next.files)[filter] ?? 0) === 0) filter = "all";
+      invalidate();
+    } catch (err) {
+      if (disposed || seq !== auditSeq) return;
+      auditLoading = false;
+      auditError = errorMessage(err);
+      invalidate();
+    }
+  }
+  async function loadFile(file) {
+    const seq = ++fileSeq;
+    detail = { status: "loading", content: null, truncated: false, bytes: file.bytes, error: null };
+    invalidate();
+    try {
+      const response = await rpc(host, context.sessionId, "file", {
+        source: file.source,
+        name: file.filename
+      });
+      if (disposed || seq !== fileSeq || !isCurrentDetail(file)) return;
+      if (response == null) {
+        detail = { status: "missing", content: null, truncated: false, bytes: file.bytes, error: null };
+      } else {
+        detail = {
+          status: "ready",
+          content: response.content,
+          truncated: response.truncated,
+          bytes: response.bytes,
+          error: null
+        };
+      }
+      invalidate();
+    } catch (err) {
+      if (disposed || seq !== fileSeq || !isCurrentDetail(file)) return;
+      detail = { status: "error", content: null, truncated: false, bytes: file.bytes, error: errorMessage(err) };
+      invalidate();
+    }
+  }
+  function openDetail(file) {
+    view = { kind: "detail", file };
+    void loadFile(file);
+  }
+  function backToList() {
+    fileSeq += 1;
+    view = { kind: "list" };
+    invalidate();
+  }
+  function setQuery(value) {
+    if (query === value) return;
+    query = value;
+    invalidate();
+  }
+  function setFilter(next) {
+    if (filter === next) return;
+    filter = next;
+    invalidate();
+  }
+  function renderList() {
+    const now = Date.now();
+    const loc = locale();
+    const total = snapshot?.files.length ?? 0;
+    const index = snapshot?.index ?? null;
+    const subtitle = snapshot ? [
+      translate(context, "memory.subtitle"),
+      index ? translate(context, "memory.updatedAt", { ago: relativeTime(context, index.mtimeMs, now, loc) }) : null
+    ].filter((part) => Boolean(part)).join(" \xB7 ") : auditError ? translate(context, "memory.subtitle") : translate(context, "memory.loadingSubtitle");
+    const header = ui.header({
+      key: "header",
+      title: translate(context, "memory.title"),
+      count: snapshot ? total : void 0,
+      subtitle,
+      actions: ui.iconButton({
+        icon: "refresh",
+        label: translate(context, "memory.refresh"),
+        onClick: () => {
+          void loadAudit();
+        },
+        disabled: auditLoading,
+        focusId: "memory-refresh"
+      })
+    });
+    const children = [header];
+    if (auditError) {
+      children.push(
+        ui.note({
+          key: "audit-error",
+          tone: "danger",
+          icon: "alert",
+          text: `${translate(context, "memory.loadError")} ${auditError}`.trim()
+        }),
+        ui.button({
+          key: "audit-retry",
+          label: translate(context, "memory.retry"),
+          onClick: () => {
+            void loadAudit();
+          },
+          focusId: "memory-retry"
+        })
+      );
+    }
+    if (!snapshot) {
+      if (auditLoading && !auditError) {
+        children.push(
+          ui.skeleton({ key: "list-loading", variant: "list", label: translate(context, "memory.loading") })
+        );
+      }
+      return ui.page({ viewKey: "list", label: translate(context, "memory.title"), children });
+    }
+    if (total === 0) {
+      children.push(
+        ui.card({
+          key: "empty-card",
+          label: translate(context, "memory.indexLabel"),
+          children: ui.emptyState({
+            key: "empty-state",
+            icon: "brain",
+            title: translate(context, "memory.emptyTitle"),
+            description: translate(context, "memory.emptyDesc")
+          })
+        }),
+        ui.card({
+          key: "empty-paths",
+          label: translate(context, "memory.pathOwn"),
+          children: ui.copyField({
+            key: "empty-path-own",
+            label: translate(context, "memory.pathOwn"),
+            value: snapshot.ownDir,
+            copyable: true,
+            focusId: "memory-path-own"
+          })
+        })
+      );
+      return ui.page({ viewKey: "list", label: translate(context, "memory.title"), children });
+    }
+    const counts = typeCounts(snapshot.files);
+    const { filtered, groups } = filterFiles(snapshot.files, filter, query);
+    const indexChildren = [];
+    let indexMeta = translate(context, "memory.indexMissing");
+    if (index) {
+      indexMeta = [
+        translate(context, "memory.indexMeta", { lines: index.lines, bytes: formatBytes(index.bytes) }),
+        translate(context, "memory.updatedAt", { ago: relativeTime(context, index.mtimeMs, now, loc) })
+      ].join(" \xB7 ");
+      if (index.truncated) indexMeta += ` (${translate(context, "memory.truncated")})`;
+    }
+    indexChildren.push(
+      ui.cardHead({
+        key: "index-head",
+        icon: "book",
+        tone: "accent",
+        title: "MEMORY.md",
+        titleVariant: "mono",
+        meta: indexMeta,
+        badges: index ? [ui.badge({ text: translate(context, "memory.indexBadge"), tone: "ok" })] : void 0
+      })
+    );
+    const segments = TYPE_ORDER.filter((type) => (counts[type] ?? 0) > 0).map(
+      (type) => ({
+        key: type,
+        label: typeLabel(context, type),
+        count: counts[type],
+        tone: TYPE_META[type].tone
+      })
+    );
+    if (segments.length > 0) {
+      indexChildren.push(
+        ui.distribution({
+          key: "distribution",
+          segments,
+          ariaLabel: translate(context, "memory.typeBreakdown")
+        })
+      );
+    }
+    const pathFields = [
+      ui.copyField({
+        key: "path-own",
+        label: translate(context, "memory.pathOwn"),
+        value: snapshot.ownDir,
+        copyable: true,
+        focusId: "memory-path-own"
+      }),
+      ...snapshot.externalStores.map(
+        (store) => ui.copyField({
+          key: `path-${store.id}`,
+          label: localizedText(store.title, loc) ?? store.id,
+          value: store.dir,
+          copyable: true,
+          focusId: `memory-path-${store.id}`
+        })
+      )
+    ];
+    indexChildren.push(ui.divider(), ...pathFields);
+    children.push(ui.card({ key: "index-card", label: translate(context, "memory.indexLabel"), children: indexChildren }));
+    const chipItems = [
+      {
+        id: "all",
+        label: translate(context, "memory.filterAll"),
+        count: total,
+        pressed: filter === "all",
+        onClick: () => setFilter("all"),
+        focusId: "memory-chip-all"
+      },
+      ...TYPE_ORDER.filter((type) => (counts[type] ?? 0) > 0).map((type) => ({
+        id: type,
+        label: typeLabel(context, type),
+        count: counts[type],
+        tone: TYPE_META[type].tone,
+        pressed: filter === type,
+        onClick: () => setFilter(type),
+        focusId: `memory-chip-${type}`
+      }))
+    ];
+    children.push(
+      ui.searchField({
+        key: "search",
+        value: query,
+        placeholder: translate(context, "memory.searchPlaceholder"),
+        ariaLabel: translate(context, "memory.searchAria"),
+        onInput: setQuery,
+        focusId: "memory-search"
+      }),
+      ui.chips({ key: "chips", ariaLabel: translate(context, "memory.filterAria"), items: chipItems })
+    );
+    const listChildren = [];
+    if (groups.length === 0) {
+      listChildren.push(
+        ui.emptyState({
+          key: "no-match",
+          icon: "folder",
+          title: translate(context, "memory.noMatch"),
+          description: translate(context, "memory.noMatchDesc")
+        })
+      );
+    } else {
+      for (const group of groups) {
+        const meta = TYPE_META[group.type];
+        const rows = group.files.map(
+          (file) => ui.row({
+            key: `${file.source}:${file.filename}`,
+            focusId: rowFocusId(file),
+            icon: meta.icon,
+            tone: meta.tone,
+            title: file.filename,
+            titleVariant: "mono",
+            description: file.description ?? void 0,
+            meta: [formatBytes(file.bytes), relativeTime(context, file.mtimeMs, now, loc)],
+            badges: file.source !== "own" ? [ui.badge({ text: sourceLabel(file, loc), tone: "neutral", icon: "lock" })] : void 0,
+            chevron: true,
+            onClick: () => openDetail(file)
+          })
+        );
+        listChildren.push(
+          ui.group({
+            key: group.type,
+            title: typeLabel(context, group.type),
+            count: group.files.length,
+            tone: meta.tone,
+            children: rows
+          })
+        );
+      }
+    }
+    children.push(
+      ui.list({
+        key: "list",
+        title: translate(context, "memory.filesTitle"),
+        count: filtered.length,
+        label: translate(context, "memory.filesTitle"),
+        children: listChildren
+      }),
+      ui.caption({ key: "footer", icon: "lock", text: translate(context, "memory.footer") })
+    );
+    return ui.page({ viewKey: "list", label: translate(context, "memory.title"), children });
+  }
+  function renderDetail() {
+    if (view.kind !== "detail") return renderList();
+    const entry = view.file;
+    const now = Date.now();
+    const loc = locale();
+    const type = displayTypeOf(entry);
+    const meta = TYPE_META[type];
+    const badges = [
+      ui.badge({ text: typeLabel(context, type), tone: meta.tone }),
+      ui.badge({
+        text: sourceLabel(entry, loc),
+        tone: "neutral",
+        icon: entry.source === "own" ? void 0 : "lock"
+      })
+    ];
+    const actions = detail.status === "ready" && detail.content !== null ? ui.copyButton({
+      key: "detail-copy",
+      icon: "copy",
+      label: translate(context, "memory.copyContent"),
+      value: () => detail.content ?? "",
+      focusId: "memory-copy-content"
+    }) : void 0;
+    const cardChildren = [
+      ui.cardHead({
+        key: "detail-head",
+        icon: meta.icon,
+        tone: meta.tone,
+        title: entry.filename,
+        titleVariant: "mono",
+        titleAs: "h2",
+        meta: `${formatBytes(entry.bytes)} \xB7 ${relativeTime(context, entry.mtimeMs, now, loc)}`,
+        badges
+      })
+    ];
+    if (entry.description && entry.description.trim() !== "") {
+      cardChildren.push(ui.note({ key: "detail-desc", tone: meta.tone, text: entry.description }));
+    }
+    if (detail.status === "loading") {
+      cardChildren.push(
+        ui.skeleton({ key: "detail-loading", variant: "detail", label: translate(context, "memory.loading") })
+      );
+    } else if (detail.status === "missing") {
+      cardChildren.push(
+        ui.note({ key: "detail-missing", tone: "neutral", icon: "file", text: translate(context, "memory.fileNotFound") })
+      );
+    } else if (detail.status === "error") {
+      cardChildren.push(
+        ui.note({
+          key: "detail-error",
+          tone: "danger",
+          icon: "alert",
+          text: `${translate(context, "memory.fileLoadError")} ${detail.error ?? ""}`.trim()
+        }),
+        ui.button({
+          key: "detail-retry",
+          label: translate(context, "memory.retry"),
+          onClick: () => {
+            void loadFile(entry);
+          },
+          focusId: "memory-file-retry"
+        })
+      );
+    } else {
+      if (detail.truncated) {
+        cardChildren.push(
+          ui.note({
+            key: "detail-truncated",
+            tone: "warn",
+            icon: "alert",
+            text: translate(context, "memory.truncatedNote", { bytes: formatBytes(detail.bytes) })
+          })
+        );
+      }
+      cardChildren.push(ui.markdown({ key: "detail-body", text: stripFrontmatter(detail.content ?? "") }));
+    }
+    return ui.page({
+      viewKey: `detail:${entry.source}:${entry.filename}`,
+      label: entry.filename,
+      children: [
+        ui.detailHeader({
+          key: "detail-header",
+          backLabel: translate(context, "memory.back"),
+          onBack: backToList,
+          actions,
+          focusId: "memory-back"
+        }),
+        ui.card({ key: "detail-card", label: entry.filename, children: cardChildren })
+      ]
+    });
+  }
+  const viewHandle = {
+    render() {
+      return view.kind === "detail" ? renderDetail() : renderList();
+    },
+    dispose() {
+      disposed = true;
+      auditSeq += 1;
+      fileSeq += 1;
+    }
+  };
+  void loadAudit();
+  return viewHandle;
+}
 var client_default = {
   activate(host) {
-    const disposePanel = host.registerPanel("memory", (container, context) => {
-      let disposed = false;
-      let snapshot = null;
-      const t = makeT(context.services);
-      const root = el("div");
-      root.className = "memory-store";
-      root.style.display = "flex";
-      root.style.flexDirection = "column";
-      root.style.gap = "10px";
-      container.replaceChildren(root);
-      const header = el("div");
-      header.style.display = "flex";
-      header.style.alignItems = "center";
-      header.style.justifyContent = "space-between";
-      const title = el("strong", t("memory.title", "Memory"));
-      const refresh = el("button", t("memory.refresh", "Refresh"));
-      refresh.type = "button";
-      refresh.className = "btn btn-sm";
-      header.append(title, refresh);
-      root.append(header);
-      const status = el("div");
-      status.style.opacity = "0.75";
-      root.append(status);
-      const body = el("div");
-      body.style.display = "flex";
-      body.style.flexDirection = "column";
-      body.style.gap = "8px";
-      root.append(body);
-      const preview = el("pre");
-      preview.style.whiteSpace = "pre-wrap";
-      preview.style.wordBreak = "break-word";
-      preview.style.maxHeight = "40vh";
-      preview.style.overflow = "auto";
-      preview.style.padding = "8px";
-      preview.style.display = "none";
-      root.append(preview);
-      const rowButton = (label, detail, onClick) => {
-        const button = el("button");
-        button.type = "button";
-        button.className = "memory-row";
-        button.style.display = "flex";
-        button.style.justifyContent = "space-between";
-        button.style.gap = "8px";
-        button.style.width = "100%";
-        button.style.padding = "6px 8px";
-        button.style.textAlign = "left";
-        button.style.cursor = "pointer";
-        button.style.background = "transparent";
-        button.append(el("span", label), el("span", detail));
-        button.addEventListener("click", onClick);
-        return button;
-      };
-      const render = () => {
-        if (disposed) return;
-        body.replaceChildren();
-        if (!snapshot) return;
-        const paths = el("div");
-        paths.style.display = "flex";
-        paths.style.flexDirection = "column";
-        paths.style.gap = "2px";
-        paths.append(el("code", snapshot.ownDir));
-        for (const store of snapshot.externalStores) {
-          const row = el("div");
-          row.append(el("span", `${titleText(store.title, store.id)} `), el("code", store.dir));
-          paths.append(row);
-        }
-        body.append(paths);
-        const index = snapshot.index;
-        body.append(
-          el(
-            "div",
-            index ? `${t("memory.indexStats", "MEMORY.md \u2014 {lines} lines \xB7 {bytes}", {
-              lines: index.lines,
-              bytes: formatBytes(index.bytes)
-            })}${index.truncated ? ` (${t("memory.truncated", "truncated")})` : ""}` : t("memory.indexMissing", "MEMORY.md \u2014 missing")
-          )
-        );
-        if (snapshot.files.length === 0) {
-          body.append(el("div", t("memory.noFiles", "No memory files.")));
-          return;
-        }
-        for (const file of snapshot.files) {
-          const parts = [file.filename];
-          if (file.description) parts.push(file.description);
-          body.append(
-            rowButton(
-              parts.join(" \u2014 "),
-              `${file.memoryType ?? file.source} \xB7 ${formatBytes(file.bytes)}`,
-              () => {
-                preview.style.display = "block";
-                preview.textContent = t("memory.loading", "Loading\u2026");
-                void rpc(host, context.sessionId, "file", {
-                  source: file.source,
-                  name: file.filename
-                }).then((fileResponse) => {
-                  if (disposed) return;
-                  if (!fileResponse) {
-                    preview.textContent = t("memory.fileNotFound", "File not found.");
-                    return;
-                  }
-                  preview.textContent = fileResponse.truncated ? `${fileResponse.content}
-
-(${t("memory.truncated", "truncated")} \u2014 ${formatBytes(fileResponse.bytes)})` : fileResponse.content;
-                }).catch((err) => {
-                  if (disposed) return;
-                  preview.textContent = err instanceof Error ? err.message : String(err);
-                });
-              }
-            )
-          );
-        }
-      };
-      const load = () => {
-        status.textContent = t("memory.loading", "Loading\u2026");
-        void rpc(host, context.sessionId, "audit").then((next) => {
-          if (disposed) return;
-          snapshot = next;
-          status.textContent = "";
-          render();
-        }).catch((err) => {
-          if (disposed) return;
-          status.textContent = err instanceof Error ? err.message : String(err);
-        });
-      };
-      refresh.addEventListener("click", load);
-      load();
-      return () => {
-        disposed = true;
-        container.replaceChildren();
-      };
+    const disposeView = host.registerPanelView("memory", {
+      create(context) {
+        return createMemoryView(host, context);
+      }
     });
     return () => {
-      disposePanel();
+      disposeView();
     };
   }
 };
 export {
-  client_default as default
+  MEMORY_COPY,
+  client_default as default,
+  stripFrontmatter
 };

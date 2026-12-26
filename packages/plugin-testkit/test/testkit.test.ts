@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { defineTool, ok, z } from '../../plugin-api/src/index.js'
-import { createTestPluginContext, createTestToolContext, invokeTool } from '../src/index.js'
+import {
+  createTestClientHostApi,
+  createTestPanelUiKit,
+  createTestPluginContext,
+  createTestToolContext,
+  invokeTool,
+} from '../src/index.js'
 
 function ping() {
   return defineTool({
@@ -67,5 +73,77 @@ describe('plugin-testkit', () => {
     })
     await ctx.dispose()
     expect(order).toEqual(['abort', 'second', 'first'])
+  })
+
+  it('builds DOM-free panel nodes with the typed test panel UI kit', () => {
+    const ui = createTestPanelUiKit()
+    const onClick = () => {}
+    const row = ui.row({
+      key: 'own:fact.md',
+      focusId: 'row-fact',
+      icon: 'book',
+      tone: 'accent',
+      title: 'fact.md',
+      titleVariant: 'mono',
+      description: 'Indentation preference',
+      meta: ['own', '2m'],
+      chevron: true,
+      onClick,
+    })
+    expect(row).toMatchObject({
+      type: 'row',
+      props: { key: 'own:fact.md', focusId: 'row-fact', icon: 'book', tone: 'accent', title: 'fact.md' },
+    })
+    const page = ui.page({
+      viewKey: 'list',
+      label: 'Memory',
+      children: [
+        ui.card({
+          label: 'Index',
+          children: [ui.cardHead({ title: 'MEMORY.md', titleVariant: 'mono' }), ui.markdown({ text: '# Hi' })],
+        }),
+        false,
+        row,
+      ],
+    })
+    expect(page.type).toBe('page')
+    expect(page.props).toEqual({ viewKey: 'list', label: 'Memory' })
+    expect(Array.isArray(page.children)).toBe(true)
+    expect(ui.dot('ok')).toEqual({ type: 'dot', props: { tone: 'ok' } })
+    expect(ui.divider()).toEqual({ type: 'divider', props: {} })
+    expect(ui.skeleton().type).toBe('skeleton')
+    expect(ui.searchField({ value: 'q', placeholder: 'Search', ariaLabel: 'Search memory', onInput: () => {} }).props.value).toBe('q')
+  })
+
+  it('records panel view registration through the test client host API', async () => {
+    const host = createTestClientHostApi({ pluginId: 'com.example.memory' })
+    expect(host.ui.page({ children: [] }).type).toBe('page')
+    const order: string[] = []
+    host.effect(() => () => {
+      order.push('cleanup')
+    })
+    const dispose = host.registerPanelView('memory', {
+      create: (ctx) => ({
+        render: () => host.ui.header({ title: `Memory ${ctx.sessionId}` }),
+        dispose: () => {
+          order.push('view-disposed')
+        },
+      }),
+    })
+    expect(host.registeredPanelViews).toHaveLength(1)
+    const view = host.registeredPanelViews[0].definition.create({
+      pluginId: host.pluginId,
+      panelId: 'memory',
+      sessionId: 's-1',
+      cwd: '/repo',
+      services: { locale: 'en' },
+      invalidate: () => {},
+      close: () => {},
+    })
+    expect(view.render()).toMatchObject({ type: 'header', props: { title: 'Memory s-1' } })
+    dispose()
+    expect(host.registeredPanelViews).toHaveLength(0)
+    await host.dispose()
+    expect(order).toEqual(['cleanup'])
   })
 })

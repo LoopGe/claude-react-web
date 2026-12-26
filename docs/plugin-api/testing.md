@@ -1,8 +1,9 @@
 # Testing a plugin
 
-`@claude-react-web/plugin-testkit` provides a fake session-bound tool context
-and a server-runtime context that records registrations. It has no dependency
-on the host, a live session, or a repository.
+`@claude-react-web/plugin-testkit` provides a fake session-bound tool context,
+a server-runtime context that records registrations, and — since plugin API
+2.10 — a DOM-free panel UI kit / client host API for tree panel views. It has
+no dependency on the host, a live session, a browser or a repository.
 
 ```ts
 import { describe, expect, it } from 'vitest'
@@ -38,6 +39,57 @@ expect(pollingStopped()).toBe(true)
 host scope: cleanups run last-registered-first, `effect()` calls made during
 teardown are refused, and a throwing cleanup does not stop the others — the
 failures surface as one `AggregateError` after the walk.
+
+## Panel UI kit
+
+Host-rendered panel views (`host.registerPanelView` + `host.ui`, plugin API
+2.10) are plain trees, so they can be unit-tested without a browser or React.
+`createTestPanelUiKit()` returns DOM-free typed builders with the published
+`PluginPanelUiKit` signatures — each call returns a plain
+`{ type, props, children? }` node:
+
+```ts
+import { createTestPanelUiKit } from '@claude-react-web/plugin-testkit'
+
+const ui = createTestPanelUiKit()
+const tree = ui.page({
+  viewKey: 'list',
+  children: [
+    ui.header({ title: 'Memory', count: 2 }),
+    ui.row({ key: 'own:fact.md', title: 'fact.md', chevron: true, onClick: refresh }),
+  ],
+})
+expect(tree.children).toHaveLength(2)
+```
+
+`createTestClientHostApi()` provides a typed DOM-free `PluginClientHostApi`
+for `activate(host)` tests: it exposes `ui`, records
+`registerPanelView` / `registerPanel` / `registerSettingsPage` calls under
+`registeredPanelViews` / `registeredPanels` / `registeredSettingsPages`, backs
+`effect` / `signal` with the same recording scope as
+`createTestPluginContext()`, captures `log` calls under `logs`, and rejects
+`executeCommand` / `sessionRpc` until a test stubs them:
+
+```ts
+const host = createTestClientHostApi({ pluginId: 'com.example.memory' })
+await activate(host)
+expect(host.registeredPanelViews.map((entry) => entry.panelId)).toEqual(['memory'])
+const view = host.registeredPanelViews[0].definition.create({
+  pluginId: host.pluginId,
+  panelId: 'memory',
+  sessionId: 's-1',
+  cwd: '/repo',
+  services: { locale: 'en' },
+  invalidate: () => {},
+  close: () => {},
+})
+expect(view.render().type).toBe('page')
+```
+
+The testkit builders do not render anything: use the host's renderer tests
+(`src/app-plugins/panel-ui.test.tsx`) for visual/ARIA behavior. The host's own
+pure builders (`src/app-plugins/panel-ui-builders.ts`) are what production
+plugins import in tests when asserting exact host node props.
 
 ## What the testkit does not do
 

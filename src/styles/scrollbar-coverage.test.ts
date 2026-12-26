@@ -80,6 +80,7 @@ const OVERLAY_WIRED: Record<string, string | string[]> = {
   '.monitor-bar-list': 'src/components/MonitorBar.tsx',
   '.palette-list': 'src/components/CommandPalette.tsx',
   '.pinned-user-message-list': 'src/components/PinnedUserMessage.tsx',
+  '.side-page.plugin-panel-page': 'src/app-plugins/panel-ui.tsx',
   '.profile-activate-sessions': 'src/components/ProfileActivateDialog.tsx',
   '.profile-create-options': 'src/components/ProfileCreateDialog.tsx',
   '.project-picker-list': 'src/components/session-list/ProjectPicker.tsx',

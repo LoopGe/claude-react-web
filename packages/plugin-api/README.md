@@ -78,6 +78,7 @@ a plugin fails closed even while a live session still holds the old server.
 | `ctx.sessionBadges` | `set(badgeId, sessionId)`, `clear(badgeId, sessionId?)` — sidebar session badges declared in `contributes.sessionBadges` (since 2.7) |
 | `ctx.memoryProvider` | `register(localId, handler)` — session memory loop declared in `contributes.memoryProvider` (needs `memory.provider`); one active provider by priority, others shadowed (since 2.8). See [`docs/plugin-api/memory-provider.md`](../../docs/plugin-api/memory-provider.md) |
 | `contributes.sessionSettings` | Declarative per-session settings sections rendered in Session Settings; effective values reach the plugin's session commands as `SessionCommandContext.sessionSettings` (since 2.8) |
+| `host.registerPanelView` / `host.ui` | Host-rendered panel tree (since 2.10): return plain nodes built with `host.ui.*` (`page`, `header`, `card`, `list`, `row`, `markdown`, `copyField`, …) and the host renders React with its design language, icons, Markdown, clipboard and focus management. `PluginPanelServices.locale` carries the active app locale. See [`docs/plugin-api/panel-ui.md`](../../docs/plugin-api/panel-ui.md) |
 
 Permissions are **consent + feature flags**, not a sandbox: a v2 plugin runs
 in the host process (see the Plugin Center design's trust model B). Install
@@ -85,10 +86,13 @@ only code you trust.
 
 ## Client half
 
-`runtime.client` default-exports `activate(hostApi)`. React is supplied by the
-host's shared scope; a client bundle must not ship its own React. Panels are
-declared in `contributes.panels` and registered through
-`hostApi.registerPanel(localId, { element, dispose })`.
+`runtime.client` default-exports `activate(hostApi)`. A client bundle is a
+self-contained ESM module — React is **not** importable from it (do not bundle
+React either). Panels are declared in `contributes.panels` and registered
+through `hostApi.registerPanelView(localId, { create(ctx) })` returning a
+host-rendered UI tree built with `hostApi.ui` (the preferred surface, since
+2.10); raw-DOM panels may still use `hostApi.registerPanel(localId, mount)`.
 
 See [`docs/plugin-api`](../../docs/plugin-api) for the authoring guide,
-including the client UI, testing and effects contracts.
+including the panel tree contract (`panel-ui.md`), the client UI, testing and
+effects contracts.

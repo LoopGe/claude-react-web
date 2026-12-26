@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { pluginPanelRegistry } from './panel-registry'
 import { PluginPanelHost } from './PluginPanelHost'
+import { panelUi } from './panel-ui-builders'
+import type { PluginPanelViewContext, PluginPanelViewDefinition } from './panel-ui-builders'
+import { usePluginTranslateServices } from './usePluginPanelServices'
+import { LocaleContext } from '../i18n/useT'
+import type { LocaleId } from '../../shared/i18n/locales'
 
 afterEach(() => pluginPanelRegistry.unregisterPlugin('demo'))
 
@@ -49,5 +55,90 @@ describe('PluginPanelHost', () => {
     expect(secondClose).toHaveBeenCalledTimes(1)
     expect(firstClose).not.toHaveBeenCalled()
     unmount()
+  })
+
+  it('renders a registered tree view, keeps its instance across services/cwd, and disposes on session change/unmount', async () => {
+    let captured: PluginPanelViewContext | undefined
+    const counts = { create: 0, render: 0, dispose: 0 }
+    const definition: PluginPanelViewDefinition = {
+      create(context) {
+        captured = context
+        counts.create += 1
+        return {
+          render() {
+            counts.render += 1
+            return panelUi.page({
+              label: 'View page',
+              children: panelUi.header({
+                title: `${context.sessionId}:${context.cwd ?? ''}:${context.services?.locale ?? 'none'}`,
+              }),
+            })
+          },
+          dispose() {
+            counts.dispose += 1
+          },
+        }
+      },
+    }
+    pluginPanelRegistry.registerView('demo', 'tree', definition)
+    const { rerender, unmount } = render(
+      <PluginPanelHost
+        pluginId="demo"
+        panelId="tree"
+        sessionId="s1"
+        cwd="/a"
+        onClose={() => {}}
+        services={{ locale: 'en' }}
+      />,
+    )
+    await waitFor(() => expect(screen.getByRole('heading', { name: 's1:/a:en' })).toBeTruthy())
+    expect(counts.create).toBe(1)
+
+    rerender(
+      <PluginPanelHost
+        pluginId="demo"
+        panelId="tree"
+        sessionId="s1"
+        cwd="/b"
+        onClose={() => {}}
+        services={{ locale: 'zh' }}
+      />,
+    )
+    await waitFor(() => expect(screen.getByRole('heading', { name: 's1:/b:zh' })).toBeTruthy())
+    expect(counts.create).toBe(1)
+    expect(counts.render).toBe(2)
+    expect(captured?.cwd).toBe('/b')
+    expect(captured?.services?.locale).toBe('zh')
+
+    rerender(
+      <PluginPanelHost
+        pluginId="demo"
+        panelId="tree"
+        sessionId="s2"
+        cwd="/b"
+        onClose={() => {}}
+        services={{ locale: 'zh' }}
+      />,
+    )
+    await waitFor(() => expect(screen.getByRole('heading', { name: 's2:/b:zh' })).toBeTruthy())
+    expect(counts.create).toBe(2)
+    expect(counts.dispose).toBe(1)
+
+    unmount()
+    expect(counts.dispose).toBe(2)
+  })
+
+  it('exposes the active locale through the shared panel services', () => {
+    let locale: LocaleId = 'en'
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <LocaleContext.Provider value={locale}>{children}</LocaleContext.Provider>
+    )
+    const { result, rerender } = renderHook(() => usePluginTranslateServices(), { wrapper })
+    expect(result.current.locale).toBe('en')
+    expect(result.current.translate?.('memory.title')).toBe('Memory')
+    locale = 'zh'
+    rerender()
+    expect(result.current.locale).toBe('zh')
+    expect(result.current.translate?.('memory.title')).toBe('记忆')
   })
 })

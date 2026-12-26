@@ -2,12 +2,13 @@
 // DOM into the container; this component owns the lifecycle (mount/unmount,
 // session changes) and keeps a missing/failed panel from crashing the app.
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import {
-  usePluginPanelMount,
+  usePluginPanelSurface,
   type PluginPanelContext,
   type PluginPanelServices,
 } from './panel-registry'
+import { PluginPanelViewMount } from './panel-ui'
 import { useT } from '../i18n/useT'
 
 interface Props {
@@ -20,13 +21,15 @@ interface Props {
   services?: PluginPanelServices
 }
 
-/** Render a plugin-contributed panel. Returns null (plus a visible hint) when
- *  the plugin is enabled but its client bundle never registered the surface —
- *  e.g. a failed download or a version that declares the panel but not the
- *  matching client module. */
+/** Render a plugin-contributed panel. Returns a visible hint when the plugin
+ *  is enabled but its client bundle never registered the surface — e.g. a
+ *  failed download or a version that declares the panel but not the matching
+ *  client module. */
 export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose, services }: Props) {
   const t = useT('pluginCenter')
-  const mount = usePluginPanelMount(pluginId, panelId)
+  const entry = usePluginPanelSurface(pluginId, panelId)
+  const mount = entry?.kind === 'mount' ? entry.mount : null
+  const viewDefinition = entry?.kind === 'view' ? entry.definition : null
   const hostRef = useRef<HTMLDivElement>(null)
   // Parent render closures change on nearly every Chat update. Keep the latest
   // close callback in a ref so a new identity does not tear down and remount the
@@ -35,6 +38,7 @@ export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose, se
   useEffect(() => {
     closeRef.current = onClose
   }, [onClose])
+  const closeView = useCallback(() => closeRef.current(), [])
 
   useEffect(() => {
     const container = hostRef.current
@@ -74,13 +78,33 @@ export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose, se
     }
   }, [mount, pluginId, panelId, sessionId, cwd, services])
 
-  if (!mount) {
+  if (!entry) {
     return (
       <div className="git-panel plugin-panel-missing" role="alert">
         <p>{t('runtime.missingPanel', { pluginId, panelId })}</p>
         <button type="button" className="btn" onClick={onClose}>
           {t('action.close')}
         </button>
+      </div>
+    )
+  }
+
+  if (viewDefinition) {
+    return (
+      <div
+        className="git-panel plugin-panel-host plugin-panel-host--view"
+        data-plugin-id={pluginId}
+        data-panel-id={panelId}
+      >
+        <PluginPanelViewMount
+          pluginId={pluginId}
+          panelId={panelId}
+          sessionId={sessionId}
+          cwd={cwd}
+          services={services}
+          close={closeView}
+          definition={viewDefinition}
+        />
       </div>
     )
   }

@@ -22,6 +22,7 @@ import { en as navEn, type NavKey } from './en/nav'
 import { en as permissionEn, type PermissionKey } from './en/permission'
 import { en as pluginCenterEn, type PluginCenterKey } from './en/pluginCenter'
 import { en as pluginPanelsEn, type PluginPanelKey } from './en/pluginPanels'
+import { en as pluginUiEn, type PluginUiKey } from './en/pluginUi'
 import { en as settingsEn, type SettingsKey } from './en/settings'
 import { en as settingsPanelEn, type SettingsPanelKey } from './en/settingsPanel'
 import { en as setupEn, type SetupKey } from './en/setup'
@@ -43,6 +44,7 @@ import { zh as navZh } from './zh/nav'
 import { zh as permissionZh } from './zh/permission'
 import { zh as pluginCenterZh } from './zh/pluginCenter'
 import { zh as pluginPanelsZh } from './zh/pluginPanels'
+import { zh as pluginUiZh } from './zh/pluginUi'
 import { zh as settingsZh } from './zh/settings'
 import { zh as settingsPanelZh } from './zh/settingsPanel'
 import { zh as setupZh } from './zh/setup'
@@ -71,6 +73,7 @@ export interface NamespaceKeys {
   help: HelpKey
   pluginCenter: PluginCenterKey
   pluginPanels: PluginPanelKey
+  pluginUi: PluginUiKey
   mcp: McpKey
   tasks: TasksKey
   files: FilesKey
@@ -98,6 +101,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     help: helpEn,
     pluginCenter: pluginCenterEn,
     pluginPanels: pluginPanelsEn,
+    pluginUi: pluginUiEn,
     mcp: mcpEn,
     tasks: tasksEn,
     files: filesEn,
@@ -121,6 +125,7 @@ export const DICTIONARIES: LocaleDictionaries = {
     help: helpZh,
     pluginCenter: pluginCenterZh,
     pluginPanels: pluginPanelsZh,
+    pluginUi: pluginUiZh,
     mcp: mcpZh,
     tasks: tasksZh,
     files: filesZh,

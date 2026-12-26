@@ -10,7 +10,7 @@
   "version": "1.0.0",
   "publisher": "claude-react-web",
   "license": "MIT",
-  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.8.0", "node": ">=20" },
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.10.0", "node": ">=20" },
   "runtime": { "service": "dist/service.mjs", "client": "dist/client.mjs" },
   "activationEvents": ["onStartup"],
   "permissions": ["memory.provider"],

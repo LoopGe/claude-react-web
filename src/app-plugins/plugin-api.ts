@@ -14,6 +14,8 @@ import { SessionRpcError } from '../../shared/app-plugins/session-rpc.js'
 import type { SessionRpcFailure, SessionRpcSuccess } from '../../shared/app-plugins/session-rpc.js'
 import type { PluginPanelMount } from './panel-registry'
 import { pluginPanelRegistry, settingsPagePanelKey } from './panel-registry'
+import { panelUi } from './panel-ui-builders'
+import type { PluginPanelUiKit, PluginPanelViewDefinition } from './panel-ui-builders'
 
 export interface PluginClientHostApi extends PluginEffectHost {
   readonly pluginId: string
@@ -33,6 +35,14 @@ export interface PluginClientHostApi extends PluginEffectHost {
   /** Register the DOM surface for a page declared in
    *  `contributes.settingsPages`; the host mounts it inside Plugin Center. */
   registerSettingsPage(pageId: string, mount: PluginPanelMount): () => void
+  /** Host-rendered panel tree builders (plain objects; the host renders React).
+   *  Panel-only — see `docs/plugin-api/panel-ui.md`. */
+  readonly ui: PluginPanelUiKit
+  /** Preferred panel registration (plugin API 2.10): host renders the UI tree
+   *  returned by `definition.create(ctx).render()`. A DOM mount already
+   *  registered for the same panel id wins (view registration is ignored with
+   *  a warning). */
+  registerPanelView(panelId: string, definition: PluginPanelViewDefinition): () => void
 }
 
 export interface PluginApiOptions {
@@ -138,6 +148,14 @@ export function createPluginHostApi(
       // the detail page finds the mount.
       const fullId = pageId.startsWith(`${pluginId}.`) ? pageId : `${pluginId}.${pageId}`
       return pluginPanelRegistry.register(pluginId, settingsPagePanelKey(fullId), mount)
+    },
+    ui: panelUi,
+    registerPanelView(panelId, definition) {
+      if (scope.closed) {
+        log.warn(`[plugin:${pluginId}] panel view '${panelId}' registered after teardown; ignored`)
+        return () => {}
+      }
+      return pluginPanelRegistry.registerView(pluginId, panelId, definition)
     },
   }
 }

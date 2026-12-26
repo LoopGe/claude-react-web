@@ -7,10 +7,16 @@
 // replace its OWN panel (never another plugin's), and every registration
 // returns an idempotent disposer so deactivation clears the surface even if
 // the plugin forgot to clean up.
+//
+// One surface per (pluginId, panelId): re-registering the same kind replaces
+// the previous entry; a DOM mount and a tree view cannot both own the same id
+// (the first registered kind wins — the other kind is ignored with a warning
+// and returns a no-op disposer).
 
 import { useSyncExternalStore } from 'react'
 import type { Params } from '../../shared/i18n/translate'
 import type { WsGitSnapshot } from '../../shared/ws-protocol.js'
+import type { PluginPanelViewDefinition } from './panel-ui-builders'
 
 export type PluginNotifyLevel = 'info' | 'success' | 'error'
 
@@ -42,6 +48,9 @@ export interface PluginPanelServices {
   translate?(key: string, params?: Params): string
   /** Plural-aware lookup for `.one`/`.other` dictionary bases. */
   translatePlural?(base: string, count: number, params?: Params): string
+  /** Active app locale id (e.g. `en` / `zh`), live across locale switches.
+   *  Absent on older hosts — plugins fall back to their own language logic. */
+  locale?: string
 }
 
 /** Context handed to a plugin panel's mount function. */
@@ -64,14 +73,25 @@ export type PluginPanelMount = (
   context: PluginPanelContext,
 ) => void | (() => void) | Promise<void | (() => void)>
 
-interface PanelEntry {
+interface PanelEntryBase {
   pluginId: string
   panelId: string
+}
+
+interface MountEntry extends PanelEntryBase {
+  kind: 'mount'
   mount: PluginPanelMount
 }
 
+interface ViewEntry extends PanelEntryBase {
+  kind: 'view'
+  definition: PluginPanelViewDefinition
+}
+
+export type PanelSurfaceEntry = MountEntry | ViewEntry
+
 class PluginPanelRegistry {
-  private readonly entries = new Map<string, PanelEntry>()
+  private readonly entries = new Map<string, PanelSurfaceEntry>()
   private readonly listeners = new Set<() => void>()
 
   private key(pluginId: string, panelId: string): string {
@@ -82,7 +102,44 @@ class PluginPanelRegistry {
     if (!pluginId || !panelId) throw new Error('pluginId and panelId are required')
     if (typeof mount !== 'function') throw new Error('panel mount must be a function')
     const key = this.key(pluginId, panelId)
-    const entry: PanelEntry = { pluginId, panelId, mount }
+    const existing = this.entries.get(key)
+    if (existing?.kind === 'view') {
+      console.warn(
+        `[plugin:${pluginId}] panel '${panelId}' is already registered as a view; DOM mount registration ignored`,
+      )
+      return () => {}
+    }
+    const entry: MountEntry = { kind: 'mount', pluginId, panelId, mount }
+    this.entries.set(key, entry)
+    this.emit()
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      if (this.entries.get(key) !== entry) return
+      this.entries.delete(key)
+      this.emit()
+    }
+  }
+
+  /** Register a host-rendered tree view (plugin API 2.10). A DOM mount already
+   *  registered for the same `(pluginId, panelId)` wins; the view registration
+   *  is ignored with a warning and returns a no-op disposer. Re-registering a
+   *  view replaces the previous view. */
+  registerView(pluginId: string, panelId: string, definition: PluginPanelViewDefinition): () => void {
+    if (!pluginId || !panelId) throw new Error('pluginId and panelId are required')
+    if (!definition || typeof definition !== 'object' || typeof definition.create !== 'function') {
+      throw new Error('panel view definition requires create(context)')
+    }
+    const key = this.key(pluginId, panelId)
+    const existing = this.entries.get(key)
+    if (existing?.kind === 'mount') {
+      console.warn(
+        `[plugin:${pluginId}] panel '${panelId}' is already registered as a DOM mount; view registration ignored`,
+      )
+      return () => {}
+    }
+    const entry: ViewEntry = { kind: 'view', pluginId, panelId, definition }
     this.entries.set(key, entry)
     this.emit()
     let disposed = false
@@ -96,7 +153,17 @@ class PluginPanelRegistry {
   }
 
   get(pluginId: string, panelId: string): PluginPanelMount | null {
-    return this.entries.get(this.key(pluginId, panelId))?.mount ?? null
+    const entry = this.entries.get(this.key(pluginId, panelId))
+    return entry?.kind === 'mount' ? entry.mount : null
+  }
+
+  getView(pluginId: string, panelId: string): PluginPanelViewDefinition | null {
+    const entry = this.entries.get(this.key(pluginId, panelId))
+    return entry?.kind === 'view' ? entry.definition : null
+  }
+
+  getSurface(pluginId: string, panelId: string): PanelSurfaceEntry | null {
+    return this.entries.get(this.key(pluginId, panelId)) ?? null
   }
 
   /** Drop every panel owned by a plugin (disable / uninstall / failed activate). */
@@ -133,7 +200,16 @@ export function settingsPagePanelKey(pageId: string): string {
   return `${SETTINGS_PAGE_PREFIX}${pageId}`
 }
 
-/** Reactive lookup for the host renderer. */
+/** Reactive lookup for the host renderer (DOM mount or view entry). */
+export function usePluginPanelSurface(pluginId: string, panelId: string): PanelSurfaceEntry | null {
+  return useSyncExternalStore(
+    pluginPanelRegistry.subscribe,
+    () => pluginPanelRegistry.getSurface(pluginId, panelId),
+    () => null,
+  )
+}
+
+/** Reactive lookup for the host renderer (DOM mounts only). */
 export function usePluginPanelMount(pluginId: string, panelId: string): PluginPanelMount | null {
   return useSyncExternalStore(
     pluginPanelRegistry.subscribe,

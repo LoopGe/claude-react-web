@@ -34,6 +34,12 @@ interface PluginClientHostApi {
   registerPanel(panelId: string, mount: PluginPanelMount): () => void
   /** Mount a page declared in `contributes.settingsPages` inside Plugin Center. */
   registerSettingsPage(pageId: string, mount: PluginPanelMount): () => void
+  /** Host-rendered panel tree builders (plugin API 2.10; plain objects — the
+   *  host renders React). Panel-only; see [panel-ui.md](panel-ui.md). */
+  readonly ui: PluginPanelUiKit
+  /** Preferred panel registration (plugin API 2.10): host renders the UI tree
+   *  returned by `definition.create(ctx).render()`. */
+  registerPanelView(panelId: string, definition: PluginPanelViewDefinition): () => void
 }
 ```
 
@@ -45,6 +51,20 @@ registration, `signal` patterns) are in [effects.md](effects.md).
 `registerPanel` accepts only a panel declared in the manifest's
 `contributes.panels` (local id). The host owns overlay mutual exclusion and
 the shortcut registry; the plugin only provides the surface.
+
+`registerPanel` is the raw-DOM escape hatch: the plugin receives a container
+and owns DOM, CSS and cleanup. **New panels should use
+`host.registerPanelView(panelId, definition)` instead**: the plugin returns a
+plain UI tree built with `host.ui.*` and the host renders it with its own
+design-language components, icons, Markdown, clipboard and focus management.
+Both registrations share the same panel manifest declaration, hosts,
+`PluginPanelServices` and activation lifetime. One surface per panel id:
+re-registering the same kind replaces the previous entry, while a cross-kind
+registration is ignored with a warning and returns a no-op disposer — the
+first registered kind wins. The
+full tree contract (builders, lifecycle, focus/scroll, i18n, security) is in
+[panel-ui.md](panel-ui.md). `host.ui` is panel-only — settings pages keep
+`registerSettingsPage` and the CSS kit below.
 
 `executeCommand` is the sole path to server-side capabilities. It calls the
 plugin's own command route, so the server's `PermissionChecker` remains the
@@ -113,6 +133,9 @@ interface PluginPanelServices {
   ): () => void
   translate?(key: string, params?: Record<string, string | number>): string
   translatePlural?(base: string, count: number, params?: Record<string, string | number>): string
+  /** Active app locale id (e.g. `en` / `zh`). Live in panel views and
+   *  settings-page mounts; absent on older hosts. */
+  locale?: string
 }
 ```
 
@@ -229,9 +252,15 @@ no-op unsubscribe when the host has no live channel. See
 
 ## Shared scope
 
-- React / ReactDOM are provided by the host. Do not bundle them.
-- The plugin may use native DOM or React components rendered inside the
-  container passed to its panel mount function.
+- **React / ReactDOM are not importable from a plugin bundle today.** The
+  host loads a client bundle as a self-contained ESM module from a blob URL;
+  there is no import map or global that supplies `react`, and no plugin bundle
+  imports it. Do not bundle React either. Use the host-rendered panel tree
+  (`host.registerPanelView` + `host.ui`, [panel-ui.md](panel-ui.md)) to get
+  host React components without an import.
+- A raw-DOM panel (`host.registerPanel`) receives a container and may use
+  native DOM inside it. The plugin owns that DOM's lifecycle, focus and
+  styling; the host's tree renderer remains the bridge for host components.
 - CSS must use the host theme variables (`--bg`, `--fg`, `--border`, …). The
   host does not sandbox styles; a plugin that hardcodes colors will break in
   the other theme. Settings pages should build on the
@@ -256,8 +285,9 @@ no-op unsubscribe when the host has no live channel. See
   unregisters it.
 
   Late registrations after teardown starts are refused: `host.effect` never
-  executes its callback and returns a no-op disposer, and `host.registerPanel`
-  returns a no-op disposer without registering a panel. Both log a warning;
+  executes its callback and returns a no-op disposer, and
+  `host.registerPanel` / `host.registerPanelView` return a no-op disposer
+  without registering a panel. All log a warning;
   the full closed-gate table (including server-side surfaces) is in
   [effects.md](effects.md#the-closed-gate-for-host-registrations).
 - A thrown error from `activate` is caught by the host's per-plugin error
@@ -285,8 +315,10 @@ no-op unsubscribe when the host has no live channel. See
 On wide viewports a `session.side` panel is a page of the session's side
 panel: `crw-resource://plugin/<pluginId>/<panelId>`, listed in the side
 panel's `+` menu (and opened by the plugin's header chip, if it has one).
-The host mounts the same `registerPanel` surface into the page, with the same
-`PluginPanelServices`; `close()` closes the page tab. The page stays mounted
+The host mounts the same panel surface into the page — either
+`registerPanelView` (host-rendered tree, view kept alive with live `cwd` /
+`services` / `locale` getters) or `registerPanel` (raw DOM) — with the same
+`PluginPanelServices`; `close()` closes the page tab. A DOM page stays mounted
 while another page shows, so keep state in the DOM as usual. The page uses
 the side panel's single width (the user's choice; every page shares it), so
 lay the surface out fluidly from 280 px up. Narrow viewports have no side panel,
@@ -304,5 +336,7 @@ replaced by a second implementation.
 
 - [git-client.md](git-client.md) — the typed `@claude-react-web/plugin-client`
   wrapper for `/api/sessions/:id/git/*`.
-- [testing.md](testing.md) — the testkit's `createTestPluginContext()`.
+- [panel-ui.md](panel-ui.md) — host-rendered panel tree (`registerPanelView` + `host.ui`).
+- [testing.md](testing.md) — the testkit's `createTestPluginContext()` and
+  `createTestPanelUiKit()`.
 - [effects.md](effects.md) — activation-scoped `effect` / `signal` teardown.
