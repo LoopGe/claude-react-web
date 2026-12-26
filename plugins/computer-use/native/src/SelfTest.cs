@@ -26,6 +26,9 @@ namespace Crw.Cua
                 SnapshotStoreBehaves();
                 ImageBudgetScales();
                 InputPrimitives();
+                UnicodeChunkingIsSurrogateSafe();
+                ImeContextHelpers();
+                CapabilitiesAdvertiseInputModes();
                 NativeLayoutIsSane();
                 DisplayGeometryClassification();
                 DisplayMonitorInfo();
@@ -301,6 +304,177 @@ namespace Crw.Cua
             {
                 InputService.NormalizePathArgument("\\\\server", "path", "a fully qualified path");
             });
+        }
+
+        private static void UnicodeChunkingIsSurrogateSafe()
+        {
+            Check(InputService.MaxChunkUnits == 64, "typeText chunk size is 64 units");
+
+            // ASCII: short text stays in one chunk, long text splits into 64-unit chunks.
+            List<string> ascii = InputService.SplitUnicodeChunks("hello world", 64);
+            Check(ascii.Count == 1 && ascii[0] == "hello world", "ascii short text is one chunk");
+            string asciiLong = new string('a', 200);
+            List<string> asciiChunks = InputService.SplitUnicodeChunks(asciiLong, 64);
+            Check(asciiChunks.Count == 4 && asciiChunks[0].Length == 64 && asciiChunks[3].Length == 8, "ascii long text chunk sizes");
+            VerifyChunks(asciiLong, 64);
+
+            // CJK: every code unit is BMP and chunks stay within the limit.
+            string cjk = Repeat("你好世界", 40);
+            Check(cjk.Length == 160, "cjk fixture length");
+            List<string> cjkChunks = InputService.SplitUnicodeChunks(cjk, 64);
+            Check(cjkChunks.Count == 3 && cjkChunks[0].Length == 64 && cjkChunks[1].Length == 64 && cjkChunks[2].Length == 32, "cjk chunk sizes");
+            VerifyChunks(cjk, 64);
+
+            // Emoji placed so its surrogate pair straddles every boundary offset.
+            for (int prefix = 61; prefix <= 67; prefix++)
+            {
+                string text = new string('a', prefix) + "😀" + new string('b', 70);
+                VerifyChunks(text, 64);
+            }
+            string emoji = Repeat("😀🚀👍", 50);
+            Check(emoji.Length == 300, "emoji fixture length");
+            VerifyChunks(emoji, 64);
+            List<string> emojiChunks = InputService.SplitUnicodeChunks(emoji, 64);
+            for (int i = 0; i < emojiChunks.Count; i++)
+                Check(emojiChunks[i].Length % 2 == 0, "emoji chunk keeps surrogate pairs intact");
+
+            // A pair that would be split at a 2-unit boundary shrinks the chunk to 1 unit.
+            List<string> tight = InputService.SplitUnicodeChunks("a😀b", 2);
+            Check(tight.Count == 3 && tight[0] == "a" && tight[1] == "😀" && tight[2] == "b", "tight boundary shrinks chunk");
+            VerifyChunks("a😀b", 2);
+            VerifyChunks("😀😀😀😀😀", 2);
+
+            // Combining marks: BMP sequences survive chunking unchanged.
+            string combining = Repeat("e\u0301", 80);
+            VerifyChunks(combining, 64);
+            VerifyChunks("a" + new string('x', 62) + "e\u0301" + new string('y', 70), 64);
+
+            // Lone surrogates must not stall or throw.
+            VerifyChunks(new string('x', 63) + "\uD800" + "tail", 64);
+            VerifyChunks(new string('x', 64) + "\uDC00" + "more", 64);
+            VerifyChunks(new string('\uD800', 100), 64);
+            VerifyChunks(new string('\uDC00', 100), 64);
+            VerifyChunks("\uD800\uDC00\uD800tail\uDC00\uDC00\uD800", 4);
+            List<string> lone = InputService.SplitUnicodeChunks(new string('\uD800', 130), 64);
+            Check(lone.Count == 3 && lone[0].Length == 64 && lone[2].Length == 2, "lone surrogates make progress");
+
+            // 8000-unit mixed text (the per-call limit) reconstructs exactly.
+            string longText = BuildMixedText(8000);
+            Check(longText.Length == 8000, "long fixture length");
+            List<string> longChunks = InputService.SplitUnicodeChunks(longText, 64);
+            Check(longChunks.Count >= 125, "8000 units split into 125 or more chunks");
+            VerifyChunks(longText, 64);
+
+            Check(InputService.SplitUnicodeChunks("", 64).Count == 0, "empty text has no chunks");
+            try
+            {
+                InputService.SplitUnicodeChunks("abc", 1);
+                throw new Exception("maxUnits < 2 must be rejected");
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                _passed++;
+            }
+        }
+
+        private static string Repeat(string value, int count)
+        {
+            var builder = new System.Text.StringBuilder(value.Length * count);
+            for (int i = 0; i < count; i++) builder.Append(value);
+            return builder.ToString();
+        }
+
+        // Builds exactly unitCount UTF-16 code units mixing ASCII, CJK, emoji
+        // pairs and combining marks without splitting a pair at the end.
+        private static string BuildMixedText(int unitCount)
+        {
+            string[] pieces = { "a", "你", "😀", "e\u0301", "🚀", "b" };
+            var builder = new System.Text.StringBuilder(unitCount);
+            int index = 0;
+            while (builder.Length < unitCount)
+            {
+                string piece = pieces[index % pieces.Length];
+                if (builder.Length + piece.Length > unitCount) piece = "z";
+                builder.Append(piece);
+                index++;
+            }
+            return builder.ToString();
+        }
+
+        private static void VerifyChunks(string text, int maxUnits)
+        {
+            List<string> chunks = InputService.SplitUnicodeChunks(text, maxUnits);
+            Check(chunks.Count > 0, "chunks produced");
+            Check(string.Concat(chunks.ToArray()) == text, "chunks reconstruct original");
+            int total = 0;
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                string chunk = chunks[i];
+                Check(chunk.Length > 0 && chunk.Length <= maxUnits, "chunk length within bound");
+                total += chunk.Length;
+                if (i > 0)
+                {
+                    char previous = chunks[i - 1][chunks[i - 1].Length - 1];
+                    Check(!(char.IsHighSurrogate(previous) && char.IsLowSurrogate(chunk[0])), "chunk boundary split a surrogate pair");
+                }
+            }
+            Check(total == text.Length, "chunk lengths sum to text length");
+        }
+
+        private static void ImeContextHelpers()
+        {
+            Check(InputService.FormatKeyboardLayout(new IntPtr(0x04090409)) == "0x04090409", "layout formats lowercase hex");
+            Check(InputService.FormatKeyboardLayout(IntPtr.Zero) == "0x00000000", "zero layout formats");
+            Check(InputService.FormatKeyboardLayout(new IntPtr(unchecked((int)0xF0010409))) == "0xf0010409", "layout masks to 32 bits");
+            Check(InputService.FormatKeyboardLayout(new IntPtr(-1)) == "0xffffffff", "negative layout masks to 32 bits");
+
+            Check(InputService.IsCjkLanguageId(0x0804), "zh-CN is CJK");
+            Check(InputService.IsCjkLanguageId(0x0404), "zh-TW is CJK");
+            Check(InputService.IsCjkLanguageId(0x0411), "ja-JP is CJK");
+            Check(InputService.IsCjkLanguageId(0x0412), "ko-KR is CJK");
+            Check(!InputService.IsCjkLanguageId(0x0409), "en-US is not CJK");
+            Check(!InputService.IsCjkLanguageId(0x0407), "de-DE is not CJK");
+            Check(!InputService.IsCjkLanguageId(0x040C), "fr-FR is not CJK");
+            Check(!InputService.IsCjkLanguageId(0), "zero language is not CJK");
+
+            Check(InputService.IsImeLikely(true, null), "open IME is likely even without layout");
+            Check(InputService.IsImeLikely(true, 0x0409), "open IME overrides en-US layout");
+            Check(InputService.IsImeLikely(false, 0x0804), "CJK layout is likely with closed IME");
+            Check(InputService.IsImeLikely(null, 0x0411), "ja layout is likely with unknown IME");
+            Check(InputService.IsImeLikely(null, 0x0412), "ko layout is likely with unknown IME");
+            Check(!InputService.IsImeLikely(false, 0x0409), "en-US with closed IME is not likely");
+            Check(!InputService.IsImeLikely(null, null), "unknown context is not likely");
+
+            var plain = InputService.BuildTypeTextResult(5, "0x04090409", false, false);
+            Check((int)plain["typed"] == 5, "typeText result keeps typed");
+            Check((string)plain["inputMode"] == "unicode", "typeText result reports unicode input mode");
+            Check((string)plain["keyboardLayout"] == "0x04090409", "typeText result reports keyboard layout");
+            Check(plain["imeOpen"] is bool && !(bool)plain["imeOpen"], "typeText result reports closed IME");
+            Check(plain["imeLikely"] is bool && !(bool)plain["imeLikely"], "typeText result reports imeLikely false");
+            Check(!plain.ContainsKey("hint"), "no hint when IME is not likely");
+
+            var unknown = InputService.BuildTypeTextResult(1, null, null, false);
+            Check(unknown.ContainsKey("keyboardLayout") && unknown["keyboardLayout"] == null, "null keyboard layout serializes");
+            Check(unknown.ContainsKey("imeOpen") && unknown["imeOpen"] == null, "null imeOpen serializes");
+            Check(!unknown.ContainsKey("hint"), "no hint when probe is unavailable");
+
+            var hinted = InputService.BuildTypeTextResult(3, "0x08040804", false, true);
+            Check(hinted["imeLikely"] is bool && (bool)hinted["imeLikely"], "typeText result reports imeLikely true");
+            Check(hinted.ContainsKey("hint") && (string)hinted["hint"] == InputService.ImeHint, "hint present when IME is likely");
+            Check(InputService.ImeHint.Contains("cua_set_value") && InputService.ImeHint.Contains("clipboard paste is not available"), "hint explains fallback");
+
+            string json = Json.Stringify(hinted);
+            var parsed = (Dictionary<string, object>)Json.Parse(json);
+            Check((string)parsed["inputMode"] == "unicode" && ((string)parsed["hint"]).Contains("cua_set_value"), "typeText result round-trips");
+        }
+
+        private static void CapabilitiesAdvertiseInputModes()
+        {
+            Dictionary<string, object> capabilities = HelperServer.BuildCapabilities();
+            Check(capabilities.ContainsKey("inputModes"), "capabilities expose inputModes");
+            var modes = capabilities["inputModes"] as List<object>;
+            Check(modes != null && modes.Count == 1 && (string)modes[0] == "unicode", "capabilities inputModes is unicode");
+            Check((string)capabilities["input"] == "sendInput", "capabilities input unchanged");
         }
 
         private static void NativeLayoutIsSane()

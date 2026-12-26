@@ -55,6 +55,7 @@ namespace Crw.Cua
                 "uia", true,
                 "capture", wgc ? "wgc" : "printWindow",
                 "input", "sendInput",
+                "inputModes", Json.List("unicode"),
                 "windowMetadata", true,
                 "captureBackends", Json.Map("wgc", wgc, "printWindow", true),
                 "uiaPatterns", Json.List("Invoke", "Toggle", "SelectionItem", "ExpandCollapse", "Value", "RangeValue", "ScrollItem"),

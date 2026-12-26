@@ -41,6 +41,10 @@ namespace Crw.Cua
         public const uint KEYEVENTF_KEYUP = 0x0002;
         public const uint KEYEVENTF_UNICODE = 0x0004;
         public const uint MAPVK_VK_TO_VSC = 0;
+        public const uint WM_IME_CONTROL = 0x0283;
+        public const int IMC_GETOPENSTATUS = 0x0005;
+        public const uint SMTO_ABORTIFHUNG = 0x0002;
+        public const uint ImeProbeTimeoutMs = 50;
 
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -325,5 +329,16 @@ namespace Crw.Cua
 
         [DllImport("gdi32.dll", SetLastError = true)]
         public static extern bool BitBlt(IntPtr hdcDest, int xDest, int yDest, int width, int height, IntPtr hdcSrc, int xSrc, int ySrc, uint rop);
+
+        // --- Keyboard layout and IME probes (input-native) ---
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr GetKeyboardLayout(uint idThread);
+
+        [DllImport("imm32.dll")]
+        public static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hWnd);
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+        public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
     }
 }

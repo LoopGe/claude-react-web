@@ -105,6 +105,9 @@ namespace Crw.Cua
     {
         private const int MaxTextLength = 8000;
         private const int MaxScrollNotches = 50;
+        public const int MaxChunkUnits = 64;
+        public const string InputModeUnicode = "unicode";
+        public const string ImeHint = "Unicode text was sent directly without IME composition. If the target needs IME composition or rich text input, use cua_set_value on a writable control; clipboard paste is not available.";
 
         public static void RequireInputAllowed(ResolvedWindow window)
         {
@@ -358,16 +361,17 @@ namespace Crw.Cua
             EnsureForeground(window, context);
             RequireStillForeground(window);
 
-            int index = 0;
-            while (index < text.Length)
+            List<string> chunks = SplitUnicodeChunks(text, MaxChunkUnits);
+            for (int chunkIndex = 0; chunkIndex < chunks.Count; chunkIndex++)
             {
                 context.Check();
                 RequireStillForeground(window);
-                int chunk = Math.Min(64, text.Length - index);
+                string chunkText = chunks[chunkIndex];
+                int chunk = chunkText.Length;
                 var inputs = new NativeMethods.INPUT[chunk * 2];
                 for (int i = 0; i < chunk; i++)
                 {
-                    ushort unit = text[index + i];
+                    ushort unit = chunkText[i];
                     inputs[i * 2] = UnicodeEvent(unit, false);
                     inputs[i * 2 + 1] = UnicodeEvent(unit, true);
                 }
@@ -377,13 +381,135 @@ namespace Crw.Cua
                 }
                 catch
                 {
-                    for (int i = 0; i < chunk; i++) TrySend(UnicodeEvent(text[index + i], true));
+                    for (int i = 0; i < chunk; i++) TrySend(UnicodeEvent(chunkText[i], true));
                     throw;
                 }
-                index += chunk;
-                if (intervalMs > 0 && index < text.Length) Thread.Sleep(intervalMs);
+                if (intervalMs > 0 && chunkIndex + 1 < chunks.Count) Thread.Sleep(intervalMs);
             }
-            return Json.Map("typed", text.Length);
+
+            // Best-effort context probe: never fail typing because the probe failed.
+            string keyboardLayout = null;
+            bool? imeOpen = null;
+            bool imeLikely = false;
+            try
+            {
+                ProbeInputContext(window.Hwnd, out keyboardLayout, out imeOpen, out imeLikely);
+            }
+            catch (Exception)
+            {
+                keyboardLayout = null;
+                imeOpen = null;
+                imeLikely = false;
+            }
+            return BuildTypeTextResult(text.Length, keyboardLayout, imeOpen, imeLikely);
+        }
+
+        // Splits text into UTF-16 chunks of at most maxUnits code units without
+        // ever placing a chunk boundary between a high and low surrogate pair.
+        // A boundary split is repaired by shrinking the chunk by one unit; the
+        // pair is then sent intact in the next chunk, so progress is guaranteed.
+        public static List<string> SplitUnicodeChunks(string text, int maxUnits)
+        {
+            if (text == null) throw new ArgumentNullException("text");
+            if (maxUnits < 2) throw new ArgumentOutOfRangeException("maxUnits", "maxUnits must be at least 2");
+            var chunks = new List<string>();
+            int index = 0;
+            while (index < text.Length)
+            {
+                int chunk = Math.Min(maxUnits, text.Length - index);
+                int boundary = index + chunk;
+                if (boundary < text.Length &&
+                    char.IsHighSurrogate(text[boundary - 1]) && char.IsLowSurrogate(text[boundary]))
+                    chunk--;
+                chunks.Add(text.Substring(index, chunk));
+                index += chunk;
+            }
+            return chunks;
+        }
+
+        public static string FormatKeyboardLayout(IntPtr hkl)
+        {
+            ulong value = unchecked((ulong)hkl.ToInt64()) & 0xFFFFFFFFUL;
+            return "0x" + value.ToString("x8", CultureInfo.InvariantCulture);
+        }
+
+        // LANGID low 10 bits are the primary language identifier.
+        public static bool IsCjkLanguageId(int languageId)
+        {
+            int primary = languageId & 0x3FF;
+            return primary == 0x04 || primary == 0x11 || primary == 0x12;
+        }
+
+        public static bool IsImeLikely(bool? imeOpen, int? languageId)
+        {
+            if (imeOpen == true) return true;
+            if (!languageId.HasValue) return false;
+            return IsCjkLanguageId(languageId.Value);
+        }
+
+        public static Dictionary<string, object> BuildTypeTextResult(int typed, string keyboardLayout, bool? imeOpen, bool imeLikely)
+        {
+            var result = Json.Map(
+                "typed", typed,
+                "inputMode", InputModeUnicode,
+                "keyboardLayout", keyboardLayout,
+                "imeOpen", imeOpen,
+                "imeLikely", imeLikely);
+            if (imeLikely) result["hint"] = ImeHint;
+            return result;
+        }
+
+        // Reads the target thread's keyboard layout and the IME open state of the
+        // target window. Read-only: never opens/closes the IME, never touches the
+        // clipboard, and swallows every probe failure as null/false.
+        private static void ProbeInputContext(IntPtr hwnd, out string keyboardLayout, out bool? imeOpen, out bool imeLikely)
+        {
+            keyboardLayout = null;
+            imeOpen = null;
+            imeLikely = false;
+            int? languageId = null;
+            try
+            {
+                uint processId;
+                uint threadId = NativeMethods.GetWindowThreadProcessId(hwnd, out processId);
+                if (threadId != 0)
+                {
+                    IntPtr hkl = NativeMethods.GetKeyboardLayout(threadId);
+                    if (hkl != IntPtr.Zero)
+                    {
+                        keyboardLayout = FormatKeyboardLayout(hkl);
+                        uint raw = unchecked((uint)(hkl.ToInt64() & 0xFFFFFFFFL));
+                        languageId = (int)(raw & 0xFFFF);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                keyboardLayout = null;
+                languageId = null;
+            }
+            try
+            {
+                IntPtr imeWnd = NativeMethods.ImmGetDefaultIMEWnd(hwnd);
+                if (imeWnd != IntPtr.Zero)
+                {
+                    IntPtr status;
+                    IntPtr sent = NativeMethods.SendMessageTimeout(
+                        imeWnd,
+                        NativeMethods.WM_IME_CONTROL,
+                        (IntPtr)NativeMethods.IMC_GETOPENSTATUS,
+                        IntPtr.Zero,
+                        NativeMethods.SMTO_ABORTIFHUNG,
+                        NativeMethods.ImeProbeTimeoutMs,
+                        out status);
+                    if (sent != IntPtr.Zero) imeOpen = status != IntPtr.Zero;
+                }
+            }
+            catch (Exception)
+            {
+                imeOpen = null;
+            }
+            imeLikely = IsImeLikely(imeOpen, languageId);
         }
 
         public static Dictionary<string, object> PressKey(
