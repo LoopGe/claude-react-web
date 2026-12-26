@@ -1,8 +1,13 @@
 // Packaging entry point for the desktop app.
 //
-// Runs the client + host builds, then invokes electron-builder. The only
-// reason this is a script rather than a plain `electron-builder` call is the
-// `.electron-dist/` fast path below.
+// Ensures the native prebuilds the packaged app loads at runtime exist, runs
+// the client + host builds, then invokes electron-builder. The prebuild guard
+// (prebuild-guard.mjs) exists because electron-builder's `native/prebuilds/**`
+// glob matches nothing silently — a checkout without `build:native` used to
+// produce an installer with no PTY addon, sandbox runner or daemon launcher.
+//
+// The only reason this is a script rather than a plain `electron-builder` call
+// is the `.electron-dist/` fast path below.
 //
 // Why: app-builder's zip extractor has been observed to exit 0 while silently
 // dropping `Electron.app/Contents/MacOS/Electron` (and `Contents/Library/`) for
@@ -23,8 +28,10 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 import { runNpm } from '../scripts/run-npm.mjs'
+import { ensureNativePrebuilds, resolveTarget } from './prebuild-guard.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const passthrough = process.argv.slice(2)
 
 function run(bin, args) {
   // npm/npx are .cmd shims on Windows and Node >= 18.20 refuses to spawn a
@@ -40,22 +47,29 @@ function run(bin, args) {
   }
 }
 
+const target = resolveTarget(passthrough, process.platform, process.arch)
+if (!target.ok) {
+  console.error(`[package] ${target.error}`)
+  process.exit(1)
+}
+
+const prebuilds = ensureNativePrebuilds({ root, platform: target.platform, arch: target.arch })
+if (!prebuilds.ok) {
+  console.error(`[package] ${prebuilds.error}`)
+  process.exit(1)
+}
+if (prebuilds.built) console.log('[package] built native prebuilds')
+
 run('npm', ['run', 'build:client'])
 run('npm', ['run', 'build:desktop'])
 
-const passthrough = process.argv.slice(2)
 const args = ['electron-builder', '--config', 'desktop/electron-builder.yml']
 
 // The `.electron-dist/` fast path holds ONE pre-extracted runtime — a macOS
-// Electron.app. Apply it only when this run actually targets macOS, otherwise
-// a `--linux`/`--win` build would copy the mac app into the wrong target (and
-// fail renaming a binary that is not there). `--mac`/`--win`/`--linux` are the
-// only platform selectors electron-builder accepts; absent all of them it
-// builds for the host, which on macOS is the case the fast path is for.
-const targetsMac =
-  passthrough.includes('--mac') ||
-  (!passthrough.includes('--win') && !passthrough.includes('--linux') && process.platform === 'darwin')
-if (targetsMac && existsSync(join(root, '.electron-dist', 'Electron.app'))) {
+// Electron.app. Apply it only when this run actually targets macOS; the
+// guard above already rejected every non-host platform selector, so the
+// resolved target platform is the host's.
+if (target.platform === 'darwin' && existsSync(join(root, '.electron-dist', 'Electron.app'))) {
   console.log('[package] using pre-extracted Electron from .electron-dist/')
   args.push('--config.electronDist=.electron-dist')
 }
