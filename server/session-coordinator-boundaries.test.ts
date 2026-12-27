@@ -62,4 +62,22 @@ describe('session coordinator module boundaries', () => {
     expect(taskWork).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
     expect(taskWork).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
+
+  it('keeps team collaborators independent of the manager, pump and facade', () => {
+    const teamFiles = [
+      'team-core.ts',
+      'team-snapshot-service.ts',
+      'team-board-service.ts',
+      'team-delivery-service.ts',
+      'team-membership-service.ts',
+      'team-permission-service.ts',
+      'team-worktree-service.ts',
+    ]
+    for (const file of teamFiles) {
+      const source = sourceOf(file)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/team-service(?:\.[jt]s)?['"]/)
+    }
+  })
 })

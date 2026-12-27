@@ -3,6 +3,7 @@
 import { createSessionRuntime, type Session } from '../session-types.js'
 import type { SessionMeta, SessionMetaLive } from '../session-meta.js'
 import type { SessionManager } from '../session-manager.js'
+import type { TeamService } from '../team-service.js'
 import type { ProviderSessionHandle } from '../providers/types.js'
 import type { AuxUsageTracker } from '../aux-usage.js'
 import type { SendLifecycleState } from '../session-turn.js'
@@ -237,4 +238,9 @@ export function deletionCoordinatorOf(sm: SessionManager): DeletionCoordinatorTe
 /** Narrow access to SessionManager's turn controller (tests only). */
 export function turnOf(sm: SessionManager): TurnTestView {
   return (sm as unknown as { turn: TurnTestView }).turn
+}
+
+/** Narrow access to SessionManager's team service (tests only). */
+export function teamServiceOf(sm: SessionManager): TeamService {
+  return (sm as unknown as { teamService: TeamService }).teamService
 }

@@ -11,7 +11,8 @@ import {
   resetFakeSdkMocks,
 } from './__test-utils__/fake-test-provider.js'
 
-import { deletionCoordinatorOf } from './__test-utils__/session.js'
+import { deletionCoordinatorOf, teamServiceOf } from './__test-utils__/session.js'
+import { teamServiceTestView } from './__test-utils__/team.js'
 const { mockInjectAll } = vi.hoisted(() => ({ mockInjectAll: vi.fn(() => undefined) }))
 vi.mock('./tool-servers/registry.js', () => ({
   toolServerRegistry: {
@@ -33,7 +34,7 @@ import { SessionStore } from './persistence.js'
 import { McpConfigStore } from './mcp-config.js'
 import { buildSessionRouter } from './routes/sessions.js'
 import { HttpError, createErrorHandler } from './errors.js'
-import { TeamError, type TeamHost } from './team-service.js'
+import { TeamError } from './team-service.js'
 import { encodeCwd } from './subagent-watcher.js'
 import type { TeamToolPort } from './providers/team-port.js'
 import {
@@ -1216,7 +1217,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     const lead = await sm.create({ cwd: dir, model: 'test-model' })
     await sm.setTeamMode(lead.id, true)
     const sub = await sm.subscribeTeam(lead.id)
-    const service = (sm as unknown as { teamService: { pollTimer: unknown } }).teamService
+    const service = teamServiceTestView(teamServiceOf(sm))
     expect(service.pollTimer).not.toBeNull()
     await sm.shutdown()
     expect(service.pollTimer).toBeNull()
@@ -1333,9 +1334,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     await sm.setTeamMode(lead.id, true)
     const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
     const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
-    const service = (sm as unknown as {
-      teamService: { waitStates: Map<string, { waiters: Set<unknown> }> }
-    }).teamService
+    const service = teamServiceTestView(teamServiceOf(sm))
     const hasWaiter = () => (service.waitStates.get(lead.id)?.waiters.size ?? 0) > 0
 
     const wait = port.waitForTeam(lead.id, { timeoutMs: 5_000, kinds: ['task'] })
@@ -1361,9 +1360,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     await sm.setTeamMode(lead.id, true)
     await sm.spawnTeamMember(lead.id, { name: 'worker' })
     const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
-    const service = (sm as unknown as {
-      teamService: { waitStates: Map<string, { waiters: Set<unknown> }> }
-    }).teamService
+    const service = teamServiceTestView(teamServiceOf(sm))
 
     const patched = await app.request(`/sessions/${lead.id}/team/settings`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' },
@@ -1565,7 +1562,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     await sm.setTeamMode(lead.id, true)
     const { sessionId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
     const port = (sm as unknown as { teamToolPort: TeamToolPort }).teamToolPort
-    const host = (sm as unknown as { teamService: { host: TeamHost } }).teamService.host
+    const host = teamServiceTestView(teamServiceOf(sm)).host
 
     const extraDir = join(dir, 'extra')
     const extraDir2 = join(dir, 'extra2')

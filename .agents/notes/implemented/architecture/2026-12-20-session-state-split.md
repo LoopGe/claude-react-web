@@ -227,6 +227,25 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   versus delete-remove-file contracts, idle-frame-before-channel-end ordering,
   capability/unknown/cwd HTTP errors and bounded subscriber semantics. No
   wire, persistence or `SessionBroadcaster` terminal contract changed.
+- **TeamService is a facade over one `TeamRuntime` and six collaborators.**
+  `server/team-core.ts` owns the shared runtime state and store/concurrency/
+  host-member helpers (`TeamRuntime`: per-root/session locks, epochs, settings
+  cache, retired/teardown fences, actor/member resolution) plus the public
+  `TeamHost` protocol types. `server/team-snapshot-service.ts` owns snapshots,
+  subscriptions, cross-host polling, wait events and stale reminders;
+  `server/team-board-service.ts` owns task board validation, CAS actions and
+  auto-claim; `server/team-delivery-service.ts` owns message/notice delivery,
+  inbox buffering, idle flushes and root-migration inbox re-keying;
+  `server/team-membership-service.ts` owns team lifecycle, roster, spawning,
+  shutdown, disband, migration and member removal; `server/team-permission-service.ts`
+  owns writeScopes enforcement and permission-request collaboration;
+  `server/team-worktree-service.ts` owns worktree status/merge/discard
+  authorization. Collaborators receive `TeamRuntime` plus explicit callback
+  deps (`deliverAndRecord`, `broadcastSnapshot`, `pushTeamEvents`, `runExclusive`,
+  etc.) and never import `SessionManager`, the pump, or `team-service.ts`
+  back. `server/team-service.ts` keeps the existing public API and re-exports
+  the host protocol types; TeamService tests use `teamServiceTestView` from
+  `server/__test-utils__/team.ts`. No wire or TeamStore format changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -397,6 +416,12 @@ also aligns the property name with the bucket it now lives in.
   private-session cast shapes.
 - `server/session-services.test.ts`: spawn callback resolution/precedence,
   stored-interaction replay, dialog-kind pairing, handle binding.
+- `server/team-core.ts` plus `server/team-snapshot-service.ts`,
+  `server/team-board-service.ts`, `server/team-delivery-service.ts`,
+  `server/team-membership-service.ts`, `server/team-permission-service.ts`,
+  `server/team-worktree-service.ts`: TeamService collaborators sharing one
+  `TeamRuntime`; `server/team-service.ts` is the public facade. Team tests keep
+  using `server/__test-utils__/team.ts` for private collaborator access.
 
 ## Consequences
 
@@ -467,6 +492,10 @@ Given up / known edges:
   `SessionDeletionCoordinator`; tests use `deletionOf(sm)` /
   `deletionCoordinatorOf(sm)`. `clear` and team-migration orchestration remain
   in the manager and call the coordinator for source/replacement deletion.
+- Team coordination logic belongs in the six TeamService collaborators backed
+  by `TeamRuntime`, not in `team-service.ts` or `SessionManager`. New
+  cross-collaborator side effects go through explicit deps callbacks; tests
+  needing private collaborator state use `__test-utils__/team.ts`.
 
 ## Testing
 
