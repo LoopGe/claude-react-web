@@ -6,11 +6,12 @@ import type { Context, Next } from 'hono'
 import { cors } from 'hono/cors'
 import { bodyLimit } from 'hono/body-limit'
 import { serverDefaultCwd } from './default-cwd.js'
-import { serveStatic } from '@hono/node-server/serve-static'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SessionManager } from './session-manager.js'
+import { apiResponseMiddleware } from './api-response-edge.js'
+import { createSpaFallback, createStaticAssetsHandler } from './static-assets.js'
 import { buildAuthMiddleware, getWebAuth } from './auth.js'
 import { isLoopbackHost, lanIPv4Addresses } from './net.js'
 import { createErrorHandler } from './errors.js'
@@ -281,6 +282,10 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
     }
   })
 
+  // Edge policy for API GET JSON: ETag/304 + gzip/brotli for larger bodies.
+  // Registered after logging/auth so it wraps only the API routes themselves.
+  app.use('/api/*', apiResponseMiddleware())
+
   // Preset resolver shared by the /api/presets preview route and the session
   // create route. Bootstrap passes the one it built against the live catalogs;
   // the fallback keeps standalone buildApp callers mountable (empty catalogs
@@ -419,15 +424,13 @@ export function buildApp(opts: AppOptions = {}): { app: Hono; sessionManager: Se
   const clientDir = resolveClientDir(opts.clientDir)
   if (clientDir) {
     appLog.info(`serving client from ${clientDir}`)
-    // Read index.html once at startup and cache it. The previous approach
-    // called readFileSync on every non-API request, blocking the event loop.
-    const indexPath = resolvePath(clientDir, 'index.html')
-    const indexHtml = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null
-    // Serve static assets. Hono's serveStatic only matches existing files;
-    // we add an SPA fallback so client-side routing works too.
-    app.use('/*', serveStatic({ root: clientDir }))
+    // Static assets: precompressed .br/.gz siblings, ETag/304, immutable
+    // caching for hashed /assets/*, no-cache revalidation otherwise. Missing
+    // paths fall through to the SPA fallback (index.html read once at startup).
+    app.use('/*', createStaticAssetsHandler(clientDir))
+    const spaFallback = createSpaFallback(clientDir)
     app.get('*', (c) => {
-      if (indexHtml) return c.html(indexHtml)
+      if (spaFallback) return spaFallback.respond(c)
       return c.text('index.html not found', 404)
     })
   } else {

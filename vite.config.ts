@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { pdfjsAssetsPlugin } from './build/pdfjs-assets-plugin'
+import { precompressAssetsPlugin } from './build/precompress-vite-plugin'
 
 // Frontend Vite config. Output goes to dist/client/ so the Node server can
 // serve it as static assets after `npm run build`.
@@ -12,7 +13,7 @@ import { pdfjsAssetsPlugin } from './build/pdfjs-assets-plugin'
 const apiPort = Number(process.env.CRW_PORT) || 3456
 
 export default defineConfig({
-  plugins: [react(), pdfjsAssetsPlugin()],
+  plugins: [react(), pdfjsAssetsPlugin(), precompressAssetsPlugin()],
   // pdf.js ships self-contained ESM; pre-bundling it would crawl the worker
   // source and divorce the `?raw`/virtual-module assets from the installed
   // package. Serve it as-is so the lazy PDF chunk stays version-locked.
