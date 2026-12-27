@@ -284,6 +284,17 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `session-cut.test.ts` covers preview/listing/refusal; `createSideChat` is
   absent on current main. No wire, sidecar, journal or persistence format
   changed.
+- **Read-side catalog, history/search, import and debug queries live in
+  `SessionCatalogService`.** `server/session-catalog.ts` owns `get`/`list`/
+  `listActivity`, resumable and transcript-import listing/import, history
+  pages/search, subagent transcript reads/resolution, debug summaries/details
+  and tasklist projections plus `mergedSessionHistory`. It takes explicit deps
+  (`providers`, `transcriptImporters`, stores, `defaultProvider`) and host
+  callbacks (`info`, `infoFromMeta`, `broadcastGlobal`, pending counts,
+  diagnostics/tool-server/context-usage reads, op lock) — no `SessionManager`
+  or pump import. `SessionManager` keeps the public facades and private
+  `info`/`infoFromMeta`; `manager` resume uses `catalog.readProviderHistoryPage`.
+  No wire, sidecar or persistence format changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -474,6 +485,11 @@ also aligns the property name with the bucket it now lives in.
   anchor previews; `server/session-fork-discard.ts`: `SessionForkDiscardService`
   owning fork/discard orchestration, sidecar inheritance/cleanup and provider
   spawn callbacks; manager keeps the public fork/discard/list facades.
+- `server/session-catalog.ts` / `server/session-catalog.test.ts`:
+  `SessionCatalogService` owning read-side list/get/activity, resumable and
+  transcript-import listing/import, history/search, subagent transcript
+  reads, debug snapshots and tasklist projections plus
+  `mergedSessionHistory`.
 
 ## Consequences
 
@@ -557,6 +573,10 @@ Given up / known edges:
   `SessionForkDiscardService` / `SessionCutService`; new fork/discard features
   extend their explicit deps rather than growing `SessionManager`. Sidecar
   formats and cut semantics stay in `session-cut.ts` as the single source.
+- Read-side catalog/history/search/import/debug/tasklist queries belong in
+  `SessionCatalogService` with explicit deps; routes keep their existing
+  `SessionManager` facade calls (a future `SessionCatalogPort` can narrow them
+  without moving code again).
 
 ## Testing
 

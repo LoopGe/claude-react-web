@@ -77,6 +77,12 @@ describe('session coordinator module boundaries', () => {
     }
   })
 
+  it('keeps the catalog service independent of the manager and pump loop', () => {
+    const catalog = sourceOf('session-catalog.ts')
+    expect(catalog).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(catalog).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
   it('keeps team collaborators and the host adapter independent of the manager and pump loop', () => {
     const teamFiles = [
       'team-core.ts',
