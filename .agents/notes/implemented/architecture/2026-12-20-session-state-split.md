@@ -246,6 +246,20 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   back. `server/team-service.ts` keeps the existing public API and re-exports
   the host protocol types; TeamService tests use `teamServiceTestView` from
   `server/__test-utils__/team.ts`. No wire or TeamStore format changed.
+- **Host-side team bridge lives in `SessionTeamHostAdapter`.** `server/session-team-host.ts`
+  owns TeamService construction, implements the narrow `TeamHost` port
+  (session state/member projection, teammate lifecycle and config/permission
+  application, worktree status/merge/discard host ops, team binding/migration/
+  cleanup), builds the `TeamToolPort`, and carries the stop-suppression state
+  and team-mode/user-write orchestration that used to live in `SessionManager`.
+  The manager supplies explicit host callbacks (`SessionTeamHostDeps`) for
+  session spawn/fork/transcript, metadata persistence/broadcast, op locks,
+  config setters, worktree git operations and deletion; the adapter never
+  imports `SessionManager` or the pump loop. `SessionManager` retains only its
+  public team API facade stubs and lifecycle wiring; tests use
+  `teamServiceOf(sm)` / `teamToolPortOf(sm)` from
+  `server/__test-utils__/session.ts`. No team wire behavior or persistence
+  format changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -422,6 +436,11 @@ also aligns the property name with the bucket it now lives in.
   `server/team-worktree-service.ts`: TeamService collaborators sharing one
   `TeamRuntime`; `server/team-service.ts` is the public facade. Team tests keep
   using `server/__test-utils__/team.ts` for private collaborator access.
+- `server/session-team-host.ts`: `SessionTeamHostAdapter` owning TeamService
+  construction, the `TeamHost` implementation, `TeamToolPort` wiring, team
+  spawn/config/worktree/migration host operations and stop-suppression state;
+  `SessionManager` keeps public team facade stubs and passes host callbacks
+  through `SessionTeamHostDeps`.
 
 ## Consequences
 
@@ -493,9 +512,12 @@ Given up / known edges:
   `deletionCoordinatorOf(sm)`. `clear` and team-migration orchestration remain
   in the manager and call the coordinator for source/replacement deletion.
 - Team coordination logic belongs in the six TeamService collaborators backed
-  by `TeamRuntime`, not in `team-service.ts` or `SessionManager`. New
-  cross-collaborator side effects go through explicit deps callbacks; tests
-  needing private collaborator state use `__test-utils__/team.ts`.
+  by `TeamRuntime`, not in `team-service.ts` or `SessionManager`. Host-side team
+  operations belong in `SessionTeamHostAdapter` with explicit deps callbacks;
+  new cross-collaborator side effects go through explicit deps callbacks; tests
+  needing private collaborator state use `__test-utils__/team.ts` or
+  `teamServiceOf(sm)` / `teamToolPortOf(sm)` from
+  `server/__test-utils__/session.ts`.
 
 ## Testing
 

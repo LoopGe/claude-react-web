@@ -4,6 +4,7 @@ import { createSessionRuntime, type Session } from '../session-types.js'
 import type { SessionMeta, SessionMetaLive } from '../session-meta.js'
 import type { SessionManager } from '../session-manager.js'
 import type { TeamService } from '../team-service.js'
+import type { TeamToolPort } from '../providers/team-port.js'
 import type { ProviderSessionHandle } from '../providers/types.js'
 import type { AuxUsageTracker } from '../aux-usage.js'
 import type { SendLifecycleState } from '../session-turn.js'
@@ -240,7 +241,20 @@ export function turnOf(sm: SessionManager): TurnTestView {
   return (sm as unknown as { turn: TurnTestView }).turn
 }
 
+/** Narrow access to SessionManager's team host adapter (tests only). */
+export function teamHostOf(sm: SessionManager): {
+  service: TeamService
+  toolPort: TeamToolPort
+} {
+  return (sm as unknown as { teamHost: { service: TeamService; toolPort: TeamToolPort } }).teamHost
+}
+
 /** Narrow access to SessionManager's team service (tests only). */
 export function teamServiceOf(sm: SessionManager): TeamService {
-  return (sm as unknown as { teamService: TeamService }).teamService
+  return teamHostOf(sm).service
+}
+
+/** Narrow access to SessionManager's team tool port (tests only). */
+export function teamToolPortOf(sm: SessionManager): TeamToolPort {
+  return teamHostOf(sm).toolPort
 }

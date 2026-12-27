@@ -31,7 +31,6 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { SessionStore } from './persistence.js'
 import {
   checkpointSessionMeta,
-  coercePluginSettings,
   patchSessionMeta,
   sessionMetaForSpawn,
   sessionMetaFromOptions,
@@ -39,7 +38,7 @@ import {
   type SessionMeta,
   type SessionMetaPatch,
 } from './session-meta.js'
-import { isTransientTerminatedReason, projectSessionInfo, teamInfoOf, type SessionInfoProjectionContext, type SessionLiveOverlay } from './session-info-projection.js'
+import { isTransientTerminatedReason, projectSessionInfo, type SessionInfoProjectionContext, type SessionLiveOverlay } from './session-info-projection.js'
 import {
   type PluginSessionSettingsMap,
 } from '../shared/app-plugins/session-settings.js'
@@ -66,11 +65,10 @@ import {
 } from '../shared/tool-profile.js'
 import type { SessionOutlineSnapshot } from '../shared/session-outline.js'
 import type { WsMessageConsumed, WsMessageSteered, WsMessageQueued, WsMessagesWithdrawn, WsMessagesEvicted, RebuildBlocker } from './ws-protocol.js'
-import { REBUILD_REQUIRED } from './ws-protocol.js'
 import type { TurnChangesPayload, TurnDiffOptions, TurnDiffPayload, WsTurnChanges } from '../shared/turn-changes.js'
 import { toolTargetPaths } from './snapshot/tool-targets.js'
 import { isInsideWorkTree, tryCaptureGitHead, tryCaptureRepoRoot } from './git.js'
-import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, resolveWorktreeBase, sweepOrphanWorktrees } from './session-worktree.js'
+import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, sweepOrphanWorktrees } from './session-worktree.js'
 import { cancelGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { ringImagePayload } from './ring-metrics.js'
@@ -177,34 +175,17 @@ import { SessionHealthMonitor } from './session-health.js'
 import { SessionMcpManager } from './session-manager-mcp.js'
 import { SessionEventBroadcaster } from './session-broadcaster.js'
 import { deriveTaskListForSession, type TasklistSource } from './tasklist-state.js'
-import { TeamStore } from './team-store.js'
-import { TeamToolError, type TeamToolContext, type TeamToolPort } from './providers/team-port.js'
+import { SessionTeamHostAdapter } from './session-team-host.js'
 import {
-  TeamError,
-  TeamService,
-  type TeamDeliveryRequest,
-  type TeamDeliveryResult,
-  type TeamHostSessionState,
-  type TeamMemberBinding,
-} from './team-service.js'
-import { resolveTeamMemberConfigPatch, resolveTeamMemberSpawnConfig } from './team-member-config.js'
-import { discardMemberWorktree, inspectTeamWorktrees, mergeMemberWorktree } from './team-worktree.js'
-import {
-  TEAM_LEAD_NAME,
   type TeamAgent,
-  type TeamMemberComposition,
-  type TeamMemberConfigChange,
   type TeamMemberConfigPatch,
-  type TeamMemberPermissionMode,
   type TeamMemberSpawnInput,
   type TeamMemberUpdateInput,
   type TeamMessage,
-  type TeamIsolationMode,
   type TeamPermissionDecisionInput,
   type TeamPermissionRequest,
   type TeamShutdownRequest,
   type TeamSnapshot,
-  type TeamSpawnContext,
   type TeamTask,
   type TeamTaskCreateInput,
   type TeamTaskStatus,
@@ -681,22 +662,10 @@ export class SessionManager {
    *  usage, tasks, git status, message status, recap, commands, hook runs,
    *  session-cleared). See session-broadcaster.ts for the full list. */
   private broadcaster: SessionEventBroadcaster
-  /** Host-level Agent Team persistence (per-root JSON beside the session
-   *  index) and coordination service. Team bindings live on SessionMeta;
-   *  team membership is derived from those bindings. */
-  private readonly teamStore: TeamStore
-  private readonly teamService: TeamService
-  /** Provider-neutral Team port passed into every provider spawn: the native
-   *  core's team_* tools and dynamic policy call back into TeamService here. */
-  private readonly teamToolPort: TeamToolPort
-  /** Members whose current turn was stopped by a lead-initiated
-   *  `team_member_update` action. Consumed at the first turn-settle boundary
-   *  so the stopping interrupt does not let TeamService's idle-boundary flush
-   *  start a new turn from the member's queued inbox (and does not send a
-   *  completion notice for the aborted turn). Releasing it at the dead-working
-   *  heal branch keeps a stop on a session with no result frame from
-   *  swallowing a later genuine settle. */
-  private readonly teamStopSuppressed = new Set<string>()
+  /** Host-side Agent Team bridge: owns TeamService and implements TeamHost
+   *  over this manager's session lifecycle callbacks. Team bindings live on
+   *  SessionMeta; team membership is derived from those bindings. */
+  private readonly teamHost: SessionTeamHostAdapter
   /** Spawn/resume Options builders and MCP-selection application. */
   private spawnOptions: SessionSpawnOptions
   /** Per-session settings, capability projection and plugin/session settings. */
@@ -784,7 +753,6 @@ export class SessionManager {
     this.permanentDeleteWaitMs = opts.permanentDeleteWaitMs ?? PERMANENT_DELETE_WAIT_MS
     this.store = opts.store ?? new SessionStore()
     this.uploadStore = opts.uploadStore ?? new UploadStore({ stateDir: this.store.getDir() })
-    this.teamStore = new TeamStore({ stateDir: this.store.getDir() })
     this.memoryLoopHost = new MemoryLoopHost({
       registry: opts.memoryProviders ?? memoryProviderRegistry,
       stores: opts.memoryStores ?? memoryStoreRegistry,
@@ -800,62 +768,6 @@ export class SessionManager {
         return handle.launchBackgroundAgent(req)
       },
     })
-    this.teamService = new TeamService({
-      store: this.teamStore,
-      host: {
-        sessionState: (id) => this.teamSessionState(id),
-        listMembers: (rootId) => this.listTeamMembers(rootId),
-        isTeamEnabled: (rootId) => this.teamModeEnabled(rootId),
-        createMember: ({ rootId, name, isolation, context, ...composition }) =>
-          this.spawnTeamMemberSession(rootId, name, isolation, composition, context),
-        deleteMember: (sessionId) => this.delete(sessionId),
-        renameMember: ({ sessionId, name }) => this.renameTeamMemberSession(sessionId, name),
-        interruptMember: (sessionId) => this.interruptTeamMemberSession(sessionId),
-        sleepMember: (sessionId) => this.sleepTeamMemberSession(sessionId),
-        resumeMember: (sessionId) => this.resumeTeamMemberSession(sessionId),
-        deliverMessage: (input) => this.deliverTeamMessage(input),
-        worktreeStatus: (rootId, member) => this.teamWorktreeStatusForHost(rootId, member),
-        mergeMemberWorktree: (input) => this.mergeTeamMemberWorktreeHost(input),
-        discardMemberWorktree: (input) => this.discardTeamMemberWorktreeHost(input),
-        clearTeamBinding: (rootId) => this.clearTeamBinding(rootId),
-        rehomeTeamMembers: (oldRoot, newRoot) => this.rehomeTeamMembers(oldRoot, newRoot),
-        setMemberPermissionMode: (memberId, mode) => this.setTeamMemberPermissionModeHost(memberId, mode),
-        addMemberAllowedPath: (memberId, path) => this.addTeamMemberAllowedPathHost(memberId, path),
-        updateMemberConfig: (memberId, patch) => this.updateTeamMemberConfigHost(memberId, patch),
-      },
-    })
-    const teamToolCall = <T>(fn: () => Promise<T>): Promise<T> =>
-      fn().catch((err) => {
-        if (err instanceof TeamError) throw new TeamToolError(err.code, err.message)
-        throw err
-      })
-    this.teamToolPort = {
-      context: (sessionId) => this.teamToolContext(sessionId),
-      spawnMember: (sessionId, input) => teamToolCall(() => this.teamService.spawnMember(sessionId, input)),
-      updateMember: (sessionId, input) => teamToolCall(() => this.teamService.updateMember(sessionId, input)),
-      removeMember: (sessionId, member) => teamToolCall(() => this.teamService.removeMember(sessionId, member)),
-      listAgents: (sessionId) => teamToolCall(() => this.teamService.listAgents(sessionId)),
-      sendMessage: (sessionId, input) => teamToolCall(() => this.teamService.sendMessage(sessionId, input)),
-      createTask: (sessionId, input, opts) => teamToolCall(() => this.teamService.createTask(sessionId, input, opts)),
-      autoClaim: (sessionId) => teamToolCall(() => this.teamService.autoClaimBoard(sessionId)),
-      listTasks: (sessionId, filter) => teamToolCall(() => this.teamService.listTasks(sessionId, filter)),
-      getTask: (sessionId, taskId) => teamToolCall(() => this.teamService.getTask(sessionId, taskId)),
-      updateTask: (sessionId, input) => teamToolCall(() => this.teamService.updateTask(sessionId, input)),
-      reportTask: (sessionId, input) => teamToolCall(() => this.teamService.reportTask(sessionId, input)),
-      discardTask: (sessionId, taskId) => teamToolCall(() => this.teamService.discardTask(sessionId, taskId)),
-      worktreeStatus: (sessionId, input) => teamToolCall(() => this.teamService.worktreeStatus(sessionId, input)),
-      mergeWorktree: (sessionId, input) => teamToolCall(() => this.teamService.mergeWorktree(sessionId, input)),
-      discardWorktree: (sessionId, input) => teamToolCall(() => this.teamService.discardWorktree(sessionId, input)),
-      respondShutdown: (sessionId, input) => teamToolCall(() => this.teamService.respondShutdown(sessionId, input)),
-      disbandTeam: (sessionId, input) =>
-        teamToolCall(() => this.opLock.run(sessionId, () => this.teamService.disbandTeam(sessionId, input))),
-      waitForTeam: (sessionId, input, signal) =>
-        teamToolCall(() => this.teamService.waitForTeam(sessionId, input, signal)),
-      requestPermission: (sessionId, input) =>
-        teamToolCall(() => this.teamService.requestPermission(sessionId, input)),
-      checkWriteScope: (sessionId, targetPath) =>
-        teamToolCall(() => this.teamService.checkWriteScope(sessionId, targetPath)),
-    }
     this.promptUuidStore = new PromptUuidStore(this.store.getDir(), this.historyCap)
     this.clientOperationStore = new ClientOperationStore(this.store.getDir())
     // Mid-run steering 的回放 sidecar（spec §8.1）——steered 消息不在 CLI
@@ -1060,6 +972,72 @@ export class SessionManager {
       },
     })
 
+    this.teamHost = new SessionTeamHostAdapter({
+      stateDir: this.store.getDir(),
+      deps: {
+        getStore: () => this.store,
+        getLiveSession: (id) => this.sessions.get(id),
+        hasLiveSession: (id) => this.sessions.has(id),
+        liveSessions: () => this.sessions.values(),
+        getSessionInfo: (id) => this.get(id),
+        phaseOf: (session) => this.phaseOf(session),
+        sessionHeldElsewhere: (id, providerName) => this.sessionHeldElsewhere(id, providerName),
+        pendingPermissionCount: (session) => this.permBroker.pendingCount(session),
+        patchMeta: (session, patch) => this.patchMeta(session, patch),
+        persist: (session) => this.persist(session),
+        info: (session) => this.info(session),
+        infoFromMeta: (meta) => this.infoFromMeta(meta),
+        broadcastGlobal: (ev) => this.broadcastGlobal(ev),
+        broadcastGitStatusChanged: (id) => this.broadcastGitStatusChanged(id),
+        runOpLock: (key, fn) => this.opLock.run(key, fn),
+        agentStore: this.agentStore,
+        spawnOptions: this.spawnOptions,
+        spawnSession: (input) =>
+          this.spawn(
+            input.id,
+            input.opts,
+            undefined,
+            input.historySeed,
+            input.skillOverride,
+            input.prefs,
+            undefined,
+            undefined,
+            input.promptUuids,
+            undefined,
+            input.toolProfile,
+          ),
+        assertTranscriptMutable: (id) => this.assertTranscriptMutable(id),
+        assertRebuildAdmissionDurable: (id) => this.assertRebuildAdmissionDurable(id),
+        ensureAnchorsLoaded: (id) => this.ensureAnchorsLoaded(id),
+        composeCutSeed: (id, anchor, opts) => this.composeCutSeed(id, anchor, opts),
+        preseedForkTranscript: (id, sourceId, opts) => this.transcript.preseedForkTranscript(id, sourceId, opts),
+        markForkSpawnStarted: (id) => this.forkSeedStore.markSpawnStarted(id),
+        removeForkSeed: (id) => this.forkSeedStore.remove(id),
+        removePromptUuids: (id) => this.promptUuidStore.remove(id),
+        effectiveStartAsAgent: (meta, what, id) => this.effectiveStartAsAgent(meta, what, id),
+        setFastMode: (id, enabled) => this.setFastMode(id, enabled),
+        interrupt: (id, opts) => this.interrupt(id, opts),
+        sleep: (id) => this.sleep(id),
+        resume: (id) => this.resume(id),
+        setPermissionMode: (id, mode) => this.setPermissionMode(id, mode),
+        setAdditionalDirectories: (id, value) => this.setAdditionalDirectories(id, value),
+        setAgent: (id, name) => this.setAgent(id, name),
+        setModel: (id, model, effort) => this.setModel(id, model, effort),
+        setEffortLevel: (id, level) => this.setEffortLevel(id, level),
+        send: (id, text, clientOperationId, skillMentions, origin) =>
+          this.send(id, text, clientOperationId, skillMentions, origin),
+        steerQueuedMessage: (id, uuid) => this.steerQueuedMessage(id, uuid),
+        unload: (id, opts) => this.unload(id, opts),
+        removeSnapshotStore: (id) => { void this.snapshotStore.remove(id) },
+        hasDeferredPublication: (id) => this.deferredPublications.has(id),
+        discardUnpublishedSession: (id) => this.discardUnpublishedSession(id),
+        deleteReplacementLocked: (id) =>
+          this.opLock.run(id, () =>
+            this.deletionCoordinator.deleteLocked(id, { deleteTranscript: true, cleanupWorktree: false })),
+        deleteSession: (sessionId) => this.delete(sessionId),
+      },
+    })
+
     this.turn = new SessionTurnController({
       historyCap: this.historyCap,
       opLock: this.opLock,
@@ -1087,28 +1065,13 @@ export class SessionManager {
         invalidateRecap: (id) => this.recapManager.invalidate(id),
         resetAutoResume: (s) => { this.autoResumeCounts.delete(s) },
         schedulePendingRebuilds: (id) => this.schedulePendingRebuilds(id),
-        consumeTeamStopSuppression: (id) => this.consumeTeamStopSuppression(id),
-        isTeamStopSuppressed: (id) => this.teamStopSuppressed.has(id),
-        onTeamTurnSettled: (id, summary, stopSuppressed) => {
-          void this.teamService.onTurnSettled(
-            id,
-            { summary },
-            stopSuppressed ? { skipDelivery: true } : undefined,
-          ).catch((err) => {
-            log.warn(`[session ${id}] team turn-settled notice failed: ${(err as Error).message ?? err}`)
-          })
-        },
-        onTeamNonSettleIdle: (id, stopSuppressed) => {
-          if (stopSuppressed) {
-            const after = this.teamSessionState(id)
-            if (!after || after.terminated || after.turnInFlight !== true) {
-              this.teamStopSuppressed.delete(id)
-            }
-            return
-          }
-          this.notifyTeamSessionIdle(id)
-        },
-        onTeamIdle: (id) => this.notifyTeamSessionIdle(id),
+        consumeTeamStopSuppression: (id) => this.teamHost.consumeTeamStopSuppression(id),
+        isTeamStopSuppressed: (id) => this.teamHost.isTeamStopSuppressed(id),
+        onTeamTurnSettled: (id, summary, stopSuppressed) =>
+          this.teamHost.handleTurnSettled(id, summary, stopSuppressed),
+        onTeamNonSettleIdle: (id, stopSuppressed) =>
+          this.teamHost.handleNonSettleIdle(id, stopSuppressed),
+        onTeamIdle: (id) => this.teamHost.notifyTeamSessionIdle(id),
       },
     })
 
@@ -1149,13 +1112,13 @@ export class SessionManager {
         info: (s) => this.info(s),
         infoFromMeta: (meta) => this.infoFromMeta(meta),
         broadcastGlobal: (ev) => this.broadcastGlobal(ev),
-        teamSessionState: (id) => this.teamSessionState(id),
-        listTeamMembers: (rootId) => this.listTeamMembers(rootId),
-        teamRunExclusive: (rootId, fn) => this.teamService.runExclusive(rootId, fn),
-        teamRunTeardown: (rootId, fn) => this.teamService.runTeardown(rootId, fn),
-        removeTeam: (rootId) => this.teamService.removeTeam(rootId),
+        teamSessionState: (id) => this.teamHost.sessionState(id),
+        listTeamMembers: (rootId) => this.teamHost.listMembers(rootId),
+        teamRunExclusive: (rootId, fn) => this.teamHost.service.runExclusive(rootId, fn),
+        teamRunTeardown: (rootId, fn) => this.teamHost.service.runTeardown(rootId, fn),
+        removeTeam: (rootId) => this.teamHost.service.removeTeam(rootId),
         notifyTeamMemberRemoved: (rootId, name, memberId) =>
-          this.teamService.handleMemberRemoved(rootId, name, memberId),
+          this.teamHost.service.handleMemberRemoved(rootId, name, memberId),
       },
     })
 
@@ -1728,7 +1691,7 @@ export class SessionManager {
     if (!meta) throw new HttpError(404, `session ${id} not found`)
     // Refresh the synchronous writeScopes-mode cache before this team session's
     // first turn so policy/tool rendering is accurate without a Team page open.
-    if (meta.teamRootId) await this.teamService.primeTeam(meta.teamRootId)
+    if (meta.teamRootId) await this.teamHost.service.primeTeam(meta.teamRootId)
     // Terminal gate FIRST: a hard-ended session is 410 regardless of the
     // workspace. Checking cwd before this sent users to "restore the
     // directory, then resume" for sessions that could never resume anyway.
@@ -3264,7 +3227,7 @@ export class SessionManager {
       // provider builds its prompt in-process and has no SDK options, so it
       // gets the text through this provider-level field.
       systemPromptAppend: FILE_REFERENCE_GUIDANCE,
-      teamPort: this.teamToolPort,
+      teamPort: this.teamHost.toolPort,
       providerExtras: { sdkOptions },
     })
     bindSessionHandle(session, handle)
@@ -3600,57 +3563,15 @@ export class SessionManager {
     return this.terminalService.subscribeTerminal(id)
   }
 
-  /** `/clear` — non-destructive context reset.
-   *
-   *  The headless `claude` binary refuses the `/clear` slash command (it's a
-   *  REPL-only feature in non-interactive mode), so we drive the reset
-   *  ourselves. Rather than destroy the pre-clear conversation P1, we spawn a
-   *  **brand-new fresh conversation Y under a new id** in this tab and detach
-   *  X. By default, X's on-disk transcript is left intact so resume(X) can
-   *  re-adopt the pre-clear conversation. With `deleteTranscript`, the same
-   *  locked permanent-delete path as explicit session deletion removes X's
-   *  transcript and app sidecars while retaining the worktree inherited by Y.
-   *
-   *  X is REMOVED from the store + broadcasts `removed` so it leaves the
-   *  sidebar — /clear should not leave a dormant clone cluttering the list.
-   *  Mental model: "spawn fresh Y + unload X (removed, transcript kept by
-   *  default)". This mirrors how the `claude` CLI treats /clear and aligns
-   *  with fork()/create().
-   *
-   *  No `session-cleared` frame is emitted for this — Y is a fresh session
-   *  with no pre-clear content to hide, so the client simply swaps the panel
-   *  from X to Y. Native in-place compact no longer emits it either (compact
-   *  is an append that retains the transcript), so the channel has no live
-   *  producer; the frame + client handler stay for legacy reset semantics.
-   *  (Spec §8.3: app /clear X→Y writes no reset journal on X; the journal
-   *  covers same-id in-band resets only.)
-   *
-   *  Idempotent: a second clear() while one is already in flight returns the
-   *  current SessionInfo without re-driving the lifecycle. */
-  /** `/clear` rules for team sessions: a teammate session cannot be cleared
-   *  (the lead session is cleared instead, or the member removed); a lead root
-   *  IS clearable — doClear migrates the team (store, members, binding) to the
-   *  replacement session id. */
-  private assertTeamSessionClearable(id: string): void {
-    const teamRoot = this.sessions.get(id)?.meta.teamRootId ?? this.store?.get(id)?.teamRootId
-    if (!teamRoot) return
-    if (teamRoot !== id) {
-      throw new HttpError(400, 'team_session_not_clearable', {
-        error: 'team member sessions cannot be cleared; clear the lead session or remove the member',
-        code: 'team_session_not_clearable',
-      })
-    }
-  }
-
   async clear(id: string, opts?: { seedText?: string; handoff?: boolean; deleteTranscript?: boolean; attachments?: ProviderCompactSeed['attachments'] }): Promise<SessionInfo> {
     // Refuse BEFORE touching in-flight sends: a rejected clear must be a pure
     // no-op (no cancelPendingSend / clearGeneration bump).
-    this.assertTeamSessionClearable(id)
+    this.teamHost.assertTeamSessionClearable(id)
     // Team lead migration preflight: an unreadable/corrupt or busy-locked team
     // store refuses before ANY side effect (no pending-send cancellation, no
     // interrupt, no replacement session). doClear re-checks under its op lock.
     const clearMeta = this.sessions.get(id)?.meta ?? this.store?.get(id)
-    if (this.isTeamLeadRoot(clearMeta)) await this.teamService.assertTeamReadable(id)
+    if (this.teamHost.isTeamLeadRoot(clearMeta)) await this.teamHost.service.assertTeamReadable(id)
     this.turn.cancelPendingSend(id, 'clear')
     // Idempotency fast path BEFORE queueing on the op lock: a second clear()
     // while one is in flight returns the current info at once, as it always
@@ -3674,7 +3595,7 @@ export class SessionManager {
     opts?: { seedText?: string; handoff?: boolean; deleteTranscript?: boolean; attachments?: ProviderCompactSeed['attachments'] },
     replacementId?: string,
   ): Promise<SessionInfo> {
-    this.assertTeamSessionClearable(id)
+    this.teamHost.assertTeamSessionClearable(id)
     if (replacementId) {
       const replacement = this.sessions.get(replacementId)
       if (!replacement && this.store?.has(replacementId)) {
@@ -3689,12 +3610,12 @@ export class SessionManager {
         if (source?.runtime.turn.clearing) {
           throw new HttpError(409, `session ${id} is already clearing; retry permanent clear after it finishes`)
         }
-        const migratingTeam = this.isTeamLeadRoot(sourceMeta)
-        if (migratingTeam) await this.teamService.assertTeamReadable(id)
+        const migratingTeam = this.teamHost.isTeamLeadRoot(sourceMeta)
+        if (migratingTeam) await this.teamHost.service.assertTeamReadable(id)
         if (source) source.runtime.turn.clearing = true
         try {
           if (migratingTeam) {
-            await this.migrateTeamToReplacement(id, replacementId, sourceMeta?.teamMode === true)
+            await this.teamHost.migrateTeamToReplacement(id, replacementId, sourceMeta?.teamMode === true)
           }
           await this.deletionCoordinator.deleteSourceForPermanentClear(id, replacementId)
           return this.info(this.requireRunnable(replacementId))
@@ -3730,8 +3651,8 @@ export class SessionManager {
     // Team lead migration preflight under the op lock: an unreadable/corrupt or
     // busy-locked team store refuses before any side effect (nothing has been
     // touched yet beyond the pending-send cancellation at entry).
-    const migratingTeam = this.isTeamLeadRoot(s.meta)
-    if (migratingTeam) await this.teamService.assertTeamReadable(id)
+    const migratingTeam = this.teamHost.isTeamLeadRoot(s.meta)
+    if (migratingTeam) await this.teamHost.service.assertTeamReadable(id)
 
     s.runtime.turn.clearing = true
     log.info(`[session ${id}] clear: detaching pre-clear conversation`)
@@ -3986,9 +3907,9 @@ export class SessionManager {
       // below never removes a team for X.
       if (migratingTeam) {
         try {
-          await this.migrateTeamToReplacement(id, newYId, s.meta.teamMode === true)
+          await this.teamHost.migrateTeamToReplacement(id, newYId, s.meta.teamMode === true)
         } catch (err) {
-          await this.cleanupFailedTeamReplacement(newYId)
+          await this.teamHost.cleanupFailedTeamReplacement(newYId)
           throw err
         }
       }
@@ -5350,7 +5271,7 @@ export class SessionManager {
     // see size > 1 and stay quiet). The user answers on the Team page — the
     // lead model only receives a notice.
     if (s.meta.teamRootId && s.meta.teamRootId !== s.meta.id && this.permBroker.pendingCount(s) === 1) {
-      void this.teamService.onMemberWaitingApproval(s.meta.id, permissionRequestLabel(snapshot, resolveHostText))
+      void this.teamHost.service.onMemberWaitingApproval(s.meta.id, permissionRequestLabel(snapshot, resolveHostText))
         .catch((err) => log.warn(`[session ${s.meta.id}] team approval notice failed:`, err))
     }
   }
@@ -5475,135 +5396,6 @@ export class SessionManager {
     return this.providers.get(providerName).tasklistSource?.(id)
   }
 
-  // ── Agent Team ────────────────────────────────────────────────────
-
-  private teamModeEnabled(rootId: string): boolean {
-    const live = this.sessions.get(rootId)
-    if (live) return live.meta.teamMode === true
-    return this.store?.get(rootId)?.teamMode === true
-  }
-
-  private teamToolContext(sessionId: string): TeamToolContext | null {
-    const state = this.teamSessionState(sessionId)
-    const team = state ? teamInfoOf(state, (rootId) => this.teamModeEnabled(rootId)) : undefined
-    if (!team) return null
-    const settings = this.teamService.settingsOf(team.rootId)
-    return {
-      rootId: team.rootId,
-      selfId: sessionId,
-      name: team.name,
-      role: team.role,
-      enabled: team.enabled,
-      writeScopesMode: settings.writeScopesMode,
-      autoClaim: settings.autoClaim,
-      staleReminders: settings.staleReminders,
-      ...(state?.worktreePath
-        ? { worktree: { branch: state.worktreeBranch ?? null, path: state.worktreePath } }
-        : {}),
-    }
-  }
-
-  /** Permission-mode pin carried by a session's active agent preset (Phase
-   *  C-2): a preset pin wins at runtime, so permission-mode changes are
-   *  refused until the agent is changed/cleared. */
-  private teamAgentPermissionPin(agent: string | undefined): SdkAgentPermissionMode | undefined {
-    if (!agent) return undefined
-    const def = this.agentStore?.get(agent)
-    // Mirror effectiveStartAsAgent: a missing/disabled agent does not start
-    // as that agent, so its stale pin must not apply either.
-    if (def?.enabled !== true) return undefined
-    return typeof def.permissionMode === 'string' ? def.permissionMode : undefined
-  }
-
-  private teamSessionState(id: string): TeamHostSessionState | undefined {
-    const live = this.sessions.get(id)
-    if (live) {
-      const wt = live.meta.worktree
-      const active = live.meta.activeWorktree
-      const worktreeBranch = wt?.branch ?? active?.branch ?? undefined
-      const worktreePath = wt ? (wt.path ?? live.meta.cwd) : active?.path
-      const addDirs = live.meta.additionalDirectories
-      const agentPin = this.teamAgentPermissionPin(live.meta.agent)
-      return {
-        id,
-        teamRootId: live.meta.teamRootId,
-        teamName: live.meta.teamName,
-        teamParentId: live.meta.teamParentId,
-        teamMode: live.meta.teamMode,
-        running: live.runtime.turn.running,
-        slept: live.meta.slept,
-        terminated: live.meta.terminated,
-        phase: this.phaseOf(live),
-        // Narrow busy signal for team-delivery buffering: an assistant turn
-        // or queued user input occupies the session. Unlike `phase`, pending
-        // permissions, background subagents and terminals do not count.
-        turnInFlight:
-          live.runtime.turn.pendingTurns > 0 ||
-          live.runtime.turn.turnActive === true ||
-          live.services.handle.queueDepth > 0,
-        pendingPermissionCount: this.permBroker.pendingCount(live),
-        lastTurnSummary: live.runtime.turn.lastTurnSummary,
-        ...(live.meta.model !== undefined ? { model: live.meta.model } : {}),
-        ...(live.meta.effortLevel !== undefined ? { effortLevel: live.meta.effortLevel } : {}),
-        ...(live.meta.permissionMode !== undefined ? { permissionMode: live.meta.permissionMode } : {}),
-        ...(live.meta.agent !== undefined ? { agent: live.meta.agent } : {}),
-        ...(live.meta.cwd !== undefined ? { baseCwd: live.meta.cwd } : {}),
-        ...(addDirs && addDirs.length > 0 ? { additionalDirectories: addDirs } : {}),
-        ...(agentPin !== undefined ? { agentPermissionPin: agentPin } : {}),
-        ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
-        ...(worktreePath !== undefined ? { worktreePath } : {}),
-      }
-    }
-    const meta = this.store?.get(id)
-    if (!meta) return undefined
-    const wt = meta.worktree
-    const active = meta.activeWorktree
-    const worktreeBranch = wt?.branch ?? active?.branch ?? undefined
-    const worktreePath = wt ? (wt.path ?? meta.cwd) : active?.path
-    const addDirs = meta.additionalDirectories
-    const agentPin = this.teamAgentPermissionPin(meta.agent)
-    return {
-      id,
-      teamRootId: meta.teamRootId,
-      teamName: meta.teamName,
-      teamParentId: meta.teamParentId,
-      teamMode: meta.teamMode,
-      running: false,
-      slept: meta.slept,
-      terminated: meta.terminated,
-      phase: meta.terminated ? 'terminated' : 'dormant',
-      pendingPermissionCount: 0,
-      hostedElsewhere: this.sessionHeldElsewhere(id, meta.provider),
-      ...(meta.model !== undefined ? { model: meta.model } : {}),
-      ...(meta.effortLevel !== undefined ? { effortLevel: meta.effortLevel } : {}),
-      ...(meta.permissionMode !== undefined ? { permissionMode: meta.permissionMode } : {}),
-      ...(meta.agent !== undefined ? { agent: meta.agent } : {}),
-      ...(meta.cwd !== undefined ? { baseCwd: meta.cwd } : {}),
-      ...(addDirs && addDirs.length > 0 ? { additionalDirectories: addDirs } : {}),
-      ...(agentPin !== undefined ? { agentPermissionPin: agentPin } : {}),
-      ...(worktreeBranch !== undefined ? { worktreeBranch } : {}),
-      ...(worktreePath !== undefined ? { worktreePath } : {}),
-    }
-  }
-
-  /** Fire-and-forget TeamService idle-boundary hook: flushes queued team
-   *  deliveries for a session that became idle without a settled turn (e.g.
-   *  interrupt cleanup or an empty background bookend). */
-  private notifyTeamSessionIdle(id: string): void {
-    void this.teamService.onSessionIdle(id).catch((err) => {
-      log.warn(`[session ${id}] team idle delivery flush failed: ${(err as Error).message ?? err}`)
-    })
-  }
-
-  /** Consume a pending lead-stop suppression token for `id`. Returns true when
-   *  the boundary that is ending the member's turn belongs to a lead-initiated
-   *  stop and must not flush the member's queued team inbox. */
-  private consumeTeamStopSuppression(id: string): boolean {
-    if (!this.teamStopSuppressed.has(id)) return false
-    this.teamStopSuppressed.delete(id)
-    return true
-  }
-
   /** Read-only cross-host ownership probe via the provider's session writer
    *  lease. */
   private sessionHeldElsewhere(id: string, providerName?: string): boolean {
@@ -5615,905 +5407,8 @@ export class SessionManager {
     }
   }
 
-  /** Team members are derived from SessionMeta (plus live sessions that have
-   *  not yet been persisted). Lead's own id is excluded. */
-  private listTeamMembers(rootId: string): TeamMemberBinding[] {
-    const byId = new Map<string, TeamMemberBinding>()
-    for (const meta of this.store?.list() ?? []) {
-      if (meta.id === rootId || meta.teamRootId !== rootId || !meta.teamName) continue
-      byId.set(meta.id, { id: meta.id, name: meta.teamName, parentId: meta.teamParentId ?? rootId })
-    }
-    for (const live of this.sessions.values()) {
-      if (live.meta.id === rootId || live.meta.teamRootId !== rootId || !live.meta.teamName) continue
-      if (!byId.has(live.meta.id)) {
-        byId.set(live.meta.id, { id: live.meta.id, name: live.meta.teamName, parentId: live.meta.teamParentId ?? rootId })
-      }
-    }
-    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name))
-  }
-
-  /** Apply a teammate rename to the session binding/metadata (persisted and
-   *  broadcast). The session title follows the new name while it was empty or
-   *  still the old teammate name. */
-  private async renameTeamMemberSession(sessionId: string, name: string): Promise<void> {
-    return this.opLock.run(sessionId, () => {
-      const live = this.sessions.get(sessionId)
-      if (live) {
-        const oldName = live.meta.teamName
-        this.patchMeta(live, {
-          teamName: name,
-          ...(!live.meta.title || live.meta.title === oldName ? { title: name } : {}),
-        })
-        this.persist(live)
-        return
-      }
-      if (!this.store) throw new HttpError(404, `session ${sessionId} not found`)
-      const meta = this.store.get(sessionId)
-      if (!meta) throw new HttpError(404, `session ${sessionId} not found`)
-      const oldName = meta.teamName
-      const nextMeta = this.store.patch(sessionId, {
-        teamName: name,
-        ...(meta.title === undefined || meta.title === '' || meta.title === oldName ? { title: name } : {}),
-      })
-      if (!nextMeta) throw new HttpError(404, `session ${sessionId} not found`)
-      this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(nextMeta) })
-    })
-  }
-
-  /** Lead-initiated stop (`team_member_update` action "stop"): interrupt the
-   *  member's current turn WITHOUT letting the idle-boundary team-delivery
-   *  flush start a new turn. The suppression token is consumed by the pump's
-   *  settle hook (result path) or by interrupt's dead-working heal branch; if
-   *  neither ran and the member is already idle afterwards, it is dropped so
-   *  it cannot swallow a later genuine settle. An idle or dormant member is a
-   *  no-op. */
-  private async interruptTeamMemberSession(sessionId: string): Promise<void> {
-    const state = this.teamSessionState(sessionId)
-    if (!state) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${sessionId} not found`, 404)
-    if (state.terminated) throw new TeamError('TEAM_TARGET_UNAVAILABLE', 'teammate session is terminated', 409)
-    const live = state.running && state.slept !== true && this.sessions.has(sessionId)
-    if (!live) return
-    // Stop only aborts an assistant turn or queued input; a member that is
-    // "working" only because of a background subagent or embedded terminal has
-    // no turn to abort (and must not arm a suppression
-    // token that could later swallow a genuine settle).
-    if (state.turnInFlight !== true) return
-    this.teamStopSuppressed.add(sessionId)
-    try {
-      await this.interrupt(sessionId, { skipTeamIdleFlush: true })
-    } catch (err) {
-      this.teamStopSuppressed.delete(sessionId)
-      throw err
-    }
-    const after = this.teamSessionState(sessionId)
-    if (!after || after.terminated || after.turnInFlight !== true) {
-      // No boundary is left to suppress (the heal branch already consumed the
-      // token, or no turn remained in flight).
-      this.teamStopSuppressed.delete(sessionId)
-    }
-  }
-
-  /** Lead-initiated sleep (`team_member_update` action "sleep"): unload an idle
-   *  live member to dormant. A working member maps to TEAM_MEMBER_NOT_IDLE; an
-   *  already-dormant member is a no-op. Unload discards the member's pending
-   *  team deliveries with "target session is asleep" (existing wiring). */
-  private async sleepTeamMemberSession(sessionId: string): Promise<void> {
-    const state = this.teamSessionState(sessionId)
-    if (!state) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${sessionId} not found`, 404)
-    if (state.terminated) throw new TeamError('TEAM_TARGET_UNAVAILABLE', 'teammate session is terminated', 409)
-    if (!state.running || state.slept === true || !this.sessions.has(sessionId)) return
-    try {
-      await this.sleep(sessionId)
-    } catch (err) {
-      if (err instanceof HttpError) {
-        if (err.status === 409) {
-          throw new TeamError(
-            'TEAM_MEMBER_NOT_IDLE',
-            `teammate "${state.teamName ?? sessionId}" is not idle — wait for its work to finish, or stop an in-flight turn first`,
-            409,
-          )
-        }
-        if (err.status === 404) return // raced with an unload: already dormant
-        throw new TeamError('TEAM_TARGET_UNAVAILABLE', `teammate sleep failed: ${err.message}`, 409)
-      }
-      throw err
-    }
-  }
-
-  /** Lead-initiated wake (`team_member_update` action "wake"): resume a
-   *  dormant/slept member without starting a turn. A live member is a no-op. */
-  private async resumeTeamMemberSession(sessionId: string): Promise<void> {
-    const state = this.teamSessionState(sessionId)
-    if (!state) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${sessionId} not found`, 404)
-    if (state.terminated) throw new TeamError('TEAM_TARGET_UNAVAILABLE', 'teammate session is terminated', 409)
-    if (state.hostedElsewhere) {
-      throw new TeamError(
-        'TEAM_TARGET_UNAVAILABLE',
-        'teammate session is live in another host instance (web or desktop); cross-host team control is not supported',
-        409,
-      )
-    }
-    if (state.running && state.slept !== true && this.sessions.has(sessionId)) return
-    try {
-      await this.resume(sessionId)
-    } catch (err) {
-      if (err instanceof HttpError) {
-        throw new TeamError('TEAM_TARGET_UNAVAILABLE', `teammate wake failed: ${err.message}`, 409)
-      }
-      throw err
-    }
-  }
-
-  /** Apply a user-approved permission-mode change to a teammate (Phase C-2):
-   *  live sessions go through setPermissionMode (provider switch + persist +
-   *  broadcast); dormant sessions patch stored meta and broadcast the update. */
-  private async setTeamMemberPermissionModeHost(memberId: string, mode: TeamMemberPermissionMode): Promise<void> {
-    await this.opLock.run(memberId, async () => {
-      const live = this.sessions.get(memberId)
-      if (live && !live.meta.terminated) {
-        await this.setPermissionMode(memberId, mode)
-        return
-      }
-      if (!this.store) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
-      const meta = this.store.get(memberId)
-      if (!meta) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
-      const next = this.store.patch(memberId, { permissionMode: mode, lastActivityAt: Date.now() })
-      if (!next) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
-      this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
-    })
-  }
-
-  /** Apply a user-approved extra allowed directory to a teammate (Phase C-2):
-   *  refuse a missing/non-directory path, then delegate to
-   *  setAdditionalDirectories (live idle or dormant; mid-turn/busy 409). */
-  private async addTeamMemberAllowedPathHost(memberId: string, path: string): Promise<void> {
-    await this.opLock.run(memberId, async () => {
-      const live = this.sessions.get(memberId)
-      const meta = live ? live.meta : this.store?.get(memberId)
-      if (!meta) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
-      const current = meta.additionalDirectories ?? []
-      if (current.includes(path)) return
-      let info: Awaited<ReturnType<typeof stat>>
-      try {
-        info = await stat(path)
-      } catch {
-        throw new TeamError('TEAM_PERMISSION_APPLY_FAILED', `allowed path "${path}" does not exist`, 409)
-      }
-      if (!info.isDirectory()) {
-        throw new TeamError('TEAM_PERMISSION_APPLY_FAILED', `allowed path "${path}" is not a directory`, 409)
-      }
-      try {
-        await this.setAdditionalDirectories(memberId, [...current, path])
-      } catch (err) {
-        throw new TeamError(
-          'TEAM_PERMISSION_APPLY_FAILED',
-          `failed to add allowed path: ${err instanceof Error ? err.message : String(err)}`,
-          409,
-        )
-      }
-    })
-  }
-
-  /** Resolve + apply a user's post-spawn member configuration patch (Phase
-   *  C-4): pure validation via resolveTeamMemberConfigPatch, then live apply
-   *  through the existing setters (agent → model+effort → effort) with
-   *  best-effort rollback on failure, or a dormant meta patch. */
-  private async updateTeamMemberConfigHost(
-    memberId: string,
-    patch: TeamMemberConfigPatch,
-  ): Promise<TeamMemberConfigChange> {
-    return this.opLock.run(memberId, async () => {
-      const live = this.sessions.get(memberId)
-      const meta = live ? live.meta : this.store?.get(memberId)
-      if (!meta) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
-      const rootId = meta.teamRootId
-      const rootMeta = rootId !== undefined
-        ? (this.sessions.get(rootId)?.meta ?? this.store?.get(rootId))
-        : undefined
-      const resolved = resolveTeamMemberConfigPatch(patch, {
-        profile: effectiveProfileFor(meta.profileId ?? rootMeta?.profileId),
-        agentStore: this.agentStore,
-        current: {
-          ...(meta.model !== undefined ? { model: meta.model } : {}),
-          ...(meta.effortLevel !== undefined ? { effortLevel: meta.effortLevel } : {}),
-          ...(meta.agent !== undefined ? { agent: meta.agent } : {}),
-        },
-        lead: { ...(rootMeta?.model !== undefined ? { model: rootMeta.model } : {}) },
-      })
-      const changed = resolved.changed
-      if (Object.keys(changed).length === 0) return {}
-      const prev = { model: meta.model, effortLevel: meta.effortLevel, agent: meta.agent }
-
-      if (live && !meta.terminated) {
-        const has = (key: keyof TeamMemberConfigChange): boolean =>
-          Object.prototype.hasOwnProperty.call(changed, key)
-        // Attempted-step tracking: a setter can throw AFTER partially
-        // applying (setModel switches the model, then the effort apply or
-        // persist throws), so each attempted step must be rolled back even
-        // when its await rejected.
-        const applied: Array<'agent' | 'model' | 'effort'> = []
-        try {
-          if (has('agent')) {
-            applied.push('agent')
-            await this.setAgent(memberId, resolved.agent ?? null)
-          }
-          if (has('model')) {
-            applied.push('model')
-            await this.setModel(memberId, resolved.model, resolved.effortLevel ?? null)
-          } else if (has('effort')) {
-            applied.push('effort')
-            await this.setEffortLevel(memberId, resolved.effortLevel ?? null)
-          }
-        } catch (err) {
-          for (const step of [...applied].reverse()) {
-            try {
-              if (step === 'agent') await this.setAgent(memberId, prev.agent ?? null)
-              else if (step === 'model') await this.setModel(memberId, prev.model, prev.effortLevel ?? null)
-              else await this.setEffortLevel(memberId, prev.effortLevel ?? null)
-            } catch (rollbackErr) {
-              log.warn(`[session ${memberId}] member config rollback (${step}) failed:`, rollbackErr)
-            }
-          }
-          throw new TeamError(
-            'TEAM_MEMBER_CONFIG_APPLY_FAILED',
-            `failed to update member configuration: ${err instanceof Error ? err.message : String(err)}`,
-            409,
-          )
-        }
-        return changed
-      }
-
-      if (!this.store) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
-      const next = this.store.patch(memberId, {
-        model: resolved.model,
-        effortLevel: resolved.effortLevel,
-        agent: resolved.agent,
-      })
-      if (!next) throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found`, 404)
-      this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
-      return changed
-    })
-  }
-
-  // ── team worktree delivery loop (host side) ───────────────────────
-
-  /** The lead's current workspace snapshot for worktree delivery: an active
-   *  EnterWorktree path wins over the launch cwd. */
-  private teamWorktreeLeadInput(rootId: string): { sessionId: string; cwd?: string; activeWorktreePath?: string } {
-    const live = this.sessions.get(rootId)
-    const meta = live ? live.meta : this.store?.get(rootId)
-    if (!meta) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${rootId} not found`, 404)
-    return {
-      sessionId: rootId,
-      ...(meta.cwd !== undefined ? { cwd: meta.cwd } : {}),
-      ...(meta.activeWorktree?.path !== undefined ? { activeWorktreePath: meta.activeWorktree.path } : {}),
-    }
-  }
-
-  /** Build the team-worktree member input from the member's live/meta state.
-   *  `busy` is the live working signal (phase working or a turn in flight);
-   *  `isBusy` re-reads it inside the git write queue so a member that starts a
-   *  turn while the call waits for the queue is still refused. */
-  private teamWorktreeMemberInput(rootId: string, memberId: string, name: string): {
-    id: string
-    name: string
-    cwd?: string
-    worktree?: WorktreeInfo
-    busy: boolean
-    isBusy: () => boolean
-  } {
-    const state = this.teamSessionState(memberId)
-    if (!state || state.id === rootId || state.teamRootId !== rootId || state.teamName !== name) {
-      throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member "${name}" not found`, 404)
-    }
-    const live = this.sessions.get(memberId)
-    const meta = live ? live.meta : this.store?.get(memberId)
-    const wt = meta?.worktree
-    return {
-      id: memberId,
-      name,
-      ...(meta?.cwd !== undefined ? { cwd: meta.cwd } : {}),
-      ...(wt ? { worktree: wt } : {}),
-      busy: state.phase === 'working' || state.turnInFlight === true || state.hostedElsewhere === true,
-      isBusy: () => {
-        const current = this.teamSessionState(memberId)
-        return current === undefined
-          || current.phase === 'working'
-          || current.turnInFlight === true
-          || current.hostedElsewhere === true
-      },
-    }
-  }
-
-  private async teamWorktreeStatusForHost(
-    rootId: string,
-    member?: { id: string; name: string },
-  ): Promise<TeamWorktreeStatus> {
-    const lead = this.teamWorktreeLeadInput(rootId)
-    const members = member
-      ? [this.teamWorktreeMemberInput(rootId, member.id, member.name)]
-      : this.listTeamMembers(rootId).map((m) => this.teamWorktreeMemberInput(rootId, m.id, m.name))
-    return inspectTeamWorktrees({
-      stateDir: this.store!.getDir(),
-      lead,
-      members: members.filter((m) => m.worktree !== undefined),
-    })
-  }
-
-  private async mergeTeamMemberWorktreeHost(input: {
-    rootId: string
-    memberId: string
-    memberName: string
-    commitUncommitted?: boolean
-    message?: string
-  }): Promise<TeamWorktreeMergeResult> {
-    // Hold the member's op lock across the ENTIRE merge (auto-commit + git
-    // merge): a concurrent resume / team delivery that would start a turn in
-    // the member's worktree queues behind this and cannot write the worktree
-    // mid-merge. SessionOpLock is re-entrant per async context; lead and
-    // member state are re-read inside the lock.
-    return this.opLock.run(input.memberId, async () => {
-      const lead = this.teamWorktreeLeadInput(input.rootId)
-      const member = this.teamWorktreeMemberInput(input.rootId, input.memberId, input.memberName)
-      const result = await mergeMemberWorktree({
-        stateDir: this.store!.getDir(),
-        lead,
-        member,
-        ...(input.commitUncommitted !== undefined ? { commitUncommitted: input.commitUncommitted } : {}),
-        ...(input.message !== undefined ? { message: input.message } : {}),
-        resolveLead: () => this.teamWorktreeLeadInput(input.rootId),
-      })
-      if (result.merged) this.broadcastGitStatusChanged(input.rootId)
-      return result
-    })
-  }
-
-  private async discardTeamMemberWorktreeHost(input: {
-    rootId: string
-    memberId: string
-    memberName: string
-    confirm: boolean
-  }): Promise<TeamWorktreeDiscardResult> {
-    // Hold the member's op lock across the ENTIRE discard flow: a concurrent
-    // resume() (or team delivery that resumes the member) queues behind this
-    // and then re-reads the patched meta (shared cwd, no worktree), so it can
-    // never re-spawn onto the worktree directory we are about to remove.
-    // SessionOpLock is re-entrant per async context, so the nested sleep()/
-    // unload() inside the queue run directly instead of deadlocking. Lead and
-    // member state are re-read inside the lock.
-    return this.opLock.run(input.memberId, async () => {
-      const lead = this.teamWorktreeLeadInput(input.rootId)
-      const member = this.teamWorktreeMemberInput(input.rootId, input.memberId, input.memberName)
-      return discardMemberWorktree({
-        stateDir: this.store!.getDir(),
-        lead,
-        member,
-        confirm: input.confirm,
-        resolveLead: () => this.teamWorktreeLeadInput(input.rootId),
-        sleepIfLiveIdle: async () => {
-          const live = this.sessions.get(input.memberId)
-          if (!live) return
-          if (live.meta.terminated) {
-            // A terminated zombie lingering in the live map: unload it so the
-            // meta patch below owns the dormant record.
-            await this.unload(input.memberId)
-            return
-          }
-          await this.sleepTeamMemberSession(input.memberId)
-        },
-        repointToShared: (cwd) => this.repointTeamMemberToSharedWorkspace(input.memberId, cwd),
-      })
-    })
-  }
-
-  /** Return a member session to the lead's shared workspace after its worktree
-   *  was discarded: the same reset as a manual cwd re-point (git anchors and
-   *  worktree isolation belong to the OLD tree, and the snapshot sidecar is
-   *  dropped so the next capture re-resolves against the new cwd). The member
-   *  was slept (or was already dormant) before this runs; a still-live session
-   *  is refused so meta and the provider process cannot disagree. */
-  private async repointTeamMemberToSharedWorkspace(memberId: string, cwd: string): Promise<string | null> {
-    if (this.sessions.has(memberId)) {
-      throw new TeamError(
-        'TEAM_WORKTREE_BUSY',
-        `teammate session ${memberId} is still live — cannot reset its workspace`,
-        409,
-      )
-    }
-    if (!this.store) return null
-    const meta = this.store.get(memberId)
-    if (!meta) return null
-    const nextMeta = this.store.patch(memberId, {
-      cwd,
-      lastActivityAt: Date.now(),
-      repoRoot: undefined,
-      gitStartSha: undefined,
-      worktree: undefined,
-    })
-    if (!nextMeta) return null
-    void this.snapshotStore.remove(memberId)
-    this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(nextMeta) })
-    return cwd
-  }
-
-  // ── team lifecycle: disband / rename / lead clear migration ───────
-
-  /** Disband host op: clear the lead root's own team binding (Team mode off
-   *  and every team field removed). The lead session + transcript stay. */
-  private async clearTeamBinding(rootId: string): Promise<void> {
-    await this.opLock.run(rootId, () => {
-      const live = this.sessions.get(rootId)
-      if (live) {
-        this.patchMeta(live, {
-          teamRootId: undefined,
-          teamName: undefined,
-          teamParentId: undefined,
-          teamMode: undefined,
-        })
-        this.persist(live)
-        return
-      }
-      if (!this.store) return
-      const next = this.store.patch(rootId, {
-        teamRootId: undefined,
-        teamName: undefined,
-        teamParentId: undefined,
-        teamMode: undefined,
-      })
-      if (next) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
-    })
-  }
-
-  /** Point every member of `oldRoot` at `newRoot` (lead /clear migration):
-   *  live and dormant metas are patched under each member's op lock, persisted
-   *  and broadcast. Members whose binding already moved (or vanished) are
-   *  skipped, so a rollback call only touches the members still on the source
-   *  root. */
-  private async rehomeTeamMembers(oldRoot: string, newRoot: string): Promise<void> {
-    const members = this.listTeamMembers(oldRoot)
-    for (const member of members) {
-      await this.opLock.run(member.id, () => {
-        const live = this.sessions.get(member.id)
-        if (live) {
-          if (live.meta.teamRootId !== oldRoot) return
-          this.patchMeta(live, { teamRootId: newRoot, teamParentId: newRoot })
-          this.persist(live)
-          return
-        }
-        if (!this.store) return
-        const meta = this.store.get(member.id)
-        if (!meta || meta.teamRootId !== oldRoot) return
-        const next = this.store.patch(member.id, { teamRootId: newRoot, teamParentId: newRoot })
-        if (next) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
-      })
-    }
-  }
-
-  /** Is this session the lead root of a team (team data to migrate on /clear)? */
-  private isTeamLeadRoot(meta: { id: string; teamRootId?: string } | undefined | null): boolean {
-    return !!meta && meta.teamRootId === meta.id
-  }
-
-  /** Bind a (freshly spawned) session as the team lead root with the given
-   *  Team mode flag (lead /clear migration). */
-  private async bindTeamLeadRoot(id: string, teamMode: boolean): Promise<void> {
-    await this.opLock.run(id, () => {
-      const live = this.sessions.get(id)
-      if (live) {
-        this.patchMeta(live, {
-          teamRootId: id,
-          teamName: TEAM_LEAD_NAME,
-          teamParentId: undefined,
-          teamMode,
-        })
-        this.persist(live)
-        return
-      }
-      if (!this.store) throw new HttpError(404, `session ${id} not found`)
-      const next = this.store.patch(id, {
-        teamRootId: id,
-        teamName: TEAM_LEAD_NAME,
-        teamParentId: undefined,
-        teamMode,
-      })
-      if (!next) throw new HttpError(404, `session ${id} not found`)
-      this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
-    })
-  }
-
-  /** Best-effort un-bind of a replacement lead after a failed migration. */
-  private async unbindTeamLeadRootQuietly(id: string): Promise<void> {
-    try {
-      await this.opLock.run(id, () => {
-        const live = this.sessions.get(id)
-        if (live) {
-          this.patchMeta(live, {
-            teamRootId: undefined,
-            teamName: undefined,
-            teamParentId: undefined,
-            teamMode: undefined,
-          })
-          this.persist(live)
-          return
-        }
-        if (!this.store) return
-        const next = this.store.patch(id, {
-          teamRootId: undefined,
-          teamName: undefined,
-          teamParentId: undefined,
-          teamMode: undefined,
-        })
-        if (next) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
-      })
-    } catch (err) {
-      log.warn(`[session ${id}] clear: unbinding failed replacement from the team failed:`, err)
-    }
-  }
-
-  /** Migrate an Agent Team from the cleared lead X to its replacement Y: move
-   *  the store file X→Y, rehome every member binding, bind Y as the new lead
-   *  root with X's Team mode flag, and only then re-key the in-memory state
-   *  (subscriptions, queued deliveries). Runs inside the team's root-exclusive
-   *  section; any failure before the in-memory commit rolls back in reverse
-   *  (unbind Y, move members back, move the store back) so X keeps the live
-   *  team — its subscriptions and queued deliveries are still untouched. */
-  private async migrateTeamToReplacement(oldId: string, newId: string, teamMode: boolean): Promise<void> {
-    await this.teamService.runExclusive(oldId, async () => {
-      await this.teamService.transferTeamStore(oldId, newId)
-      try {
-        await this.teamService.rehomeTeamMembers(oldId, newId)
-        await this.bindTeamLeadRoot(newId, teamMode)
-      } catch (err) {
-        await this.unbindTeamLeadRootQuietly(newId)
-        try {
-          await this.teamService.rehomeTeamMembers(newId, oldId)
-        } catch (rollbackErr) {
-          log.warn(`[team] clear migration rollback: rehoming members ${newId} -> ${oldId} failed:`, rollbackErr)
-        }
-        try {
-          await this.teamService.transferTeamStore(newId, oldId)
-        } catch (rollbackErr) {
-          log.warn(`[team] clear migration rollback: transferring store ${newId} -> ${oldId} failed:`, rollbackErr)
-        }
-        throw err
-      }
-      await this.teamService.commitTeamTransfer(oldId, newId)
-    })
-  }
-
-  /** Remove a freshly spawned replacement whose team migration failed (X stays
-   *  live): never touches the inherited worktree (X still owns it), removes
-   *  Y's live handle, store entry, transcript and sidecars. Best-effort —
-   *  failures are logged so the original migration error is what propagates. */
-  private async cleanupFailedTeamReplacement(id: string): Promise<void> {
-    if (this.deferredPublications.has(id)) {
-      try {
-        await this.discardUnpublishedSession(id)
-        return
-      } catch (err) {
-        log.warn(`[session ${id}] clear: discarding unpublished replacement failed:`, err)
-      }
-    }
-    try {
-      await this.opLock.run(id, () => this.deletionCoordinator.deleteLocked(id, { deleteTranscript: true, cleanupWorktree: false }))
-    } catch (err) {
-      log.warn(`[session ${id}] clear: cleaning up replacement after failed team migration failed:`, err)
-      try {
-        await this.unload(id, { removeFromStore: true })
-      } catch (unloadErr) {
-        log.warn(`[session ${id}] clear: fallback unload of replacement failed:`, unloadErr)
-      }
-      if (this.store?.has(id)) {
-        this.store.remove(id)
-        this.broadcastGlobal({ kind: 'removed', id })
-      }
-    }
-  }
-
-  private async spawnTeamMemberSession(
-    rootId: string,
-    name: string,
-    isolation: TeamIsolationMode = 'shared',
-    composition: TeamMemberComposition = {},
-    context: TeamSpawnContext = 'fresh',
-  ): Promise<{ sessionId: string }> {
-    const liveRoot = this.sessions.get(rootId)
-    const root = liveRoot ? liveRoot.meta : this.store?.get(rootId)
-    if (!root) throw new TeamError('TEAM_SESSION_NOT_FOUND', `session ${rootId} not found`, 404)
-    // Resolve + validate the per-member composition BEFORE provisioning a
-    // worktree or creating the session, so an invalid model / effort / agent
-    // preset / permission mode leaves zero side effects.
-    const resolvedConfig = resolveTeamMemberSpawnConfig(composition, {
-      profile: effectiveProfileFor(root.profileId),
-      agentStore: this.agentStore,
-      lead: {
-        model: root.model,
-        effortLevel: root.effortLevel,
-        permissionMode: root.permissionMode,
-        agent: this.effectiveStartAsAgent(root, 'team spawn', rootId),
-      },
-    })
-    // Fork preconditions run BEFORE any worktree provisioning or session
-    // creation: the lead needs at least one successfully-completed turn (a
-    // turn anchor) and a mutable, durable-admitted transcript. Only the
-    // prefix through that last completed anchor is copied — team_spawn runs
-    // inside the lead's current turn, so cutting at the anchor keeps the
-    // in-progress turn (and this tool call) out of the member's context. Any
-    // failure is TEAM_FORK_UNAVAILABLE 409 with zero side effects.
-    let forkAnchor: string | undefined
-    if (context === 'fork') {
-      if (!root.lastTurnAt) {
-        throw new TeamError(
-          'TEAM_FORK_UNAVAILABLE',
-          'lead session has no completed turns to fork from — send at least one message and wait for the reply first',
-          409,
-        )
-      }
-      try {
-        this.assertTranscriptMutable(rootId)
-        await this.assertRebuildAdmissionDurable(rootId)
-      } catch (err) {
-        throw new TeamError(
-          'TEAM_FORK_UNAVAILABLE',
-          err instanceof Error ? err.message : String(err),
-          409,
-        )
-      }
-      let anchors: TurnAnchorEntry[]
-      try {
-        anchors = await this.ensureAnchorsLoaded(rootId)
-      } catch (err) {
-        throw new TeamError(
-          'TEAM_FORK_UNAVAILABLE',
-          err instanceof Error ? err.message : String(err),
-          409,
-        )
-      }
-      const lastAnchor = anchors[anchors.length - 1]
-      if (!lastAnchor) {
-        throw new TeamError(
-          'TEAM_FORK_UNAVAILABLE',
-          'lead session has no completed turn to fork from — send at least one message and wait for the reply first',
-          409,
-        )
-      }
-      forkAnchor = lastAnchor.assistantUuid
-    }
-    const opts = this.spawnOptions.base({
-      provider: root.provider,
-      cwd: root.cwd,
-      model: resolvedConfig.model,
-      permissionMode: resolvedConfig.permissionMode,
-      title: name,
-      effortLevel: resolvedConfig.effortLevel,
-      thinking: root.thinking,
-      taskBudget: root.taskBudget,
-      autoCompactWindow: root.autoCompactWindow,
-      betas: root.betas,
-      hooks: root.hooks,
-      additionalDirectories: root.additionalDirectories,
-      enabledPlugins: root.enabledPlugins,
-      preset: root.preset,
-      presetRevision: root.presetRevision,
-      cliDebug: root.cliDebug,
-    }) as Options & {
-      provider?: string
-      enabledPlugins?: string[]
-      pluginSettings?: unknown
-      cliDebug?: boolean
-      preset?: string
-      presetRevision?: string
-      profileId?: string
-      agent?: string
-      mcpServers?: Options['mcpServers']
-      enabledMcpServers?: string[]
-      teamRootId?: string
-      teamName?: string
-      teamParentId?: string
-      teamMode?: boolean
-      worktree?: WorktreeInfo
-      resume?: string
-      forkSession?: boolean
-      forkFreshAgentSelection?: boolean
-      resumeSessionAt?: string
-    }
-    opts.agent = resolvedConfig.agent
-    opts.profileId = root.profileId
-    opts.pluginSettings = coercePluginSettings(root.pluginSettings)
-    opts.teamRootId = rootId
-    opts.teamName = name
-    opts.teamParentId = rootId
-    delete opts.teamMode
-    await this.spawnOptions.applySessionMcpServers(opts, root.mcpServerNames, rootId)
-    if (context === 'fork') {
-      // Same native fork mechanics as doFork: resume the lead id with
-      // forkSession so the provider copies its completed history/state into
-      // the new member's own log (no joinGroupOf — the member is its own
-      // sidebar session, not a grouped replacement).
-      opts.resume = rootId
-      opts.forkSession = true
-      if (forkAnchor !== undefined) opts.resumeSessionAt = forkAnchor
-      // The member keeps its own resolved composition; the copied lead history
-      // must not restore the lead's agent selection/base snapshot.
-      opts.forkFreshAgentSelection = true
-    }
-
-    const id = randomUUID()
-    let provisioned: WorktreeInfo | undefined
-    if (isolation === 'worktree') {
-      if (!this.store) {
-        throw new TeamError('TEAM_ISOLATION_FAILED', 'worktree isolation requires a state dir', 400)
-      }
-      // Cut the member's worktree from the lead's CURRENT workspace HEAD
-      // (including an entered/scoped worktree), never a possibly-stale main
-      // repo HEAD.
-      const baseCwd = liveRoot?.meta.activeWorktree?.path ?? root.activeWorktree?.path ?? root.cwd
-      if (!baseCwd) {
-        throw new TeamError('TEAM_ISOLATION_FAILED', 'worktree isolation requires a session working directory', 400)
-      }
-      try {
-        const base = await resolveWorktreeBase(baseCwd)
-        const prov = await provisionWorktree(this.store.getDir(), id, base.mainRepoPath, {
-          baseCwd,
-          baseSha: base.baseSha,
-        })
-        provisioned = {
-          mainRepoPath: base.mainRepoPath,
-          branch: prov.branch,
-          baseSha: prov.baseSha,
-          path: prov.worktreePath,
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        const status = err instanceof HttpError ? err.status : 400
-        throw new TeamError('TEAM_ISOLATION_FAILED', message, status)
-      }
-      opts.cwd = provisioned.path
-      opts.worktree = provisioned
-    }
-
-    const prefs = {
-      showPinnedUserMessage: root.showPinnedUserMessage,
-      autoRecap: root.autoRecap,
-      transcriptDetail: root.transcriptDetail,
-      appToolsGit: root.appToolsGit,
-      firstPartyTools: root.firstPartyTools,
-    }
-    let forkSeed: { historySeed: SDKMessage[]; promptUuids: PromptUuidEntry[] } | undefined
-    let info: SessionInfo
-    try {
-      if (context === 'fork' && forkAnchor !== undefined) {
-        // Cut the renderable transcript at the same last-completed-turn anchor
-        // the provider seed is cut at (same cut as doFork's anchored path),
-        // then pre-seed + bridge prompt uuids BEFORE spawn starts its pump;
-        // markSpawnStarted flips the durable fail-closed marker before the
-        // provider copies the source log.
-        let cutSeed: SDKMessage[]
-        try {
-          cutSeed = await this.composeCutSeed(rootId, forkAnchor, { live: liveRoot !== undefined })
-        } catch (err) {
-          throw new TeamError(
-            'TEAM_FORK_UNAVAILABLE',
-            `cannot cut the lead transcript at its last completed turn: ${err instanceof Error ? err.message : String(err)}`,
-            409,
-          )
-        }
-        forkSeed = await this.transcript.preseedForkTranscript(id, rootId, { seed: cutSeed })
-        await this.forkSeedStore.markSpawnStarted(id)
-      }
-      info = this.spawn(
-        id,
-        opts,
-        undefined,
-        forkSeed?.historySeed,
-        liveRoot?.runtime.ramOverrides.skillOverride,
-        prefs,
-        undefined,
-        undefined,
-        forkSeed?.promptUuids,
-        undefined,
-        liveRoot?.runtime.ramOverrides.toolProfile,
-      )
-    } catch (err) {
-      // The worktree was provisioned BEFORE spawn and has no session meta yet,
-      // so the normal delete-session cleanup cannot reach it. Explicitly
-      // remove the directory/registration (the branch follows the existing
-      // keep-branch rule) and rethrow the spawn failure.
-      if (provisioned && this.store) {
-        await removeWorktreeForSession(this.store.getDir(), id, provisioned, log, provisioned.path)
-      }
-      if (context === 'fork') {
-        try {
-          await this.forkSeedStore.remove(id)
-        } catch (cleanupErr) {
-          log.warn(`[session ${id}] team fork cleanup: removing fork seed failed:`, cleanupErr)
-        }
-        try {
-          await this.promptUuidStore.remove(id)
-        } catch (cleanupErr) {
-          log.warn(`[session ${id}] team fork cleanup: removing prompt uuid sidecar failed:`, cleanupErr)
-        }
-        if (!(err instanceof TeamError) && this.isForkUnavailableError(err)) {
-          throw new TeamError(
-            'TEAM_FORK_UNAVAILABLE',
-            err instanceof Error ? err.message : String(err),
-            409,
-          )
-        }
-      }
-      throw err
-    }
-    const sourceFastMode = liveRoot?.meta.fastMode ?? root.fastMode
-    if (sourceFastMode) {
-      try {
-        await this.setFastMode(info.id, true)
-      } catch (err) {
-        log.warn(`[session ${info.id}] team spawn: re-applying fastMode failed:`, err)
-      }
-    }
-    return { sessionId: info.id }
-  }
-
-  /** Fork spawn failures caused by a missing/corrupt source log or a
-   *  transcript admission fence map to TEAM_FORK_UNAVAILABLE 409; unrelated
-   *  errors (and TeamErrors) pass through unchanged. The native storage error
-   *  is duck-typed by name/kind so SessionManager stays provider-agnostic. */
-  private isForkUnavailableError(err: unknown): boolean {
-    // Transcript admission fences surfaced while pre-seeding the fork (the
-    // pre-spawn checks throw TEAM_FORK_UNAVAILABLE directly). Unrelated
-    // HttpErrors pass through unchanged.
-    if (err instanceof HttpError) {
-      return err.status === 423 || (err.status === 409 && err.message === REBUILD_REQUIRED)
-    }
-    const named = err as { name?: unknown; kind?: unknown } | null
-    if (!named || named.name !== 'NativeSessionStorageError') return false
-    return named.kind === 'missing'
-      || named.kind === 'corrupt'
-      || named.kind === 'unsupported-version'
-      || named.kind === 'fork-boundary'
-  }
-
-  private async deliverTeamMessage(input: TeamDeliveryRequest): Promise<TeamDeliveryResult> {
-    const id = input.sessionId
-    const state = this.teamSessionState(id)
-    if (!state) return { ok: false, error: 'target session not found' }
-    if (state.terminated) return { ok: false, error: 'target session is terminated' }
-    let live = this.sessions.get(id)
-    if (!live) {
-      if (state.slept) return { ok: false, error: 'target session is asleep' }
-      if (state.hostedElsewhere) {
-        return {
-          ok: false,
-          error: `session ${id} is live in another host instance (web or desktop); cross-host team delivery is not supported`,
-        }
-      }
-      try {
-        await this.resume(id)
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-      live = this.sessions.get(id)
-    }
-    if (!live || live.meta.terminated) return { ok: false, error: 'target session is unavailable' }
-    const busyBefore = this.phaseOf(live) === 'working'
-    try {
-      const sent = await this.send(id, input.text, undefined, undefined, input.origin)
-      if (input.steer === true && busyBefore && sent.uuid) {
-        try {
-          await this.steerQueuedMessage(id, sent.uuid)
-        } catch {
-          // Steer is best-effort; the prompt keeps its queued slot.
-        }
-      }
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) }
-    }
-  }
-
   async getTeamSnapshot(id: string): Promise<TeamSnapshot> {
-    this.get(id)
-    return this.teamService.snapshotForSession(id)
+    return this.teamHost.getTeamSnapshot(id)
   }
 
   async subscribeTeam(id: string): Promise<{
@@ -6521,284 +5416,136 @@ export class SessionManager {
     snapshot: TeamSnapshot
     unsubscribe: () => void
   }> {
-    const info = this.get(id)
-    const canonicalRoot = info.team?.rootId ?? id
-    return this.teamService.subscribe(canonicalRoot)
+    return this.teamHost.subscribeTeam(id)
   }
 
   /** Enable/disable Team mode on a lead or ordinary session. Disabling keeps
    *  members, tasks and messages; it only flips the switch (and the lead's
    *  `team.enabled` projection) so tools/policy disappear on the next turn. */
   async setTeamMode(id: string, enabled: boolean): Promise<SessionInfo> {
-    return this.opLock.run(id, async () => {
-      const live = this.sessions.get(id)
-      const meta = this.store?.get(id)
-      if (!live && !meta) throw new HttpError(404, `session ${id} not found`)
-      const current = live ? live.meta : meta!
-      const boundRoot = current.teamRootId
-      if (boundRoot && boundRoot !== id) {
-        throw new TeamError('TEAM_ROOT_REQUIRED', 'team mode can only be changed on the lead session', 400)
-      }
-      if (!enabled && boundRoot !== id) {
-        return live ? this.info(live) : this.infoFromMeta(meta!)
-      }
-      const wasEnabled = current.teamMode === true
-      if (enabled) {
-        await this.teamService.ensureTeam(id)
-        // Bump the snapshot revision for a real mode transition so `rev`
-        // stays monotonic across toggles (not just task/message mutations).
-        if (!wasEnabled) await this.teamService.touchTeam(id)
-      } else if (wasEnabled) {
-        try {
-          await this.teamService.touchTeam(id)
-        } catch (err) {
-          // A corrupt store must not trap the user in Team mode: still flip
-          // the session switch and let the snapshot surface `failure`.
-          if (!(err instanceof TeamError && err.code === 'TEAM_STORE_CORRUPT')) throw err
-          log.warn(`[team ${id}] mode toggle could not bump store rev (${err.message})`)
-        }
-      }
-      if (live) {
-        this.patchMeta(live, {
-          teamRootId: id,
-          teamName: TEAM_LEAD_NAME,
-          teamParentId: undefined,
-          teamMode: enabled,
-        })
-        this.persist(live)
-      } else {
-        const next = this.store!.patch(id, {
-          teamRootId: id,
-          teamName: TEAM_LEAD_NAME,
-          teamParentId: undefined,
-          teamMode: enabled,
-        })
-        if (!next) throw new HttpError(404, `session ${id} not found`)
-        this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(next) })
-      }
-      for (const member of this.listTeamMembers(id)) {
-        const liveMember = this.sessions.get(member.id)
-        if (liveMember) {
-          this.broadcastGlobal({ kind: 'update', session: this.info(liveMember) })
-        } else {
-          const memberMeta = this.store?.get(member.id)
-          if (memberMeta) this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(memberMeta) })
-        }
-      }
-      await this.teamService.broadcastSnapshot(id)
-      return live ? this.info(live) : this.infoFromMeta(this.store!.get(id)!)
-    })
+    return this.teamHost.setTeamMode(id, enabled)
   }
 
   async spawnTeamMember(callerId: string, input: TeamMemberSpawnInput): Promise<{ sessionId: string; name: string }> {
-    return this.teamService.spawnMember(callerId, input)
+    return this.teamHost.spawnTeamMember(callerId, input)
   }
 
   async teamListAgents(callerId: string): Promise<TeamAgent[]> {
-    return this.teamService.listAgents(callerId)
+    return this.teamHost.teamListAgents(callerId)
   }
 
   async teamSendMessage(callerId: string, input: { to: string; text: string; steer?: boolean }): Promise<TeamMessage> {
-    return this.teamService.sendMessage(callerId, input)
+    return this.teamHost.teamSendMessage(callerId, input)
   }
 
   async teamUpdateMember(callerId: string, input: TeamMemberUpdateInput): Promise<TeamAgent> {
-    return this.teamService.updateMember(callerId, input)
+    return this.teamHost.teamUpdateMember(callerId, input)
   }
 
   async teamRemoveMember(callerId: string, member: string): Promise<{ sessionId: string; name: string }> {
-    return this.teamService.removeMember(callerId, member)
+    return this.teamHost.teamRemoveMember(callerId, member)
   }
 
   async teamCreateTask(callerId: string, input: TeamTaskCreateInput): Promise<TeamTask> {
-    return this.teamService.createTask(callerId, input)
+    return this.teamHost.teamCreateTask(callerId, input)
   }
 
   async teamListTasks(callerId: string, filter?: { status?: TeamTaskStatus; owner?: string }): Promise<TeamTask[]> {
-    return this.teamService.listTasks(callerId, filter)
+    return this.teamHost.teamListTasks(callerId, filter)
   }
 
   async teamGetTask(callerId: string, taskId: string): Promise<TeamTask> {
-    return this.teamService.getTask(callerId, taskId)
+    return this.teamHost.teamGetTask(callerId, taskId)
   }
 
   async teamUpdateTask(callerId: string, input: TeamTaskUpdateInput): Promise<TeamTask> {
-    return this.teamService.updateTask(callerId, input)
-  }
-
-  /** REST user-write helpers: the user acts as the team lead, so the session
-   *  id resolves to its team root (member → lead; plain → itself) and the
-   *  write goes through TeamService under the lead's authority. */
-  private teamRootOfSession(id: string): string {
-    return this.get(id).team?.rootId ?? id
+    return this.teamHost.teamUpdateTask(callerId, input)
   }
 
   async createTeamTaskAsUser(id: string, input: TeamTaskCreateInput): Promise<TeamTask> {
-    return this.teamService.createTask(this.teamRootOfSession(id), input)
+    return this.teamHost.createTeamTaskAsUser(id, input)
   }
 
   async updateTeamTaskAsUser(id: string, input: TeamTaskUpdateInput): Promise<TeamTask> {
-    return this.teamService.updateTask(this.teamRootOfSession(id), input)
+    return this.teamHost.updateTeamTaskAsUser(id, input)
   }
 
   async sendTeamMessageAsUser(id: string, input: { to: string; text: string; steer?: boolean }): Promise<TeamMessage> {
-    return this.teamService.sendMessage(this.teamRootOfSession(id), input)
+    return this.teamHost.sendTeamMessageAsUser(id, input)
   }
 
   /** Team settings user write (acts as the team lead): partial patch over
    *  writeScopesMode / autoClaim / staleReminders. Returns the fresh
    *  snapshot. */
   async setTeamSettingsAsUser(id: string, patch: unknown): Promise<TeamSnapshot> {
-    return this.teamService.updateSettings(this.teamRootOfSession(id), patch)
+    return this.teamHost.setTeamSettingsAsUser(id, patch)
   }
 
   /** Rename a teammate as the user (acting as the team lead). `:id` resolves
    *  to the team root; returns the renamed member session + fresh snapshot. */
   async renameTeamMemberAsUser(id: string, memberId: string, name: string): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
-    const rootId = this.teamRootOfSession(id)
-    const renamed = await this.teamService.renameMember(rootId, memberId, name)
-    return { session: this.get(renamed.sessionId), team: await this.getTeamSnapshot(rootId) }
+    return this.teamHost.renameTeamMemberAsUser(id, memberId, name)
   }
 
   /** Request a graceful shutdown of a teammate as the user (acting as the team
    *  lead). `:id` resolves to the team root; `memberId` must be a current
    *  member. Returns the persisted shutdown request + fresh snapshot. */
-  async requestTeamShutdownAsUser(
-    id: string,
-    memberId: string,
-    input: { reason?: string },
-  ): Promise<{ request: TeamShutdownRequest; team: TeamSnapshot }> {
-    const rootId = this.teamRootOfSession(id)
-    const name = this.teamMemberNameById(rootId, memberId)
-    const agent = await this.teamService.updateMember(rootId, {
-      member: name,
-      action: 'shutdown_request',
-      ...(input.reason !== undefined ? { reason: input.reason } : {}),
-    })
-    const requestId = agent.shutdown?.requestId
-    // Read the request straight from the store (not the snapshot) so a
-    // concurrent replacement between updateMember and snapshot cannot misreport
-    // this request as missing.
-    const request = requestId !== undefined
-      ? await this.teamService.getShutdownRequest(rootId, requestId)
-      : null
-    const team = await this.getTeamSnapshot(rootId)
-    if (!request) {
-      throw new TeamError('TEAM_SHUTDOWN_NOT_FOUND', 'shutdown request was not persisted', 409)
-    }
-    return { request, team }
+  async requestTeamShutdownAsUser(id: string, memberId: string, input: { reason?: string }): Promise<{ request: TeamShutdownRequest; team: TeamSnapshot }> {
+    return this.teamHost.requestTeamShutdownAsUser(id, memberId, input)
   }
 
   /** Disband the team as the user (acting as the team lead): removes every
    *  teammate session and the team store, clears the lead's team binding and
    *  keeps the lead session. `:id` resolves to the team root. */
   async disbandTeamAsUser(id: string): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
-    const rootId = this.teamRootOfSession(id)
-    // Same lock order as lead /clear: opLock(root) -> runExclusive(root) ->
-    // member opLocks. Taking runExclusive first here would deadlock with a
-    // concurrent clear holding opLock(root). SessionOpLock is re-entrant so
-    // clearTeamBinding inside the service can re-take opLock(root).
-    await this.opLock.run(rootId, () => this.teamService.disbandTeam(rootId, { confirm: true }))
-    return { session: this.get(rootId), team: await this.getTeamSnapshot(rootId) }
+    return this.teamHost.disbandTeamAsUser(id)
   }
 
   /** Change one teammate's permission mode as the user (Team page member
    *  menu): `:id` resolves to the team root. Returns the member session
    *  projection + fresh snapshot. */
-  async setTeamMemberPermissionModeAsUser(
-    id: string,
-    memberId: string,
-    mode: unknown,
-  ): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
-    const rootId = this.teamRootOfSession(id)
-    const team = await this.teamService.setMemberPermissionMode(rootId, memberId, mode)
-    return { session: this.get(memberId), team }
+  async setTeamMemberPermissionModeAsUser(id: string, memberId: string, mode: unknown): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
+    return this.teamHost.setTeamMemberPermissionModeAsUser(id, memberId, mode)
   }
 
   /** Edit one teammate's post-spawn configuration (model/effort/agent) as the
    *  user (Team page config panel): `:id` resolves to the team root. Returns
    *  the member session projection + fresh snapshot. */
-  async setTeamMemberConfigAsUser(
-    id: string,
-    memberId: string,
-    patch: TeamMemberConfigPatch,
-  ): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
-    const rootId = this.teamRootOfSession(id)
-    await this.teamService.setMemberConfig(rootId, memberId, patch)
-    return { session: this.get(memberId), team: await this.getTeamSnapshot(rootId) }
+  async setTeamMemberConfigAsUser(id: string, memberId: string, patch: TeamMemberConfigPatch): Promise<{ session: SessionInfo; team: TeamSnapshot }> {
+    return this.teamHost.setTeamMemberConfigAsUser(id, memberId, patch)
   }
 
   /** Approve a pending permission-collaboration request as the user (Team
    *  page Approvals card). User-only: no model tool can decide. */
-  async approveTeamPermissionRequestAsUser(
-    id: string,
-    requestId: string,
-  ): Promise<{ request: TeamPermissionRequest; team: TeamSnapshot }> {
-    const rootId = this.teamRootOfSession(id)
-    const { request } = await this.teamService.approvePermissionRequest(rootId, requestId)
-    return { request, team: await this.getTeamSnapshot(rootId) }
+  async approveTeamPermissionRequestAsUser(id: string, requestId: string): Promise<{ request: TeamPermissionRequest; team: TeamSnapshot }> {
+    return this.teamHost.approveTeamPermissionRequestAsUser(id, requestId)
   }
 
   /** Reject a pending permission-collaboration request as the user (optional
    *  bounded reason). */
-  async rejectTeamPermissionRequestAsUser(
-    id: string,
-    requestId: string,
-    input: TeamPermissionDecisionInput = {},
-  ): Promise<{ request: TeamPermissionRequest; team: TeamSnapshot }> {
-    const rootId = this.teamRootOfSession(id)
-    const { request } = await this.teamService.rejectPermissionRequest(rootId, requestId, input)
-    return { request, team: await this.getTeamSnapshot(rootId) }
+  async rejectTeamPermissionRequestAsUser(id: string, requestId: string, input: TeamPermissionDecisionInput = {}): Promise<{ request: TeamPermissionRequest; team: TeamSnapshot }> {
+    return this.teamHost.rejectTeamPermissionRequestAsUser(id, requestId, input)
   }
 
   /** Worktree delivery status for the Team page (any member id resolves to the
    *  team root). A plain session or a disabled team answers the empty shape so
    *  the card renders nothing. */
   async teamWorktreeStatusAsUser(id: string): Promise<TeamWorktreeStatus> {
-    const info = this.get(id)
-    const team = info.team
-    if (!team || !team.enabled) return { target: null, worktrees: [] }
-    return this.teamService.worktreeStatus(team.rootId)
-  }
-
-  /** Resolve a member session id to its teammate name in this team (404 when it
-   *  is not a current member of the team root). */
-  private teamMemberNameById(rootId: string, memberId: string): string {
-    const member = this.listTeamMembers(rootId).find((m) => m.id === memberId)
-    if (!member) {
-      throw new TeamError('TEAM_MEMBER_NOT_FOUND', `team member ${memberId} not found in this team`, 404)
-    }
-    return member.name
+    return this.teamHost.teamWorktreeStatusAsUser(id)
   }
 
   /** Merge a teammate's worktree branch into the lead workspace as the user
    *  (acting as the team lead). `:id` resolves to the team root; `memberId`
    *  must be a member of that team. */
-  async mergeTeamWorktreeAsUser(
-    id: string,
-    memberId: string,
-    input: { commitUncommitted?: boolean; message?: string },
-  ): Promise<TeamWorktreeMergeResult> {
-    const rootId = this.teamRootOfSession(id)
-    const name = this.teamMemberNameById(rootId, memberId)
-    return this.teamService.mergeWorktree(rootId, {
-      member: name,
-      ...(input.commitUncommitted !== undefined ? { commitUncommitted: input.commitUncommitted } : {}),
-      ...(input.message !== undefined ? { message: input.message } : {}),
-    })
+  async mergeTeamWorktreeAsUser(id: string, memberId: string, input: { commitUncommitted?: boolean; message?: string }): Promise<TeamWorktreeMergeResult> {
+    return this.teamHost.mergeTeamWorktreeAsUser(id, memberId, input)
   }
 
   /** Discard/cleanup a teammate's worktree + branch as the user (acting as the
    *  team lead). `:id` resolves to the team root; `memberId` must be a member
    *  of that team. Requires confirm: true (validated by TeamService). */
-  async discardTeamWorktreeAsUser(
-    id: string,
-    memberId: string,
-    input: { confirm: boolean },
-  ): Promise<TeamWorktreeDiscardResult> {
-    const rootId = this.teamRootOfSession(id)
-    const name = this.teamMemberNameById(rootId, memberId)
-    return this.teamService.discardWorktree(rootId, { member: name, confirm: input.confirm })
+  async discardTeamWorktreeAsUser(id: string, memberId: string, input: { confirm: boolean }): Promise<TeamWorktreeDiscardResult> {
+    return this.teamHost.discardTeamWorktreeAsUser(id, memberId, input)
   }
 
   subscribeMessageStatus(id: string): {
@@ -7596,7 +6343,7 @@ export class SessionManager {
     // A lead stop suppression only applies to the live turn it interrupted; a
     // teardown (sleep/delete/rebuild) has its own pending-delivery discard, so
     // no later genuine settle can be swallowed by a leftover token.
-    this.teamStopSuppressed.delete(id)
+    this.teamHost.clearTeamStopSuppression(id)
     // Queued team deliveries for this session cannot survive the teardown:
     // fail them now (the inbox mutation is synchronous) so they don't linger
     // in the Team log as delivered. Pick the most specific reason the caller
@@ -7610,7 +6357,7 @@ export class SessionManager {
       : s.meta.slept
         ? 'target session is asleep'
         : 'target session is unavailable'
-    void this.teamService.discardPendingForSession(id, teamDiscardReason).catch((err) => {
+    void this.teamHost.discardPendingForSession(id, teamDiscardReason).catch((err) => {
       log.warn(`[session ${id}] discarding queued team deliveries failed: ${(err as Error).message ?? err}`)
     })
     // Abort any in-flight `!`/`!!` exec so its child process doesn't outlive
@@ -8215,7 +6962,7 @@ export class SessionManager {
     this.healthMonitor.stop()
     // Stop the cross-host Team snapshot poller and end team subscriptions so
     // no interval survives the host and no subscriber iterator hangs.
-    this.teamService.dispose()
+    this.teamHost.dispose()
     // Reject every parked client-debug tool call and clear its timer — an
     // armed request timer would otherwise keep the event loop alive up to
     // its full timeout after SIGINT (see ClientDebugBroker.disposeAll).
@@ -8375,7 +7122,7 @@ export class SessionManager {
       capsOf: (provider) => this.capsOf(provider),
       terminalSupported: this.terminalService.isSupported(),
       terminalRunning: (id) => this.terminalService.isRunning(id),
-      teamModeEnabled: (rootId) => this.teamModeEnabled(rootId),
+      teamModeEnabled: (rootId) => this.teamHost.isTeamEnabled(rootId),
     }
   }
 
@@ -8930,7 +7677,7 @@ export class SessionManager {
     })
     // The provider is gone; queued team deliveries for this session can no
     // longer be flushed on an idle boundary.
-    void this.teamService.discardPendingForSession(session.meta.id, 'target session is terminated').catch((err) => {
+    void this.teamHost.discardPendingForSession(session.meta.id, 'target session is terminated').catch((err) => {
       log.warn(`[session ${session.meta.id}] discarding queued team deliveries failed: ${(err as Error).message ?? err}`)
     })
     this.abandonPumpExit(session, true)
@@ -9049,7 +7796,7 @@ export class SessionManager {
         compactDuringTurn: (req) => this.usageCompaction.compactDuringTurn(session.meta.id, req),
         onActiveWorktree: (worktree) => this.applyActiveWorktree(session.meta.id, worktree),
         systemPromptAppend: FILE_REFERENCE_GUIDANCE,
-        teamPort: this.teamToolPort,
+        teamPort: this.teamHost.toolPort,
         providerExtras: { sdkOptions },
       }
       applyStoredSessionInteractions(session, createOptions)

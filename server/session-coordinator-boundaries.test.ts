@@ -63,7 +63,7 @@ describe('session coordinator module boundaries', () => {
     expect(taskWork).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
 
-  it('keeps team collaborators independent of the manager, pump and facade', () => {
+  it('keeps team collaborators and the host adapter independent of the manager and pump loop', () => {
     const teamFiles = [
       'team-core.ts',
       'team-snapshot-service.ts',
@@ -72,12 +72,17 @@ describe('session coordinator module boundaries', () => {
       'team-membership-service.ts',
       'team-permission-service.ts',
       'team-worktree-service.ts',
+      'session-team-host.ts',
     ]
     for (const file of teamFiles) {
       const source = sourceOf(file)
       expect(source, file).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
       expect(source, file).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
-      expect(source, file).not.toMatch(/from\s+['"]\.\/team-service(?:\.[jt]s)?['"]/)
+    }
+    // The host adapter is the composition boundary over TeamService; team
+    // collaborators below it must never import the facade back.
+    for (const file of teamFiles.filter((name) => name !== 'session-team-host.ts')) {
+      expect(sourceOf(file), file).not.toMatch(/from\s+['"]\.\/team-service(?:\.[jt]s)?['"]/)
     }
   })
 })
