@@ -34,7 +34,7 @@ import { applyOutlineLiveRow, applyOutlineSnapshot } from './outline'
 // action delegates here. The WINDOW_* handlers in window-bridge.ts import this
 // same binding — window-bridge is the seam that breaks the would-be
 // message-pipeline ↔ transcript-log value-import cycle.
-import { applyMessage } from './message-pipeline'
+import { applyMessage, applyStreamEventsBatch } from './message-pipeline'
 // Optimistic/ack/consumed/steered intent handlers and clearSendingPlaceholders
 // moved to user-message-lifecycle.ts (Task 7). The reducer delegates the four
 // user-message actions here; SESSION_TERMINATED uses clearSendingPlaceholders.
@@ -70,6 +70,8 @@ export function reduceSessionState(state: SessionState, action: SessionAction): 
       return replayReplace(state, action.messages, action.permissions)
     case 'MESSAGE':
       return applyMessage(state, action.message)
+    case 'STREAM_EVENTS_BATCH':
+      return applyStreamEventsBatch(state, action.items)
     case 'OPTIMISTIC_USER_MESSAGE':
       return applyOptimisticUserMessage(state, action.message, action.midTurn)
     case 'ACK_USER_MESSAGE':

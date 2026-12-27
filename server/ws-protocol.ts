@@ -56,6 +56,7 @@ export type WsHookRunEvent = shared.WsHookRunEvent<HookRuntimeEvent>
 export type { WsSubscribeResult, WsSubscribeResultReason } from '../shared/ws-protocol.js'
 export type { WsContextUsage, WsSessionStats, WsPromptSuggestion, WsGitSnapshot, WsTasklistSnapshot, WsTeamSnapshot, WsMessageConsumed, WsTurnChanges, WsMessagesWithdrawn, WsAttached, WsTranscriptRebased, WsRebuildWaiting, RebuildBlocker, WsMessagesEvicted, WsMessageSteered, WsMessageQueued, WsSessionCleared, WsCommandsChanged, WsPong, WsError, WsAppPluginsSnapshot, WsAppPluginStateChanged, WsAppPluginContributionsChanged, WsAppPluginEvent, WsAppPluginPanelState, WsConnectorAccountsSnapshot, WsConnectorAccountChanged, WsSessionBadgesSnapshot, WsSessionBadgeChanged, WsSubagentTranscript, WsClientDebugRequest, WsUpdateInfo } from '../shared/ws-protocol.js'
 export type { WsTerminalSnapshot, WsTerminalOutput, WsTerminalState, WsTerminalError, WsTaskOutput, WsAutomationsSnapshot, WsAutomationChanged, WsAutomationRunUpdated } from '../shared/ws-protocol.js'
+export type { WsStreamEvents, WsStreamEventItem } from '../shared/ws-protocol.js'
 
 export type WsServerFrame = shared.WsServerFrame<
   SessionInfo,
@@ -67,4 +68,4 @@ export type WsServerFrame = shared.WsServerFrame<
   HookRuntimeEvent
 >
 
-export { WS_PATH, REBUILD_REQUIRED } from '../shared/ws-protocol.js'
+export { WS_PATH, REBUILD_REQUIRED, WS_CAPABILITY_STREAM_EVENTS } from '../shared/ws-protocol.js'

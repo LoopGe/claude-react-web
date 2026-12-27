@@ -190,6 +190,39 @@ describe('SessionSynchronizer protocol', () => {
     sync.stop()
   })
 
+  // ── stream-events batch (streamEventsV1 capability) ────────────
+
+  it('applies a stream-events frame in one store notification and flushes into the draft', async () => {
+    const sid = 's-batch'
+    const store = getSessionStore(sid)
+    const sync = newSync({
+      sessionId: sid,
+      store,
+      hub: fakeHub,
+      get: fakeGet,
+      post: fakePost,
+      handlers: noopHandlers,
+    })
+    sync.start()
+    const listener = vi.fn()
+    const unsubscribe = store.subscribe(listener)
+    dispatchToSession(sid, {
+      kind: 'stream-events',
+      sessionId: sid,
+      items: [
+        { parent_tool_use_id: null, uuid: 'b1', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } },
+        { parent_tool_use_id: null, uuid: 'b2', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hel' } } },
+        { parent_tool_use_id: null, uuid: 'b3', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'lo' } } },
+      ],
+    } as WsServerFrame)
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(store.getState().mirror.liveScopes.get(MAIN_LIVE_SCOPE)?.liveTurn?.dirty).toBe(true)
+    store.dispatch({ type: 'LIVE_TURN_FLUSH' })
+    expect(store.getState().mirror.liveScopes.get(MAIN_LIVE_SCOPE)?.draft?.text).toBe('hello')
+    unsubscribe()
+    sync.stop()
+  })
+
   // ── Live messages (seq-less legacy path) ───────────────────────
 
   it('appends seq-less live messages through the legacy path', async () => {

@@ -565,6 +565,10 @@ export class SessionSynchronizer {
         }
         break
       }
+      case 'stream-events': {
+        store.dispatch({ type: 'STREAM_EVENTS_BATCH', items: frame.items })
+        break
+      }
       case 'message': {
         const message = frame.message as SdkMessage
         // system/session_state_changed is an ephemeral liveness frame

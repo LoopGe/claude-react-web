@@ -52,8 +52,10 @@ import {
   pruneFinalizedLiveTurnText,
   reconcileLiveScopes,
   supersedeFinalizedDrafts,
+  updateLiveTurnForEvent,
   updateLiveTurnMirror,
 } from './live-turn'
+import type { WsStreamEventItem } from '../../shared/ws-protocol.js'
 import {
   drainPendingResults,
   updateIndexesMirror,
@@ -300,4 +302,44 @@ export function applyMessage(state: SessionState, message: SdkMessage): SessionS
   }
 
   return working
+}
+
+/** Apply one `stream-events` batch (capability `streamEventsV1`).
+ *
+ *  Ephemeral `stream_event` messages never enter items/messages/indexes — the
+ *  full applyMessage path only touches eventCount, apiRetry, the main-scope
+ *  thinkingTokens clear on a block boundary, and live-turn accumulation.
+ *  This folds a whole batch in one state transition (one store emit) while
+ *  preserving the exact per-event semantics of sequential applyMessage. */
+export function applyStreamEventsBatch(
+  state: SessionState,
+  items: readonly WsStreamEventItem[],
+): SessionState {
+  if (items.length === 0) return state
+  let working: ServerMirror = state.mirror
+  let eventCount = working.eventCount
+  let thinkingTokens = working.thinkingTokens
+  for (const item of items) {
+    const parent = item.parent_tool_use_id ?? null
+    const event = item.event as { type?: unknown } | null | undefined
+    if (
+      parent == null &&
+      event !== null &&
+      typeof event === 'object' &&
+      event.type === 'content_block_start'
+    ) {
+      thinkingTokens = null
+    }
+    eventCount += 1
+    working = { ...working, eventCount, apiRetry: null, thinkingTokens }
+    working = updateLiveTurnForEvent(working, parent, item.uuid, item.event)
+    if (item.uuid && working.pendingConsumedMessages.has(item.uuid)) {
+      const pendingConsumedMessages = new Map(working.pendingConsumedMessages)
+      pendingConsumedMessages.delete(item.uuid)
+      working = { ...working, pendingConsumedMessages }
+    }
+  }
+  working = drainPendingResults(working)
+  working = reconcileLiveScopes(working)
+  return withMirror(state, working)
 }

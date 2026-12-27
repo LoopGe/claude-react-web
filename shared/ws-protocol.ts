@@ -837,6 +837,27 @@ export type WsSubscribeResultReason =
   | 'refused'
   | 'closed'
 
+/** One ephemeral `stream_event` in a `stream-events` batch (capability
+ *  `streamEventsV1`). Carries only the fields the live-turn reducer needs:
+ *  scope parent, envelope uuid (turnId seed), timestamp and the raw SSE event
+ *  payload — never a durable transcript message. */
+export interface WsStreamEventItem {
+  parent_tool_use_id?: string | null
+  uuid?: string
+  receivedAt?: number
+  event: unknown
+}
+
+/** Batched live-only streaming deltas for one session (server → client).
+ *  Ephemeral: no seq/generation, never enters the history ring or replay.
+ *  Items preserve arrival order across scopes; a durable frame on the same
+ *  session channel is always sent after the pending batch it supersedes. */
+export interface WsStreamEvents {
+  kind: 'stream-events'
+  sessionId: string
+  items: WsStreamEventItem[]
+}
+
 /** A cached widget payload replayed inside the app-plugin snapshot so a
  *  freshly-connected tab can render widgets that were pushed before it
  *  connected (the `app-plugin-event` frame itself is a one-shot broadcast). */
@@ -1014,6 +1035,7 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsAutomationRunUpdated
   | WsSubscribeResult
   | WsMessage<Msg>
+  | WsStreamEvents
   | WsPermissionRequest<Perm>
   | WsPermissionResolved<Decision>
   | WsElicitationRequest
@@ -1063,6 +1085,11 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
 /** WebSocket endpoint mounted on the Hono HTTP server. Kept as a
  *  constant so tests and tools all refer to the same path. */
 export const WS_PATH = '/api/ws'
+
+/** Client capability advertisement (hello.capabilities): the tab consumes
+ *  `stream-events` batch frames. Absent = server keeps the legacy per-event
+ *  `message` framing for that connection. */
+export const WS_CAPABILITY_STREAM_EVENTS = 'streamEventsV1'
 
 /** Transcript-mutation admission refusal (spec §8.1): a rebuild-pending
  *  operation is durably persisted but has not entered a committed generation

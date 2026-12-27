@@ -1,5 +1,5 @@
 import type { PermissionRequest, SdkMessage, TaskRecordUi } from '../types'
-import type { RebuildBlocker } from '../../shared/ws-protocol'
+import type { RebuildBlocker, WsStreamEventItem } from '../../shared/ws-protocol'
 import type { ContextUsage } from '../types/context-usage'
 import type { SessionStats } from '../../shared/session-stats'
 import type { QuestionAnswerEntry } from '../utils/question-answers'
@@ -679,6 +679,7 @@ export interface SessionState {
 export type SessionAction =
   | { type: 'REPLAY_REPLACE'; messages: SdkMessage[]; permissions: PermissionRequest[] }
   | { type: 'MESSAGE'; message: SdkMessage }
+  | { type: 'STREAM_EVENTS_BATCH'; items: readonly WsStreamEventItem[] }
   | { type: 'OPTIMISTIC_USER_MESSAGE'; message: SdkMessage; midTurn?: boolean }
   /** The REST send endpoint accepted an optimistic user message and returned
    *  the server-side uuid. Clears the local sending spinner immediately while

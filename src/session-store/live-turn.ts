@@ -61,10 +61,28 @@ function replaceLiveScope(mirror: ServerMirror, scope: LiveScope, next: LiveScop
 /** Update one scope's live-turn accumulator from a `stream_event` message. */
 export function updateLiveTurnMirror(mirror: ServerMirror, message: SdkMessage): ServerMirror {
   if (message.type !== 'stream_event') return mirror
-  const event = message.event as Record<string, unknown> | undefined
-  if (!event || typeof event.type !== 'string') return mirror
+  return updateLiveTurnForEvent(
+    mirror,
+    message.parent_tool_use_id ?? null,
+    typeof message.uuid === 'string' ? message.uuid : undefined,
+    message.event,
+  )
+}
 
-  const scope = liveScopeOf(message)
+/** Field-level core shared by the single-message path (`updateLiveTurnMirror`)
+ *  and the batched `stream-events` reducer path — one implementation so the
+ *  two ingress shapes cannot drift. Ignores malformed/unrecognised events
+ *  (identity return). */
+export function updateLiveTurnForEvent(
+  mirror: ServerMirror,
+  parentToolUseId: string | null | undefined,
+  uuid: string | undefined,
+  rawEvent: unknown,
+): ServerMirror {
+  const event = rawEvent as Record<string, unknown> | undefined
+  if (!event || typeof event !== 'object' || typeof event.type !== 'string') return mirror
+
+  const scope = parentToolUseId != null ? agentLiveScope(parentToolUseId) : MAIN_LIVE_SCOPE
   const current = mirror.liveScopes.get(scope)
   // A settled sidechain scope is closed: its owner's terminal/dismissed record
   // means late stream frames must not reopen a live draft (a dismissed async
@@ -81,7 +99,7 @@ export function updateLiveTurnMirror(mirror: ServerMirror, message: SdkMessage):
   const created = liveTurn === null
   if (!liveTurn) {
     liveTurn = {
-      turnId: typeof message.uuid === 'string' ? message.uuid : `turn:${scope}:${mirror.eventCount + 1}`,
+      turnId: typeof uuid === 'string' ? uuid : `turn:${scope}:${mirror.eventCount + 1}`,
       phase: null,
       textChunks: [],
       thinkingChunks: [],

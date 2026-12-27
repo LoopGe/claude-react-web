@@ -168,6 +168,14 @@ describe('useWsHub: connection lifecycle', () => {
     expect(result.current.status).toBe('online')
   })
 
+  it('advertises the streamEventsV1 capability in hello on open', () => {
+    mountHub()
+    openSocket()
+    expect(sock().framesOfKind('hello')).toEqual([
+      { kind: 'hello', capabilities: expect.arrayContaining(['taskOutputV1', 'streamEventsV1']) },
+    ])
+  })
+
   it('flips to reconnecting on a drop and reconnects after the backoff delay', () => {
     const { result } = mountHub()
     openSocket()

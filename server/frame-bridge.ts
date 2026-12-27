@@ -34,9 +34,10 @@ import { subscribeAutomations } from './automation-hub.js'
 import { getCachedUpdateInfo } from './update-checker.js'
 import { imagePayloadOfMessage } from '../shared/user-frames.js'
 import { SliceBudget } from './cooperative-yield.js'
-import type {
-  WsClientFrame,
-  WsGitSnapshot,
+import {
+  WS_CAPABILITY_STREAM_EVENTS,
+  type WsClientFrame,
+  type WsGitSnapshot,
   WsMessageConsumed,
   WsMessageSteered,
   WsMessageQueued,
@@ -64,6 +65,8 @@ import type {
   WsTranscriptRebased,
   WsRebuildWaiting,
   WsTurnChanges,
+  WsStreamEvents,
+  WsStreamEventItem,
 } from './ws-protocol.js'
 import type { HookRunRecord, HookRuntimeEvent } from '../shared/hooks.js'
 import { randomUUID } from 'node:crypto'
@@ -265,6 +268,144 @@ interface SessionSub {
   taskAbort: AbortController
 }
 
+// ── Live stream-event batching (capability `streamEventsV1`) ────────────────
+// Ephemeral `stream_event` deltas are coalesced per connection/session into
+// `stream-events` frames (see shared/ws-protocol.ts). One animation-frame
+// window keeps first-token latency bounded while collapsing bursts; the
+// count/bytes caps keep a single frame bounded. Legacy connections (no
+// capability) keep the per-event `message` path untouched.
+
+export const STREAM_EVENT_BATCH_WINDOW_MS = 16
+export const STREAM_EVENT_BATCH_MAX_ITEMS = 16
+export const STREAM_EVENT_BATCH_MAX_CHARS = 256 * 1024
+
+export type StreamEventBatchFlushReason = 'window' | 'count' | 'bytes' | 'barrier' | 'teardown'
+
+interface ExtractedStreamEvent {
+  item: WsStreamEventItem
+  chars: number
+}
+
+/** Extract the wire item for one SDK `stream_event` object; null = not a
+ *  batchable stream event. */
+function extractStreamEventItem(value: unknown): ExtractedStreamEvent | null {
+  if (!value || typeof value !== 'object') return null
+  const msg = value as {
+    type?: unknown
+    parent_tool_use_id?: unknown
+    uuid?: unknown
+    receivedAt?: unknown
+    event?: unknown
+  }
+  if (msg.type !== 'stream_event' || !('event' in msg)) return null
+  const item: WsStreamEventItem = {
+    ...(typeof msg.parent_tool_use_id === 'string' || msg.parent_tool_use_id === null
+      ? { parent_tool_use_id: msg.parent_tool_use_id }
+      : {}),
+    ...(typeof msg.uuid === 'string' ? { uuid: msg.uuid } : {}),
+    ...(typeof msg.receivedAt === 'number' ? { receivedAt: msg.receivedAt } : {}),
+    event: msg.event,
+  }
+  return { item, chars: estimateStreamEventChars(msg.event) }
+}
+
+/** Cheap payload-size estimate for the per-batch byte cap (avoids a
+ *  JSON.stringify per event that would defeat the batch-serialization win). */
+function estimateStreamEventChars(event: unknown): number {
+  if (!event || typeof event !== 'object') return 64
+  const ev = event as Record<string, unknown>
+  let chars = 128
+  const addStrings = (obj: unknown, keys: readonly string[]): void => {
+    if (!obj || typeof obj !== 'object') return
+    const rec = obj as Record<string, unknown>
+    for (const key of keys) {
+      const v = rec[key]
+      if (typeof v === 'string') chars += v.length
+    }
+  }
+  addStrings(ev.delta, ['text', 'thinking', 'partial_json', 'signature'])
+  addStrings(ev.content_block, ['text', 'thinking', 'partial_json'])
+  addStrings(ev.message, ['id'])
+  return chars
+}
+
+export interface StreamEventBatcher {
+  /** Buffer one SDK message when it is a batchable stream_event. Returns
+   *  true when consumed into the batch (false = caller sends normally). */
+  push(value: unknown): boolean
+  /** Flush any pending batch now (no-op when empty). */
+  flush(reason: StreamEventBatchFlushReason): void
+  /** Drop pending items + timer without sending (teardown). */
+  dispose(): void
+}
+
+export function createStreamEventBatcher(
+  sessionId: string,
+  sink: FrameSink,
+  isStopped: () => boolean,
+): StreamEventBatcher {
+  let pending: WsStreamEventItem[] = []
+  let pendingChars = 0
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const clearTimer = (): void => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+
+  const flush = (reason: StreamEventBatchFlushReason): void => {
+    clearTimer()
+    if (pending.length === 0) return
+    const items = pending
+    pending = []
+    pendingChars = 0
+    if (reason === 'teardown' || isStopped()) return
+    const started = performance.now()
+    const frame: WsStreamEvents = { kind: 'stream-events', sessionId, items }
+    const json = JSON.stringify(frame)
+    metrics.observe('ws_stream_event_batch_serialize_ms', performance.now() - started)
+    metrics.count('ws_stream_event_batches')
+    metrics.count('ws_stream_event_batch_items', undefined, items.length)
+    metrics.count('ws_stream_event_batch_flushes', { reason })
+    metrics.observe('ws_stream_event_batch_size', items.length)
+    sink.sendRaw(json, 'stream-events')
+  }
+
+  const arm = (): void => {
+    if (timer !== null) return
+    timer = setTimeout(() => {
+      timer = null
+      flush('window')
+    }, STREAM_EVENT_BATCH_WINDOW_MS)
+    // Never hold the process open solely to drain a batch timer.
+    if (typeof (timer as { unref?: () => void }).unref === 'function') {
+      (timer as { unref: () => void }).unref()
+    }
+  }
+
+  return {
+    push(value) {
+      const extracted = extractStreamEventItem(value)
+      if (!extracted) return false
+      if (isStopped()) return true
+      if (pending.length === 0) arm()
+      pending.push(extracted.item)
+      pendingChars += extracted.chars
+      if (pending.length >= STREAM_EVENT_BATCH_MAX_ITEMS) flush('count')
+      else if (pendingChars >= STREAM_EVENT_BATCH_MAX_CHARS) flush('bytes')
+      return true
+    },
+    flush,
+    dispose() {
+      clearTimer()
+      pending = []
+      pendingChars = 0
+    },
+  }
+}
+
 /**
  * One client connection. Construct it, wire the transport's own inbound
  * handlers, then call {@link start} to begin the always-on channels.
@@ -272,6 +413,7 @@ interface SessionSub {
 export class SessionConnection {
   private readonly sink: FrameSink
   private taskOutputV1 = false
+  private streamEventsV1 = false
   private taskResultUpgradeWarned = new Set<string>()
   private readonly sm: SessionBroadcaster
   private readonly appPlugins?: AppPluginBroadcaster
@@ -581,9 +723,12 @@ export class SessionConnection {
       return
     }
     switch (frame.kind) {
-      case 'hello':
-        this.taskOutputV1 = Array.isArray(frame.capabilities) && frame.capabilities.includes('taskOutputV1')
+      case 'hello': {
+        const capabilities = Array.isArray(frame.capabilities) ? frame.capabilities : []
+        this.taskOutputV1 = capabilities.includes('taskOutputV1')
+        this.streamEventsV1 = capabilities.includes(WS_CAPABILITY_STREAM_EVENTS)
         return
+      }
       case 'subscribe':
         if (typeof frame.sessionId === 'string' && frame.sessionId) {
           // Remember the latest declaration: a subscribe that lands while
@@ -1389,13 +1534,15 @@ export class SessionConnection {
       }
 
       let stopped = false
-      const taskAbort = new AbortController()
       const isStopped = () => stopped
+      const streamBatch = createStreamEventBatcher(sessionId, this.sink, isStopped)
+      const taskAbort = new AbortController()
       const _iterCleanup: AsyncIterator<unknown>[] = [ctxIter, statsIter, gitIter, msgStatIter, recapIter, clearedIter, cmdIter, hookIter, psugIter, taskIter, tasklistIter]
         .filter((it): it is AsyncIterator<unknown> => !!it)
       const stop = () => {
         if (stopped) return
         stopped = true
+        streamBatch.dispose()
         taskAbort.abort()
         this.taskResultUpgradeWarned.delete(sessionId)
         for (const sub of [msgSub, permSub, elicitSub, dialogSub, ctxSub, statsSub, gitSub, msgStatSub, recapSub, clearedSub, cmdSub, hookSub, psugSub, taskSub, tasklistSub]) sub?.unsubscribe()
@@ -1471,17 +1618,20 @@ export class SessionConnection {
       }
 
       drive(msg.iterable[Symbol.asyncIterator](), (value: unknown) => {
+        const controlKind = (value as { kind?: string } | null)?.kind
         // Ordered-rebase control envelope (spec §8.3): forward UNWRAPPED on
         // the primary queue — the client resets its seq window to the new
         // generation before any new-generation frame arrives.
-        if ((value as { kind?: string } | null)?.kind === 'transcript-rebased') {
+        if (controlKind === 'transcript-rebased') {
+          streamBatch.flush('barrier')
           this.sink.send(value as WsTranscriptRebased)
           return
         }
         // Actionable rebuild-waiting status (spec §8.1): forwarded UNWRAPPED on
         // the primary queue like the rebase envelope — a control frame, not a
         // transcript row, so it carries no seq/generation stamp.
-        if ((value as { kind?: string } | null)?.kind === 'rebuild-waiting') {
+        if (controlKind === 'rebuild-waiting') {
+          streamBatch.flush('barrier')
           this.sink.send(value as WsRebuildWaiting)
           return
         }
@@ -1507,6 +1657,20 @@ export class SessionConnection {
         const generation = meta?.generation ?? (seq !== undefined
           ? this.sm.transcriptHead?.(sessionId)?.generation
           : undefined)
+        // Capability-advertised stream batching: ephemeral stream_events with
+        // no seq/generation buffer into one frame per window. Durable frames
+        // (assistant/result/user/system/...) flush the pending batch first so
+        // on-wire order stays delta* → final.
+        if (
+          this.streamEventsV1 &&
+          seq === undefined &&
+          generation === undefined &&
+          msgObj !== null &&
+          streamBatch.push(msgObj)
+        ) {
+          return
+        }
+        streamBatch.flush('barrier')
         this.sink.sendRaw(
           msgObj
             ? messageFrameJson(sessionId, msgObj, seq, generation)
@@ -1592,6 +1756,9 @@ export class SessionConnection {
         this.sink.send({ kind: 'session-recap-update', sessionId, recap: v.recap as never })
       })
       drive(clearedIter, (value) => {
+        // Order barrier: the cleared session must not let a late pending
+        // stream batch reopen a live draft after the wipe lands.
+        streamBatch.flush('barrier')
         // Forward the authoritative clearedGeneration (spec §8.3) — rebuilding
         // a bare frame here would drop it and force the client back to local+1.
         const v = value as { clearedGeneration?: number }

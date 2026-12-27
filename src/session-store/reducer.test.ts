@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { reduceSessionState, splitReplayAgainstCache, rebuildIndexesFromMessages, reapplyDismissed, settleStaleLiveSubagents, dedupeReplayPayload } from './reducer'
 /** Local stand-in for the deleted persist projection (project.ts): degrades
  *  a message the way the old cache did — strips image blocks, substituting a
@@ -5776,5 +5776,64 @@ describe('MESSAGE_QUEUED (T7b-4 multi-tab queued bubble)', () => {
     state = reduceSessionState(state, { type: 'EVICT_MESSAGES', uuids: ['u2'] })
     expect(state.intent.pendingPlaceholders.has('u2')).toBe(false)
     expect(renderedItems(state).some((it) => it.id === 'u2')).toBe(false)
+  })
+})
+
+describe('STREAM_EVENTS_BATCH parity with sequential MESSAGE stream_event', () => {
+  const item = (
+    uuid: string,
+    event: Record<string, unknown>,
+    parent: string | null = null,
+  ) => ({ parent_tool_use_id: parent, uuid, event })
+
+  it('folds text, thinking, sidechain scopes, thinkingTokens and apiRetry in one transition', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    try {
+      let seed = seedCache([userMsg('u1', 'hello')])
+      // Seed transient slots that stream events touch: apiRetry clears on any
+      // message; thinkingTokens clears on a main-thread content_block_start.
+      seed = reduceSessionState(seed, { type: 'MESSAGE', message: apiRetryMsg('retry-1') })
+      seed = reduceSessionState(seed, { type: 'MESSAGE', message: thinkingTokensMsg('tt-1', 42) })
+      const items = [
+        item('se-1', { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+        item('se-2', { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'think ' } }),
+        item('se-3', { type: 'content_block_stop', index: 0 }),
+        item('se-4', { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+        item('se-5', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'main ' } }),
+        item('se-6', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'sub ' } }, 'toolu_sub_1'),
+        item('se-7', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 7 } }),
+        item('se-8', { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'tail' } }),
+      ]
+
+      let sequential = seed
+      for (const entry of items) {
+        sequential = reduceSessionState(sequential, {
+          type: 'MESSAGE',
+          message: {
+            type: 'stream_event',
+            uuid: entry.uuid,
+            parent_tool_use_id: entry.parent_tool_use_id,
+            event: entry.event,
+          } as unknown as SdkMessage,
+        })
+      }
+      const batched = reduceSessionState(seed, { type: 'STREAM_EVENTS_BATCH', items })
+
+      expect(batched.mirror).toEqual(sequential.mirror)
+      expect(batched.intent).toEqual(sequential.intent)
+      expect(batched.mirror.eventCount).toBe(seed.mirror.eventCount + items.length)
+      expect(batched.mirror.apiRetry).toBeNull()
+      expect(batched.mirror.thinkingTokens).toBeNull()
+      expect(batched.mirror.liveScopes.get(MAIN_LIVE_SCOPE)?.liveTurn?.dirty).toBe(true)
+      expect(batched.mirror.liveScopes.get(MAIN_LIVE_SCOPE)?.liveTurn?.textChunks.map((c) => c.text)).toEqual(['main ', 'tail'])
+      expect(batched.mirror.liveScopes.get(agentLiveScope('toolu_sub_1'))?.liveTurn?.textChunks.map((c) => c.text)).toEqual(['sub '])
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('returns the same state reference for an empty batch', () => {
+    const state = createInitialSessionState('s')
+    expect(reduceSessionState(state, { type: 'STREAM_EVENTS_BATCH', items: [] })).toBe(state)
   })
 })

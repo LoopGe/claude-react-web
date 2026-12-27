@@ -21,7 +21,7 @@
 
 import { createContext, createElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { WsClientFrame, WsServerFrame } from '../ws-types'
+import { WS_CAPABILITY_STREAM_EVENTS, type WsClientFrame, type WsServerFrame } from '../ws-types'
 import { getTransport, type TransportConnection, type TransportFrameHandlers } from '../transport'
 import { wsLog } from './ws-debug'
 
@@ -294,7 +294,7 @@ export function WsHubProvider({ children, url }: ProviderProps) {
         // assumed). The server answers each re-subscribe with the `attached`
         // handshake, which is the client's reconnect catch-up trigger.
         for (const state of channelsRef.current.values()) state.live = false
-        sendOn(conn, { kind: 'hello', capabilities: ['taskOutputV1'] })
+        sendOn(conn, { kind: 'hello', capabilities: ['taskOutputV1', WS_CAPABILITY_STREAM_EVENTS] })
         for (const sessionId of channelsRef.current.keys()) {
           sendOn(conn, { kind: 'subscribe', sessionId, orderedRebase: true })
         }

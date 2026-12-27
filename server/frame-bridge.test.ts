@@ -1579,6 +1579,141 @@ describe('SessionConnection: task-output channel', () => {
   })
 })
 
+describe('stream-events batching (streamEventsV1 capability)', () => {
+  const streamEvent = (uuid: string, text: string, parent: string | null = null): SDKMessage =>
+    ({
+      type: 'stream_event',
+      uuid,
+      parent_tool_use_id: parent,
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+    }) as unknown as SDKMessage
+
+  async function subscribeWithBatch(): Promise<{
+    sm: FakeBroadcaster
+    sess: FakeSession
+    sink: FakeSink
+    conn: SessionConnection
+  }> {
+    const sm = new FakeBroadcaster()
+    const sess = sm.addSession('s1', { running: true })
+    const { sink, conn } = setup(sm)
+    conn.start()
+    send(conn, { kind: 'hello', capabilities: ['streamEventsV1'] })
+    send(conn, { kind: 'subscribe', sessionId: 's1' })
+    await waitForFrame(sink, (f) => f.kind === 'subscribe-result' && f.sessionId === 's1')
+    sink.reset()
+    return { sm, sess, sink, conn }
+  }
+
+  it('batches stream_events into one ordered frame and flushes before a durable frame', async () => {
+    const { sess, sink, conn } = await subscribeWithBatch()
+    sess.messages.push(streamEvent('se-1', 'a'))
+    sess.messages.push(streamEvent('se-2', 'b', 'toolu_sub'))
+    sess.messages.push(streamEvent('se-3', 'c'))
+    sess.messages.push(assistant('final', 'a-final'))
+    const durable = await waitForFrame(sink, (f) => f.kind === 'message' && (f.message as { uuid?: string }).uuid === 'a-final')
+    expect(durable.kind).toBe('message')
+    const kinds = sink.frames.map((f) => f.kind)
+    const batchIndex = kinds.indexOf('stream-events')
+    const messageIndex = kinds.indexOf('message')
+    expect(batchIndex).toBeGreaterThanOrEqual(0)
+    expect(batchIndex).toBeLessThan(messageIndex)
+    const batch = sink.kinds('stream-events')[0] as unknown as {
+      kind: 'stream-events'
+      sessionId: string
+      items: Array<{ parent_tool_use_id?: string | null; uuid?: string; event: { delta?: { text?: string } } }>
+    }
+    expect(batch.sessionId).toBe('s1')
+    expect(batch.items.map((item) => item.uuid)).toEqual(['se-1', 'se-2', 'se-3'])
+    expect(batch.items.map((item) => item.parent_tool_use_id)).toEqual([null, 'toolu_sub', null])
+    expect(batch.items.map((item) => item.event.delta?.text)).toEqual(['a', 'b', 'c'])
+    expect(sink.kinds('message').filter((f) => ((f as { message?: { type?: string } }).message?.type === 'stream_event'))).toEqual([])
+    conn.close()
+  })
+
+  it('keeps the legacy per-event message path when the capability is absent', async () => {
+    const sm = new FakeBroadcaster()
+    const sess = sm.addSession('s1', { running: true })
+    const { sink, conn } = setup(sm)
+    conn.start()
+    send(conn, { kind: 'hello', capabilities: ['taskOutputV1'] })
+    send(conn, { kind: 'subscribe', sessionId: 's1' })
+    await waitForFrame(sink, (f) => f.kind === 'subscribe-result' && f.sessionId === 's1')
+    sink.reset()
+    sess.messages.push(streamEvent('se-1', 'a'))
+    sess.messages.push(streamEvent('se-2', 'b'))
+    await waitForFrame(sink, () => sink.kinds('message').length === 2)
+    expect(sink.kinds('stream-events')).toHaveLength(0)
+    expect(sink.kinds('message').map((f) => (f as { message: { uuid?: string } }).message.uuid)).toEqual(['se-1', 'se-2'])
+    conn.close()
+  })
+
+  it('flushes a lone stream_event on the window timer', async () => {
+    const { sess, sink, conn } = await subscribeWithBatch()
+    sess.messages.push(streamEvent('se-1', 'only'))
+    const frame = await waitForFrame(sink, (f) => f.kind === 'stream-events')
+    const batch = frame as unknown as { items: Array<{ uuid?: string }> }
+    expect(batch.items.map((item) => item.uuid)).toEqual(['se-1'])
+    conn.close()
+  })
+
+  it('flushes at the byte cap without waiting for the window', async () => {
+    const { sess, sink, conn } = await subscribeWithBatch()
+    const big = 'x'.repeat(200_000)
+    sess.messages.push(streamEvent('se-1', big))
+    sess.messages.push(streamEvent('se-2', big))
+    const frame = await waitForFrame(sink, (f) => f.kind === 'stream-events')
+    const batch = frame as unknown as { items: Array<{ uuid?: string }> }
+    expect(batch.items.map((item) => item.uuid)).toEqual(['se-1', 'se-2'])
+    conn.close()
+  })
+
+  it('flushes at the item cap without waiting for the window', async () => {
+    const { sess, sink, conn } = await subscribeWithBatch()
+    for (let i = 0; i < 16; i++) sess.messages.push(streamEvent(`se-${i}`, 'x'))
+    const frame = await waitForFrame(sink, (f) => f.kind === 'stream-events')
+    const batch = frame as unknown as { items: Array<{ uuid?: string }> }
+    expect(batch.items).toHaveLength(16)
+    expect(batch.items[0]!.uuid).toBe('se-0')
+    expect(batch.items[15]!.uuid).toBe('se-15')
+    conn.close()
+  })
+
+  it('flushes before transcript-rebased and session-cleared barriers', async () => {
+    const sm = new FakeBroadcaster()
+    const sess = sm.addSession('s1', { running: true })
+    const clearedChan = chan<unknown>()
+    sm.clearedSub = countedSub(clearedChan)
+    const { sink, conn } = setup(sm)
+    conn.start()
+    send(conn, { kind: 'hello', capabilities: ['streamEventsV1'] })
+    send(conn, { kind: 'subscribe', sessionId: 's1' })
+    await waitForFrame(sink, (f) => f.kind === 'subscribe-result' && f.sessionId === 's1')
+    sink.reset()
+    sess.messages.push(streamEvent('se-1', 'a'))
+    sess.messages.push({ kind: 'transcript-rebased', sessionId: 's1', reason: 'ordered-rebuild', generation: 2, headSeq: 0 } as unknown as SDKMessage)
+    sess.messages.push(streamEvent('se-2', 'b'))
+    clearedChan.push({ clearedGeneration: 9 })
+    await waitForFrame(sink, (f) => f.kind === 'session-cleared')
+    const kinds = sink.frames.map((f) => f.kind)
+    const clearedIndex = kinds.indexOf('session-cleared')
+    expect(clearedIndex).toBeGreaterThanOrEqual(0)
+    expect(kinds.indexOf('stream-events')).toBeLessThan(kinds.indexOf('transcript-rebased'))
+    expect(kinds.lastIndexOf('stream-events')).toBeLessThan(clearedIndex)
+    conn.close()
+  })
+
+  it('drops a pending batch on unsubscribe/teardown without a late frame', async () => {
+    const { sess, sink, conn } = await subscribeWithBatch()
+    sess.messages.push(streamEvent('se-1', 'pending'))
+    await tick()
+    send(conn, { kind: 'unsubscribe', sessionId: 's1' })
+    await new Promise<void>((r) => setTimeout(r, 40))
+    expect(sink.kinds('stream-events')).toHaveLength(0)
+    conn.close()
+  })
+})
+
 describe('ordered-rebase capability negotiation (spec §8.3)', () => {
   it('refuses a subscribe without orderedRebase on a rebuilt session', async () => {
     const sm = new FakeBroadcaster()
