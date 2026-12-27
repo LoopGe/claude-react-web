@@ -16,7 +16,6 @@
 import type { Options, SDKMessage, SDKUserMessage } from '../shared/sdk-shapes/index.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import { sameCwd } from './cwd-equality.js'
-import { isEmptyResultFrame } from '../shared/results.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
 import { isImageRefBlock, type ImageAttachmentRef, type ImageRefBlock } from '../shared/image-attachment.js'
@@ -47,7 +46,7 @@ import type { StoreIndexSync } from './json-file-store.js'
 import { PromptUuidStore, rewriteSeedPromptUuids, type PromptUuidEntry } from './prompt-uuid-store.js'
 import { ClientOperationStore } from './client-operation-store.js'
 import { SteeredStore, spliceSteeredIntoPage } from './steered-store.js'
-import { TurnAnchorStore, type TurnAnchorEntry } from './turn-anchor-store.js'
+import { TurnAnchorStore } from './turn-anchor-store.js'
 import { SessionOpLock } from './session-op-lock.js'
 import { ResultFrameStore } from './result-frame-store.js'
 import { SnapshotStore } from './snapshot/snapshot-store.js'
@@ -72,7 +71,9 @@ import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, s
 import { cancelGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { ringImagePayload } from './ring-metrics.js'
+import { SessionCutService } from './session-cut.js'
 import { SessionExecController } from './session-exec.js'
+import { SessionForkDiscardService, type ForkOpts } from './session-fork-discard.js'
 import { SessionTerminalService, type TerminalChannelFrame } from './session-terminal.js'
 import { SessionTaskWorkService } from './session-task-work.js'
 import { SessionSpawnOptions } from './session-spawn-options.js'
@@ -196,7 +197,6 @@ import {
 } from '../shared/team.js'
 import type { UserTurnOrigin } from '../shared/automation.js'
 import { completeAutomationTurn } from './automation-turn-events.js'
-import { copySubagentTranscripts } from './subagent-watcher.js'
 import { SessionSkillManager } from './session-manager-skills.js'
 import { pushBounded, stampReceivedAt, countQueuedUserTurns, getParentToolUseId } from './history-utils.js'
 import type { SeqMessage, TranscriptWindow } from './transcript-store.js'
@@ -209,8 +209,6 @@ import { readStderrTail, cliLogInfo } from './cli-diagnostics.js'
 import { createLogger } from './log.js'
 import type { HistoryEntry, HistoryPage } from './history-reader.js'
 import { isSafeSessionId } from './history-reader.js'
-import { jsonlPageCache } from './jsonl-cache.js'
-import { readTurnAnchorsFromDisk } from './history-reader.js'
 import { createDefaultProviders } from './providers/default-providers.js'
 import type { AgentProvider, CreateSessionOptions, ProviderCapabilities, ProviderCompactSeed, ProviderSessionHandle } from './providers/types.js'
 import { MemoryLoopHost, type SessionMemoryLoop } from './memory-providers/host-memory-loop.js'
@@ -243,7 +241,7 @@ import {
 import { ONE_M_CONTEXT_BETA } from '../shared/context-steps.js'
 import { raceWithFallback } from './with-timeout.js'
 import type { TaskOutputRead } from '../shared/task-output.js'
-import { COMMAND_PREVIEW_CAP, DELETE_LOCK_MAX_WAIT_MS, PERMANENT_DELETE_WAIT_MS } from './constants.js'
+import { DELETE_LOCK_MAX_WAIT_MS, PERMANENT_DELETE_WAIT_MS } from './constants.js'
 
 // Re-export types so existing importers continue to work.
 export {
@@ -313,30 +311,6 @@ function resolveConfiguredModel(
   return matches.length === 1 ? matches[0] : model
 }
 export { resolveConfiguredModel }
-
-/** Short preview of an assistant message for the discard-anchors listing.
- *  First text block's first ~80 chars; falls back to a tool-use label or
- *  the uuid prefix when there's no text. Tolerates any shape (the message
- *  may be absent from disk — returns a placeholder). */
-function previewAssistantMessage(msg: unknown): string {
-  if (!msg || typeof msg !== 'object') return '(reply not found on disk)'
-  const content = (msg as { message?: { content?: unknown } }).message?.content
-  if (Array.isArray(content)) {
-    for (const block of content) {
-      if (!block || typeof block !== 'object') continue
-      const b = block as { type?: string; text?: unknown; name?: unknown }
-      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
-        const t = b.text.replace(/\s+/g, ' ').trim()
-        return t.length > COMMAND_PREVIEW_CAP ? t.slice(0, COMMAND_PREVIEW_CAP) + '…' : t
-      }
-      if (b.type === 'tool_use' && typeof b.name === 'string') {
-        return `tool: ${b.name}`
-      }
-    }
-  }
-  const uuid = (msg as { uuid?: string }).uuid
-  return uuid ? uuid.slice(0, 8) : '(empty reply)'
-}
 
 /** Resolve the effective policy for a session by combining (optional)
  *  session-level override with the current global config. The result is the
@@ -520,14 +494,6 @@ type SdkModelInfo = {
   supportedEffortLevels: ReasoningEffortId[]
 }
 
-type ForkOpts = {
-  resumeSessionAt?: string
-  historySeed?: SDKMessage[]
-  inheritIdentity?: boolean
-  replacesSource?: boolean
-  forkFromLastSafe?: boolean
-}
-
 
 export class SessionManager {
   private sessions = new Map<string, Session>()
@@ -692,6 +658,10 @@ export class SessionManager {
   private readonly turn: SessionTurnController
   /** Owns `!`/`!!` shell execution and per-session exec AbortControllers. */
   private readonly exec: SessionExecController
+  /** Owns transcript cut-at-anchor seeds, anchors and discard listing. */
+  private readonly cut: SessionCutService
+  /** Owns fork/discard orchestration over transcripts, sidecars and providers. */
+  private readonly forkDiscard: SessionForkDiscardService
   constructor(opts: SessionManagerOptions & { uploadStore?: UploadStore } = {}) {
     this.historyCap = opts.historyCap ?? defaultConfig.historyCap
     this.subagentHistoryCap = opts.subagentHistoryCap ?? defaultConfig.subagentHistoryCap
@@ -974,6 +944,16 @@ export class SessionManager {
       },
     })
 
+    this.cut = new SessionCutService({
+      transcript: this.transcript,
+      turnAnchorStore: this.turnAnchorStore,
+      resultFrameStore: this.resultFrameStore,
+      providers: this.providers,
+      defaultProvider: () => this.defaultProvider,
+      getLiveSession: (id) => this.sessions.get(id),
+      getStoredMeta: (id) => this.store?.get(id),
+    })
+
     this.teamHost = new SessionTeamHostAdapter({
       stateDir: this.store.getDir(),
       deps: {
@@ -1010,8 +990,8 @@ export class SessionManager {
           ),
         assertTranscriptMutable: (id) => this.assertTranscriptMutable(id),
         assertRebuildAdmissionDurable: (id) => this.assertRebuildAdmissionDurable(id),
-        ensureAnchorsLoaded: (id) => this.ensureAnchorsLoaded(id),
-        composeCutSeed: (id, anchor, opts) => this.composeCutSeed(id, anchor, opts),
+        ensureAnchorsLoaded: (id) => this.cut.ensureAnchorsLoaded(id),
+        composeCutSeed: (id, anchor, opts) => this.cut.composeCutSeed(id, anchor, opts),
         preseedForkTranscript: (id, sourceId, opts) => this.transcript.preseedForkTranscript(id, sourceId, opts),
         markForkSpawnStarted: (id) => this.forkSeedStore.markSpawnStarted(id),
         removeForkSeed: (id) => this.forkSeedStore.remove(id),
@@ -1086,6 +1066,55 @@ export class SessionManager {
         assertRebuildAdmission: (id) => this.assertRebuildAdmission(id),
         broadcastSessionUpdate: (session) => {
           this.broadcastGlobal({ kind: 'update', session: this.info(session) })
+        },
+      },
+    })
+
+    this.forkDiscard = new SessionForkDiscardService({
+      cut: this.cut,
+      transcript: this.transcript,
+      spawnOptions: this.spawnOptions,
+      taskWork: this.taskWork,
+      snapshotStore: this.snapshotStore,
+      turnAnchorStore: this.turnAnchorStore,
+      resultFrameStore: this.resultFrameStore,
+      promptUuidStore: this.promptUuidStore,
+      clientOperationStore: this.clientOperationStore,
+      steeredStore: this.steeredStore,
+      forkSeedStore: this.forkSeedStore,
+      providers: this.providers,
+      host: {
+        runOpLock: (key, fn) => this.opLock.run(key, fn),
+        getLiveSession: (id) => this.sessions.get(id),
+        getStoredMeta: (id) => this.store?.get(id),
+        getDefaultProvider: () => this.defaultProvider,
+        assertTranscriptMutable: (id) => this.assertTranscriptMutable(id),
+        assertRebuildAdmissionDurable: (id) => this.assertRebuildAdmissionDurable(id),
+        adoptToNativeIfPossible: (meta) => this.adoptToNativeIfPossible(meta),
+        hasSdkTranscript: (meta) => this.hasSdkTranscript(meta),
+        markTranscriptMissing: (meta, caller) => this.markTranscriptMissing(meta, caller),
+        effectiveStartAsAgent: (meta, what, id) => this.effectiveStartAsAgent(meta, what, id),
+        spawnFork: (input) =>
+          this.spawn(
+            input.id,
+            input.opts,
+            undefined,
+            input.historySeed,
+            input.skillOverride,
+            input.prefs,
+            input.joinGroupOf,
+            undefined,
+            input.promptUuids,
+            input.replacesSource,
+            input.toolProfile,
+          ),
+        applyDynamicSkillOverrides: (session) => this.applyDynamicSkillOverrides(session),
+        setFastMode: (id, enabled) => this.setFastMode(id, enabled),
+        unload: (id, opts) => this.unload(id, opts),
+        deleteProviderTranscript: (providerName, id, opts) =>
+          this.deletionCoordinator.deleteProviderTranscript(providerName, id, opts),
+        removeDiscardedWorktree: async (id, worktree, cwd) => {
+          if (this.store) await removeWorktreeForSession(this.store.getDir(), id, worktree, log, cwd)
         },
       },
     })
@@ -2291,267 +2320,7 @@ export class SessionManager {
    *  found with session ID: <uuid>` from the CLI. `lastTurnAt` is our
    *  ground-truth signal (set only by the pump on a real `result`). */
   async fork(id: string, opts?: ForkOpts): Promise<SessionInfo> {
-    // Locked on the SOURCE id (see opLock): the source's meta / sidecars are
-    // what fork reads across its awaits.
-    return this.opLock.run(id, () => this.doFork(id, opts))
-  }
-
-  private async doFork(id: string, opts?: ForkOpts): Promise<SessionInfo> {
-    const live = this.sessions.get(id)
-    let meta: SessionMeta | undefined = live ? live.meta : this.store?.get(id)
-    if (!meta) throw new HttpError(404, `session ${id} not found`)
-    this.assertTranscriptMutable(id)
-    // Durable-aware (Task 5): a DORMANT source's holder is gone, so the sync
-    // flag gate would miss its durable pending payload — fork pre-seeds from
-    // the provider log and could lose the only pending copy (spec §11).
-    await this.assertRebuildAdmissionDurable(id)
-    if (!meta.lastTurnAt) {
-      throw new HttpError(
-        400,
-        `session ${id} has no completed turns yet — send at least one message and wait for the reply before forking`,
-      )
-    }
-    // resumeSessionAt (branch-from-a-point) only takes effect with
-    // forkSession (empirically verified: --resume-session-at without
-    // --fork-session is a no-op, because truncating the persisted history
-    // is destructive on a same-id resume but safe on a fork copy). fork()
-    // always sets forkSession, so passing resumeSessionAt here is honored.
-    // forkFromLastSafe (the crash-recovery "Fork from last completed turn"
-    // button) resolves the newest successful turn below, dropping a
-    // poisonous trailing turn.
-    // `forkFromLastSafe` (the crash-recovery "Fork from last completed turn"
-    // button): resolve the newest successfully-completed turn as the fork
-    // point, dropping any poisonous trailing turn. ensureAnchorsLoaded
-    // returns chronological anchors; the last entry is the newest. No anchor
-    // means no completed turn, which the lastTurnAt guard above already
-    // covers — keep the explicit error so the UI can explain why.
-    let resumeSessionAt = opts?.resumeSessionAt
-    if (!resumeSessionAt && opts?.forkFromLastSafe) {
-      const anchors = await this.ensureAnchorsLoaded(id)
-      const last = anchors[anchors.length - 1]
-      if (!last) {
-        throw new HttpError(400, `session ${id} has no completed turn to fork from`)
-      }
-      resumeSessionAt = last.assistantUuid
-    }
-    // Phase 3b: AFTER the fork refusal gates (mutable/rebuild/
-    // completed-turn), a dormant claude source adopts to native before the
-    // probe + seed read; a live source forks on its own provider. When !live,
-    // meta IS the store's SessionMeta (opLock holds the id — the re-read is
-    // the same value, typed as the persistence shape the helper takes).
-    if (!live) {
-      const stored = this.store?.get(id)
-      if (stored) meta = await this.adoptToNativeIfPossible(stored)
-    }
-    // The lastTurnAt guard above only proves we once saw a `result` in
-    // memory; it doesn't prove the SDK's transcript file is still on
-    // disk. Without this probe a missing jsonl spawns a doomed Query
-    // whose CLI subprocess errors with "No conversation found with
-    // session ID: <uuid>" — confusing for the user (the fork panel
-    // opens, then crashes a beat later). Mark the source terminated so
-    // the sidebar dims it and the user can clear it out.
-    if (!(await this.hasSdkTranscript(meta))) {
-      // Mark the persisted meta so reloads / sidebar refreshes show the
-      // session as terminated. We don't unload a live source here: the
-      // user might still want to scroll its in-memory history one more
-      // time, and the next resume attempt will re-trip this same guard.
-      const persisted: SessionMeta = this.store?.get(id) ?? {
-        id: meta.id,
-        provider: meta.provider ?? this.defaultProvider,
-        createdAt: meta.createdAt,
-        lastActivityAt: meta.lastActivityAt,
-        cwd: meta.cwd,
-        model: meta.model,
-        permissionMode: meta.permissionMode,
-        title: meta.title,
-        betas: meta.betas,
-        // SessionMeta tracks messageCount; the live Session tracks
-        // history. Use whichever applies. (`meta` is one or the other.)
-        messageCount: live ? live.runtime.transcript.history.length + live.runtime.transcript.subagentHistory.length : (meta as SessionMeta).messageCount,
-        terminated: true,
-        terminatedReason: 'transcript_missing',
-        lastTurnAt: meta.lastTurnAt,
-        gitStartSha: meta.gitStartSha,
-      }
-      this.markTranscriptMissing(persisted, 'fork')
-      throw new HttpError(
-        410,
-        `session ${id}'s SDK transcript file is missing on disk — it cannot be forked. The session has been marked terminated; delete it from the sidebar.`,
-      )
-    }
-    // `inheritIdentity`: for discard (which is an in-place truncation, not a
-    // sibling branch) keep the source's title verbatim instead of appending
-    // " (fork)" — the user expects the conversation to continue under the
-    // same name, not a renamed fork.
-    const title = opts?.inheritIdentity ? meta.title : (meta.title ? `${meta.title} (fork)` : undefined)
-    const sourceProvider = meta.provider ?? this.defaultProvider
-    const forkOpts = this.spawnOptions.base({
-      provider: sourceProvider,
-      // An isolated source forks back to the user's main repo: two sessions
-      // sharing one worktree is a clobber hazard, and forking INTO a second
-      // worktree is out of scope for v1. The user can re-check isolation on
-      // the fork's own create path.
-      cwd: meta.worktree?.mainRepoPath ?? meta.cwd,
-      model: meta.model,
-      permissionMode: meta.permissionMode,
-      title,
-      // Carry effort + thinking forward so the fork matches the source.
-      // Thinking is a spawn-time Options key, so unlike fastMode (re-applied
-      // post-spawn below) it rides the opts directly.
-      effortLevel: meta.effortLevel,
-      thinking: meta.thinking,
-      // Same for the task budget (Options.taskBudget — pure spawn-time key,
-      // no post-spawn re-apply exists).
-      taskBudget: meta.taskBudget,
-      autoCompactWindow: meta.autoCompactWindow,
-      // Same as resume: preserve `context-1m-...` etc. so the fork has the
-      // same effective window as the source. See resume() for the cast rationale.
-      betas: meta.betas,
-      hooks: meta.hooks,
-      // Same spawn-time reach as the source: a resumed / recreated / forked
-      // session keeps the user's additional working directories.
-      additionalDirectories: meta.additionalDirectories,
-      enabledPlugins: meta.enabledPlugins,
-      preset: meta.preset,
-      presetRevision: meta.presetRevision,
-      cliDebug: meta.cliDebug,
-    }) as Options & { provider?: string; enabledPlugins?: string[]; pluginSettings?: unknown; cliDebug?: boolean }
-    forkOpts.resume = id
-    forkOpts.forkSession = true
-    // Carry the start-as agent forward only while its def still exists and
-    // is enabled; otherwise the fork drops it (logged) to a normal session.
-    forkOpts.agent = this.effectiveStartAsAgent(meta, 'fork', id)
-    // When branching from a specific point (the turn-tail "Fork from here"
-    // button / crash-recovery forkFromLastSafe / explicit resumeSessionAt),
-    // truncate the fork's model history to this uuid. Only honored because
-    // forkSession is set (see method-header note). The CLIENT-visible
-    // transcript is cut separately below — the provider seed alone leaves the
-    // manager's pre-seed showing the source's full conversation.
-    forkOpts.resumeSessionAt = resumeSessionAt
-    // Carry per-session plugin settings onto the new id (fork has no
-    // existingMeta — snapshotMeta captures it from here).
-    forkOpts.pluginSettings = meta.pluginSettings
-    // Re-apply the source session's OWN MCP selection (same as resume).
-    await this.spawnOptions.applySessionMcpServers(forkOpts, meta.mcpServerNames, id)
-    // Inherit the parent's session-level skill override when the source is
-    // currently live (override is RAM-only — dormant sources have nothing to
-    // copy and the fork falls back to the global policy, same as resume).
-    // Pass it through spawn() so the new Query starts with the correct
-    // initial skills (Options.skills) and so applyDynamicSkillOverrides
-    // below can re-pin the same map at the flag layer if the parent had
-    // moved away from `inherit`.
-    const parentOverride = live?.runtime.ramOverrides.skillOverride
-    // Seq-space ordering guarantee (Task 3, review round 1): pre-seed the
-    // fork's store from the source's composition BEFORE spawn starts the
-    // fork's pump — same contract as resume()'s pre-spawn reconcile.
-    // forkSession makes the CLI copy the source transcript into the fork's
-    // own JSONL only when its subprocess starts, so a post-spawn reconcile
-    // could never see the pre-fork rows before the first live ingest.
-    // discard() passes its finalized historySeed (the kept prefix, already
-    // carrying the source's result frames and rewritten prompt uuids —
-    // composeCutSeed cuts the source's reconciled transcript, which
-    // composeTranscriptEntries built that way). A fork FROM AN ANCHOR
-    // (resumeSessionAt, including forkFromLastSafe) composes the same cut
-    // prefix here: the provider's fork seed retains only events up to the
-    // anchor, so an uncut pre-seed would make every fork's UI show the full
-    // source conversation while only the model context differed. A plain
-    // fork (no anchor) keeps composing the source's full renderable
-    // transcript, which is what the provider copy contains.
-    const forkId = randomUUID()
-    let forkHistorySeed = opts?.historySeed
-    if (!forkHistorySeed && resumeSessionAt) {
-      try {
-        forkHistorySeed = await this.composeCutSeed(id, resumeSessionAt, { live: live !== undefined })
-      } catch (err) {
-        // The provider's fork seed is the authority on cut validity (an
-        // unknown uuid throws fork-boundary there). A manager transcript
-        // that cannot place the anchor — a stale sidecar, a non-renderable
-        // frame — falls back to the full pre-seed instead of failing a fork
-        // the provider may still accept. The pre-seed is already a
-        // best-effort accelerator (preseedForkTranscript degrades on error).
-        log.warn(`[session ${id}] fork: cannot cut transcript at ${resumeSessionAt}: ${(err as Error).message}`)
-      }
-    }
-    // The task-result sidecar follows the fork like every other sidecar.
-    // Full copy (no cut-point filter — a task record is not tied to a
-    // specific message, so there is nothing to truncate at). Lives HERE —
-    // pre-spawn — rather than in discard()'s post-fork sidecar block: spawn
-    // fires hydrateTasks on the new id immediately, so a copy that lands
-    // after spawn races (and loses to) the hydrate load and the fork's
-    // tasks map stays blank. Pre-spawn the file is already there when the
-    // hydrate reads it, and a plain fork() (which never reaches discard's
-    // block) inherits too.
-    await this.taskWork.copyForFork(id, forkId)
-    const forkSeed = await this.transcript.preseedForkTranscript(forkId, id, { seed: forkHistorySeed })
-    const bridgedPromptUuids = forkSeed.promptUuids
-    // Mark spawn started BEFORE the CLI copies the source transcript into the
-    // fork's log (spec §11): from here, a missing target log can no longer be
-    // proven "never created", so recovery fails closed (source-lost) rather
-    // than falling back to the possibly-stale pre-seed snapshot.
-    await this.forkSeedStore.markSpawnStarted(forkId)
-    const forkInfo = this.spawn(
-      forkId,
-      forkOpts,
-      undefined,
-      forkSeed.historySeed,
-      parentOverride,
-      // Carry the source's pure-UI pref overrides + first-party tool pins onto
-      // the fork so a pinned header / auto-recap override survives forking.
-      // No-op when the source inherits global (all undefined) — the fork then
-      // inherits global too.
-      { showPinnedUserMessage: meta.showPinnedUserMessage, autoRecap: meta.autoRecap, transcriptDetail: meta.transcriptDetail, appToolsGit: meta.appToolsGit, firstPartyTools: meta.firstPartyTools },
-      // joinGroupOf: the source id — Y joins X's group (append semantics;
-      // X stays, since fork doesn't remove the source). The crash-recovery
-      // "Fork from last completed turn" button sets `replacesSource` so the
-      // client instead REPLACES X with Y (X is dead) — Y takes X's group
-      // slot, never overflowing the cap.
-      id,
-      undefined, // evictingSource
-      // promptUuids: seed the live fork's in-memory list with the bridged
-      // inherited mappings (round 3). onPromptEcho persists the WHOLE
-      // in-memory list with writeAtomic REPLACE semantics, so without this
-      // seed the fork's first post-fork echo would overwrite the sidecar
-      // file and wipe the bridged mappings off disk — reintroducing the
-      // restart duplication on the normal fork→send→restart flow.
-      bridgedPromptUuids,
-      opts?.replacesSource,
-      // Carry the parent's tool-surface profile so a fork doesn't silently
-      // drop a configured built-in tool set (RAM-only, like skillOverride).
-      live?.runtime.ramOverrides.toolProfile,
-    )
-    if (parentOverride && parentOverride.kind !== 'inherit') {
-      // Best-effort — the dynamic flag-layer pin matters mostly when the
-      // override switches between sets the SDK loads at boot vs. at flag
-      // time. Failures are logged but never block the fork (the user still
-      // has a working forked session; we'd rather complete the fork and
-      // tell them the override didn't replay than fail the whole call).
-      const forked = this.sessions.get(forkInfo.id)
-      if (forked) {
-        void this.applyDynamicSkillOverrides(forked).catch((err) => {
-          log.warn(`[session ${forkInfo.id}] fork: re-applying parent skillOverride failed:`, err)
-        })
-      }
-    }
-    // fastMode is runtime state re-applied via applyFlagSettings, not an
-    // Options field spawn() reads (it only carries forward from an existing
-    // persisted meta, which the fork's brand-new UUID lacks). Re-apply it on
-    // the live fork so a fast-mode session stays fast after forking — same
-    // workaround clear() uses. The crash-recovery "Fork from last completed
-    // turn" button forks a fast-mode session, so without this the fork would
-    // silently drop fast mode. Best-effort: a failure is logged and the fork
-    // still completes.
-    const sourceFastMode = live?.meta.fastMode ?? meta.fastMode
-    if (sourceFastMode) {
-      const provider = this.providers.get(sourceProvider)
-      if (provider?.capabilities?.supportsFastMode) {
-        try {
-          await this.setFastMode(forkInfo.id, true)
-        } catch (err) {
-          log.warn(`[session ${forkInfo.id}] fork: re-applying fastMode failed:`, err)
-        }
-      }
-    }
-    return forkInfo
+    return this.forkDiscard.fork(id, opts)
   }
 
   /** Discard every message AFTER a given assistant message, keeping that
@@ -2581,286 +2350,7 @@ export class SessionManager {
     fromAssistantUuid: string,
     opts?: { deleteOriginal?: boolean },
   ): Promise<SessionInfo> {
-    return this.opLock.run(id, () => this.doDiscard(id, fromAssistantUuid, opts))
-  }
-
-  private async doDiscard(
-    id: string,
-    fromAssistantUuid: string,
-    opts?: { deleteOriginal?: boolean },
-  ): Promise<SessionInfo> {
-    this.assertTranscriptMutable(id)
-    // Durable-aware (Task 5): refuse discard of a dormant source carrying a
-    // durable pending payload (the holder is gone; the sync gate would miss it).
-    await this.assertRebuildAdmissionDurable(id)
-    // 1. Validate the anchor: it must be a recorded turn anchor (a success
-    //    turn's last assistant frame). A uuid not in the sidecar is either
-    //    a non-anchor message or a turn whose anchor was never persisted —
-    //    either way, cutting there would orphan tool pairs, so refuse.
-    //    ensureAnchorsLoaded backfills from disk for sessions whose turns
-    //    predate the sidecar, so historical sessions are usable too.
-    const anchors = await this.ensureAnchorsLoaded(id)
-    const anchorIdx = anchors.findIndex((e) => e.assistantUuid === fromAssistantUuid)
-    if (anchorIdx < 0) {
-      throw new HttpError(
-        400,
-        `Cannot discard from this message — it isn't the last reply of a ` +
-        `successfully-completed turn. Pick an assistant reply to cut after.`,
-      )
-    }
-
-    // 2. Fork from the anchor. fork() probes the transcript on disk and
-    //    throws 410 (marking X terminated) if it's gone, same as resume.
-    //    resumeSessionAt is inclusive (SDK: "up to and including"), so the
-    //    anchor's whole turn is preserved and only LATER turns are dropped.
-    //    Seed Y's in-memory history ring with X's transcript up to (and
-    //    including) the anchor, so the panel shows the kept history
-    //    immediately instead of an empty "start a conversation" state.
-    //    fork()'s SDK subprocess writes Y's disk transcript async after
-    //    spawn, so we can't read Y's disk at spawn time — seed from X's
-    //    renderable transcript truncated at the anchor (composeCutSeed).
-    //    Older history beyond the seed is paged in by the client's
-    //    loadOlder() scroll-up.
-    const liveX = this.sessions.get(id)
-    const metaX = liveX ? liveX.meta : this.store?.get(id)
-    const historySeed = await this.composeCutSeed(id, fromAssistantUuid, { live: liveX !== undefined })
-    log.info(`[session ${id}] discard historySeed: ${historySeed.length} msgs`)
-    const forkInfo = await this.fork(id, { resumeSessionAt: fromAssistantUuid, historySeed, inheritIdentity: true })
-
-    // 3. Copy X's turn-anchor sidecar to Y, truncated to the cut point
-    //    (anchor inclusive). Without this, Y only has anchors for turns it
-    //    produces itself — a second discard on Y couldn't cut any earlier
-    //    than Y's first new turn, breaking the "repeatedly walk back"
-    //    contract. Entries are in completion order, so slice(0, anchorIdx+1)
-    //    keeps the anchor and everything before it.
-    const inherited = anchors.slice(0, anchorIdx + 1)
-    await this.turnAnchorStore.save(forkInfo.id, inherited)
-
-    // Copy X's result-frame sidecar to Y, truncated to the cut point. Only
-    // result frames whose assistantUuid is in the inherited anchors (i.e.
-    // the turn is at or before the cut point) are kept — later turns'
-    // result summaries are discarded along with the turns themselves.
-    const resultFrames = (await this.resultFrameStore.load(id)) ?? []
-    if (resultFrames.length > 0) {
-      const anchorUuids = new Set(inherited.map((a) => a.assistantUuid))
-      const inheritedResults = resultFrames.filter((e) => anchorUuids.has(e.assistantUuid))
-      if (inheritedResults.length > 0) {
-        await this.resultFrameStore.merge(forkInfo.id, inheritedResults)
-      }
-    }
-
-    // Copy X's subagent sidecar transcripts to Y (whole dir — agent ids are
-    // globally unique, so there is nothing to truncate). Without this, Y's
-    // own next resume finds no transcripts for the acks Y inherited from X's
-    // history and degrades every backfilled completion to 'stopped' — the
-    // turn-anchor / result-frame / snapshot sidecars all follow the fork;
-    // this one was the missing sibling. Best-effort (see the helper).
-    if (metaX?.cwd) {
-      await copySubagentTranscripts(metaX.cwd, id, forkInfo.id)
-    }
-
-    // Copy X's snapshot sidecar to Y, truncated to the cut point. Mirrors
-    // the turn-anchor + result-frame copy logic above:
-    //   - keepPatchMessageIds: the inherited anchor assistant uuids (only
-    //     patches for turns at/before the cut survive, so a rewind-to-
-    //     anchor on Y doesn't reference patches for dropped turns).
-    //   - keepMessageIds: the user-message uuids at/before the cut, taken
-    //     from the seed (which carries the rewritten server uuids — the
-    //     client's uuid-anchored snapshots key on those).
-    {
-      const keepPatchIds = new Set(inherited.map((a) => a.assistantUuid))
-      const keepMessageIds = new Set<string>()
-      for (const m of historySeed) {
-        if ((m as { type?: string }).type === 'user') {
-          const u = (m as { uuid?: string }).uuid
-          if (typeof u === 'string') keepMessageIds.add(u)
-        }
-      }
-      await this.snapshotStore.copyForFork(id, forkInfo.id, keepMessageIds, keepPatchIds)
-    }
-
-    // 4. Unload X. removeFromStore drops it from the sidebar (clear-style
-    //    X→Y swap). deleteOriginal additionally unlinks X's transcript: we
-    //    pass `terminated: true` so unload AWAITS the pump (the CLI
-    //    subprocess exits, releasing the file handle) before we unlink —
-    //    otherwise Windows EPERM/EBUSY on a still-locked jsonl.
-    if (opts?.deleteOriginal) {
-      await this.unload(id, { terminated: true, reason: 'discarded', removeFromStore: true, awaitDestroy: true })
-      const providerName = metaX?.provider ?? this.defaultProvider
-      const deletesViaProvider = Boolean(this.providers.get(providerName).deleteTranscript)
-      await this.deletionCoordinator.deleteProviderTranscript(providerName, id, { single: true })
-      if (!deletesViaProvider) jsonlPageCache.invalidate(id)
-      // The transcript is gone — its seq sidecar must go too (a stale
-      // sidecar surviving the jsonl would rehydrate seqs for messages
-      // that no longer exist).
-      await this.transcript.removeTranscriptState(id)
-      // Await the sidecar removals (not fire-and-forget): callers — the REST
-      // route and tests — read them immediately after discard returns, so a
-      // pending remove races the read (observed as a flaky "sidecar gone"
-      // assertion under full-suite load).
-      await this.turnAnchorStore.remove(id)
-      await this.resultFrameStore.remove(id)
-      await this.taskWork.remove(id)
-      await this.snapshotStore.remove(id)
-      await this.promptUuidStore.remove(id)
-      await this.clientOperationStore.remove(id)
-      await this.steeredStore.remove(id)
-      await this.transcript.removeResetJournal(id)
-      await this.forkSeedStore.remove(id)
-    } else {
-      await this.unload(id, { removeFromStore: true })
-    }
-
-    // Worktree teardown for the discarded session. Y (the fork) landed in the
-    // main repo per the fork ruling, so X's worktree is ownerless — and
-    // unload() never runs delete()'s cleanup, so without this the worktree
-    // dir + git registration leak forever. Best-effort: the helper never
-    // throws (branch kept, dir removed).
-    if (metaX?.worktree && this.store) {
-      await removeWorktreeForSession(this.store.getDir(), id, metaX.worktree, log, metaX.cwd)
-    }
-
-    log.info(
-      `[session ${id}] discarded ${anchors.length - anchorIdx - 1} turn(s) after anchor ` +
-      `${fromAssistantUuid.slice(0, 8)} → forked to ${forkInfo.id}` +
-      (opts?.deleteOriginal ? ' (original transcript deleted)' : ' (original kept on disk)'),
-    )
-    return forkInfo
-  }
-
-  /** Compose a cut-at-anchor seed: X's durable renderable transcript (the
-   *  same set the seq window serves the UI) up to and including the
-   *  cut-point message, plus that turn's own result frame. Shared by
-   *  discard() (an in-place truncation) and fork-from-anchor (the turn-tail
-   *  "Fork from here" / crash-recovery fork, which keep X). One source, one
-   *  truncation — the old ring-then-disk dual path could only ever seed a
-   *  ring/page WINDOW (the oldest kept messages silently vanished from Y's
-   *  panel) and, when the anchor sat outside that window, seeded the
-   *  UNTRUNCATED tail instead (showing the very turns the user discarded).
-   *
-   *  The seq store is un-capped and already holds result frames (the SDK
-   *  never persists them to disk; `resultFrameStore` re-merges them on a
-   *  rebuild) and steered prompts (seq-assigned at dispatch). Subagent inner
-   *  frames never enter it — the shared isRenderableSdkMessage gate rejects
-   *  `parent_tool_use_id != null` — so they are not carried into Y, matching
-   *  what a restart of X renders.
-   *
-   *  Throws when the cut point is not in the transcript: the anchor sidecar
-   *  lists it as a legal cut, but there is nothing to cut — seeding anything
-   *  else would show the wrong history.
-   */
-  private async composeCutSeed(
-    id: string,
-    fromAssistantUuid: string,
-    opts: { live: boolean },
-  ): Promise<SDKMessage[]> {
-    const t = await this.transcript.ensureTranscriptReconciled(id)
-    const anchorSeq = t.store.seqOf(fromAssistantUuid)
-    if (anchorSeq === undefined) {
-      throw new HttpError(400, `Cannot cut the session from this message — it is not in the session transcript.`)
-    }
-    // The cut turn's own result frame lands AFTER its last assistant message
-    // in the stream, so a cut at the anchor alone drops it — while Y's
-    // result-frame sidecar copy below keeps it. On Y's restart the compose
-    // would then re-insert it and backfillFromEntries would append it at the
-    // tail (out of order). Append it BY IDENTITY (the sidecar's
-    // assistantUuid → resultUuid link, the same one mergeResultFrames uses to
-    // position it) rather than widening the cut through its seq: a queued
-    // user prompt can be recorded between the anchor and its result
-    // (send() records the prompt synchronously; the pump records the result
-    // when it arrives), and a seq-wide cut would pull that prompt — a message
-    // from the discarded future — into Y.
-    const win = t.store.window(anchorSeq + 1, anchorSeq + 1)
-    let seed = win.messages.map((m) => m.msg as SDKMessage)
-    // Mirror mergeResultFrames' selection: LAST non-empty entry wins. A
-    // pre-fix placeholder record can sit AHEAD of the real one for the same
-    // assistantUuid (session 07790d71), and a later turn that produced no
-    // assistant output keys its result to the previous turn's assistant —
-    // first-wins would take the wrong frame and diverge from the restart
-    // rebuild (whose loser then tail-appends out of order).
-    const frames = await this.resultFrameStore.load(id)
-    let anchorResult: { resultUuid: string; result?: SDKMessage } | undefined
-    for (const e of frames ?? []) {
-      if (e.assistantUuid !== fromAssistantUuid) continue
-      if (!e.result || isEmptyResultFrame(e.result as { type?: string })) continue
-      anchorResult = e
-    }
-    const resultSeq = anchorResult ? t.store.seqOf(anchorResult.resultUuid) : undefined
-    // An evicted result is a retracted frame: drop it (window() would have
-    // dropped it too) rather than resurrect it from the sidecar copy.
-    const resultEvicted = resultSeq != null && t.store.isEvicted(resultSeq)
-    // Already visible in the window? (A result at a covered seq is only in the
-    // window when it is NOT a tombstone — window() filters those.)
-    const resultInWindow = resultSeq != null && resultSeq <= anchorSeq && !resultEvicted
-    if (!resultInWindow && !resultEvicted) {
-      if (resultSeq != null && resultSeq > anchorSeq) {
-        // Walk the (anchor, result] span instead of appending the result alone:
-        // it can hold other DURABLE frames that belong to the kept history —
-        // most importantly a task_notification whose launch ack is already in
-        // the window, whose loss strands the subagent card as 'running' on Y
-        // (and a live discard never re-synthesizes it). User frames in the span
-        // are dropped: a prompt recorded there was queued while this turn was
-        // closing and belongs to the discarded future.
-        for (let s = anchorSeq + 1; s <= resultSeq; s++) {
-          const entry = t.store.messageAt(s)
-          if (!entry || t.store.isEvicted(s)) continue
-          const msg = entry.msg as SDKMessage
-          if ((msg as { type?: string }).type === 'user') continue
-          seed = [...seed, msg]
-        }
-      } else if (anchorResult?.result) {
-        // The sidecar has the frame but the store does not — take it from the
-        // sidecar so the kept turn still closes, and Y's copied sidecar can't
-        // re-insert it at the tail.
-        seed = [...seed, anchorResult.result]
-      }
-    }
-    // Same completion backfill resume() does, so a discard of a DORMANT
-    // session heals its stranded background subagents too. The sidecar
-    // transcripts live under X (the session that ran the agents) — pass
-    // X's id, not the fork's. Gated on dormant: when X's subprocess is
-    // still alive, an un-notified ack means the agent may be IN FLIGHT —
-    // synthesizing 'stopped' would mark live work dead in the fork, a lie
-    // the fork can never retract (the real completion lands in X's world
-    // only). A dormant X's subprocess is provably gone: every agent it
-    // launched is terminal-or-dead, so 'stopped' is honest there.
-    if (!opts.live) {
-      const meta = this.sessions.get(id)?.meta ?? this.store?.get(id)
-      const extra = await backfillSubagentCompletions(seed, { cwd: meta?.cwd, sessionId: id })
-      if (extra.length > 0) {
-        log.info(
-          `[session ${id}] backfilled ${extra.length} background-subagent completion(s) ` +
-          `missing from the discard seed (from sidecar transcripts)`,
-        )
-        seed = [...seed, ...extra]
-      }
-    }
-    return seed
-  }
-
-  /** Load the turn-anchor sidecar, backfilling from the on-disk transcript
-   *  when it's empty. The sidecar is only populated by the pump on NEW
-   *  success results, so a session whose turns completed before the feature
-   *  shipped has an empty sidecar despite hundreds of completed turns on
-   *  disk. This reads the transcript, derives each success turn's last
-   *  assistant frame (stop_reason !== 'tool_use', no error), and seeds the
-   *  sidecar so subsequent calls read it directly. Returns the (now-loaded)
-   *  anchors in chronological order. */
-  private async ensureAnchorsLoaded(id: string): Promise<TurnAnchorEntry[]> {
-    const existing = (await this.turnAnchorStore.load(id)) ?? []
-    if (existing.length > 0) return existing
-    // Empty sidecar — backfill from disk. readTurnAnchorsFromDisk returns
-    // success-turn last-frames; if the transcript is also empty/missing
-    // (no completed turns yet), this returns [] and we skip the write (a
-    // concurrent turn could still append later). Use `merge` (not `save`)
-    // so a pump append that landed between our load and write is preserved
-    // rather than clobbered.
-    const backfilled = await readTurnAnchorsFromDisk(id)
-    if (backfilled.length > 0) {
-      await this.turnAnchorStore.merge(id, backfilled)
-      log.info(`[session ${id}] backfilled ${backfilled.length} turn anchor(s) from disk`)
-    }
-    return backfilled
+    return this.forkDiscard.discard(id, fromAssistantUuid, opts)
   }
 
   /** List the legal "discard from here" cut points for a session — each
@@ -2874,36 +2364,7 @@ export class SessionManager {
   async listDiscardAnchors(id: string): Promise<{
     anchors: Array<{ uuid: string; completedAt: number; preview: string }>
   }> {
-    const anchors = await this.ensureAnchorsLoaded(id)
-    if (anchors.length === 0) return { anchors: [] }
-
-    // Build a uuid → message map from the on-disk transcript so we can
-    // attach a preview without a second pass. readHistoryEntries returns
-    // every renderable message in chronological order.
-    const live = this.sessions.get(id)
-    const meta = live ? live.meta : this.store?.get(id)
-    const providerName = (live?.meta.provider ?? meta?.provider ?? this.defaultProvider)
-    const provider = this.providers.get(providerName)
-    const uuidToMessage = new Map<string, unknown>()
-    if (provider?.readHistoryEntries) {
-      try {
-        const entries = await provider.readHistoryEntries(id)
-        for (const entry of entries) {
-          const uuid = (entry.message as { uuid?: string }).uuid
-          if (typeof uuid === 'string') uuidToMessage.set(uuid, entry.message)
-        }
-      } catch (err) {
-        log.warn(`[session ${id}] listDiscardAnchors: history read failed:`, err)
-      }
-    }
-
-    return {
-      anchors: anchors.map((a) => ({
-        uuid: a.assistantUuid,
-        completedAt: a.completedAt,
-        preview: previewAssistantMessage(uuidToMessage.get(a.assistantUuid)),
-      })),
-    }
+    return this.cut.listDiscardAnchors(id)
   }
 
   /** Fire-and-forget capture of git anchors at session spawn: the

@@ -268,6 +268,22 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `execInSession`/`abortExec` public facades; rebuild/quiesce blockers and
   unload call `exec.isRunning`/`exec.abortFor`. Tests use `execOf(sm)` from
   `server/__test-utils__/session.ts`; no wire or persistence format changed.
+- **Cut seeds, fork and discard live in `SessionCutService` +
+  `SessionForkDiscardService`.** `server/session-cut.ts` owns reconciled
+  cut-at-anchor seed composition (anchor result-frame identity append, durable
+  span frames, dormant subagent completion backfill), turn-anchor loading/
+  backfill, discard-anchor listing/previews and the shared result-frame
+  helpers. `server/session-fork-discard.ts` owns `fork`/`discard` under the
+  source op lock: readiness gates, provider fork options/MCP/skill/fastMode
+  replay, pre-spawn task sidecar copy, transcript fork seed/start marker,
+  turn-anchor/result-frame/subagent/snapshot sidecar inheritance and truncation,
+  `deleteOriginal` cleanup and worktree removal. Host operations enter through
+  explicit callbacks (`spawnFork`, `unload`, transcript deletion, worktree
+  removal, admission/transcript probes); `SessionManager` keeps the public
+  `fork`/`discard`/`listDiscardAnchors` facades and `teamHost` cut callbacks.
+  `session-cut.test.ts` covers preview/listing/refusal; `createSideChat` is
+  absent on current main. No wire, sidecar, journal or persistence format
+  changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -453,6 +469,11 @@ also aligns the property name with the bucket it now lives in.
   owning `!`/`!!` shell execution, per-session abort controllers, synthetic
   bash frames and local/shared dispatch; manager keeps the public facade and
   delegates rebuild/quiesce checks and unload cancellation.
+- `server/session-cut.ts` / `server/session-cut.test.ts`: `SessionCutService`
+  owning cut-at-anchor seed composition, anchor sidecar backfill and discard
+  anchor previews; `server/session-fork-discard.ts`: `SessionForkDiscardService`
+  owning fork/discard orchestration, sidecar inheritance/cleanup and provider
+  spawn callbacks; manager keeps the public fork/discard/list facades.
 
 ## Consequences
 
@@ -532,6 +553,10 @@ Given up / known edges:
   `server/__test-utils__/session.ts`.
 - In-flight `!`/`!!` abort state belongs in `SessionExecController`, not
   `Session.runtime.misc`; tests simulating an active exec use `execOf(sm)`.
+- Fork/discard orchestration and cut-seed projection belong in
+  `SessionForkDiscardService` / `SessionCutService`; new fork/discard features
+  extend their explicit deps rather than growing `SessionManager`. Sidecar
+  formats and cut semantics stay in `session-cut.ts` as the single source.
 
 ## Testing
 

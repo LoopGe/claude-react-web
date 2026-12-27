@@ -69,6 +69,14 @@ describe('session coordinator module boundaries', () => {
     expect(exec).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
 
+  it('keeps cut/fork-discard services independent of the manager and pump loop', () => {
+    for (const file of ['session-cut.ts', 'session-fork-discard.ts']) {
+      const source = sourceOf(file)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+    }
+  })
+
   it('keeps team collaborators and the host adapter independent of the manager and pump loop', () => {
     const teamFiles = [
       'team-core.ts',
