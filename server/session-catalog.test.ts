@@ -38,6 +38,7 @@ function catalogWith(opts: {
     } as never),
     mcpStore: () => undefined,
     defaultProvider: () => 'native',
+    readProviderHistoryPage: async () => ({ messages: [], totalCount: 0, startIndex: 0, hasMore: false }),
     liveSessions: () => liveMap.values(),
     getLiveSession: (id) => liveMap.get(id),
     hasLiveSession: (id) => liveMap.has(id),

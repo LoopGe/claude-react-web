@@ -226,6 +226,7 @@ const waitFor = async (cond: () => boolean | Promise<boolean>, timeoutMs = 2_000
 
 // Import AFTER vi.mock so the SessionManager picks up the mocked SDK.
 import { SessionManager, resolveConfiguredModel, backfillSubagentCompletions, mergeResultFrames, projectSeedImageRefs, sidecarImageContentByUuid } from './session-manager.js'
+import { SessionCatalogService } from './session-catalog.js'
 import { FILE_REFERENCE_GUIDANCE } from './file-reference-guidance.js'
 import { ensureWorktreeForResume } from './session-worktree.js'
 import type { Session } from './session-types.js'
@@ -14064,14 +14065,14 @@ describe('SessionManager', () => {
     function managerWithHistory(messages: Array<Record<string, unknown>>): SessionManager {
       const info = { id: 's-search', title: 'Search', cwd: TEST_CWD, provider: 'test', lastTurnAt: 10, lastActivityAt: 10 }
       const provider = { readHistoryEntries: async () => messages.map((message, index) => ({ index, message })) }
-      return {
-        list: () => [info],
-        sessions: new Map(),
-        store: undefined,
+      const catalog = new SessionCatalogService({
         providers: new Map([['test', provider]]),
-        defaultProvider: 'test',
-        searchMessages: SessionManager.prototype.searchMessages,
-      } as unknown as SessionManager
+        defaultProvider: () => 'test',
+        store: () => undefined,
+        getLiveSession: () => undefined,
+      } as never)
+      ;(catalog as unknown as { list(): unknown[] }).list = () => [info]
+      return catalog as unknown as SessionManager
     }
 
     it('finds attachment names without cross-segment phrases or handle internals', async () => {
@@ -14101,19 +14102,19 @@ describe('SessionManager', () => {
       const provider = (message: Record<string, unknown>) => ({
         readHistoryEntries: async () => [{ index: 0, message }],
       })
-      const sm = {
-        list: () => [older, newer],
-        sessions: new Map(),
-        store: undefined,
+      const catalog = new SessionCatalogService({
         providers: new Map([
           ['text', provider({ type: 'user', uuid: 'older-text', parent_tool_use_id: null, message: { role: 'user', content: 'report' } })],
           ['file', provider({ type: 'user', uuid: 'newer-file', parent_tool_use_id: null, message: { role: 'user', content: [
             { type: 'file', attachment: { id: 'upload-1', name: 'report.pdf', size: 42, digest: 'a'.repeat(64) } },
           ] } })],
         ]),
-        defaultProvider: 'test',
-        searchMessages: SessionManager.prototype.searchMessages,
-      } as unknown as SessionManager
+        defaultProvider: () => 'test',
+        store: () => undefined,
+        getLiveSession: () => undefined,
+      } as never)
+      ;(catalog as unknown as { list(): unknown[] }).list = () => [older, newer]
+      const sm = catalog as unknown as SessionManager
 
       const hits = await sm.searchMessages('report', { limit: 1 })
 

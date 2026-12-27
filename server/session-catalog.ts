@@ -144,6 +144,11 @@ export interface SessionCatalogDeps {
   store: () => SessionStore | undefined
   mcpStore: () => McpConfigStore | undefined
   defaultProvider: () => string
+  readProviderHistoryPage: (
+    providerName: string,
+    id: string,
+    opts: { before?: number; beforeUuid?: string; limit: number },
+  ) => Promise<HistoryPage>
   liveSessions: () => Iterable<Session>
   getLiveSession: (id: string) => Session | undefined
   hasLiveSession: (id: string) => boolean
@@ -420,7 +425,7 @@ export class SessionCatalogService {
     if (!live && !meta) {
       throw new HttpError(404, 'session not found')
     }
-    let page = await this.readProviderHistoryPage(live?.meta.provider ?? meta?.provider ?? this.deps.defaultProvider(), id, opts)
+    let page = await this.deps.readProviderHistoryPage(live?.meta.provider ?? meta?.provider ?? this.deps.defaultProvider(), id, opts)
     // Mid-run steering 回放拼接（spec §8.2）：steered 消息不在 CLI JSONL 里
     // （additionalContext 落盘为不可渲染的 attachment），sidecar 是它唯一的
     // 磁盘回放来源——按 steeredAt 时间戳拼进页面。splice 自带去重规则

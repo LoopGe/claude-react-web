@@ -83,6 +83,12 @@ describe('session coordinator module boundaries', () => {
     expect(catalog).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
 
+  it('keeps the lifecycle coordinator independent of the manager and pump loop', () => {
+    const lifecycle = sourceOf('session-lifecycle.ts')
+    expect(lifecycle).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(lifecycle).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
   it('keeps team collaborators and the host adapter independent of the manager and pump loop', () => {
     const teamFiles = [
       'team-core.ts',
