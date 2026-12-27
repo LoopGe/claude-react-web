@@ -128,7 +128,7 @@ describe('SessionSpawnOptions', () => {
       title: 'T',
       additionalDirectories: undefined,
     })
-    expect(JSON.stringify(resumeOpts.systemPrompt)).toContain(FILE_REFERENCE_GUIDANCE)
+    expect((resumeOpts.systemPrompt as { append?: string }).append).toBe(FILE_REFERENCE_GUIDANCE)
     expect(resumeOpts.canUseTool).toBe(canUseTool)
     expect(mergeMcpServersAsync).toHaveBeenCalledWith(['docs'])
     expect(resumeOpts.mcpServers).toEqual({ docs: { type: 'stdio', command: 'docs' } })
