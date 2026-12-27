@@ -3,6 +3,7 @@
 import { createSessionRuntime, type Session } from '../session-types.js'
 import type { SessionMeta, SessionMetaLive } from '../session-meta.js'
 import type { SessionManager } from '../session-manager.js'
+import { SessionExecController } from '../session-exec.js'
 import type { TeamService } from '../team-service.js'
 import type { TeamToolPort } from '../providers/team-port.js'
 import type { ProviderSessionHandle } from '../providers/types.js'
@@ -257,4 +258,21 @@ export function teamServiceOf(sm: SessionManager): TeamService {
 /** Narrow access to SessionManager's team tool port (tests only). */
 export function teamToolPortOf(sm: SessionManager): TeamToolPort {
   return teamHostOf(sm).toolPort
+}
+
+/** Test-side view of the private exec controller behind the manager facade. */
+export interface ExecTestView {
+  park(session: Session): void
+  clear(session: Session): void
+  isRunning(session: Session): boolean
+}
+
+/** Narrow access to SessionManager's exec controller (tests only). */
+export function execOf(sm: SessionManager): ExecTestView {
+  const exec = (sm as unknown as { exec: SessionExecController }).exec
+  return {
+    park: (session) => { exec.parkForTest(session) },
+    clear: (session) => { exec.clearForTest(session) },
+    isRunning: (session) => exec.isRunning(session),
+  }
 }

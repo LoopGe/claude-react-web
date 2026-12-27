@@ -72,7 +72,7 @@ import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, s
 import { cancelGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { ringImagePayload } from './ring-metrics.js'
-import { execCommand, escapeXml } from './exec.js'
+import { SessionExecController } from './session-exec.js'
 import { SessionTerminalService, type TerminalChannelFrame } from './session-terminal.js'
 import { SessionTaskWorkService } from './session-task-work.js'
 import { SessionSpawnOptions } from './session-spawn-options.js'
@@ -690,6 +690,8 @@ export class SessionManager {
   private readonly usageCompaction: SessionUsageCompactionCoordinator
   /** Per-session live-turn/input state and turn-event orchestration. */
   private readonly turn: SessionTurnController
+  /** Owns `!`/`!!` shell execution and per-session exec AbortControllers. */
+  private readonly exec: SessionExecController
   constructor(opts: SessionManagerOptions & { uploadStore?: UploadStore } = {}) {
     this.historyCap = opts.historyCap ?? defaultConfig.historyCap
     this.subagentHistoryCap = opts.subagentHistoryCap ?? defaultConfig.subagentHistoryCap
@@ -1072,6 +1074,19 @@ export class SessionManager {
         onTeamNonSettleIdle: (id, stopSuppressed) =>
           this.teamHost.handleNonSettleIdle(id, stopSuppressed),
         onTeamIdle: (id) => this.teamHost.notifyTeamSessionIdle(id),
+      },
+    })
+
+    this.exec = new SessionExecController({
+      turn: this.turn,
+      host: {
+        getSession: (id) => this.sessions.get(id),
+        requireRunnable: (id) => this.requireRunnable(id),
+        assertTranscriptMutable: (id) => this.assertTranscriptMutable(id),
+        assertRebuildAdmission: (id) => this.assertRebuildAdmission(id),
+        broadcastSessionUpdate: (session) => {
+          this.broadcastGlobal({ kind: 'update', session: this.info(session) })
+        },
       },
     })
 
@@ -3412,81 +3427,7 @@ export class SessionManager {
     truncated: boolean
     message: SDKUserMessage
   }> {
-    const s = this.requireRunnable(id)
-    this.assertTranscriptMutable(id)
-    // Rebuild-admission fence (Task 5 carried ruling): a `!`/`!!` exec injects a
-    // synthetic user frame into the transcript (and `!!` dispatches a turn), so
-    // a new exec must not start while a rebuild-pending operation awaits its
-    // committed generation. An exec already in flight when admission closed is
-    // accepted work — quiesceEligible blocks on it until it settles.
-    this.assertRebuildAdmission(id)
-    const cwd = s.meta.cwd
-    if (!cwd) throw new HttpError(400, 'session has no cwd — cannot run a shell command')
-    const share = opts.share ?? false
-    log.info(`[session ${id}] exec${share ? ' (shared)' : ' (local)'}: ${command.slice(0, 120)}`)
-    // Park an AbortController on the session so the /exec/abort route can
-    // SIGKILL the child mid-run (the "stop" button on the bash card). Cleared
-    // in the finally below. `!` is serial so at most one exec is in flight.
-    const controller = new AbortController()
-    s.runtime.misc.execAbort = controller
-    let result
-    try {
-      result = await execCommand(cwd, command, {
-        onProgress: opts.onProgress,
-        signal: controller.signal,
-      })
-    } finally {
-      if (s.runtime.misc.execAbort === controller) s.runtime.misc.execAbort = undefined
-    }
-    // Build the synthetic user message with <bash-*> tags (mirrors Claude
-    // Code's format). <bash-exit> lets the renderer show a status badge
-    // without a separate WS channel.
-    const exitTag = `<bash-exit code="${result.exitCode ?? -1}"${result.interrupted ? ' interrupted="true"' : ''}${result.truncated ? ' truncated="true"' : ''} />`
-    const text =
-      `<bash-input>${escapeXml(command)}</bash-input>\n` +
-      `${exitTag}\n` +
-      `<bash-stdout>${escapeXml(result.stdout)}</bash-stdout>` +
-      (result.stderr ? `\n<bash-stderr>${escapeXml(result.stderr)}</bash-stderr>` : '')
-    const userMsg: SDKUserMessage = {
-      type: 'user',
-      message: { role: 'user', content: text },
-      parent_tool_use_id: null,
-      uuid: randomUUID(),
-      session_id: s.meta.id,
-    }
-    if (share) {
-      // `!!` — inject into the SDK transcript so the model sees the output.
-      // This triggers a model turn (intentional — the user asked to share).
-      this.turn.dispatchUserMessage(s, userMsg)
-    } else {
-      // `!` — local only: record in our history ring + broadcast to live
-      // subscribers, but NEVER push into the SDK input queue. The model
-      // never sees this command; zero spurious turns.
-      // Capture BEFORE pushToSession: requireRunnable permits exec mid-turn,
-      // and an unconditional reset would wipe a genuinely in-flight SDK
-      // turn's working state (WorkingBubble vanishes, phase-gated routes
-      // open, health check stops watching the session).
-      const wasMidTurn = s.runtime.turn.pendingTurns > 0 || s.runtime.turn.turnActive === true
-      this.turn.pushToSession(s, userMsg)
-      // pushToSession marks the session mid-turn (pendingTurns=1, workingSince)
-      // expecting an SDK `result` to clear it — but the local path triggers no
-      // SDK turn, so no result ever arrives. Reset immediately: a local `!`
-      // command is done the moment its output is broadcast, and leaving
-      // working=true would stick the UI (WorkingBubble, header dot) forever
-      // and trip the stuck-session health check after the idle timeout. When
-      // a real turn was already in flight, leave its state alone — its
-      // result stays the authority (and the session SHOULD read working).
-      if (!wasMidTurn) {
-        s.runtime.turn.pendingTurns = 0
-        s.runtime.turn.workingSince = undefined
-        s.runtime.turn.turnActive = false
-        completeAutomationTurn(s, 'interrupted', {
-          error: 'Local command cleared the automation turn state',
-        })
-        this.broadcastGlobal({ kind: 'update', session: this.info(s) })
-      }
-    }
-    return { ...result, message: userMsg }
+    return this.exec.execInSession(id, command, opts)
   }
 
   /** Force-stop the current in-flight `!`/`!!` command (SIGKILL the child),
@@ -3497,8 +3438,7 @@ export class SessionManager {
    *  interrupted result as a <bash-exit interrupted="true"> message, so the
    *  client needs no special handling. */
   abortExec(id: string): void {
-    const s = this.sessions.get(id)
-    s?.runtime.misc.execAbort?.abort()
+    this.exec.abortExec(id)
   }
 
   // --- embedded terminal facade ---------------------------------------------
@@ -6289,7 +6229,7 @@ export class SessionManager {
       s.runtime.turn.clearing || s.runtime.compaction.handoffAbort
       || s.runtime.turn.pendingTurns > 0 || s.runtime.turn.turnActive === true
       || this.turn.hasInFlightSend(s)
-      || s.runtime.misc.execAbort !== undefined
+      || this.exec.isRunning(s)
     ) blockers.push('turn')
     if (this.taskWork.backgroundWorkCount(s) > 0) blockers.push('background-task')
     if (this.pluginInvocationProbe?.(s.meta.id) === true) blockers.push('plugin-invocation')
@@ -6361,10 +6301,10 @@ export class SessionManager {
       log.warn(`[session ${id}] discarding queued team deliveries failed: ${(err as Error).message ?? err}`)
     })
     // Abort any in-flight `!`/`!!` exec so its child process doesn't outlive
-    // the session. execInSession's finally still clears execAbort, but this
-    // fires the SIGKILL promptly rather than letting the orphan run to its
-    // timeout / natural completion.
-    s.runtime.misc.execAbort?.abort()
+    // the session. execInSession's finally still clears the controller, but
+    // this fires the SIGKILL promptly rather than letting the orphan run to
+    // its timeout / natural completion.
+    this.exec.abortFor(s)
     // Embedded terminal: same lifecycle bound — kill the shell tree, but
     // KEEP the persisted screen (unload is reversible; a later create
     // restores it). Delete removes the file separately (deleteLocked).
@@ -7249,7 +7189,7 @@ export class SessionManager {
     // that injects a transcript frame on completion — quiescing over it would
     // race its injection against teardown. Wait for it to settle (its completion
     // dispatches a turn whose terminal re-evaluates the scheduler).
-    if (s.runtime.misc.execAbort !== undefined) return false
+    if (this.exec.isRunning(s)) return false
     // Broker-blocked (pending permission/elicitation/dialog) is ELIGIBLE — the
     // rebuild settles it first. Deliberately not checked here.
     return true

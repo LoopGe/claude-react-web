@@ -12,7 +12,7 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { deletionOf, deletionCoordinatorOf, liveSessionOf, liveSessionsOf, liveSessionMaybeOf, spawnOptionsOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
+import { deletionOf, deletionCoordinatorOf, execOf, liveSessionOf, liveSessionsOf, liveSessionMaybeOf, spawnOptionsOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
@@ -12553,9 +12553,9 @@ describe('SessionManager', () => {
       await expect(sm.execInSession(info.id, 'echo hi', { share: true })).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
       // An in-flight exec is executing work — quiesceEligible must wait for it.
       const s = live(info.id)
-      s.runtime.misc.execAbort = new AbortController()
+      execOf(sm).park(s)
       expect(sm.quiesceEligible(s)).toBe(false)
-      s.runtime.misc.execAbort = undefined
+      execOf(sm).clear(s)
       expect(sm.quiesceEligible(s)).toBe(true)
     })
   })

@@ -260,6 +260,14 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `teamServiceOf(sm)` / `teamToolPortOf(sm)` from
   `server/__test-utils__/session.ts`. No team wire behavior or persistence
   format changed.
+- **Local shell exec state lives in `SessionExecController`.** `server/session-exec.ts`
+  owns `!`/`!!` execution, the per-live-`Session` `WeakMap<Session, AbortController>`
+  (removed from `SessionMiscState`), synthetic `<bash-*>` message assembly,
+  local-ring vs shared-SDK dispatch through `SessionTurnController`, and
+  unload/abort child-process cancellation. `SessionManager` keeps
+  `execInSession`/`abortExec` public facades; rebuild/quiesce blockers and
+  unload call `exec.isRunning`/`exec.abortFor`. Tests use `execOf(sm)` from
+  `server/__test-utils__/session.ts`; no wire or persistence format changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -441,6 +449,10 @@ also aligns the property name with the bucket it now lives in.
   spawn/config/worktree/migration host operations and stop-suppression state;
   `SessionManager` keeps public team facade stubs and passes host callbacks
   through `SessionTeamHostDeps`.
+- `server/session-exec.ts` / `server/session-exec.test.ts`: `SessionExecController`
+  owning `!`/`!!` shell execution, per-session abort controllers, synthetic
+  bash frames and local/shared dispatch; manager keeps the public facade and
+  delegates rebuild/quiesce checks and unload cancellation.
 
 ## Consequences
 
@@ -518,6 +530,8 @@ Given up / known edges:
   needing private collaborator state use `__test-utils__/team.ts` or
   `teamServiceOf(sm)` / `teamToolPortOf(sm)` from
   `server/__test-utils__/session.ts`.
+- In-flight `!`/`!!` abort state belongs in `SessionExecController`, not
+  `Session.runtime.misc`; tests simulating an active exec use `execOf(sm)`.
 
 ## Testing
 

@@ -63,6 +63,12 @@ describe('session coordinator module boundaries', () => {
     expect(taskWork).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
 
+  it('keeps the exec controller independent of the manager and pump loop', () => {
+    const exec = sourceOf('session-exec.ts')
+    expect(exec).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(exec).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
   it('keeps team collaborators and the host adapter independent of the manager and pump loop', () => {
     const teamFiles = [
       'team-core.ts',
