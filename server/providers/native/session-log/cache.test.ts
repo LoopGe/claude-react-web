@@ -26,6 +26,28 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }
       return actual.readFile(path)
     }) as typeof actual.readFile,
+    open: (async (path: Parameters<typeof actual.open>[0], flags?: unknown, mode?: unknown) => {
+      const target = deferredRead.target
+      if (target && target.path === path && flags === 'r') {
+        deferredRead.target = null
+        return {
+          async stat() {
+            return { size: target.bytes.length, mtimeMs: 12345 }
+          },
+          async read(buffer: Buffer, offset: number, length: number, position: number) {
+            target.started()
+            await new Promise<void>((resolve) => {
+              deferredRead.release = resolve
+            })
+            const chunk = target.bytes.subarray(position, position + length)
+            chunk.copy(buffer, offset)
+            return { bytesRead: chunk.length, buffer }
+          },
+          async close() {},
+        }
+      }
+      return actual.open(path, flags as never, mode as never)
+    }) as typeof actual.open,
   }
 })
 
@@ -134,6 +156,70 @@ describe('native history cache skill instructions', () => {
     expect(JSON.stringify(second?.lines)).toContain('/alpha')
     expect(JSON.stringify(second?.lines)).not.toContain('PERSISTED SKILL BODY')
     expect(JSON.stringify(second?.lines)).not.toContain('session/skill')
+    await log.close()
+  })
+})
+
+describe('native history cache compact verdict', () => {
+  it('folds retain markers on append and resets markers at a new legacy floor', async () => {
+    const log = await openLog()
+    const stateDir = dir!
+    log.append({
+      type: 'user',
+      uuid: 'u1',
+      session_id: 's1',
+      parent_tool_use_id: null,
+      timestamp: '2026-11-12T00:00:00.000Z',
+      message: { role: 'user', content: [{ type: 'text', text: 'before' }] },
+    })
+    log.append({
+      type: 'session/compact',
+      time: Date.parse('2026-11-12T00:00:01.000Z'),
+      data: {
+        text: 'RETAIN 1',
+        context: 'CTX',
+        uuid: 'c1',
+        timestamp: '2026-11-12T00:00:01.000Z',
+        retainHistory: true,
+        summaryUuid: 'sum-1',
+      },
+    })
+    await log.flush()
+    const first = await nativeHistoryCache.load(stateDir, 's1')
+    expect(first?.compact.legacyFloor).toBeNull()
+    expect(first?.compact.retainMarkers.map((event) => event.data.uuid)).toEqual(['c1'])
+
+    log.append({
+      type: 'session/compact',
+      time: Date.parse('2026-11-12T00:00:02.000Z'),
+      data: {
+        text: 'LEGACY',
+        context: 'CTX',
+        uuid: 'c2',
+        timestamp: '2026-11-12T00:00:02.000Z',
+      },
+    })
+    await log.flush()
+    const second = await nativeHistoryCache.load(stateDir, 's1')
+    expect(second?.compact.legacyFloor?.data.uuid).toBe('c2')
+    expect(second?.compact.retainMarkers).toEqual([])
+
+    log.append({
+      type: 'session/compact',
+      time: Date.parse('2026-11-12T00:00:03.000Z'),
+      data: {
+        text: 'RETAIN 2',
+        context: 'CTX',
+        uuid: 'c3',
+        timestamp: '2026-11-12T00:00:03.000Z',
+        retainHistory: true,
+        summaryUuid: 'sum-3',
+      },
+    })
+    await log.flush()
+    const third = await nativeHistoryCache.load(stateDir, 's1')
+    expect(third?.compact.legacyFloor?.data.uuid).toBe('c2')
+    expect(third?.compact.retainMarkers.map((event) => event.data.uuid)).toEqual(['c3'])
     await log.close()
   })
 })

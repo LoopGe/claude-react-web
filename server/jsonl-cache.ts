@@ -7,8 +7,9 @@
 //
 //   - Freshness key: (stat.size, stat.mtimeMs) checked on every readPage.
 //     Unchanged            → serve from cache (zero IO).
-//     size grew            → readFile, parse only the appended suffix
-//                            (JSONL is append-only), merge (Task 3).
+//     size grew            → read ONLY the appended suffix in the BYTE domain
+//                            (positioned read from the last complete line),
+//                            parse it, merge (the file is append-only).
 //     size shrank          → full re-parse (rewritten transcript, /clear).
 //     same size, new mtime → full re-parse (defensive; same-size rewrites).
 //   - Entries store NORMALIZED wire objects (normalize(o, sessionId, true)),
@@ -23,12 +24,9 @@
 //     with a cache, parsing a line that the CLI is still appending would
 //     cache a WRONG prefix permanently. The in-flight message arrives
 //     live over WS regardless.
-//   - Freshness uses the BYTE domain (stat.size vs entry.statSize); slicing
-//     uses the CHARACTER domain (string offsets after utf8 decode). The two
-//     are never compared to each other except in the incremental gate
-//     (stat.size >= cached.parsedChars), which is safe: for the same content
-//     UTF-8 bytes >= chars, so the gate can only produce false negatives
-//     (triggering a full re-parse), never a wrong slice.
+//   - Freshness and slicing both use the BYTE domain: `parsedBytes` always
+//     sits just past a '\n' (a UTF-8 boundary), so an incremental positioned
+//     read starts on a character boundary and never re-reads the prefix.
 //
 // Memory: an entry holds the full renderable transcript as JS objects —
 // roughly 2-4x the file size on the V8 heap. maxSessions (default 4) bounds
@@ -36,6 +34,7 @@
 
 import { readFile as fsReadFile } from 'node:fs/promises'
 import { normalize, parseRenderable, sliceWindow, findTranscriptFile, type HistoryPage } from './history-reader.js'
+import { readFileRange } from './read-file-range.js'
 import { createLogger } from './log.js'
 import { metrics } from './metrics.js'
 
@@ -46,9 +45,11 @@ export type JsonlStat = { mtimeMs: number; size: number }
 export type JsonlDeps = {
   /** Resolve a session id to its transcript file + stat. null = no file. */
   locate: (sessionId: string) => Promise<{ path: string; stat: JsonlStat } | null>
-  /** Read the whole file as utf8. (Full-file IO stays: it is page-cache-hot
-   *  and cheap next to parsing; incremental parsing removes the CPU cost.) */
+  /** Read the whole file as utf8 (cold parse only). */
   readFile: (path: string) => Promise<string>
+  /** Read the complete suffix starting at `startByte` (a line boundary),
+   *  returning the actual file stat so a shrink race is detectable. */
+  readRange: (path: string, startByte: number) => Promise<{ text: string; size: number; mtimeMs: number }>
 }
 
 type CacheEntry = {
@@ -56,8 +57,8 @@ type CacheEntry = {
   lines: unknown[]
   /** Parallel uuids for beforeUuid lookup (undefined where a line has none). */
   uuids: (string | undefined)[]
-  /** Character offset just past the last parsed complete line. */
-  parsedChars: number
+  /** Byte offset just past the last parsed complete line. */
+  parsedBytes: number
   /** stat values the entry was refreshed against (BYTE domain). */
   statSize: number
   statMtimeMs: number
@@ -80,6 +81,11 @@ function parseCompleteLines(chunk: string): { lines: ReturnType<typeof parseRend
   const lastNl = chunk.lastIndexOf('\n')
   if (lastNl < 0) return { lines: [], consumedChars: 0 }
   return { lines: parseRenderable(chunk.slice(0, lastNl + 1)), consumedChars: lastNl + 1 }
+}
+
+function completeBytesOf(chunk: string, consumedChars: number): number {
+  if (consumedChars <= 0) return 0
+  return Buffer.byteLength(chunk.slice(0, consumedChars), 'utf8')
 }
 
 export function createJsonlPageCache(deps: JsonlDeps, maxSessions = 4): JsonlPageCache {
@@ -110,7 +116,13 @@ export function createJsonlPageCache(deps: JsonlDeps, maxSessions = 4): JsonlPag
       `[${sessionId}] jsonl-cache full parse: ${lines.length} lines, ${raw.length} chars in ` +
       `${(performance.now() - t0).toFixed(1)}ms`,
     )
-    return { lines, uuids: rawLines.map((l) => l.uuid), parsedChars: consumedChars, statSize: stat.size, statMtimeMs: stat.mtimeMs }
+    return {
+      lines,
+      uuids: rawLines.map((l) => l.uuid),
+      parsedBytes: completeBytesOf(raw, consumedChars),
+      statSize: stat.size,
+      statMtimeMs: stat.mtimeMs,
+    }
   }
 
   const resolveEntry = (sessionId: string): Promise<CacheEntry | null> => {
@@ -136,20 +148,10 @@ export function createJsonlPageCache(deps: JsonlDeps, maxSessions = 4): JsonlPag
             log.debug(`[${sessionId}] jsonl-cache invalidating: file shrank (${cached.statSize} → ${located.stat.size})`)
           } else if (located.stat.size === cached.statSize) {
             log.debug(`[${sessionId}] jsonl-cache invalidating: mtime changed at constant size`)
-          } else if (located.stat.size >= cached.parsedChars) {
-            // Grew (or stat/read race landed us past parsedChars) — incremental
-            // append parse. Can only trigger when the growth lands at/after the
-            // char offset; since domains differ (bytes vs chars) this is a
-            // heuristic gate: readFile below re-checks the real length.
-            return appendParse(sessionId, cached, located.path, located.stat)
+          } else {
+            // Grew: read only the suffix after the last parsed complete line.
+            return appendParse(sessionId, cached, located.path)
           }
-          // else: grew in the byte domain but the growth sits INSIDE the
-          // already-parsed char range (multi-byte-heavy growth or a stat/read
-          // race) — full re-parse is the only safe move. DEFENSIVE guard:
-          // unreachable under the append-only assumption (stat.size grew but
-          // old bytes >= old chars, so stat.size >= cached.parsedChars always
-          // holds). Kept because a size-grew-but-content-rewritten file must
-          // not take the incremental path.
           const entry = await fullParse(sessionId, located.path, located.stat)
           touch(sessionId, entry)
           metrics.count('history_cache_miss_full')
@@ -169,35 +171,36 @@ export function createJsonlPageCache(deps: JsonlDeps, maxSessions = 4): JsonlPag
 
   // Defined after resolveEntry but referenced by it — function hoisting makes
   // this safe (function declaration).
-  async function appendParse(sessionId: string, cached: CacheEntry, path: string, stat: JsonlStat): Promise<CacheEntry> {
+  async function appendParse(sessionId: string, cached: CacheEntry, path: string): Promise<CacheEntry> {
     const t0 = performance.now()
-    const raw = await deps.readFile(path)
+    const { text, size: actualSize, mtimeMs: actualMtimeMs } = await deps.readRange(path, cached.parsedBytes)
     // Race guard: the file shrank between stat and read → the cached lines
     // may describe content that no longer exists. Rebuild from scratch.
-    if (raw.length < cached.parsedChars) {
-      log.debug(`[${sessionId}] jsonl-cache race (read shorter than parse offset) — full re-parse`)
-      const entry = await fullParse(sessionId, path, stat)
+    if (actualSize < cached.parsedBytes) {
+      log.debug(`[${sessionId}] jsonl-cache race (file shorter than parse offset) — full re-parse`)
+      const entry = await fullParse(sessionId, path, { size: actualSize, mtimeMs: actualMtimeMs })
       touch(sessionId, entry)
       metrics.count('history_cache_miss_full')
       return entry
     }
-    const { lines: rawLines, consumedChars } = parseCompleteLines(raw.slice(cached.parsedChars))
+    const { lines: rawLines, consumedChars } = parseCompleteLines(text)
     const lines = rawLines.map((l) => normalize(l, sessionId, true))
+    const consumedBytes = completeBytesOf(text, consumedChars)
     metrics.observe('history_incr_parse_ms', performance.now() - t0)
     const entry: CacheEntry = lines.length
       ? {
           lines: cached.lines.concat(lines),
           uuids: cached.uuids.concat(rawLines.map((l) => l.uuid)),
-          parsedChars: cached.parsedChars + consumedChars,
-          statSize: stat.size,
-          statMtimeMs: stat.mtimeMs,
+          parsedBytes: cached.parsedBytes + consumedBytes,
+          statSize: actualSize,
+          statMtimeMs: actualMtimeMs,
         }
       : // Growth was a torn partial line (or whitespace) — nothing parsed yet,
         // but adopt the new stat so the hit-check sees this version as fresh.
-        { ...cached, statSize: stat.size, statMtimeMs: stat.mtimeMs }
+        { ...cached, statSize: actualSize, statMtimeMs: actualMtimeMs }
     touch(sessionId, entry)
     metrics.count('history_cache_miss_incremental')
-    log.debug(`[${sessionId}] jsonl-cache incremental: +${lines.length} lines (${consumedChars} chars)`)
+    log.debug(`[${sessionId}] jsonl-cache incremental: +${lines.length} lines (${consumedBytes} bytes)`)
     return entry
   }
 
@@ -256,4 +259,8 @@ export const jsonlPageCache: JsonlPageCache = createJsonlPageCache({
     return { path: found.path, stat: { mtimeMs: found.mtimeMs, size: found.size } }
   },
   readFile: (path) => fsReadFile(path, 'utf8'),
+  readRange: async (path, startByte) => {
+    const { buffer, size, mtimeMs } = await readFileRange(path, startByte)
+    return { text: buffer.toString('utf8'), size, mtimeMs }
+  },
 })

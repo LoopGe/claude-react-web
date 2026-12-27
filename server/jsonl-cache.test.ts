@@ -17,6 +17,8 @@ type FakeFile = { content: string; mtimeMs: number; size: number }
 function makeDeps() {
   const files = new Map<string, FakeFile>()
   let readFileCalls = 0
+  let readRangeCalls = 0
+  let rangeBytesRead = 0
   const deps: JsonlDeps = {
     async locate(sessionId) {
       const f = files.get(sessionId)
@@ -29,13 +31,26 @@ function makeDeps() {
       if (!f) throw new Error(`ENOENT: ${path}`)
       return f.content
     },
+    async readRange(path, startByte) {
+      readRangeCalls++
+      const f = files.get(path)
+      if (!f) throw new Error(`ENOENT: ${path}`)
+      const bytes = Buffer.from(f.content, 'utf8')
+      const suffix = bytes.subarray(Math.min(startByte, bytes.length))
+      rangeBytesRead += suffix.length
+      // Return the ACTUAL on-disk size (byte length of content), not the
+      // possibly-lying located stat — mirrors open+fstat in production.
+      return { text: suffix.toString('utf8'), size: bytes.length, mtimeMs: f.mtimeMs }
+    },
   }
   return {
     deps,
     files,
     readFileCalls: () => readFileCalls,
+    readRangeCalls: () => readRangeCalls,
+    rangeBytesRead: () => rangeBytesRead,
     put(sessionId: string, content: string, mtimeMs = 1000) {
-      files.set(sessionId, { content, mtimeMs, size: content.length })
+      files.set(sessionId, { content, mtimeMs, size: Buffer.byteLength(content, 'utf8') })
     },
   }
 }
@@ -139,18 +154,23 @@ describe('jsonl-cache — incremental append', () => {
     await cache.readPage(SID, { limit: 100 })
     expect(t.readFileCalls()).toBe(1)
     // Append two more messages (file grows by exactly the new bytes).
-    const grown = TRANSCRIPT + '\n' + jsonl([
+    const suffix = '\n' + jsonl([
       { type: 'user', uuid: 'u3', message: { role: 'user', content: 'third' } },
       { type: 'assistant', uuid: 'a3', message: { role: 'assistant', content: [] } },
     ]) + '\n'
+    const grown = TRANSCRIPT + suffix
     t.put(SID, grown, 4000)
     const page = await cache.readPage(SID, { limit: 100 })
-    expect(t.readFileCalls()).toBe(2)
+    // Incremental refresh reads ONLY the appended suffix — no whole-file read.
+    expect(t.readFileCalls()).toBe(1)
+    expect(t.readRangeCalls()).toBe(1)
+    expect(t.rangeBytesRead()).toBe(Buffer.byteLength(suffix, 'utf8'))
     expect(page.totalCount).toBe(5)
     expect(page.messages.map((m) => (m as { uuid?: string }).uuid)).toEqual(['u1', 'a1', 'u2', 'u3', 'a3'])
     // And a third read hits the cache again.
     await cache.readPage(SID, { limit: 100 })
-    expect(t.readFileCalls()).toBe(2)
+    expect(t.readFileCalls()).toBe(1)
+    expect(t.readRangeCalls()).toBe(1)
   })
 
   it('torn final line is NOT parsed until the line completes', async () => {
@@ -169,7 +189,7 @@ describe('jsonl-cache — incremental append', () => {
     expect((after.messages.at(-1) as { uuid?: string }).uuid).toBe('u3')
   })
 
-  it('growth inside the parsed char range falls back to a full re-parse', async () => {
+  it('multi-byte growth reads the byte suffix and yields the correct page', async () => {
     const t = makeDeps()
     // Multi-byte-heavy content: 10 CJK chars = 30 bytes but 10 chars.
     const cjk = '你好'.repeat(5)
@@ -177,16 +197,14 @@ describe('jsonl-cache — incremental append', () => {
     t.put(SID, first, 7000)
     const cache = createJsonlPageCache(t.deps)
     await cache.readPage(SID, { limit: 100 })
-    // Append ASCII bytes; byte size grows by more than the char count of the
-    // appended region is small — force the pathological gate by appending
-    // enough CJK that byte growth outpaces char progress (statSize grows,
-    // stat.size may still be < parsedChars in pathological multi-byte cases).
-    const grown = first + jsonl([{ type: 'user', uuid: 'u2', message: { role: 'user', content: cjk } }]) + '\n'
+    const suffix = jsonl([{ type: 'user', uuid: 'u2', message: { role: 'user', content: cjk } }]) + '\n'
+    const grown = first + suffix
     t.put(SID, grown, 8000)
     const page = await cache.readPage(SID, { limit: 100 })
-    // Either path (incremental or full) must yield the correct result.
     expect(page.totalCount).toBe(2)
     expect(page.messages.map((m) => (m as { uuid?: string }).uuid)).toEqual(['u1', 'u2'])
+    expect(t.readFileCalls()).toBe(1)
+    expect(t.rangeBytesRead()).toBe(Buffer.byteLength(suffix, 'utf8'))
   })
 
   it('stat/read race (read shorter than parse offset) falls back to a full re-parse', async () => {
@@ -200,6 +218,14 @@ describe('jsonl-cache — incremental append', () => {
     const page = await cache.readPage(SID, { limit: 100 })
     expect(page.totalCount).toBe(3)
     expect(page.messages.map((m) => (m as { uuid?: string }).uuid)).toEqual(['u1', 'a1', 'u2'])
+    expect(t.readRangeCalls()).toBe(1)
+
+    // A genuine shrink mid-read falls back to a full re-parse.
+    const shorter = jsonl([{ type: 'user', uuid: 'u1', message: { role: 'user', content: 'first' } }])
+    t.files.set(SID, { content: shorter, mtimeMs: 9100, size: 99999 })
+    const shrunk = await cache.readPage(SID, { limit: 100 })
+    expect(shrunk.totalCount).toBe(1)
+    expect((shrunk.messages[0] as { uuid?: string }).uuid).toBe('u1')
   })
 })
 
@@ -251,6 +277,7 @@ describe('jsonl-cache — LRU, inflight, disappearance', () => {
         return t.deps.locate(id)
       },
       readFile: t.deps.readFile,
+      readRange: t.deps.readRange,
     }
     const cache = createJsonlPageCache(gated)
     const p1 = cache.readPage(SID, { limit: 100 })

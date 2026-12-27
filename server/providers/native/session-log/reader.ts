@@ -25,15 +25,14 @@
 // which floors at the last compact of either kind — retain compacts keep the
 // transcript visible while the model continues from the summary alone.
 
-import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { stat } from 'node:fs/promises'
 import type { NativeTranscriptPort } from '../ports.js'
 import type { HistoryEntry, HistoryPage, HistoryReadResult, RawLine } from '../../../../shared/transcript-format.js'
-import { nativeHistoryCache } from './cache.js'
-import { isSidechainEvent, NATIVE_SESSION_LOG_V3, parseEventLine, parseEventLineV3, parseHeaderLine } from './format.js'
-import { migrateEventToV3 } from './migration.js'
+import { nativeHistoryCache, type NativeCompactVerdict } from './cache.js'
+import { isSidechainEvent } from './format.js'
 import type { NativeSessionEvent } from '../vocabulary/session-event.js'
 import { nativeSessionLogPath } from './paths.js'
+import { readFileRange } from '../../../read-file-range.js'
 import { repairRenderableLines } from './replay.js'
 import { publicNativeHistoryLine } from '../attachment-projection.js'
 
@@ -54,105 +53,9 @@ function withRepair(lines: readonly RawLine[]): RawLine[] {
 
 /** The dual compact verdict the renderable projection keys on: the last
  *  LEGACY compact floors the stream, while every RETAIN compact after that
- *  floor renders as an inline marker pair (ascending seq). */
-interface CompactVerdict {
-  legacyFloor: NeutralCompactEvent | null
-  retainMarkers: NeutralCompactEvent[]
-}
-
-interface CompactMemo {
-  /** File stat this compact verdict describes — the freshness key. */
-  size: number
-  mtimeMs: number
-  verdict: CompactVerdict
-}
-
-/** The renderable-line cache deliberately stores only transcript frames
- *  (`isRenderableSdkMessage`), so the compact boundary is not in `lines`. The
- *  boundary is resolved from the log bytes and memoized with the same
- *  (size, mtimeMs) freshness rule as `cache.ts`, so a warm reader call pays
- *  zero extra IO: the stat the cache load already performed IS the memo key. */
-const compactMemo = new Map<string, CompactMemo>()
-const COMPACT_MEMO_CAP = 8
-
-function touchCompact(key: string, entry: CompactMemo): CompactMemo {
-  compactMemo.delete(key)
-  compactMemo.set(key, entry)
-  // LRU-bounded like the line cache: reader calls span sessions over a
-  // process lifetime, so the memo cannot be allowed to grow without bound.
-  while (compactMemo.size > COMPACT_MEMO_CAP) {
-    const oldest = compactMemo.keys().next().value
-    if (oldest === undefined) break
-    compactMemo.delete(oldest)
-  }
-  return entry
-}
-
-/** Scan backwards for the compact verdict, reading only complete lines (a
- *  torn tail is the writer mid-append, which the cache also ignores). The
- *  last LEGACY compact (`retainHistory !== true`) is the renderable floor;
- *  RETAIN compacts seen on the way there (all with seq > floor.seq) become
- *  inline markers, and the scan stops at the floor — anything older is
- *  superseded. With no legacy compact, every retain compact is a marker.
- *  The raw substring pre-filter keeps a boundary-free log from JSON-parsing
- *  every event just to find one, and the backwards `lastIndexOf` walk avoids
- *  materializing the whole line array. */
-function findCompactVerdict(text: string, id: string, path: string): CompactVerdict {
-  const headerEnd = text.indexOf('\n')
-  const header = parseHeaderLine(JSON.parse(text.slice(0, headerEnd)), id, path)
-  const retainMarkers: NeutralCompactEvent[] = []
-  let legacyFloor: NeutralCompactEvent | null = null
-  let end = text.lastIndexOf('\n')
-  while (end >= 0) {
-    const start = text.lastIndexOf('\n', end - 1) + 1
-    const line = text.slice(start, end)
-    end = start - 1
-    if (!line.includes('session/compact')) continue
-    const raw = JSON.parse(line) as { seq?: unknown }
-    // The header is not an event, and its `cwd` can contain the literal
-    // substring (a directory named `session/compact`). Events always carry a
-    // numeric seq; skip anything else rather than feeding the header to the
-    // event parser.
-    if (typeof raw.seq !== 'number') continue
-    // Parse the boundary natively: v3 lines are neutral events; a v1/v2
-    // boundary is migrated to the same neutral shape (T13 — the read path no
-    // longer goes through the legacy projection). Legacy v1/v2 boundaries
-    // migrate WITHOUT markers, so they always floor.
-    const event = header.v === NATIVE_SESSION_LOG_V3
-      ? parseEventLineV3(raw, raw.seq, id, path)
-      : migrateEventToV3(parseEventLine(raw, raw.seq, id, path, header.v))
-    if (event.type !== 'session/compact') continue
-    if (event.data.retainHistory === true) {
-      retainMarkers.push(event)
-      continue
-    }
-    legacyFloor = event
-    break
-  }
-  // Collected newest-first; the projection walks markers in seq order.
-  retainMarkers.reverse()
-  return { legacyFloor, retainMarkers }
-}
-
-/** The compact verdict for the log, memoized on (size, mtimeMs) — the values
- *  the line cache already stat'd. A hit costs a Map lookup; a miss reads the
- *  log once and caches the verdict (including "no compact"). */
-async function loadCompactVerdict(
-  stateDir: string,
-  id: string,
-  size: number,
-  mtimeMs: number,
-): Promise<CompactVerdict> {
-  const path = nativeSessionLogPath(stateDir, id)
-  const key = resolve(path)
-  const memo = compactMemo.get(key)
-  if (memo && memo.size === size && memo.mtimeMs === mtimeMs) {
-    return touchCompact(key, memo).verdict
-  }
-  const verdict = findCompactVerdict(await readFile(path, 'utf8'), id, path)
-  touchCompact(key, { size, mtimeMs, verdict })
-  return verdict
-}
+ *  floor renders as an inline marker pair (ascending seq). Folded by the line
+ *  cache from the events it already parsed — no second full-file read. */
+type CompactVerdict = NativeCompactVerdict
 
 /** The synthetic summary line a compact boundary renders as. String content
  *  matches the live compact seed (and the CLI's summary frames); `normalize`
@@ -214,11 +117,7 @@ function projectCompactAware(
 async function loadProjectedLines(stateDir: string, id: string): Promise<RawLine[] | null> {
   const loaded = await nativeHistoryCache.load(stateDir, id)
   if (!loaded) return null
-  return projectCompactAware(
-    loaded.lines,
-    await loadCompactVerdict(stateDir, id, loaded.size, loaded.mtimeMs),
-    false,
-  )
+  return projectCompactAware(loaded.lines, loaded.compact, false)
 }
 
 export async function readNativeHistoryEntries(
@@ -279,26 +178,42 @@ function compactBoundaryLine(event: NeutralCompactEvent): RawLine {
 }
 
 /** True when the log's final non-empty line is a torn (unparseable) event —
- *  the writer mid-append. The cache already ignores it; reconcile reports it. */
+ *  the writer mid-append. The cache already ignores it; reconcile reports it.
+ *  Reads the tail in growing windows instead of the whole log: the verdict
+ *  only needs the last non-empty line. */
 async function nativeLogTornTail(stateDir: string, id: string): Promise<boolean> {
-  let text: string
+  const path = nativeSessionLogPath(stateDir, id)
   try {
-    text = await readFile(nativeSessionLogPath(stateDir, id), 'utf8')
+    const { size } = await stat(path)
+    if (size === 0) return false
+    const WINDOW = 64 * 1024
+    let start = Math.max(0, size - WINDOW)
+    for (;;) {
+      const { buffer } = await readFileRange(path, start, size)
+      const lines = buffer.toString('utf8').split('\n')
+      let i = lines.length - 1
+      while (i >= 0 && !lines[i].trim()) i--
+      if (i < 0) {
+        if (start === 0) return false
+        start = Math.max(0, start - WINDOW)
+        continue
+      }
+      // A first-segment line may be cut by the window start; widen until the
+      // final non-empty line sits fully inside the window.
+      if (i === 0 && start > 0) {
+        start = Math.max(0, start - WINDOW)
+        continue
+      }
+      try {
+        JSON.parse(lines[i])
+        return false
+      } catch {
+        return true
+      }
+    }
   } catch {
     return false
   }
-  const lines = text.split('\n')
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]
-    if (!line.trim()) continue
-    try {
-      JSON.parse(line)
-      return false
-    } catch {
-      return true
-    }
-  }
-  return false
 }
 
 /** Ordered-reconcile snapshot for the native log (spec §7.1). Emits the compact
@@ -313,8 +228,7 @@ export async function readNativeHistorySnapshot(
 ): Promise<HistoryReadResult> {
   const loaded = await nativeHistoryCache.load(stateDir, id)
   if (!loaded) return { status: 'missing', entries: [] }
-  const verdict = await loadCompactVerdict(stateDir, id, loaded.size, loaded.mtimeMs)
-  const repaired = withRepair(projectCompactAware(loaded.lines, verdict, true))
+  const repaired = withRepair(projectCompactAware(loaded.lines, loaded.compact, true))
   const stream = repaired.map(publicNativeHistoryLine)
   const entries: HistoryEntry[] = []
   for (const [index, line] of stream.entries()) {

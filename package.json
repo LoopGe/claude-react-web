@@ -65,6 +65,7 @@
     "prepare": "node scripts/setup-hooks.mjs",
     "prepublishOnly": "npm run build",
     "analyze:bundle": "npm run build:client && node scripts/analyze-bundle.mjs",
+    "bench:history": "tsx scripts/bench-history-cache.ts",
     "verify:installer-locales": "node scripts/verify-installer-locales.mjs"
   },
   "dependencies": {
