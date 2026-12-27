@@ -123,14 +123,26 @@ afterEach(() => {
 function mount(opts: {
   rpc: (op: string, params?: unknown) => Promise<unknown>
   services?: () => PluginPanelServices | undefined
+  sessionSettings?: Record<string, boolean | string>
+  explicitSessionSettings?: Record<string, boolean | string>
+  settingsEditable?: boolean
+  updateSessionSettings?: (
+    sessionId: string,
+    patch: Record<string, boolean | string | null>,
+  ) => Promise<void>
 }): Harness {
   let definition: PluginPanelViewDefinition | undefined
   const sessionRpc = vi.fn((_sessionId: string, op: string, params?: unknown) => opts.rpc(op, params))
+  const updateSessionSettings = vi.fn(
+    (sessionId: string, patch: Record<string, boolean | string | null>) =>
+      opts.updateSessionSettings ? opts.updateSessionSettings(sessionId, patch) : Promise.resolve(),
+  )
   const unregister = vi.fn()
   const host = {
     pluginId: 'memory.claude-react-web',
-    version: '1.0.0',
+    version: '1.1.0',
     sessionRpc,
+    updateSessionSettings,
     registerPanelView: vi.fn((panelId: string, def: PluginPanelViewDefinition) => {
       if (panelId !== 'memory') throw new Error(`unexpected panel ${panelId}`)
       definition = def
@@ -150,6 +162,15 @@ function mount(opts: {
     cwd: '/repo',
     get services() {
       return opts.services?.()
+    },
+    get sessionSettings() {
+      return opts.sessionSettings
+    },
+    get explicitSessionSettings() {
+      return opts.explicitSessionSettings
+    },
+    get sessionSettingsEditable() {
+      return opts.settingsEditable
     },
     invalidate,
     close,
@@ -722,6 +743,119 @@ describe('memory panel tree view', () => {
     expect(stripFrontmatter('no frontmatter\nbody')).toBe('no frontmatter\nbody')
     expect(stripFrontmatter('---\nunterminated')).toBe('---\nunterminated')
     expect(stripFrontmatter('\uFEFF---\nname: x\n---\nBody')).toBe('Body')
+  })
+
+  it('renders the manifest-declared settings group and writes patches through the host', async () => {
+    const audit = deferred<unknown>()
+    const update = vi.fn(async () => {})
+    const notify = vi.fn()
+    const opts = {
+      sessionSettings: {
+        autoMemoryEnabled: true,
+        autoMemoryDirectory: '/mem',
+        autoDreamEnabled: true,
+      },
+      explicitSessionSettings: {},
+      settingsEditable: true,
+      updateSessionSettings: update,
+    }
+    const harness = mount({
+      rpc: (op) => (op === 'audit' ? audit.promise : Promise.reject(new Error('unexpected'))),
+      services: () => ({ notify }),
+      ...opts,
+    })
+    audit.resolve(snapshot())
+    await settle(harness.invalidate, 1)
+
+    const tree = harness.view.render()
+    const group = findOne(tree, 'settingsGroup')
+    expect(group.props.title).toBe('Memory')
+    expect(group.props.description).toContain('Per-session')
+    const rows = findAll(tree, 'settingsRow')
+    expect(rows.map((row) => row.props.title)).toEqual([
+      'Auto-memory',
+      'Memory directory',
+      'Background memory consolidation',
+    ])
+    const switches = findAll(tree, 'switch')
+    expect(switches).toHaveLength(2)
+    expect(switches[0]!.props).toMatchObject({ checked: true, label: 'Auto-memory' })
+    expect(findAll(tree, 'linkButton')).toHaveLength(0)
+
+    ;(switches[0]!.props.onChange as (next: boolean) => void)(false)
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith('s1', { autoMemoryEnabled: false }),
+    )
+
+    const field = findOne(tree, 'textField')
+    expect(field.props).toMatchObject({ value: '/mem', label: 'Memory directory' })
+    ;(field.props.onCommit as (next: string) => void)('  /next/mem  ')
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith('s1', { autoMemoryDirectory: '/next/mem' }),
+    )
+    update.mockClear()
+    ;(field.props.onCommit as (next: string) => void)('/mem')
+    expect(update).not.toHaveBeenCalled()
+    ;(field.props.onCommit as (next: string) => void)('   ')
+    await vi.waitFor(() => expect(update).toHaveBeenCalledWith('s1', { autoMemoryDirectory: null }))
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('shows reset links for explicit values and disables controls when not editable', async () => {
+    const update = vi.fn(async () => {})
+    const harness = await (async () => {
+      const h = mount({
+        rpc: (op) => (op === 'audit' ? Promise.resolve(snapshot()) : Promise.reject(new Error('unexpected'))),
+        sessionSettings: { autoMemoryEnabled: false, autoMemoryDirectory: '/custom', autoDreamEnabled: true },
+        explicitSessionSettings: { autoMemoryDirectory: '/custom', autoMemoryEnabled: false },
+        settingsEditable: false,
+        updateSessionSettings: update,
+      })
+      await settle(h.invalidate, 1)
+      return h
+    })()
+    const tree = harness.view.render()
+    const reset = findAll(tree, 'linkButton')
+    expect(reset).toHaveLength(2)
+    expect(reset[0]!.props).toMatchObject({ label: 'Reset (use default)', disabled: true })
+    expect(findAll(tree, 'switch').every((node) => node.props.disabled === true)).toBe(true)
+    expect(findOne(tree, 'textField').props.disabled).toBe(true)
+    const hints = findAll(tree, 'settingsRow').map((row) => JSON.stringify(row.props.hint))
+    expect(hints.join(' ')).toContain('Resume the session to change these settings.')
+
+    ;(reset[1]!.props.onClick as () => void)()
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('hides the settings group without host sessionSettings and toasts a failed write', async () => {
+    const audit = deferred<unknown>()
+    const notify = vi.fn()
+    const harness = mount({
+      rpc: (op) => (op === 'audit' ? audit.promise : Promise.reject(new Error('unexpected'))),
+      services: () => ({ notify }),
+    })
+    audit.resolve(snapshot())
+    await settle(harness.invalidate, 1)
+    const tree = harness.view.render()
+    expect(findAll(tree, 'settingsGroup')).toHaveLength(0)
+
+    const failing = mount({
+      rpc: (op) => (op === 'audit' ? Promise.resolve(snapshot()) : Promise.reject(new Error('unexpected'))),
+      services: () => ({ notify }),
+      sessionSettings: { autoMemoryEnabled: true, autoDreamEnabled: true },
+      explicitSessionSettings: {},
+      settingsEditable: true,
+      updateSessionSettings: async () => {
+        throw new Error('bad path')
+      },
+    })
+    await settle(failing.invalidate, 1)
+    const failingTree = failing.view.render()
+    const toggle = findAll(failingTree, 'switch')[0]!
+    ;(toggle.props.onChange as (next: boolean) => void)(false)
+    await vi.waitFor(() =>
+      expect(notify).toHaveBeenCalledWith('error', 'Could not update memory settings. bad path'),
+    )
   })
 
   it('does not call invalidate after teardown', async () => {

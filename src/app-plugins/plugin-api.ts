@@ -8,6 +8,7 @@
 // until then, treat this file as the contract.
 
 import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
+import type { PluginSessionSettingValue } from '../../shared/app-plugins/session-settings.js'
 import type { PluginCommandResult } from '../../shared/app-plugins/command-result.js'
 import type { EffectScope, PluginEffectHost } from '../../shared/app-plugins/effect-scope.js'
 import { SessionRpcError } from '../../shared/app-plugins/session-rpc.js'
@@ -28,6 +29,13 @@ export interface PluginClientHostApi extends PluginEffectHost {
    *  RPC route. Only the plugin's declared `clientData` command is reachable;
    *  the result is data, never a host-rendered command result. */
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
+  /** Write a partial patch to THIS plugin's per-session settings via the
+   *  host's validated plugin-settings route (`null` clears a key back to the
+   *  schema default). */
+  updateSessionSettings(
+    sessionId: string,
+    patch: Record<string, PluginSessionSettingValue | null>,
+  ): Promise<void>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   /** Register the DOM surface for a panel declared in the manifest's
    *  `contributes.panels`. Returns an idempotent disposer. */
@@ -49,6 +57,19 @@ export interface PluginApiOptions {
   baseUrl?: string
   fetcher?: typeof fetch
   logger?: Pick<Console, 'debug' | 'info' | 'warn' | 'error'>
+}
+
+/** Extract a readable message from a failed JSON response body, falling back
+ *  to the caller's status message when the body is not JSON or has no error. */
+async function responseErrorDetail(res: Response, fallback: string): Promise<string> {
+  try {
+    const payload = (await res.json()) as { error?: { message?: string } | string }
+    const detail = typeof payload.error === 'string' ? payload.error : payload.error?.message
+    if (detail) return detail
+  } catch {
+    // non-JSON error body — keep the fallback
+  }
+  return fallback
 }
 
 export function createPluginHostApi(
@@ -86,15 +107,7 @@ export function createPluginHostApi(
         body: JSON.stringify(body),
       })
       if (!res.ok) {
-        let failure = `command failed (HTTP ${res.status})`
-        try {
-          const payload = (await res.json()) as { error?: { message?: string } | string }
-          const detail = typeof payload.error === 'string' ? payload.error : payload.error?.message
-          if (detail) failure = detail
-        } catch {
-          // non-JSON error body — keep the status message
-        }
-        throw new Error(failure)
+        throw new Error(await responseErrorDetail(res, `command failed (HTTP ${res.status})`))
       }
       const payload = (await res.json()) as { result: PluginCommandResult }
       return payload.result
@@ -127,6 +140,17 @@ export function createPluginHostApi(
         throw new SessionRpcError('rpc-error', 'session rpc returned an invalid payload', res.status)
       }
       return success.data
+    },
+    async updateSessionSettings(sessionId, patch) {
+      const url = `${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/plugin-settings/${encodeURIComponent(pluginId)}`
+      const res = await fetcher(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      if (!res.ok) {
+        throw new Error(await responseErrorDetail(res, `updating session settings failed (HTTP ${res.status})`))
+      }
     },
     log(level, message) {
       log[level](`[plugin:${pluginId}] ${message}`)

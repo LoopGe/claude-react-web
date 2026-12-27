@@ -131,4 +131,41 @@ describe('createPluginHostApi', () => {
       })
     })
   })
+
+  describe('updateSessionSettings', () => {
+    it('POSTs the plugin-scoped session-settings route with the patch', async () => {
+      const calls: Array<{ url: string; init?: RequestInit }> = []
+      const fetcher = (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return new Response(JSON.stringify({ session: { id: 's 1' } }), { status: 200 })
+      }) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '1.0.0', { fetcher, scope: new EffectScope() })
+
+      await api.updateSessionSettings('s 1', { enabled: false, dir: null })
+      expect(calls[0]!.url).toBe('/api/sessions/s%201/plugin-settings/com.example.ui')
+      expect(calls[0]!.init?.method).toBe('POST')
+      expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ enabled: false, dir: null })
+    })
+
+    it('throws the server error message on a rejected write', async () => {
+      const fetcher = (async () =>
+        new Response(JSON.stringify({ error: 'invalid session settings: bad path' }), {
+          status: 400,
+        })) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '1.0.0', { fetcher, scope: new EffectScope() })
+
+      await expect(api.updateSessionSettings('s1', { dir: '/x' })).rejects.toThrow(
+        'invalid session settings: bad path',
+      )
+    })
+
+    it('falls back to the HTTP status when the error body is not JSON', async () => {
+      const fetcher = (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '1.0.0', { fetcher, scope: new EffectScope() })
+
+      await expect(api.updateSessionSettings('s1', { enabled: true })).rejects.toThrow(
+        'updating session settings failed (HTTP 500)',
+      )
+    })
+  })
 })

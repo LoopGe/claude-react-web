@@ -4,12 +4,16 @@
 // loading/empty/error states with a mocked RPC.
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import memoryClient from '../../plugins/memory/src/client.js'
+import manifest from '../../plugins/memory/crw-plugin.json'
 import { PluginPanelViewMount } from './panel-ui'
 import { panelUi } from './panel-ui-builders'
 import type { PluginPanelViewDefinition } from './panel-ui-builders'
+import { PluginRegistryContext, type PluginRegistryApi } from './plugin-registry-context'
 import type { PluginClientHostApi } from '../../packages/plugin-api/src/client.js'
+import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state.js'
+import type { PluginSessionSettingsMap } from '../../shared/app-plugins/session-settings.js'
 
 interface RpcPayload {
   ownDir: string
@@ -67,13 +71,21 @@ function snapshot(overrides: Partial<RpcPayload> = {}): RpcPayload {
 
 function registerMemory(
   rpc: (op: string, params?: unknown) => Promise<unknown>,
+  opts: {
+    updateSessionSettings?: (
+      sessionId: string,
+      patch: Record<string, boolean | string | null>,
+    ) => Promise<void>
+  } = {},
 ): PluginPanelViewDefinition {
   let definition: PluginPanelViewDefinition | undefined
   const host = {
     pluginId: 'memory.claude-react-web',
-    version: '1.0.0',
+    version: '1.1.0',
     ui: panelUi,
     sessionRpc: (_sessionId: string, op: string, params?: unknown) => rpc(op, params),
+    updateSessionSettings: (_sessionId: string, patch: Record<string, boolean | string | null>) =>
+      opts.updateSessionSettings ? opts.updateSessionSettings(_sessionId, patch) : Promise.resolve(),
     registerPanelView: (_panelId: string, def: PluginPanelViewDefinition) => {
       definition = def
       return () => {}
@@ -85,16 +97,42 @@ function registerMemory(
   return definition
 }
 
-function mountPanel(definition: PluginPanelViewDefinition) {
-  return render(
+function memoryRegistry(): PluginRegistryApi {
+  const info = {
+    id: 'memory.claude-react-web',
+    enabled: true,
+    compatible: true,
+    contributions: {
+      sessionSettings: manifest.contributes.sessionSettings,
+    },
+  } as unknown as AppPluginClientInfo
+  return {
+    plugins: [info],
+    refresh: async () => {},
+    get: (id) => (id === info.id ? info : undefined),
+  }
+}
+
+function mountPanel(
+  definition: PluginPanelViewDefinition,
+  opts: { pluginSettings?: PluginSessionSettingsMap; settingsEditable?: boolean } = {},
+) {
+  const view = (
     <PluginPanelViewMount
       pluginId="memory.claude-react-web"
       panelId="memory"
       sessionId="s1"
       cwd="/repo"
+      pluginSettings={opts.pluginSettings}
+      settingsEditable={opts.settingsEditable}
       close={() => {}}
       definition={definition}
-    />,
+    />
+  )
+  return render(
+    opts.pluginSettings !== undefined || opts.settingsEditable !== undefined
+      ? <PluginRegistryContext.Provider value={memoryRegistry()}>{view}</PluginRegistryContext.Provider>
+      : view,
   )
 }
 
@@ -168,5 +206,36 @@ describe('memory panel through the host tree renderer', () => {
     fireEvent.click(await screen.findByText('deploy.md'))
     await waitFor(() => expect(screen.getByText(/Could not load this memory file/)).toBeTruthy())
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+  })
+
+  it('renders the settings group in the panel and writes through the host', async () => {
+    const update = vi.fn(async () => {})
+    const definition = registerMemory(
+      async (op) => {
+        if (op === 'audit') return snapshot()
+        throw new Error(`unknown op ${op}`)
+      },
+      { updateSessionSettings: update },
+    )
+    mountPanel(definition, {
+      pluginSettings: { 'memory.claude-react-web': { autoMemoryDirectory: '/mem' } },
+      settingsEditable: true,
+    })
+    await waitFor(() => expect(screen.getByText('Auto-memory')).toBeTruthy())
+    expect(screen.getByText('Background memory consolidation')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reset (use default)' })).toBeTruthy()
+    const directory = screen.getByRole('textbox', { name: 'Memory directory' }) as HTMLInputElement
+    expect(directory.value).toBe('/mem')
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Auto-memory' }))
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('s1', { autoMemoryEnabled: false }),
+    )
+
+    fireEvent.change(directory, { target: { value: '/custom/mem' } })
+    fireEvent.blur(directory)
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('s1', { autoMemoryDirectory: '/custom/mem' }),
+    )
   })
 })

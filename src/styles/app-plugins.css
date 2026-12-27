@@ -1014,6 +1014,12 @@
   gap: var(--space-2);
   min-width: 0;
 }
+
+/* Host `.settings-group` carries `overflow: hidden`, which lets a column-flex
+   panel page shrink it down to its borders. Keep the group at content height. */
+.plugin-panel-settings-group {
+  flex: none;
+}
 .plugin-panel-card-head {
   display: flex;
   align-items: flex-start;

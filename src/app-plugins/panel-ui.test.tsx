@@ -133,7 +133,8 @@ describe('panel UI builders', () => {
   it('exposes every documented kit method as a function', () => {
     for (const name of [
       'page', 'header', 'iconButton', 'button', 'copyButton', 'card', 'cardHead',
-      'badge', 'dot', 'note', 'caption', 'divider', 'searchField', 'chips', 'list',
+      'badge', 'dot', 'note', 'caption', 'divider', 'searchField', 'settingsGroup',
+      'settingsRow', 'switch', 'textField', 'linkButton', 'chips', 'list',
       'group', 'row', 'distribution', 'copyField', 'detailHeader', 'markdown',
       'emptyState', 'skeleton', 'icon',
     ]) {
@@ -594,5 +595,67 @@ describe('panel view lifecycle, focus and scroll', () => {
     const restored = screen.getByRole('button', { name: /a\.md/ })
     expect(document.activeElement).toBe(restored)
     expect((view.container.querySelector('.plugin-panel-page') as HTMLElement).scrollTop).toBe(120)
+  })
+
+  it('renders settings primitives with host controls', () => {
+    const onToggle = vi.fn()
+    const onCommit = vi.fn()
+    const onReset = vi.fn()
+    const tree = panelUi.page({
+      viewKey: 'settings',
+      children: panelUi.settingsGroup({
+        title: 'Memory',
+        description: 'Per-session settings',
+        children: [
+          panelUi.settingsRow({
+            title: 'Auto-memory',
+            hint: 'Store and recall',
+            children: panelUi.switch({
+              checked: true,
+              label: 'Auto-memory',
+              onChange: onToggle,
+              focusId: 'sw',
+            }),
+          }),
+          panelUi.settingsRow({
+            stack: true,
+            title: 'Memory directory',
+            hint: [
+              'Override directory',
+              ' ',
+              panelUi.linkButton({ label: 'Reset (use default)', onClick: onReset }),
+            ],
+            children: panelUi.textField({
+              value: '/old/mem',
+              label: 'Memory directory',
+              placeholder: '/default',
+              onCommit,
+            }),
+          }),
+        ],
+      }),
+    })
+    const view = mountView(tree)
+    expect(view.container.querySelector('.settings-group')).toBeTruthy()
+    expect(screen.getByText('Per-session settings')).toBeTruthy()
+    const toggle = screen.getByRole('switch', { name: 'Auto-memory' })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    expect(toggle.getAttribute('data-focus-id')).toBe('sw')
+    fireEvent.click(toggle)
+    expect(onToggle).toHaveBeenCalledWith(false)
+
+    const input = screen.getByRole('textbox', { name: 'Memory directory' }) as HTMLInputElement
+    expect(input.value).toBe('/old/mem')
+    expect(input.placeholder).toBe('/default')
+    fireEvent.change(input, { target: { value: '/new/mem' } })
+    fireEvent.blur(input)
+    expect(onCommit).toHaveBeenCalledWith('/new/mem')
+
+    fireEvent.change(input, { target: { value: '/cancelled' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(onCommit).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset (use default)' }))
+    expect(onReset).toHaveBeenCalledTimes(1)
   })
 })

@@ -336,6 +336,9 @@ serializing UI schemas.
 
 - [Auto-memory as a bundled App Plugin](2026-12-18-auto-memory-as-plugin.md)
   — first consumer; its audit panel moved onto the tree API.
+- [Panel settings primitives](2026-12-27-panel-settings-primitives.md) —
+  plugin API 2.12 extension of `host.ui` with settings controls, live
+  session-settings context and a plugin-scoped write entry.
 - [Built-in Git side page](2026-12-08-builtin-git-page.md) — the side-panel
   page host (`session.side`) the renderer mounts into.
 - [i18n for plugin panels](../feature/2026-12-04-i18n-git-panel-plugin.md) —

@@ -11,6 +11,7 @@ import type {
   PluginSessionSettingsProperty,
 } from '../../../shared/app-plugins/contributions'
 import type { PluginSessionSettingValue } from '../../../shared/app-plugins/session-settings'
+import { isPluginSessionSettingsEditable } from '../../../shared/app-plugins/session-settings'
 import { usePluginRegistry } from '../../app-plugins/usePluginRegistry'
 import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
@@ -35,10 +36,14 @@ export function PluginSessionSettingsSections({
     () =>
       plugins.flatMap((plugin) => {
         if (!plugin.enabled || !plugin.compatible) return []
-        return (plugin.contributions.sessionSettings ?? []).map((section) => ({
-          pluginId: plugin.id,
-          section,
-        }))
+        return (plugin.contributions.sessionSettings ?? [])
+          // Sections declared `location: 'panel'` render inside the plugin's
+          // own panel (host.ui settings primitives); General omits them.
+          .filter((section) => section.location !== 'panel')
+          .map((section) => ({
+            pluginId: plugin.id,
+            section,
+          }))
       }),
     [plugins],
   )
@@ -78,7 +83,7 @@ function PluginSettingsSection({
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const controlsDisabled =
-    disabled || busy || session.terminated || !session.running
+    disabled || busy || !isPluginSessionSettingsEditable(session)
 
   const commit = async (key: string, value: PluginSessionSettingValue | null) => {
     setBusy(true)

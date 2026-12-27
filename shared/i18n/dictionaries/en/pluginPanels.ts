@@ -226,6 +226,12 @@ export const en = {
   'memory.loadError': 'Could not load the memory store.',
   'memory.retry': 'Retry',
   'memory.justNow': 'just now',
+  'memory.settings.reset': 'Reset (use default)',
+  'memory.settings.notSet': 'Not set (using default).',
+  'memory.settings.isEnabled': 'Enabled.',
+  'memory.settings.isDisabled': 'Disabled.',
+  'memory.settings.descResume': 'Resume the session to change these settings.',
+  'memory.settings.updateFailed': 'Could not update memory settings.',
 } as const
 
 export type PluginPanelKey = keyof typeof en

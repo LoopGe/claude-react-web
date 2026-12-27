@@ -5,6 +5,7 @@
 
 import { useContext } from 'react'
 import { createPortal } from 'react-dom'
+import type { PluginSessionSettingsMap } from '../../shared/app-plugins/session-settings.js'
 import { PluginPanelHost } from '../app-plugins/PluginPanelHost'
 import { PluginSurfaceBoundary } from '../app-plugins/PluginSurfaceBoundary'
 import type { PluginPanelServices } from '../app-plugins/panel-registry'
@@ -15,6 +16,8 @@ import { useSidePluginPages, type SidePluginPage } from './plugin-pages'
 interface Props {
   sessionId: string
   cwd?: string
+  pluginSettings?: PluginSessionSettingsMap
+  settingsEditable?: boolean
   services: PluginPanelServices
   /** Only the visible, docked Chat portals (see usePageSlot). */
   enabled: boolean
@@ -31,7 +34,15 @@ export function PluginSidePages(props: Props) {
   )
 }
 
-function PluginSidePage({ page, sessionId, cwd, services, enabled }: Props & { page: SidePluginPage }) {
+function PluginSidePage({
+  page,
+  sessionId,
+  cwd,
+  pluginSettings,
+  settingsEditable,
+  services,
+  enabled,
+}: Props & { page: SidePluginPage }) {
   const slot = usePageSlot(page.slotKey, enabled)
   const resourcePane = useContext(ResourcePaneContext)
   if (!slot) return null
@@ -42,6 +53,8 @@ function PluginSidePage({ page, sessionId, cwd, services, enabled }: Props & { p
         panelId={page.panelId}
         sessionId={sessionId}
         cwd={cwd}
+        pluginSettings={pluginSettings}
+        settingsEditable={settingsEditable}
         onClose={() => {
           if (resourcePane) closeSideAddress(resourcePane.store, sessionId, page.address)
         }}

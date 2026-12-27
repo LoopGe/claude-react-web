@@ -62,6 +62,7 @@ import { api } from '../hooks/useApi'
 import type { UseGitStatusReturn } from '../hooks/useGitStatus'
 import { useLocalizedText } from '../i18n/localizedText'
 import type { LocalizedText } from '../../shared/app-plugins/localized-text'
+import { isPluginSessionSettingsEditable } from '../../shared/app-plugins/session-settings.js'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
 import { useSessionCommands } from '../hooks/useSessionCommands'
@@ -562,6 +563,7 @@ export const Chat = memo(function Chat({
   // Host services for runtime-v2 client panels (app toasts + pushed Git
   // snapshots). Stable per session; a panel that never opens costs nothing.
   const pluginPanelServices = usePluginPanelServices(session.id)
+  const pluginSettingsEditable = isPluginSessionSettingsEditable(session)
   // Terminal keep-alive latch (same pattern as settings): the overlay chrome +
   // xterm body mount once on first open and stay mounted for this Chat's life,
   // hidden via the union when closed. The channel subscription is gated on the
@@ -3084,6 +3086,8 @@ export const Chat = memo(function Chat({
               panelId={pluginPanel.panelId}
               sessionId={session.id}
               cwd={session.cwd}
+              pluginSettings={session.pluginSettings}
+              settingsEditable={pluginSettingsEditable}
               onClose={() => onClosePluginPanel?.()}
               services={pluginPanelServices}
             />
@@ -3154,6 +3158,8 @@ export const Chat = memo(function Chat({
         <PluginSidePages
           sessionId={session.id}
           cwd={session.cwd}
+          pluginSettings={session.pluginSettings}
+          settingsEditable={pluginSettingsEditable}
           services={pluginPanelServices}
           enabled={dockSlotsEnabled}
         />

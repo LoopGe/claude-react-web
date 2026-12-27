@@ -22,11 +22,21 @@ import {
   type ReactNode,
 } from 'react'
 import { Markdown } from '../components/Markdown'
+import { SettingsRow } from '../components/SettingsRow'
+import { Switch } from '../components/Switch'
 import { useCopy } from '../hooks/useCopy'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
+import { useSyncedCommitDraft } from '../hooks/useSyncedCommitDraft'
 import { useT } from '../i18n/useT'
 import { ResourceLinkProvider } from '../resources/ResourceLinkContext'
+import type {
+  PluginSessionSettingValue,
+  PluginSessionSettingsMap,
+} from '../../shared/app-plugins/session-settings.js'
+import { effectivePluginSessionSettings } from '../../shared/app-plugins/session-settings.js'
+import type { PluginSessionSettingsContribution } from '../../shared/app-plugins/contributions.js'
 import type { PluginPanelServices } from './panel-registry'
+import { usePluginRegistry } from './usePluginRegistry'
 import type {
   PluginPanelChipItem,
   PluginPanelDistributionSegment,
@@ -495,6 +505,129 @@ function SearchFieldNode({
         onChange={(event) => onInput(event.currentTarget.value)}
       />
     </label>
+  )
+}
+
+function SettingsGroupNode({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description?: string
+  children: ReactNode
+}) {
+  return (
+    <section className="settings-group plugin-panel-settings-group">
+      <div className="settings-group-head">
+        <h4>{title}</h4>
+        {description !== undefined && description !== '' && (
+          <span className="settings-group-desc">{description}</span>
+        )}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function SettingsRowNode({
+  title,
+  hint,
+  stack,
+  children,
+}: {
+  title: string
+  hint?: ReactNode
+  stack?: boolean
+  children: ReactNode
+}) {
+  return (
+    <SettingsRow title={title} hint={hint} stack={stack}>
+      {children}
+    </SettingsRow>
+  )
+}
+
+function SwitchNode({
+  checked,
+  label,
+  onChange,
+  disabled,
+  focusId,
+}: {
+  checked: boolean
+  label: string
+  onChange: (next: boolean) => void
+  disabled?: boolean
+  focusId?: string
+}) {
+  return (
+    <Switch
+      checked={checked}
+      label={label}
+      disabled={disabled}
+      focusId={focusId}
+      onChange={onChange}
+    />
+  )
+}
+
+function TextFieldNode({
+  value,
+  label,
+  placeholder,
+  onCommit,
+  disabled,
+  focusId,
+}: {
+  value: string
+  label: string
+  placeholder?: string
+  onCommit: (next: string) => void
+  disabled?: boolean
+  focusId?: string
+}) {
+  const { recordFocus } = usePanelRender()
+  const draft = useSyncedCommitDraft({ source: value, onCommit })
+  return (
+    <input
+      type="text"
+      className="input"
+      aria-label={label}
+      placeholder={placeholder}
+      disabled={disabled}
+      data-focus-id={focusId}
+      onFocus={() => recordFocus(focusId)}
+      {...draft.inputProps}
+    />
+  )
+}
+
+function LinkButtonNode({
+  label,
+  onClick,
+  disabled,
+  focusId,
+}: {
+  label: string
+  onClick: () => void
+  disabled?: boolean
+  focusId?: string
+}) {
+  const { recordFocus } = usePanelRender()
+  return (
+    <button
+      type="button"
+      className="settings-reset-link"
+      disabled={disabled}
+      data-focus-id={focusId}
+      onClick={() => {
+        recordFocus(focusId)
+        onClick()
+      }}
+    >
+      {label}
+    </button>
   )
 }
 
@@ -1067,6 +1200,55 @@ function HostNode({ node }: { node: PluginPanelNode }) {
           focusId={str(props.focusId)}
         />
       )
+    case 'settingsGroup':
+      return (
+        <SettingsGroupNode
+          title={str(props.title) ?? ''}
+          description={str(props.description)}
+        >
+          {renderChildren(node.children)}
+        </SettingsGroupNode>
+      )
+    case 'settingsRow':
+      return (
+        <SettingsRowNode
+          title={str(props.title) ?? ''}
+          hint={props.hint === undefined ? undefined : renderChildren(props.hint)}
+          stack={bool(props.stack)}
+        >
+          {renderChildren(node.children)}
+        </SettingsRowNode>
+      )
+    case 'switch':
+      return (
+        <SwitchNode
+          checked={props.checked === true}
+          label={str(props.label) ?? ''}
+          onChange={(typeof props.onChange === 'function' ? props.onChange : () => {}) as (next: boolean) => void}
+          disabled={bool(props.disabled)}
+          focusId={str(props.focusId)}
+        />
+      )
+    case 'textField':
+      return (
+        <TextFieldNode
+          value={str(props.value) ?? ''}
+          label={str(props.label) ?? ''}
+          placeholder={str(props.placeholder)}
+          onCommit={(typeof props.onCommit === 'function' ? props.onCommit : () => {}) as (next: string) => void}
+          disabled={bool(props.disabled)}
+          focusId={str(props.focusId)}
+        />
+      )
+    case 'linkButton':
+      return (
+        <LinkButtonNode
+          label={str(props.label) ?? ''}
+          onClick={fn(props.onClick) ?? (() => {})}
+          disabled={bool(props.disabled)}
+          focusId={str(props.focusId)}
+        />
+      )
     case 'chips':
       return (
         <ChipsNode
@@ -1177,8 +1359,19 @@ export interface PluginPanelViewMountProps {
   sessionId: string
   cwd?: string
   services?: PluginPanelServices
+  /** The session's explicit per-plugin settings map (`SessionInfo.pluginSettings`). */
+  pluginSettings?: PluginSessionSettingsMap
+  /** Whether the session accepts settings writes (running, not terminated). */
+  settingsEditable?: boolean
   close: () => void
   definition: PluginPanelViewDefinition
+}
+
+const EMPTY_SESSION_SETTINGS_SECTIONS: readonly PluginSessionSettingsContribution[] = []
+
+interface LiveSettings {
+  readonly effective: Readonly<Record<string, PluginSessionSettingValue>>
+  readonly explicit: Readonly<Record<string, PluginSessionSettingValue>>
 }
 
 interface ViewRuntime {
@@ -1210,11 +1403,43 @@ export function PluginPanelViewMount({
   sessionId,
   cwd,
   services,
+  pluginSettings,
+  settingsEditable,
   close,
   definition,
 }: PluginPanelViewMountProps) {
   const t = useT('pluginUi')
-  const liveRef = useRef({ cwd, services, close })
+  const registry = usePluginRegistry()
+  // Read the reactive list (not the ref-backed `get`, which lags one effect
+  // behind a snapshot/contributions change) so a plugin toggle or a shadowed
+  // memory-provider suppression updates the view's settings immediately.
+  const pluginInfo = useMemo(
+    () => registry.plugins.find((p) => p.id === pluginId),
+    [registry.plugins, pluginId],
+  )
+  const sections = useMemo(
+    () =>
+      pluginInfo?.enabled && pluginInfo.compatible
+        ? pluginInfo.contributions.sessionSettings
+        : EMPTY_SESSION_SETTINGS_SECTIONS,
+    [pluginInfo],
+  )
+  const liveSettings = useMemo<LiveSettings | undefined>(() => {
+    if (sections.length === 0) return undefined
+    const explicit = pluginSettings?.[pluginId] ?? {}
+    return {
+      effective: effectivePluginSessionSettings(sections, explicit),
+      explicit: { ...explicit },
+    }
+  }, [sections, pluginSettings, pluginId])
+  const editable = settingsEditable === true
+  const liveRef = useRef({
+    cwd,
+    services,
+    close,
+    sessionSettings: liveSettings,
+    settingsEditable: editable,
+  })
 
   const [tree, setTree] = useState<PluginPanelNode | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -1254,6 +1479,15 @@ export function PluginPanelViewMount({
       },
       get services() {
         return liveRef.current.services
+      },
+      get sessionSettings() {
+        return liveRef.current.sessionSettings?.effective
+      },
+      get explicitSessionSettings() {
+        return liveRef.current.sessionSettings?.explicit
+      },
+      get sessionSettingsEditable() {
+        return liveRef.current.settingsEditable
       },
       invalidate,
       close() {
@@ -1308,13 +1542,25 @@ export function PluginPanelViewMount({
     runtimeRef.current?.render()
   }, [version])
 
-  // Live services/cwd changes (locale, toast, cwd relocation) re-render the
-  // tree through the same view; state/focus/IME are retained.
+  // Live services/cwd/settings changes (locale, toast, cwd relocation, a
+  // session-settings write broadcast) re-render the tree through the same
+  // view; state/focus/IME are retained.
   useEffect(() => {
-    const changed = liveRef.current.cwd !== cwd || liveRef.current.services !== services
-    liveRef.current = { cwd, services, close }
+    const prev = liveRef.current
+    const changed =
+      prev.cwd !== cwd ||
+      prev.services !== services ||
+      prev.sessionSettings !== liveSettings ||
+      prev.settingsEditable !== editable
+    liveRef.current = {
+      cwd,
+      services,
+      close,
+      sessionSettings: liveSettings,
+      settingsEditable: editable,
+    }
     if (changed) runtimeRef.current?.render()
-  }, [cwd, services, close])
+  }, [cwd, services, close, liveSettings, editable])
 
   const pageViewKey = useMemo(() => {
     if (!tree || tree.type !== 'page') return undefined

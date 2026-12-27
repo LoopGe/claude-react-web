@@ -11,8 +11,8 @@ const manifest = JSON.parse(readFileSync(join(root, 'crw-plugin.json'), 'utf8'))
 describe('memory plugin manifest', () => {
   const opts = { hostVersion: '0.8.0', hostNodeMajor: 20 }
 
-  it('requires the plugin API 2.10 host-rendered panel tree', () => {
-    expect(manifest.engines.pluginApi).toBe('^2.10.0')
+  it('requires the plugin API 2.12 panel settings surface', () => {
+    expect(manifest.engines.pluginApi).toBe('^2.12.0')
   })
 
   it('validates and resolves its contributions', () => {
@@ -25,6 +25,7 @@ describe('memory plugin manifest', () => {
       priority: 100,
     })
     expect(result.contributions?.sessionSettings).toHaveLength(1)
+    expect(result.contributions?.sessionSettings[0]).toMatchObject({ location: 'panel' })
     expect(result.contributions?.sessionSettings[0].properties.map((p) => p.key)).toEqual([
       'autoMemoryEnabled',
       'autoMemoryDirectory',

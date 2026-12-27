@@ -930,6 +930,10 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
     ) {
       continue
     }
+    if (section.location !== undefined && section.location !== 'settings' && section.location !== 'panel') {
+      diagnostics.push(`sessionSettings '${section.id}' location must be 'settings' or 'panel'`)
+      continue
+    }
     if (!Array.isArray(section.properties)) {
       diagnostics.push(`sessionSettings '${section.id}' properties must be an array`)
       continue
@@ -998,6 +1002,7 @@ export function resolvePluginContributions(pluginId: string, c: PluginContributi
       id: qualify(section.id),
       title: section.title,
       ...(section.description !== undefined ? { description: section.description } : {}),
+      ...(section.location !== undefined ? { location: section.location } : {}),
       properties,
     })
   }

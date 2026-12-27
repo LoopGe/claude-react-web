@@ -219,4 +219,10 @@ export const zh: Record<PluginPanelKey, string> = {
   'memory.loadError': '无法加载记忆库。',
   'memory.retry': '重试',
   'memory.justNow': '刚刚',
+  'memory.settings.reset': '重置（使用默认）',
+  'memory.settings.notSet': '未设置（使用默认）。',
+  'memory.settings.isEnabled': '已启用。',
+  'memory.settings.isDisabled': '已关闭。',
+  'memory.settings.descResume': '恢复会话后才能更改这些设置。',
+  'memory.settings.updateFailed': '无法更新记忆设置。',
 }

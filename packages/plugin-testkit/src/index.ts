@@ -351,6 +351,11 @@ export function createTestPanelUiKit(): PluginPanelUiKit {
     caption: (input) => panelNode('caption', input),
     divider: () => panelNode('divider', {}),
     searchField: (input) => panelNode('searchField', input),
+    settingsGroup: (input) => panelNode('settingsGroup', input, input.children),
+    settingsRow: (input) => panelNode('settingsRow', input, input.children),
+    switch: (input) => panelNode('switch', input),
+    textField: (input) => panelNode('textField', input),
+    linkButton: (input) => panelNode('linkButton', input),
     chips: (input) => panelNode('chips', input),
     list: (input) => panelNode('list', input, input.children),
     group: (input) => panelNode('group', input, input.children),
@@ -410,6 +415,9 @@ export function createTestClientHostApi(options: TestClientHostApiOptions = {}):
     },
     async sessionRpc() {
       throw new Error('createTestClientHostApi: sessionRpc is not stubbed')
+    },
+    async updateSessionSettings() {
+      throw new Error('createTestClientHostApi: updateSessionSettings is not stubbed')
     },
     log(level, message) {
       logs.push({ level, message })

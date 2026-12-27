@@ -4,7 +4,7 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.11.0'
+export const PLUGIN_API_VERSION = '2.12.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -153,6 +153,9 @@ export interface PluginMemoryProviderContribution {
   priority?: number
 }
 
+/** One persisted per-session plugin setting value. */
+export type PluginSessionSettingValue = boolean | string
+
 export interface PluginSessionSettingsProperty {
   /** Plugin-local key inside the declaring plugin's session-settings map. */
   key: string
@@ -165,12 +168,18 @@ export interface PluginSessionSettingsProperty {
   enum?: string[]
 }
 
-/** A per-session settings section the host renders in Session Settings. */
+/** A per-session settings section the host renders from a plugin declaration.
+ *  Values persist per session under the plugin id. */
 export interface PluginSessionSettingsContribution {
   /** Local id, qualified by the host to `<pluginId>.<id>`. */
   id: string
   title: PluginLocalizedText
   description?: PluginLocalizedText
+  /** `settings` (default) renders in Session Settings → General; `panel` means
+   *  the plugin's own panel renders the rows via `host.ui` settings primitives
+   *  and Session Settings omits the section. The schema still drives
+   *  validation, defaults and `SessionCommandContext.sessionSettings`. */
+  location?: 'settings' | 'panel'
   properties: PluginSessionSettingsProperty[]
 }
 
@@ -297,7 +306,7 @@ export interface SessionCommandContext extends BaseCommandContext {
   session: { provider: string; cwd: string; model?: string }
   /** Host-filled effective `contributes.sessionSettings` values for the
    *  invoking plugin (schema defaults + the session's explicit overrides). */
-  sessionSettings?: Record<string, boolean | string>
+  sessionSettings?: Record<string, PluginSessionSettingValue>
 }
 export interface MessageCommandContext extends BaseCommandContext {
   source: 'message'

@@ -278,13 +278,18 @@ export interface PluginSessionSettingsProperty {
   enum?: string[]
 }
 
-/** A per-session settings section the host renders in Session Settings from a
- *  plugin declaration. Values persist per session under the plugin id. */
+/** A per-session settings section the host renders from a plugin declaration.
+ *  Values persist per session under the plugin id. */
 export interface PluginSessionSettingsContribution {
   /** Local id, e.g. `memory` → `<pluginId>.memory`. */
   id: string
   title: LocalizedText
   description?: LocalizedText
+  /** Where the section is rendered. `settings` (default) = Session Settings →
+   *  General; `panel` = the plugin's own panel renders it via `host.ui`
+   *  settings primitives and Session Settings omits it. The schema still
+   *  drives validation, defaults and `SessionCommandContext.sessionSettings`. */
+  location?: 'settings' | 'panel'
   properties: PluginSessionSettingsProperty[]
 }
 

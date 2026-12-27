@@ -366,6 +366,7 @@
         "id": { "$ref": "#/$defs/idLocal" },
         "title": { "$ref": "#/$defs/localizedText" },
         "description": { "$ref": "#/$defs/localizedText" },
+        "location": { "enum": ["settings", "panel"], "description": "Where the section renders: 'settings' (default) in Session Settings, 'panel' via the plugin's own host.ui settings primitives." },
         "properties": {
           "type": "array",
           "items": { "$ref": "#/$defs/sessionSettingProperty" }

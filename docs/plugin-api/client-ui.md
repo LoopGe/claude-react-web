@@ -30,6 +30,12 @@ interface PluginClientHostApi {
   ): PluginDisposable
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
+  /** Plugin API 2.12: write a partial patch to THIS plugin's per-session
+   *  settings (`null` resets one key to the schema default). */
+  updateSessionSettings(
+    sessionId: string,
+    patch: Record<string, boolean | string | null>,
+  ): Promise<void>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   registerPanel(panelId: string, mount: PluginPanelMount): () => void
   /** Mount a page declared in `contributes.settingsPages` inside Plugin Center. */
@@ -111,6 +117,29 @@ This is DATA, not a host-rendered result: the host never turns a
 client-initiated result into a toast, popover, or dialog. `sessionRpc`
 throws an error implementing the SDK's `SessionRpcError` interface, carrying
 the server's `code` and the HTTP `status`.
+
+## Session settings (plugin API 2.12)
+
+A plugin that declares `contributes.sessionSettings` can render and edit its
+per-session settings inside its own panel:
+
+- **Read** them from the panel view context
+  (`PluginPanelViewContext.sessionSettings` / `explicitSessionSettings` /
+  `sessionSettingsEditable` — live getters, see
+  [panel-ui.md](panel-ui.md#session-settings)).
+- **Write** through `host.updateSessionSettings(sessionId, patch)`. It POSTs
+  the host's validated plugin-settings route for the calling plugin's own id
+  (`/api/sessions/:id/plugin-settings/:pluginId`), so the plugin cannot write
+  another plugin's settings. `null` clears one key back to the schema default.
+  The server validates the patch against the declared schema (and, for a
+  memory provider's settings, runs its `resolve` before persisting); a
+  rejection throws an `Error` carrying the server message. On success the
+  session update is broadcast and the panel's live `sessionSettings` getters
+  reflect the new values.
+
+To move a declared section out of Session Settings → General into the
+plugin's own panel, set `"location": "panel"` on that section in the manifest
+(see [manifest.md](manifest.md)). Sections default to `location: "settings"`.
 
 ## Host services
 
