@@ -15,7 +15,7 @@
 
 import type { Options, SDKMessage, SDKUserMessage } from '../shared/sdk-shapes/index.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
-import { sameCwd, canonicalCwd } from './cwd-equality.js'
+import { sameCwd } from './cwd-equality.js'
 import { isEmptyResultFrame } from '../shared/results.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
@@ -27,7 +27,7 @@ import { FILE_REFERENCE_GUIDANCE, withFileReferenceGuidance } from './file-refer
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { SessionStore } from './persistence.js'
 import {
   checkpointSessionMeta,
@@ -70,7 +70,7 @@ import { REBUILD_REQUIRED } from './ws-protocol.js'
 import type { TurnChangesPayload, TurnDiffOptions, TurnDiffPayload, WsTurnChanges } from '../shared/turn-changes.js'
 import { toolTargetPaths } from './snapshot/tool-targets.js'
 import { isInsideWorkTree, tryCaptureGitHead, tryCaptureRepoRoot } from './git.js'
-import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, resolveWorktreeBase, sweepOrphanWorktrees, worktreePathOf } from './session-worktree.js'
+import { ensureWorktreeForResume, provisionWorktree, removeWorktreeForSession, resolveWorktreeBase, sweepOrphanWorktrees } from './session-worktree.js'
 import { cancelGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
 import { ringImagePayload } from './ring-metrics.js'
@@ -80,6 +80,7 @@ import { SessionTaskWorkService } from './session-task-work.js'
 import { SessionSpawnOptions } from './session-spawn-options.js'
 import { SessionControlService } from './session-control.js'
 import { SessionDeletionRegistry } from './session-deletion-registry.js'
+import { SessionDeletionCoordinator } from './session-deletion-coordinator.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
@@ -226,7 +227,7 @@ import { ForkSeedStore } from './fork-seed-store.js'
 import { readStderrTail, cliLogInfo } from './cli-diagnostics.js'
 import { createLogger } from './log.js'
 import type { HistoryEntry, HistoryPage } from './history-reader.js'
-import { deleteTranscriptFile, deleteTranscriptFiles, findTranscriptFile, isSafeSessionId } from './history-reader.js'
+import { isSafeSessionId } from './history-reader.js'
 import { jsonlPageCache } from './jsonl-cache.js'
 import { readTurnAnchorsFromDisk } from './history-reader.js'
 import { createDefaultProviders } from './providers/default-providers.js'
@@ -259,7 +260,7 @@ import {
   type SkillRecord,
 } from '../shared/skills.js'
 import { ONE_M_CONTEXT_BETA } from '../shared/context-steps.js'
-import { raceWithFallback, withTimeout } from './with-timeout.js'
+import { raceWithFallback } from './with-timeout.js'
 import type { TaskOutputRead } from '../shared/task-output.js'
 import { COMMAND_PREVIEW_CAP, DELETE_LOCK_MAX_WAIT_MS, PERMANENT_DELETE_WAIT_MS } from './constants.js'
 
@@ -555,6 +556,8 @@ export class SessionManager {
   private readonly memoryLoops = new WeakMap<Session, SessionMemoryLoop>()
   /** Active deletes, completed tombstones, replacements and title-write barrier. */
   private readonly deletion = new SessionDeletionRegistry()
+  /** Delete/clear teardown orchestration over the deletion registry. */
+  private deletionCoordinator: SessionDeletionCoordinator
   private historyCap: number
   private subagentHistoryCap: number
   private forwardSubagentText: boolean
@@ -1106,6 +1109,53 @@ export class SessionManager {
           this.notifyTeamSessionIdle(id)
         },
         onTeamIdle: (id) => this.notifyTeamSessionIdle(id),
+      },
+    })
+
+    this.deletionCoordinator = new SessionDeletionCoordinator({
+      registry: this.deletion,
+      opLock: this.opLock,
+      providers: this.providers,
+      getDefaultProvider: () => this.defaultProvider,
+      deleteLockMaxWaitMs: this.deleteLockMaxWaitMs,
+      permanentDeleteWaitMs: this.permanentDeleteWaitMs,
+      transcript: this.transcript,
+      taskWork: this.taskWork,
+      terminalService: this.terminalService,
+      snapshots: this.snapshots,
+      snapshotStore: this.snapshotStore,
+      forkSeedStore: this.forkSeedStore,
+      promptUuidStore: this.promptUuidStore,
+      clientOperationStore: this.clientOperationStore,
+      steeredStore: this.steeredStore,
+      turnAnchorStore: this.turnAnchorStore,
+      resultFrameStore: this.resultFrameStore,
+      recapManager: this.recapManager,
+      usageCompaction: this.usageCompaction,
+      host: {
+        getSession: (id) => this.sessions.get(id),
+        hasSession: (id) => this.sessions.has(id),
+        getStoredMeta: (id) => this.store?.get(id),
+        hasStoredMeta: (id) => this.store?.has(id) ?? false,
+        listStoredMetas: () => this.store?.list() ?? [],
+        removeStoredMeta: (id) => { this.store?.remove(id) },
+        upsertStoredMeta: (meta) => { this.store?.upsert(meta) },
+        getStateDir: () => this.store?.getDir(),
+        adoptDiskSession: (id) => this.adoptDiskSession(id),
+        cancelPendingSend: (id, reason) => this.turn.cancelPendingSend(id, reason),
+        unload: (id, opts) => this.unload(id, opts),
+        requireRunnable: (id) => this.requireRunnable(id),
+        patchMeta: (s, patch) => this.patchMeta(s, patch),
+        info: (s) => this.info(s),
+        infoFromMeta: (meta) => this.infoFromMeta(meta),
+        broadcastGlobal: (ev) => this.broadcastGlobal(ev),
+        teamSessionState: (id) => this.teamSessionState(id),
+        listTeamMembers: (rootId) => this.listTeamMembers(rootId),
+        teamRunExclusive: (rootId, fn) => this.teamService.runExclusive(rootId, fn),
+        teamRunTeardown: (rootId, fn) => this.teamService.runTeardown(rootId, fn),
+        removeTeam: (rootId) => this.teamService.removeTeam(rootId),
+        notifyTeamMemberRemoved: (rootId, name, memberId) =>
+          this.teamService.handleMemberRemoved(rootId, name, memberId),
       },
     })
 
@@ -2660,7 +2710,7 @@ export class SessionManager {
       await this.unload(id, { terminated: true, reason: 'discarded', removeFromStore: true, awaitDestroy: true })
       const providerName = metaX?.provider ?? this.defaultProvider
       const deletesViaProvider = Boolean(this.providers.get(providerName).deleteTranscript)
-      await this.deleteProviderTranscript(providerName, id, { single: true })
+      await this.deletionCoordinator.deleteProviderTranscript(providerName, id, { single: true })
       if (!deletesViaProvider) jsonlPageCache.invalidate(id)
       // The transcript is gone — its seq sidecar must go too (a stale
       // sidecar surviving the jsonl would rehydrate seqs for messages
@@ -3646,7 +3696,7 @@ export class SessionManager {
           if (migratingTeam) {
             await this.migrateTeamToReplacement(id, replacementId, sourceMeta?.teamMode === true)
           }
-          await this.deleteSourceForPermanentClear(id, replacementId)
+          await this.deletionCoordinator.deleteSourceForPermanentClear(id, replacementId)
           return this.info(this.requireRunnable(replacementId))
         } finally {
           if (source) source.runtime.turn.clearing = false
@@ -3957,7 +4007,7 @@ export class SessionManager {
       // which is the valuable part.
       if (opts?.deleteTranscript) {
         this.deletion.setPermanentClearReplacement(id, newYId)
-        await this.deleteSourceForPermanentClear(id, newYId)
+        await this.deletionCoordinator.deleteSourceForPermanentClear(id, newYId)
       } else {
         this.deletion.clearPermanentClearReplacement(id)
         await this.unload(id, { removeFromStore: true })
@@ -6145,7 +6195,7 @@ export class SessionManager {
       }
     }
     try {
-      await this.opLock.run(id, () => this.doDeleteLocked(id, { deleteTranscript: true, cleanupWorktree: false }))
+      await this.opLock.run(id, () => this.deletionCoordinator.deleteLocked(id, { deleteTranscript: true, cleanupWorktree: false }))
     } catch (err) {
       log.warn(`[session ${id}] clear: cleaning up replacement after failed team migration failed:`, err)
       try {
@@ -7506,272 +7556,10 @@ export class SessionManager {
    *  a legacy session still cleans its `~/.claude/projects` file), and the
    *  caller keeps invalidating the JSONL page cache. `single` selects
    *  deleteTranscriptFile vs deleteTranscriptFiles on the fallback. */
-  private async deleteProviderTranscript(providerName: string, id: string, opts: { single: boolean }): Promise<boolean> {
-    const provider = this.providers.get(providerName)
-    if (provider.deleteTranscript) return provider.deleteTranscript(id)
-    return opts.single ? deleteTranscriptFile(id) : deleteTranscriptFiles(id)
-  }
-
   /** Delete a session for good: close its Query AND erase its persistence
    *  entry. The SDK transcript stays on disk unless deleteTranscript is true. */
   async delete(id: string, opts?: { deleteTranscript?: boolean }): Promise<void> {
-    if (!isSafeSessionId(id)) throw new HttpError(400, `Invalid session id: ${id}`)
-    const before = this.teamSessionState(id)
-    const teamRootId = before?.teamRootId
-    const isTeamRoot = teamRootId === id
-    const isMember = teamRootId !== undefined && teamRootId !== id
-    // Deleting the lead cascades to every teammate first; the root-wide
-    // exclusive op serializes with in-flight teammate spawns / initial-task
-    // deliveries so none can land an orphan member after removeTeam.
-    if (isTeamRoot) {
-      await this.teamService.runExclusive(id, () => this.teamService.runTeardown(id, async () => {
-        if (!this.sessions.has(id) && !this.store?.has(id)) {
-          await this.teamService.removeTeam(id)
-          return
-        }
-        for (const member of this.listTeamMembers(id)) {
-          await this.delete(member.id, opts)
-        }
-        await this.deleteSessionCore(id, opts)
-        await this.teamService.removeTeam(id)
-      }))
-      return
-    }
-    await this.deleteSessionCore(id, opts)
-    if (isMember && teamRootId && before?.teamName) {
-      await this.teamService.handleMemberRemoved(teamRootId, before.teamName, before.id).catch((err) => {
-        log.warn(`[team ${teamRootId}] releasing tasks for deleted member ${before.teamName} failed:`, err)
-      })
-    }
-  }
-
-  /** Cancel in-flight sends and remove the session under its op lock. */
-  private async deleteSessionCore(id: string, opts?: { deleteTranscript?: boolean }): Promise<void> {
-    this.turn.cancelPendingSend(id, 'delete')
-    // Locked. unload({ terminated }) awaits the pump from inside the lock;
-    // that's safe because the pump's teardown only reaches unlocked methods
-    // (see the deadlock rule at opLock) and the await is capped at 1 s.
-    // The queueing is bounded too (deleteLockMaxWaitMs): a setter wedged on
-    // an SDK control request that never answers holds the lock forever, and
-    // delete must still work then — it already tolerates running alongside
-    // other work (unload is idempotent; the health monitor calls it unlocked).
-    await this.opLock.run(
-      id,
-      () => this.doDeleteLocked(id, {
-        deleteTranscript: opts?.deleteTranscript === true,
-        cleanupWorktree: true,
-      }),
-      { maxWaitMs: this.deleteLockMaxWaitMs },
-    )
-  }
-
-  private async hasSurvivingWorktreeConsumer(id: string, meta: SessionMeta): Promise<boolean> {
-    if (!this.store || !meta.worktree) return false
-    const stateDir = this.store.getDir()
-    const target = resolve(await canonicalCwd(worktreePathOf(stateDir, id, meta.worktree, meta.cwd)))
-    for (const other of this.store.list()) {
-      if (other.id === id) continue
-      const otherPath = other.worktree
-        ? worktreePathOf(stateDir, other.id, other.worktree, other.cwd)
-        : other.cwd
-      if (!otherPath) continue
-      const candidate = resolve(await canonicalCwd(otherPath))
-      if (candidate === target || candidate.startsWith(target + sep)) return true
-    }
-    return false
-  }
-
-  private async deleteSourceForPermanentClear(id: string, replacementId: string): Promise<void> {
-    // Never destroy the recoverable source when its replacement is already
-    // dead. The same preflight covers initial clear and command-driven retry.
-    this.requireRunnable(replacementId)
-    try {
-      await this.doDeleteLocked(id, { deleteTranscript: true, cleanupWorktree: false })
-    } catch (err) {
-      // Y already exists. Make its latest state visible in X's slot without
-      // hiding the failed deletion or resurrecting a deleted replacement.
-      const liveY = this.sessions.get(replacementId)
-      const metaY = this.store?.get(replacementId)
-      const latestY = liveY ? this.info(liveY) : metaY ? this.infoFromMeta(metaY) : undefined
-      if (latestY) {
-        this.broadcastGlobal({ kind: 'created', session: latestY, joinGroupOf: id, replacesSource: true })
-      }
-      const message = err instanceof Error ? err.message : String(err)
-      throw new HttpError(500, `Created replacement session ${replacementId}, but permanent deletion of session ${id} failed: ${message}`)
-    }
-  }
-
-  /** Delete while the caller owns the session op lock. clear-permanent uses
-   *  the same lifecycle but retains the worktree inherited by its replacement. */
-  private async doDeleteLocked(
-    id: string,
-    opts: { deleteTranscript: boolean; cleanupWorktree: boolean },
-  ): Promise<void> {
-      this.deletion.beginDeletion(id)
-      // Read the meta BEFORE store.remove drops the entry — the worktree
-      // info must survive long enough to drive the cleanup below.
-      const meta = this.store?.get(id)
-      if (opts?.deleteTranscript) {
-        // Resolve the provider only on the permanent-delete path: an ordinary
-        // delete must not touch the registry after beginDeletion (a
-        // throw there would leave the id tombstoned).
-        const provider = this.providers.get(meta?.provider ?? this.defaultProvider)
-        // A provider that owns its transcript storage (native) deletes it via
-        // its own method below, so the claude-specific findTranscriptFile
-        // probe must not run for it.
-        if (!provider.deleteTranscript) {
-          try {
-            await findTranscriptFile(id, { strict: true })
-          } catch (err) {
-            this.deletion.failDeletion(id, true)
-            throw err
-          }
-        }
-      }
-      const transcriptSidecar = opts?.deleteTranscript ? this.transcript.sidecarOf(id) : undefined
-      if (opts?.deleteTranscript) {
-        try {
-          await withTimeout(this.deletion.waitForTitleWrites(id), this.permanentDeleteWaitMs)
-        } catch (err) {
-          this.deletion.failDeletion(id, true)
-          throw err
-        }
-      }
-      const live = this.sessions.get(id)
-      const previousLifecycle = live
-        ? { terminated: live.meta.terminated, terminatedReason: live.meta.terminatedReason, running: live.runtime.turn.running }
-        : undefined
-      try {
-        await this.unload(id, { terminated: true, reason: 'deleted', awaitDestroy: opts?.deleteTranscript === true })
-      } catch (err) {
-        this.deletion.failDeletion(id, true)
-        if (live && previousLifecycle) {
-          this.patchMeta(live, {
-            terminated: previousLifecycle.terminated,
-            terminatedReason: previousLifecycle.terminatedReason,
-          })
-          live.runtime.turn.running = previousLifecycle.running
-          this.broadcastGlobal({ kind: 'update', session: this.info(live) })
-        }
-        throw err
-      }
-      if (opts?.deleteTranscript) {
-        const providerName = meta?.provider ?? this.defaultProvider
-        const provider = this.providers.get(providerName)
-        const deletesViaProvider = Boolean(provider.deleteTranscript)
-        let deletedTranscript = false
-        try {
-          await this.snapshots.delete(id)
-          // Delete the CLI transcript before any app-owned data. If this fails,
-          // the retained sidecars still support a meaningful rollback/retry.
-          deletedTranscript = await this.deleteProviderTranscript(providerName, id, { single: false })
-          if (!deletesViaProvider) jsonlPageCache.invalidate(id)
-          // Permanent deletion must not leave app sidecars behind or hide their
-          // filesystem failures behind best-effort logging.
-          const removals = await Promise.allSettled([
-            this.promptUuidStore.remove(id, { strict: true }),
-            this.clientOperationStore.remove(id, { strict: true }),
-            this.steeredStore.remove(id, { strict: true }),
-            this.turnAnchorStore.remove(id, { strict: true }),
-            this.resultFrameStore.remove(id, { strict: true }),
-            this.taskWork.remove(id, { strict: true }),
-            this.snapshotStore.remove(id, { strict: true }),
-            this.transcript.removeTranscriptState(id, { strict: true, sidecar: transcriptSidecar }),
-            // The fork-seed snapshot holds the FULL inherited transcript and
-            // the reset journal holds reset markers — permanent deletion must
-            // remove both (remove() propagates non-ENOENT, matching strict).
-            this.forkSeedStore.remove(id),
-            this.transcript.removeResetJournal(id),
-          ])
-          const failed = removals.find((r) => r.status === 'rejected')
-          if (failed) throw failed.reason
-        } catch (err) {
-          this.deletion.failDeletion(id, true)
-          let canRestore = !this.deletion.isPermanentlyDeleted(id)
-          if (canRestore && deletedTranscript) {
-            try {
-              canRestore = meta && provider.hasTranscript
-                ? await provider.hasTranscript(meta)
-                : Boolean(await findTranscriptFile(id, { strict: true }))
-            } catch {
-              canRestore = false
-            }
-          }
-          if (canRestore) {
-            // A failed permanent upgrade re-adopts the transcript retained by
-            // an earlier ordinary delete; its completed tombstone must not
-            // block that rollback once no permanent delete remains active.
-            if (!this.deletion.hasActiveDeletion(id)) this.deletion.clearOrdinaryTombstone(id)
-            // Roll back to a resumable pre-delete session instead of leaving a
-            // hard-terminated card. If an ordinary delete already removed the
-            // index entry, re-adopt the still-present main transcript so a
-            // queued permanent upgrade gets the same recovery/retry affordance.
-            const needsCreate = !this.store?.has(id)
-            let restored = meta
-            if (!restored) {
-              try {
-                restored = await this.adoptDiskSession(id) ?? undefined
-              } catch (adoptErr) {
-                log.warn(`[session ${id}] permanent-delete rollback adopt failed:`, adoptErr)
-              }
-            }
-            if (restored && !this.deletion.isPermanentlyDeleted(id)) {
-              if (!this.deletion.hasActiveDeletion(id)) {
-                this.snapshots.revive(id)
-                this.snapshotStore.revive(id)
-              }
-              this.store?.upsert(restored)
-              // A session removed by an already-completed ordinary delete must
-              // be re-created in every tab; update-only reducers ignore unknown ids.
-              if (needsCreate) this.broadcastGlobal({ kind: 'created', session: this.infoFromMeta(restored) })
-              else this.broadcastGlobal({ kind: 'update', session: this.infoFromMeta(restored) })
-            }
-          }
-          // A failure must not remove the persistence entry or emit `removed`.
-          throw err
-        }
-      }
-      // Best-effort worktree teardown (dir removed, branch kept). A failure
-      // only warns — deletion must not be blocked by it.
-      if (opts.cleanupWorktree && meta?.worktree && this.store && !(await this.hasSurvivingWorktreeConsumer(id, meta))) {
-        await removeWorktreeForSession(this.store.getDir(), id, meta.worktree, log, meta.cwd)
-      }
-      this.store?.remove(id)
-      // Terminal delete semantics: kill the tree AND remove the persisted
-      // screen (close), unlike unload's keep-file dispose. Runs HERE — the
-      // point where the session's durable identity ends — not earlier: the
-      // failure/rollback paths above must leave a resumable session's
-      // terminal intact, and the meta removal + this teardown are one
-      // synchronous block, so no terminal op can re-materialize a slot for
-      // the deleted id afterwards (terminalSlot then 404s on the missing
-      // meta). A live session's slot was already disposed by unload(); a
-      // DORMANT session's slot (terminal ops never wake the SDK, so unload
-      // never saw it) is closed here, and a bare persisted file with no slot
-      // is removed directly. Every call is idempotent when its target is
-      // absent.
-      this.terminalService.delete(id)
-      this.deletion.clearPermanentClearReplacement(id)
-      if (!opts?.deleteTranscript) {
-        void this.promptUuidStore.remove(id)
-        void this.steeredStore.remove(id)
-        void this.turnAnchorStore.remove(id)
-        void this.resultFrameStore.remove(id)
-        void this.taskWork.remove(id)
-        void this.snapshotStore.remove(id)
-        void this.transcript.removeTranscriptState(id)
-        void this.transcript.removeResetJournal(id)
-        void this.forkSeedStore.remove(id)
-      }
-      // Drop any stored recap — otherwise a new session that happens to
-      // reuse this id (rare, but possible under --state-dir swaps) would
-      // see the old summary. unload() already calls invalidate() but we
-      // do it again here as a safety net for delete-without-unload paths.
-      this.recapManager.invalidate(id)
-      // Same reuse hazard for auxiliary usage counters.
-      this.usageCompaction.clearAuxUsage(id)
-      if (opts?.deleteTranscript) this.deletion.finishPermanentDeletion(id)
-      else this.deletion.finishOrdinaryDeletion(id)
-      this.broadcastGlobal({ kind: 'removed', id })
+    return this.deletionCoordinator.delete(id, opts)
   }
 
   /** Destroy a provider handle. Native's destroy() resolves once the core is
@@ -7832,7 +7620,7 @@ export class SessionManager {
     s.runtime.misc.execAbort?.abort()
     // Embedded terminal: same lifecycle bound — kill the shell tree, but
     // KEEP the persisted screen (unload is reversible; a later create
-    // restores it). Delete removes the file separately (doDeleteLocked).
+    // restores it). Delete removes the file separately (deleteLocked).
     this.terminalService.dispose(id)
     // Abort an in-flight /handoff summarize on the same lifecycle bound: its
     // aux call must not keep burning tokens against a session being torn down

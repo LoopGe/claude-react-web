@@ -51,6 +51,12 @@ describe('session coordinator module boundaries', () => {
     expect(registry).not.toMatch(/from\s+['"]/); // registry is dependency-free
   })
 
+  it('keeps the deletion coordinator independent of the manager and pump loop', () => {
+    const coordinator = sourceOf('session-deletion-coordinator.ts')
+    expect(coordinator).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(coordinator).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
   it('keeps the task-work service independent of the manager and pump loop', () => {
     const taskWork = sourceOf('session-task-work.ts')
     expect(taskWork).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)

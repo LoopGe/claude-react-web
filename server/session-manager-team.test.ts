@@ -11,6 +11,7 @@ import {
   resetFakeSdkMocks,
 } from './__test-utils__/fake-test-provider.js'
 
+import { deletionCoordinatorOf } from './__test-utils__/session.js'
 const { mockInjectAll } = vi.hoisted(() => ({ mockInjectAll: vi.fn(() => undefined) }))
 vi.mock('./tool-servers/registry.js', () => ({
   toolServerRegistry: {
@@ -2561,9 +2562,7 @@ describe('SessionManager Agent Team lifecycle', () => {
     await sm.setTeamMode(lead.id, true)
     const { sessionId: memberId } = await sm.spawnTeamMember(lead.id, { name: 'worker' })
     await sm.teamCreateTask(lead.id, { subject: 'survives retry' })
-    const smPrivate = sm as unknown as {
-      deleteProviderTranscript: (providerName: string, id: string, opts: { single: boolean }) => Promise<boolean>
-    }
+    const smPrivate = deletionCoordinatorOf(sm)
     // Fail AFTER unload: the team migration already moved X→Y, and X is
     // restored only in the store (no live handle), the retry case that used to
     // re-bind Y with teamMode:false.

@@ -176,6 +176,17 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `onTaskNotification`, `onTaskListChanged`, `onBackgroundTaskSettled`), and
   re-exports the moved helpers for compatibility. `session-manager.ts` imports
   the Stop-hook/process-exit helpers directly from the new module.
+- **Deletion state and orchestration live in `SessionDeletionRegistry` +
+  `SessionDeletionCoordinator`.** `server/session-deletion-registry.ts` is a
+  dependency-free state machine for active delete attempt counts, ordinary /
+  permanent tombstones, explicit adoption, permanent-clear replacement retry
+  and the title-write barrier. `server/session-deletion-coordinator.ts` owns
+  delete orchestration: team-root cascade/member notification, bounded op-lock
+  teardown, provider transcript deletion, strict app-sidecar cleanup,
+  permanent-delete rollback/re-adoption, worktree cleanup and `removed`
+  broadcast. `SessionManager` keeps the `delete`/`clear` public facade and
+  lifecycle hooks; tests use `deletionOf(sm)` / `deletionCoordinatorOf(sm)`.
+  No delete wire or persistence semantics changed.
 - **Spawn/resume Options and session settings live in
   `SessionSpawnOptions` + `SessionControlService`.** `server/session-spawn-options.ts`
   owns `base()` option assembly, MCP-selection application
@@ -333,6 +344,12 @@ also aligns the property name with the bucket it now lives in.
   moved from the pump suite; `reconcileTasksFromStopHook` /
   `settleTasksOnProcessExit` / `applyTaskToolResults` / `taskNotificationWithOutput`
   retain the pump loop's existing callback ordering at the call sites.
+- `server/session-deletion-registry.ts` / `server/session-deletion-registry.test.ts`:
+  pure deletion state machine (tombstones, attempt counts, adoption,
+  replacement retry, title-write barrier).
+- `server/session-deletion-coordinator.ts` / `server/session-deletion-coordinator.test.ts`:
+  deletion orchestration (team cascade, op-lock teardown, transcript/sidecar
+  cleanup, permanent-delete rollback, worktree cleanup and broadcast).
 - `server/session-spawn-options.ts` / `server/session-spawn-options.test.ts`:
   `SessionSpawnOptions` owning base/resume option assembly, MCP selection
   application, app-only key sanitization and Side Chat/thinking helpers.
@@ -445,6 +462,11 @@ Given up / known edges:
   callbacks; tests that need the private spawn builder use `spawnOptionsOf(sm)`.
   MCP/Skill forwarding proxies and the provider tasklist read intentionally
   remain in the manager.
+- Deletion tombstones and title-write barriers belong in
+  `SessionDeletionRegistry`, and delete orchestration belongs in
+  `SessionDeletionCoordinator`; tests use `deletionOf(sm)` /
+  `deletionCoordinatorOf(sm)`. `clear` and team-migration orchestration remain
+  in the manager and call the coordinator for source/replacement deletion.
 
 ## Testing
 
@@ -458,6 +480,8 @@ Given up / known edges:
   assignments outside `session-meta.ts`.
 - `server/session-usage-compaction.test.ts`, `server/session-turn.test.ts`,
   `server/session-task-events.test.ts`, `server/session-task-work.test.ts`,
+  `server/session-deletion-registry.test.ts`,
+  `server/session-deletion-coordinator.test.ts`,
   `server/session-spawn-options.test.ts`, `server/session-control.test.ts`,
   `server/session-terminal.test.ts` and
   `server/session-coordinator-boundaries.test.ts`: focused coordinator/service

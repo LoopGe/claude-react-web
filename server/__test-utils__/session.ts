@@ -1,7 +1,7 @@
 // Shared Session fixture helpers for server tests.
 
 import { createSessionRuntime, type Session } from '../session-types.js'
-import type { SessionMetaLive } from '../session-meta.js'
+import type { SessionMeta, SessionMetaLive } from '../session-meta.js'
 import type { SessionManager } from '../session-manager.js'
 import type { ProviderSessionHandle } from '../providers/types.js'
 import type { AuxUsageTracker } from '../aux-usage.js'
@@ -219,6 +219,19 @@ export interface DeletionRegistryTestView {
 /** Narrow access to SessionManager's deletion registry (tests only). */
 export function deletionOf(sm: SessionManager): DeletionRegistryTestView {
   return (sm as unknown as { deletion: DeletionRegistryTestView }).deletion
+}
+
+/** Test-side view of the private deletion coordinator behind the manager facade. */
+export interface DeletionCoordinatorTestView {
+  deleteProviderTranscript(providerName: string, id: string, opts: { single: boolean }): Promise<boolean>
+  hasSurvivingWorktreeConsumer(id: string, meta: SessionMeta): Promise<boolean>
+  deleteSourceForPermanentClear(id: string, replacementId: string): Promise<void>
+  deleteLocked(id: string, opts: { deleteTranscript: boolean; cleanupWorktree: boolean }): Promise<void>
+}
+
+/** Narrow access to SessionManager's deletion coordinator (tests only). */
+export function deletionCoordinatorOf(sm: SessionManager): DeletionCoordinatorTestView {
+  return (sm as unknown as { deletionCoordinator: DeletionCoordinatorTestView }).deletionCoordinator
 }
 
 /** Narrow access to SessionManager's turn controller (tests only). */

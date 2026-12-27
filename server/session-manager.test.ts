@@ -12,7 +12,7 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { deletionOf, liveSessionOf, liveSessionsOf, liveSessionMaybeOf, spawnOptionsOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
+import { deletionOf, deletionCoordinatorOf, liveSessionOf, liveSessionsOf, liveSessionMaybeOf, spawnOptionsOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
@@ -17393,11 +17393,7 @@ describe('clear() worktree isolation', () => {
       id: 'survivor', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false,
       cwd: aliasPath, worktree: { ...worktree, path: aliasPath },
     })
-    const smPrivate = sm as unknown as {
-      hasSurvivingWorktreeConsumer: (id: string, meta: unknown) => Promise<boolean>
-    }
-
-    expect(await smPrivate.hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
+    expect(await deletionCoordinatorOf(sm).hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
   })
 
   it('protects a worktree used as another session plain cwd', async () => {
@@ -17406,11 +17402,7 @@ describe('clear() worktree isolation', () => {
     const worktree = { mainRepoPath: repo, branch: 'crw/test', baseSha: '0'.repeat(40), path: wtPath }
     store.upsert({ id: 'source', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, cwd: wtPath, worktree })
     store.upsert({ id: 'plain-cwd', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, cwd: wtPath })
-    const smPrivate = sm as unknown as {
-      hasSurvivingWorktreeConsumer: (id: string, meta: unknown) => Promise<boolean>
-    }
-
-    expect(await smPrivate.hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
+    expect(await deletionCoordinatorOf(sm).hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
   })
 
   it('protects a worktree containing another session nested plain cwd', async () => {
@@ -17420,11 +17412,7 @@ describe('clear() worktree isolation', () => {
     const worktree = { mainRepoPath: repo, branch: 'crw/test', baseSha: '0'.repeat(40), path: wtPath }
     store.upsert({ id: 'source', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, cwd: wtPath, worktree })
     store.upsert({ id: 'nested-cwd', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, cwd: nestedCwd })
-    const smPrivate = sm as unknown as {
-      hasSurvivingWorktreeConsumer: (id: string, meta: unknown) => Promise<boolean>
-    }
-
-    expect(await smPrivate.hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
+    expect(await deletionCoordinatorOf(sm).hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
   })
 
   it('permanent clear and its deletion retry preserve the replacement worktree', async () => {
