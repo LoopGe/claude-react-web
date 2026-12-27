@@ -194,6 +194,33 @@ export function spawnOptionsOf(sm: SessionManager): SessionSpawnOptions {
   return (sm as unknown as { spawnOptions: SessionSpawnOptions }).spawnOptions
 }
 
+/** Test-side view of the private deletion registry behind the manager facade. */
+export interface DeletionRegistryTestView {
+  pendingTitleWrites: Map<string, Promise<void>>
+  ordinaryDeleted: Set<string>
+  activeDeletes: Set<string>
+  isTombstoned(id: string): boolean
+  isPermanentlyDeleted(id: string): boolean
+  hasActiveDeletion(id: string): boolean
+  isOrdinaryTombstoned(id: string): boolean
+  beginDeletion(id: string): void
+  failDeletion(id: string, allowResume: boolean): void
+  finishPermanentDeletion(id: string): void
+  finishOrdinaryDeletion(id: string): void
+  allowExplicitAdoption(id: string): void
+  clearOrdinaryTombstone(id: string): void
+  replacementForPermanentClear(id: string): string | undefined
+  setPermanentClearReplacement(id: string, replacementId: string): void
+  clearPermanentClearReplacement(id: string): void
+  trackTitleWrite(id: string, write: () => Promise<void>): void
+  waitForTitleWrites(id: string): Promise<void>
+}
+
+/** Narrow access to SessionManager's deletion registry (tests only). */
+export function deletionOf(sm: SessionManager): DeletionRegistryTestView {
+  return (sm as unknown as { deletion: DeletionRegistryTestView }).deletion
+}
+
 /** Narrow access to SessionManager's turn controller (tests only). */
 export function turnOf(sm: SessionManager): TurnTestView {
   return (sm as unknown as { turn: TurnTestView }).turn

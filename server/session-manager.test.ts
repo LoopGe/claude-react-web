@@ -12,7 +12,7 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, spawnOptionsOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
+import { deletionOf, liveSessionOf, liveSessionsOf, liveSessionMaybeOf, spawnOptionsOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
@@ -2101,7 +2101,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
-    const smPrivate = sm as unknown as { pendingTitleWrites: Map<string, Promise<void>> }
+    const smPrivate = deletionOf(sm)
     let rejectTitleWrite!: (err: Error) => void
     const titleWrite = new Promise<void>((_resolve, reject) => { rejectTitleWrite = reject })
     smPrivate.pendingTitleWrites.set(info.id, titleWrite)
@@ -2164,13 +2164,13 @@ describe('SessionManager', () => {
     process.env.CLAUDE_CONFIG_DIR = dir
     const smPrivate = sm as unknown as {
       opLock: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> }
-      pendingTitleWrites: Map<string, Promise<void>>
     }
+    const deletion = deletionOf(sm)
     let releaseLock!: () => void
     const lockGate = new Promise<void>((resolve) => { releaseLock = resolve })
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
-    smPrivate.pendingTitleWrites.set(info.id, titleFailure)
+    deletion.pendingTitleWrites.set(info.id, titleFailure)
     const holder = smPrivate.opLock.run(info.id, () => lockGate)
     try {
       writeTranscriptArtifacts(dir, info.id)
@@ -2183,7 +2183,7 @@ describe('SessionManager', () => {
       expect(mockHandles).toHaveLength(2)
     } finally {
       releaseLock()
-      smPrivate.pendingTitleWrites.delete(info.id)
+      deletion.pendingTitleWrites.delete(info.id)
       if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
       else process.env.CLAUDE_CONFIG_DIR = realConfigDir
     }
@@ -2193,7 +2193,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
-    const smPrivate = sm as unknown as { pendingTitleWrites: Map<string, Promise<void>> }
+    const smPrivate = deletionOf(sm)
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
     smPrivate.pendingTitleWrites.set(info.id, titleFailure)
@@ -2242,7 +2242,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
-    const smPrivate = sm as unknown as { pendingTitleWrites: Map<string, Promise<void>> }
+    const smPrivate = deletionOf(sm)
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
     smPrivate.pendingTitleWrites.set(info.id, titleFailure)
@@ -2267,9 +2267,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
-    const smPrivate = sm as unknown as {
-      pendingTitleWrites: Map<string, Promise<void>>
-    }
+    const smPrivate = deletionOf(sm)
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
     smPrivate.pendingTitleWrites.set(info.id, titleFailure)
@@ -4842,22 +4840,16 @@ describe('SessionManager', () => {
   })
 
   it('retains completed ordinary-delete tombstones without evicting old ids', () => {
-    const smPrivate = sm as unknown as {
-      finishOrdinaryDelete: (id: string) => void
-      ordinaryDeletedSessionIds: Set<string>
-      deletedSessionIds: Set<string>
-      permanentDeleteCounts: Map<string, number>
-    }
+    const deletion = deletionOf(sm)
     for (let i = 0; i < 1025; i++) {
       const id = `deleted-${i}`
-      smPrivate.deletedSessionIds.add(id)
-      smPrivate.permanentDeleteCounts.set(id, 1)
-      smPrivate.finishOrdinaryDelete(id)
+      deletion.beginDeletion(id)
+      deletion.finishOrdinaryDeletion(id)
     }
-    expect(smPrivate.ordinaryDeletedSessionIds.size).toBe(1025)
-    expect(smPrivate.ordinaryDeletedSessionIds.has('deleted-0')).toBe(true)
-    expect(smPrivate.ordinaryDeletedSessionIds.has('deleted-1024')).toBe(true)
-    expect(smPrivate.deletedSessionIds.size).toBe(0)
+    expect(deletion.ordinaryDeleted.size).toBe(1025)
+    expect(deletion.ordinaryDeleted.has('deleted-0')).toBe(true)
+    expect(deletion.ordinaryDeleted.has('deleted-1024')).toBe(true)
+    expect(deletion.activeDeletes.size).toBe(0)
   })
 
   it('ordinary delete still allows re-adopting the preserved transcript', async () => {
@@ -4907,8 +4899,7 @@ describe('SessionManager', () => {
 
   it('does not write a transcript title after deletion starts', async () => {
     const info = await sm.create({})
-    const smPrivate = sm as unknown as { deletedSessionIds: Set<string> }
-    smPrivate.deletedSessionIds.add(info.id)
+    deletionOf(sm).beginDeletion(info.id)
     mockRenameSession.mockClear()
     await sm.rename(info.id, 'Too late')
     expect(mockRenameSession).not.toHaveBeenCalled()

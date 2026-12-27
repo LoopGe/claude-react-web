@@ -79,6 +79,7 @@ import { SessionTerminalService, type TerminalChannelFrame } from './session-ter
 import { SessionTaskWorkService } from './session-task-work.js'
 import { SessionSpawnOptions } from './session-spawn-options.js'
 import { SessionControlService } from './session-control.js'
+import { SessionDeletionRegistry } from './session-deletion-registry.js'
 import type { TerminalSnapshot } from '../shared/terminal.js'
 import { config as defaultConfig, effectiveDefaultProvider, effectiveProfileFor } from './config.js'
 import { findProfile, profileDefaultModel } from './profiles.js'
@@ -552,16 +553,8 @@ export class SessionManager {
   private readonly memoryLoopHost: MemoryLoopHost
   /** Per-spawn memory loop (host-held state + live roots). */
   private readonly memoryLoops = new WeakMap<Session, SessionMemoryLoop>()
-  /** Active deletes and process-wait failures. Completed ordinary and
-   *  permanent deletes stay tombstoned so late async work cannot resurrect them. */
-  private deletedSessionIds = new Set<string>()
-  private ordinaryDeletedSessionIds = new Set<string>()
-  private permanentDeleteCounts = new Map<string, number>()
-  private completedPermanentDeletes = new Set<string>()
-  /** Failed permanent clears retain their already-created replacement so a
-   *  repeated command retries deletion instead of accumulating empty sessions. */
-  private permanentClearReplacementIds = new Map<string, string>()
-  private pendingTitleWrites = new Map<string, Promise<void>>()
+  /** Active deletes, completed tombstones, replacements and title-write barrier. */
+  private readonly deletion = new SessionDeletionRegistry()
   private historyCap: number
   private subagentHistoryCap: number
   private forwardSubagentText: boolean
@@ -1008,7 +1001,7 @@ export class SessionManager {
         supportedCommands: (id) => this.supportedCommands(id),
         broadcastCommandsChanged: (id, commands) => this.broadcastCommandsChanged(id, commands),
         allSessions: () => this.sessions.values(),
-        isDeleteTombstoned: (id) => this.isSessionDeleteTombstoned(id),
+        isDeleteTombstoned: (id) => this.deletion.isTombstoned(id),
         respawnInPlace: (s, resumeOpts, reason) => this.respawnInPlace(s, resumeOpts, reason),
         unload: (id, opts) => this.unload(id, opts),
         removeSnapshotStore: (id) => { void this.snapshotStore.remove(id) },
@@ -1051,7 +1044,7 @@ export class SessionManager {
         getSession: (id) => this.sessions.get(id),
         getMeta: (id) => this.sessions.get(id)?.meta ?? this.store?.get(id),
         hasSession: (id) => this.sessions.has(id),
-        isDeleteTombstoned: (id) => this.isSessionDeleteTombstoned(id),
+        isDeleteTombstoned: (id) => this.deletion.isTombstoned(id),
         allSubscribersCapable: (id) => this.subscriptionHub.allSubscribersCapable(id),
         pushMessageStatus: (id, frame) => this.turn.pushMessageStatus(id, frame),
         quiesceEligible: (s) => this.quiesceEligible(s),
@@ -1638,13 +1631,10 @@ export class SessionManager {
   }
 
   private async doResume(id: string, opts?: { permissionMode?: SdkAgentPermissionMode; allowAdopt?: boolean }): Promise<SessionInfo> {
-    if (opts?.allowAdopt
-      && !this.completedPermanentDeletes.has(id)
-      && !this.permanentDeleteCounts.has(id)) {
+    if (opts?.allowAdopt) {
       // Explicit re-adoption clears an ordinary delete's tombstone. Active or
       // completed permanent deletion remains blocked.
-      this.deletedSessionIds.delete(id)
-      this.ordinaryDeletedSessionIds.delete(id)
+      this.deletion.allowExplicitAdoption(id)
     }
     const live = this.sessions.get(id)
     if (live) {
@@ -1760,7 +1750,7 @@ export class SessionManager {
             ? ensured.worktree
             : { ...ensured.worktree, path: ensured.cwd })
         : undefined
-      if (this.isSessionDeleteTombstoned(id)) {
+      if (this.deletion.isTombstoned(id)) {
         if (ensured.worktree) {
           await removeWorktreeForSession(this.store!.getDir(), id, ensured.worktree, log, ensured.cwd)
         }
@@ -2087,7 +2077,7 @@ export class SessionManager {
         continue
       }
       if (!info) continue
-      if (this.isSessionDeleteTombstoned(id)) return undefined
+      if (this.deletion.isTombstoned(id)) return undefined
       const now = Date.now()
       const meta: SessionMeta = {
         id,
@@ -2222,7 +2212,7 @@ export class SessionManager {
    *  `caller` is "fork" or "resume" so post-mortem log greps can tell
    *  which path tripped. */
   private markTranscriptMissing(meta: SessionMeta, caller: 'fork' | 'resume'): void {
-    if (this.isSessionDeleteTombstoned(meta.id)) return
+    if (this.deletion.isTombstoned(meta.id)) return
     log.warn(
       `[session ${meta.id}] marking terminated:transcript_missing via ${caller} ` +
       `(cwd=${meta.cwd ?? '<none>'}, lastTurnAt=${meta.lastTurnAt ?? 'none'}, ` +
@@ -2979,7 +2969,7 @@ export class SessionManager {
     const providerName = opts.provider ?? this.defaultProvider
     const provider = this.providers.get(providerName)
     const fullOpts: Options & { provider?: string } = { ...opts, provider: providerName }
-    if (this.isSessionDeleteTombstoned(id)) {
+    if (this.deletion.isTombstoned(id)) {
       // delete() may overtake any slow async path via its op-lock escape
       // hatch. A tombstone covers both resume and turn-less fresh respawns,
       // and also the window before metadata removal has completed.
@@ -3625,7 +3615,7 @@ export class SessionManager {
     return this.opLock.run(id, () => this.doClear(
       id,
       opts,
-      opts?.deleteTranscript ? this.permanentClearReplacementIds.get(id) : undefined,
+      opts?.deleteTranscript ? this.deletion.replacementForPermanentClear(id) : undefined,
     ))
   }
 
@@ -3662,7 +3652,7 @@ export class SessionManager {
           if (source) source.runtime.turn.clearing = false
         }
       }
-      this.permanentClearReplacementIds.delete(id)
+      this.deletion.clearPermanentClearReplacement(id)
     }
 
     const s = this.requireRunnable(id)
@@ -3966,10 +3956,10 @@ export class SessionManager {
       // metadata by adoptDiskSession; the conversation content is intact,
       // which is the valuable part.
       if (opts?.deleteTranscript) {
-        this.permanentClearReplacementIds.set(id, newYId)
+        this.deletion.setPermanentClearReplacement(id, newYId)
         await this.deleteSourceForPermanentClear(id, newYId)
       } else {
-        this.permanentClearReplacementIds.delete(id)
+        this.deletion.clearPermanentClearReplacement(id)
         await this.unload(id, { removeFromStore: true })
       }
 
@@ -4204,7 +4194,7 @@ export class SessionManager {
         // transcript so it survives an external `claude --resume` (which prefers
         // the transcript title over this app's metadata). Fire-and-forget — the
         // metadata rename is authoritative and must not block on a failed write.
-        this.trackTitleWrite(id, () => this.persistTitleToTranscript(live.meta.provider, id, trimmed))
+        this.deletion.trackTitleWrite(id, () => this.persistTitleToTranscript(live.meta.provider, id, trimmed))
         return this.info(live)
       }
       if (!this.store) throw new HttpError(404, `session ${id} not found`)
@@ -4214,7 +4204,7 @@ export class SessionManager {
       const nextMeta = this.store.patch(id, { title: trimmed, lastActivityAt: Date.now() })!
       const info = this.infoFromMeta(nextMeta)
       this.broadcastGlobal({ kind: 'update', session: info })
-      this.trackTitleWrite(id, () => this.persistTitleToTranscript(meta.provider, id, trimmed))
+      this.deletion.trackTitleWrite(id, () => this.persistTitleToTranscript(meta.provider, id, trimmed))
       return info
     })
   }
@@ -4237,19 +4227,6 @@ export class SessionManager {
       const info = this.infoFromMeta(nextMeta)
       this.broadcastGlobal({ kind: 'update', session: info })
       return info
-    })
-  }
-
-  /** Serialize transcript-title writes so permanent deletion can drain them
-   *  before unlinking the main JSONL. */
-  private trackTitleWrite(id: string, write: () => Promise<void>): void {
-    if (this.isSessionDeleteTombstoned(id)) return
-    const guardedWrite = () => this.isSessionDeleteTombstoned(id) ? Promise.resolve() : write()
-    const previous = this.pendingTitleWrites.get(id)
-    const next = previous ? previous.then(guardedWrite) : guardedWrite()
-    this.pendingTitleWrites.set(id, next)
-    void next.finally(() => {
-      if (this.pendingTitleWrites.get(id) === next) this.pendingTitleWrites.delete(id)
     })
   }
 
@@ -7523,51 +7500,6 @@ export class SessionManager {
     return blockers
   }
 
-  private isSessionDeleteTombstoned(id: string): boolean {
-    return this.deletedSessionIds.has(id)
-      || this.ordinaryDeletedSessionIds.has(id)
-      || this.completedPermanentDeletes.has(id)
-  }
-
-  private beginPermanentDelete(id: string): void {
-    this.deletedSessionIds.add(id)
-    this.permanentDeleteCounts.set(id, (this.permanentDeleteCounts.get(id) ?? 0) + 1)
-  }
-
-  private failPermanentDelete(id: string, allowResume: boolean): void {
-    if (this.completedPermanentDeletes.has(id)) {
-      this.permanentDeleteCounts.delete(id)
-      return
-    }
-    const remaining = (this.permanentDeleteCounts.get(id) ?? 1) - 1
-    if (remaining > 0) {
-      this.permanentDeleteCounts.set(id, remaining)
-      return
-    }
-    this.permanentDeleteCounts.delete(id)
-    if (allowResume) this.deletedSessionIds.delete(id)
-  }
-
-  private finishPermanentDelete(id: string): void {
-    this.permanentDeleteCounts.delete(id)
-    this.deletedSessionIds.delete(id)
-    this.ordinaryDeletedSessionIds.delete(id)
-    this.completedPermanentDeletes.add(id)
-  }
-
-  private finishOrdinaryDelete(id: string): void {
-    // A completed ordinary delete now owns the tombstone until explicit
-    // adoption.
-    this.failPermanentDelete(id, false)
-    if (this.completedPermanentDeletes.has(id)) {
-      this.deletedSessionIds.delete(id)
-      this.ordinaryDeletedSessionIds.delete(id)
-      return
-    }
-    this.ordinaryDeletedSessionIds.add(id)
-    if (!this.permanentDeleteCounts.has(id)) this.deletedSessionIds.delete(id)
-  }
-
   /** Remove a session's provider-side transcript. Providers that own their
    *  storage (the native log directory) expose `deleteTranscript`; a provider
    *  without it falls back to the legacy CLI JSONL helpers (kept so deleting
@@ -7675,13 +7607,13 @@ export class SessionManager {
     id: string,
     opts: { deleteTranscript: boolean; cleanupWorktree: boolean },
   ): Promise<void> {
-      this.beginPermanentDelete(id)
+      this.deletion.beginDeletion(id)
       // Read the meta BEFORE store.remove drops the entry — the worktree
       // info must survive long enough to drive the cleanup below.
       const meta = this.store?.get(id)
       if (opts?.deleteTranscript) {
         // Resolve the provider only on the permanent-delete path: an ordinary
-        // delete must not touch the registry after beginPermanentDelete (a
+        // delete must not touch the registry after beginDeletion (a
         // throw there would leave the id tombstoned).
         const provider = this.providers.get(meta?.provider ?? this.defaultProvider)
         // A provider that owns its transcript storage (native) deletes it via
@@ -7691,7 +7623,7 @@ export class SessionManager {
           try {
             await findTranscriptFile(id, { strict: true })
           } catch (err) {
-            this.failPermanentDelete(id, true)
+            this.deletion.failDeletion(id, true)
             throw err
           }
         }
@@ -7699,9 +7631,9 @@ export class SessionManager {
       const transcriptSidecar = opts?.deleteTranscript ? this.transcript.sidecarOf(id) : undefined
       if (opts?.deleteTranscript) {
         try {
-          await withTimeout(this.pendingTitleWrites.get(id) ?? Promise.resolve(), this.permanentDeleteWaitMs)
+          await withTimeout(this.deletion.waitForTitleWrites(id), this.permanentDeleteWaitMs)
         } catch (err) {
-          this.failPermanentDelete(id, true)
+          this.deletion.failDeletion(id, true)
           throw err
         }
       }
@@ -7712,7 +7644,7 @@ export class SessionManager {
       try {
         await this.unload(id, { terminated: true, reason: 'deleted', awaitDestroy: opts?.deleteTranscript === true })
       } catch (err) {
-        this.failPermanentDelete(id, true)
+        this.deletion.failDeletion(id, true)
         if (live && previousLifecycle) {
           this.patchMeta(live, {
             terminated: previousLifecycle.terminated,
@@ -7754,8 +7686,8 @@ export class SessionManager {
           const failed = removals.find((r) => r.status === 'rejected')
           if (failed) throw failed.reason
         } catch (err) {
-          this.failPermanentDelete(id, true)
-          let canRestore = !this.completedPermanentDeletes.has(id)
+          this.deletion.failDeletion(id, true)
+          let canRestore = !this.deletion.isPermanentlyDeleted(id)
           if (canRestore && deletedTranscript) {
             try {
               canRestore = meta && provider.hasTranscript
@@ -7769,7 +7701,7 @@ export class SessionManager {
             // A failed permanent upgrade re-adopts the transcript retained by
             // an earlier ordinary delete; its completed tombstone must not
             // block that rollback once no permanent delete remains active.
-            if (!this.permanentDeleteCounts.has(id)) this.ordinaryDeletedSessionIds.delete(id)
+            if (!this.deletion.hasActiveDeletion(id)) this.deletion.clearOrdinaryTombstone(id)
             // Roll back to a resumable pre-delete session instead of leaving a
             // hard-terminated card. If an ordinary delete already removed the
             // index entry, re-adopt the still-present main transcript so a
@@ -7783,8 +7715,8 @@ export class SessionManager {
                 log.warn(`[session ${id}] permanent-delete rollback adopt failed:`, adoptErr)
               }
             }
-            if (restored && !this.completedPermanentDeletes.has(id)) {
-              if (!this.permanentDeleteCounts.has(id)) {
+            if (restored && !this.deletion.isPermanentlyDeleted(id)) {
+              if (!this.deletion.hasActiveDeletion(id)) {
                 this.snapshots.revive(id)
                 this.snapshotStore.revive(id)
               }
@@ -7818,7 +7750,7 @@ export class SessionManager {
       // is removed directly. Every call is idempotent when its target is
       // absent.
       this.terminalService.delete(id)
-      this.permanentClearReplacementIds.delete(id)
+      this.deletion.clearPermanentClearReplacement(id)
       if (!opts?.deleteTranscript) {
         void this.promptUuidStore.remove(id)
         void this.steeredStore.remove(id)
@@ -7837,8 +7769,8 @@ export class SessionManager {
       this.recapManager.invalidate(id)
       // Same reuse hazard for auxiliary usage counters.
       this.usageCompaction.clearAuxUsage(id)
-      if (opts?.deleteTranscript) this.finishPermanentDelete(id)
-      else this.finishOrdinaryDelete(id)
+      if (opts?.deleteTranscript) this.deletion.finishPermanentDeletion(id)
+      else this.deletion.finishOrdinaryDeletion(id)
       this.broadcastGlobal({ kind: 'removed', id })
   }
 
@@ -7976,7 +7908,7 @@ export class SessionManager {
       // just hidden from the sidebar.
       this.store?.remove(id)
       this.broadcastGlobal({ kind: 'removed', id })
-    } else if (!this.completedPermanentDeletes.has(id)) {
+    } else if (!this.deletion.isPermanentlyDeleted(id)) {
       this.writeStore(s)
     }
     // Drain in-flight durable work against the still-live holder before the
@@ -8022,12 +7954,12 @@ export class SessionManager {
   private broadcastSessionIndexDiff(diff: StoreIndexSync<SessionMeta>): void {
     for (const meta of diff.created) {
       if (this.sessions.has(meta.id) || this.deferredPublications.has(meta.id)) continue
-      if (this.isSessionDeleteTombstoned(meta.id)) continue
+      if (this.deletion.isTombstoned(meta.id)) continue
       this.broadcastGlobal({ kind: 'created', session: this.infoFromMeta(meta) })
     }
     for (const { previous, next } of diff.updated) {
       if (this.sessions.has(next.id) || this.deferredPublications.has(next.id)) continue
-      if (this.isSessionDeleteTombstoned(next.id)) continue
+      if (this.deletion.isTombstoned(next.id)) continue
       // The store's raw comparison catches metadata churn; broadcast only
       // when the projected SessionInfo actually changes.
       if (JSON.stringify(this.infoFromMeta(previous)) === JSON.stringify(this.infoFromMeta(next))) continue
@@ -9240,7 +9172,7 @@ export class SessionManager {
    *  Throws if createSession fails — callers wrap per their semantics
    *  (autoResume lets it propagate to handlePumpExit). */
   private async respawnInPlace(session: Session, resumeOpts: Options, destroyReason: string): Promise<void> {
-    if (this.isSessionDeleteTombstoned(session.meta.id)) {
+    if (this.deletion.isTombstoned(session.meta.id)) {
       throw new HttpError(410, `session ${session.meta.id} was deleted and cannot be restarted`)
     }
     this.usageCompaction.cancelPrecomputed(session)
@@ -9254,7 +9186,7 @@ export class SessionManager {
     // turn is dropped by the pump's echo filter — no duplicate bubble.)
     const pendingInput = session.services.handle.drainQueuedInput?.() ?? []
     await this.destroyProviderHandle(session.services.handle, destroyReason)
-    if (this.isSessionDeleteTombstoned(session.meta.id) || this.sessions.get(session.meta.id) !== session) {
+    if (this.deletion.isTombstoned(session.meta.id) || this.sessions.get(session.meta.id) !== session) {
       throw new HttpError(410, `session ${session.meta.id} was deleted and cannot be restarted`)
     }
     const provider = this.providers.get(session.meta.provider)
