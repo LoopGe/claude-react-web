@@ -115,6 +115,7 @@ function setup(options: {
   approve?: (request: PluginApprovalRequest) => Promise<PluginApprovalResult> | PluginApprovalResult
   storage?: PermissionStorage
   now?: () => number
+  overlayFeedback?: boolean
   publishPanelState?: (sessionId: string, state: PanelStreamState) => void
 }) {
   const helper = options.helper ?? new FakeHelper()
@@ -136,6 +137,7 @@ function setup(options: {
     maxScreenshotBytes: options.maxScreenshotBytes,
     storage,
     now: options.now,
+    overlayFeedback: options.overlayFeedback,
     publishPanelState: options.publishPanelState,
     createClient: (config) => {
       capturedOptions = config
@@ -190,6 +192,7 @@ describe('Computer Use tools', () => {
       'cua_set_value',
       'cua_activate',
       'cua_launch',
+      'cua_annotate',
     ])
     expect(tools.get('cua_list_windows')?.annotations?.readOnlyHint).toBe(true)
     expect(tools.get('cua_observe')?.annotations?.readOnlyHint).toBe(true)
@@ -1483,6 +1486,194 @@ describe('Computer Use tools', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('annotates captures through the helper overlay and clears them per session', async () => {
+    const helper = new FakeHelper()
+    helper.running = true
+    helper.info = {
+      protocol: 1,
+      name: 'crw-cua-helper',
+      helperVersion: '0.6.0',
+      pid: 101,
+      arch: 'x64',
+      osBuild: 26300,
+      capabilities: {
+        interactiveDesktop: true,
+        uia: true,
+        capture: 'wgc',
+        input: 'sendInput',
+        inputForegroundOnly: true,
+        dpiAwareness: 'perMonitorV2',
+        inputModes: ['unicode'],
+        overlay: {
+          supported: true,
+          kinds: ['rect', 'ellipse', 'arrow', 'line', 'text'],
+          maxElements: 64,
+          maxTextLength: 200,
+          maxTtlMs: 60_000,
+          captureExcluded: true,
+        },
+      },
+      environment: { sessionId: 1, integrity: 'medium', elevated: false, interactiveDesktop: true, monitors: 1, primaryDpi: 96, mixedDpi: false, monitorScales: [1] },
+      limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
+    }
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    helper.responses.screenshot = (params) => ({
+      captureId: 'c1',
+      windowId: params.windowId,
+      mimeType: 'image/png',
+      data: 'aGVsbG8=',
+      pixelWidth: 400,
+      pixelHeight: 300,
+      windowWidth: 800,
+      windowHeight: 600,
+      scale: 0.5,
+      bounds: { x: 100, y: 50, width: 800, height: 600 },
+      capturedAt: 1,
+      preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 200, height: 150 },
+    })
+    let overlaySeq = 0
+    helper.responses.overlayShow = () => ({ ids: [`o${++overlaySeq}`], expiresAt: 9_999 })
+    helper.responses.overlayClear = () => ({ cleared: 1 })
+    let clock = 5_000
+    const { call, service } = setup({ helper, now: () => clock })
+
+    const noCapture = await call('cua_annotate', { items: [{ kind: 'rect', x: 1, y: 1, width: 10, height: 10 }] })
+    expect(noCapture.isError).toBe(true)
+    expect(textOf(noCapture)).toContain('OBSERVATION_REQUIRED')
+
+    const shot = await call('cua_screenshot', { window_id: 'w1' })
+    expect(shot.isError).toBeFalsy()
+    const annotated = await call('cua_annotate', {
+      items: [
+        { kind: 'rect', x: 20, y: 10, width: 100, height: 40, color: '#ff0000', stroke_width: 5, fill: true },
+        { kind: 'arrow', x1: 10, y1: 10, x2: 200, y2: 100 },
+        { kind: 'text', x: 30, y: 40, text: 'click here', font_size: 20 },
+      ],
+      ttl_ms: 15_000,
+    })
+    expect(annotated.isError).toBeFalsy()
+    expect(textOf(annotated)).toContain('Annotated 3 item(s) on screen for 15000 ms (ids: o1)')
+    expect(helper.last('overlayShow').params).toEqual({
+      ttlMs: 15_000,
+      elements: [
+        { kind: 'rect', x: 140, y: 70, width: 200, height: 80, color: '#ff0000', strokeWidth: 5, fill: true },
+        { kind: 'arrow', x1: 120, y1: 70, x2: 500, y2: 250 },
+        { kind: 'text', x: 160, y: 130, text: 'click here', fontSize: 20 },
+      ],
+    })
+    expect(service.status('sess-1').overlay).toEqual({ supported: true, active: true, count: 1 })
+    expect(service.status('sess-1').helper?.overlay?.supported).toBe(true)
+    expect(service.diagnostics('sess-1').find((item) => item.id === 'overlay')).toMatchObject({ state: 'ready' })
+
+    // Annotations count only while their own expiry is in the future.
+    clock = 10_000
+    expect(service.status('sess-1').overlay).toEqual({ supported: true, active: false, count: 0 })
+    clock = 5_000
+
+    const rpc = createComputerUseRpc(service)
+    const cleared = await rpc(
+      {
+        invocationId: 'inv',
+        commandId: 'computer-use.claude-react-web.rpc',
+        invokedAt: 1,
+        source: 'session',
+        sessionId: 'sess-1',
+        op: 'clearOverlay',
+        params: {},
+      } as never,
+      { signal: new AbortController().signal },
+    )
+    expect(cleared.type).toBe('notification')
+    expect(helper.last('overlayClear').params).toEqual({ ids: ['o1'] })
+    expect(service.status('sess-1').overlay).toEqual({ supported: true, active: false, count: 0 })
+
+    const invalid = await call('cua_annotate', { items: [{ kind: 'rect', x: 1, y: 1, width: 0, height: 10 }] })
+    expect(invalid.isError).toBe(true)
+    expect(textOf(invalid)).toContain('INVALID_ARGUMENT')
+  })
+
+  it('sends overlay feedback with inputs only when the helper supports overlays', async () => {
+    const helper = new FakeHelper()
+    helper.running = true
+    helper.info = {
+      protocol: 1,
+      name: 'crw-cua-helper',
+      helperVersion: '0.1.0',
+      pid: 101,
+      arch: 'x64',
+      osBuild: 26300,
+      capabilities: {
+        interactiveDesktop: true,
+        uia: true,
+        capture: 'wgc',
+        input: 'sendInput',
+        inputForegroundOnly: true,
+        dpiAwareness: 'perMonitorV2',
+        inputModes: ['unicode'],
+      },
+      environment: { sessionId: 1, integrity: 'medium', elevated: false, interactiveDesktop: true },
+      limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
+    }
+    helper.responses.observe = () => ({
+      snapshotId: 's1',
+      windowId: 'w1',
+      title: 'Editor',
+      elements: [{ elementId: 'e1', role: 'Window' }],
+      nodeCount: 1,
+      truncated: false,
+    })
+    helper.responses.screenshot = (params) => ({
+      captureId: 'c1',
+      windowId: params.windowId,
+      mimeType: 'image/png',
+      data: 'aGVsbG8=',
+      pixelWidth: 400,
+      pixelHeight: 300,
+      windowWidth: 800,
+      windowHeight: 600,
+      scale: 0.5,
+      bounds: { x: 0, y: 0, width: 800, height: 600 },
+      capturedAt: 1,
+      preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 200, height: 150 },
+    })
+    helper.responses.click = () => ({ clicked: true })
+    const { call, service } = setup({ helper })
+
+    await call('cua_screenshot', { window_id: 'w1' })
+    await call('cua_click', { x: 10, y: 10 })
+    expect(helper.last('click').params.feedback).toBeUndefined()
+    expect(service.diagnostics('sess-1').find((item) => item.id === 'overlay')).toMatchObject({
+      state: 'unavailable',
+      reason: 'OVERLAY_UNSUPPORTED',
+    })
+    const unsupported = await call('cua_annotate', { items: [{ kind: 'rect', x: 1, y: 1, width: 10, height: 10 }] })
+    expect(unsupported.isError).toBe(true)
+    expect(textOf(unsupported)).toContain('OVERLAY_UNSUPPORTED')
+
+    helper.info.capabilities.overlay = {
+      supported: true,
+      kinds: ['rect', 'ellipse', 'arrow', 'line', 'text'],
+      maxElements: 64,
+      maxTextLength: 200,
+      maxTtlMs: 60_000,
+      captureExcluded: true,
+    }
+    await call('cua_click', { x: 10, y: 10 })
+    expect(helper.last('click').params.feedback).toBe(true)
+
+    const disabled = setup({ helper, overlayFeedback: false })
+    await disabled.call('cua_screenshot', { window_id: 'w1' })
+    await disabled.call('cua_click', { x: 10, y: 10 })
+    expect(helper.last('click').params.feedback).toBeUndefined()
   })
 
   it('tracks window display, IME state, and additive helper status fields', async () => {

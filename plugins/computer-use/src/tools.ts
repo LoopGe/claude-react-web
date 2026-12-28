@@ -6,6 +6,7 @@ import type {
 import type { CuaCall } from './app-permissions.js'
 import { CuaHelperError } from './helper-client.js'
 import type {
+  AnnotateItem,
   ComputerUseService,
   ModifierName,
   MouseButton,
@@ -92,6 +93,50 @@ interface LaunchToolArgs {
   path: string
   args?: string[]
   cwd?: string
+}
+
+interface AnnotateToolArgs {
+  items: Array<Record<string, unknown>>
+  ttl_ms?: number
+  capture_id?: string
+}
+
+function toAnnotateItem(raw: Record<string, unknown>): AnnotateItem {
+  const kind = typeof raw.kind === 'string' ? raw.kind : ''
+  if (kind === 'rect' || kind === 'ellipse') {
+    return {
+      kind: kind === 'rect' ? 'rect' : 'ellipse',
+      x: Number(raw.x),
+      y: Number(raw.y),
+      width: Number(raw.width),
+      height: Number(raw.height),
+      ...(typeof raw.color === 'string' ? { color: raw.color } : {}),
+      ...(typeof raw.stroke_width === 'number' ? { strokeWidth: raw.stroke_width } : {}),
+      ...(typeof raw.fill === 'boolean' ? { fill: raw.fill } : {}),
+    }
+  }
+  if (kind === 'line' || kind === 'arrow') {
+    return {
+      kind: kind === 'line' ? 'line' : 'arrow',
+      x1: Number(raw.x1),
+      y1: Number(raw.y1),
+      x2: Number(raw.x2),
+      y2: Number(raw.y2),
+      ...(typeof raw.color === 'string' ? { color: raw.color } : {}),
+      ...(typeof raw.stroke_width === 'number' ? { strokeWidth: raw.stroke_width } : {}),
+    }
+  }
+  if (kind === 'text') {
+    return {
+      kind: 'text',
+      x: Number(raw.x),
+      y: Number(raw.y),
+      text: typeof raw.text === 'string' ? raw.text : '',
+      ...(typeof raw.color === 'string' ? { color: raw.color } : {}),
+      ...(typeof raw.font_size === 'number' ? { fontSize: raw.font_size } : {}),
+    }
+  }
+  throw new CuaHelperError('INVALID_ARGUMENT', 'items[].kind must be one of: rect, ellipse, arrow, line, text')
 }
 
 const SUMMARY_MAX = 200
@@ -258,6 +303,40 @@ export function buildComputerUseTools(
   })
   const selectorDescription =
     'Optional data selector: where[] conditions over whitelisted fields (windows: windowId, title, processName, executablePath, aumid, ownerWindowId, rootOwnerWindowId, modal, dpi, monitor.id, monitor.deviceName, monitor.bounds.x/y/width/height, monitor.dpi, monitor.scale, monitor.primary, bounds.x/y/width/height, foreground, minimized, maximized, elevated, integrity, pid, className; elements: elementId, parentId, role, name, value, automationId, className, enabled, focused, password, offscreen, patterns, bounds.x/y/width/height), optional orderBy, offset, limit.'
+  const annotateColorParam = z
+    .string()
+    .describe('Optional #rrggbb color (defaults: shapes amber #ffb300, text white #ffffff).')
+  const annotateItemSchema = z
+    .union([
+      z.object({
+        kind: z.enum(['rect', 'ellipse']).describe('Outline rectangle or ellipse.'),
+        x: z.number().describe('Left edge x in the latest screenshot pixel coordinates.'),
+        y: z.number().describe('Top edge y in the latest screenshot pixel coordinates.'),
+        width: z.number().describe('Width in screenshot pixels.'),
+        height: z.number().describe('Height in screenshot pixels.'),
+        color: annotateColorParam.optional(),
+        stroke_width: z.number().describe('Stroke width 1-16 (default 3).').optional(),
+        fill: z.boolean().describe('Also fill the shape with a translucent tint.').optional(),
+      }),
+      z.object({
+        kind: z.enum(['arrow', 'line']).describe('Straight line; arrow adds a head at (x2,y2).'),
+        x1: z.number().describe('Start x in the latest screenshot pixel coordinates.'),
+        y1: z.number().describe('Start y in the latest screenshot pixel coordinates.'),
+        x2: z.number().describe('End x in the latest screenshot pixel coordinates.'),
+        y2: z.number().describe('End y in the latest screenshot pixel coordinates.'),
+        color: annotateColorParam.optional(),
+        stroke_width: z.number().describe('Stroke width 1-16 (default 3).').optional(),
+      }),
+      z.object({
+        kind: z.literal('text').describe('One-line text on a dark background pill.'),
+        x: z.number().describe('Text box left edge x in the latest screenshot pixel coordinates.'),
+        y: z.number().describe('Text box top edge y in the latest screenshot pixel coordinates.'),
+        text: z.string().describe('Text to show (1-200 characters).'),
+        color: annotateColorParam.optional(),
+        font_size: z.number().describe('Font size in pixels 10-48 (default 16).').optional(),
+      }),
+    ])
+    .describe('One annotation item, positioned in the latest screenshot pixel coordinates.')
 
   return [
     defineTool({
@@ -562,6 +641,43 @@ export function buildComputerUseTools(
             summary: 'launched',
           }
         }),
+    }),
+
+    defineTool({
+      name: 'cua_annotate',
+      description:
+        'Draw temporary annotations over the screen (rectangle, ellipse, line, arrow, or one-line text) to show the user what you mean, for example circling where to click. Coordinates use the latest screenshot\'s pixel coordinates (the same space as cua_click); take a screenshot of the active window first. Annotations are click-through, never intercept input, stay visible for ttl_ms (default 10 s, max 60 s), and do not appear in later screenshots.',
+      input: {
+        items: z.array(annotateItemSchema).describe('Annotations to draw (1-16 items).'),
+        ttl_ms: z.number().describe('How long the annotations stay on screen in milliseconds (200-60000, default 10000).').optional(),
+        capture_id: z.string().describe('Optional capture id from a previous cua_screenshot of the active window; defaults to the latest screenshot.').optional(),
+      },
+      handler: async (args: AnnotateToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_annotate',
+          `items=${Array.isArray(args.items) ? args.items.length : 0}${args.ttl_ms !== undefined ? ` ttl_ms=${args.ttl_ms}` : ''}`,
+          async (call) => {
+            const items = (Array.isArray(args.items) ? args.items : []).map((item) =>
+              toAnnotateItem(item && typeof item === 'object' ? item : {}),
+            )
+            const result = await service.annotate(call, {
+              items,
+              ...(args.ttl_ms !== undefined ? { ttlMs: args.ttl_ms } : {}),
+              ...(args.capture_id !== undefined ? { captureId: args.capture_id } : {}),
+            })
+            const ttl = args.ttl_ms ?? 10_000
+            return {
+              result: {
+                content: [{
+                  type: 'text',
+                  text: `Annotated ${items.length} item(s) on screen for ${ttl} ms${result.ids.length > 0 ? ` (ids: ${result.ids.join(', ')})` : ''}.`,
+                }],
+              },
+              summary: `${items.length} annotation(s)`,
+            }
+          },
+        ),
     }),
   ]
 }

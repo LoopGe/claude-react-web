@@ -50,7 +50,8 @@ which capability was degraded. The panel also polled the service every 3 s
 - **Capability diagnostics**: helper `hello` adds capability/environment
   details (see [helper contract](../architecture/2026-12-16-windows-cua-helper.md));
   the service computes `CapabilityDiagnostic[]` entries (`helper`, `desktop`,
-  `capture`, `uia`, `input`, `metadata`, `preview`, `clipboard`) with
+  `capture`, `uia`, `input`, `metadata`, `preview`, `clipboard`, plus the
+  additive `overlay` row from the screen overlay cut) with
   `ready`/`degraded`/`unavailable`/`unknown`, reason codes, detail text, and
   last error. `desktop` detail appends monitor count/scales/mixed DPI and
   `input` detail appends `inputModes` when reported; expected state changes

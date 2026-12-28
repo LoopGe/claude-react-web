@@ -28,6 +28,7 @@ import type {
   MonitorInfo,
   PanelDisplayState,
   PanelMediaFrame,
+  PanelOverlayView,
   PanelPreview,
   PanelStatus,
   PanelStreamState,
@@ -201,6 +202,26 @@ export interface LaunchArgs {
   cwd?: string
 }
 
+/** One overlay annotation item in capture pixel coordinates (same space as
+ *  click x/y on the referenced screenshot). */
+export type AnnotateItem =
+  | { kind: 'rect'; x: number; y: number; width: number; height: number; color?: string; strokeWidth?: number; fill?: boolean }
+  | { kind: 'ellipse'; x: number; y: number; width: number; height: number; color?: string; strokeWidth?: number; fill?: boolean }
+  | { kind: 'line'; x1: number; y1: number; x2: number; y2: number; color?: string; strokeWidth?: number }
+  | { kind: 'arrow'; x1: number; y1: number; x2: number; y2: number; color?: string; strokeWidth?: number }
+  | { kind: 'text'; x: number; y: number; text: string; color?: string; fontSize?: number }
+
+export interface AnnotateArgs {
+  items: AnnotateItem[]
+  ttlMs?: number
+  captureId?: string
+}
+
+export interface AnnotateResult {
+  ids: string[]
+  expiresAt: number
+}
+
 export interface ComputerUseServiceOptions {
   helperPath: string
   platform?: NodeJS.Platform
@@ -212,6 +233,8 @@ export interface ComputerUseServiceOptions {
   storage?: PermissionStorage
   now?: () => number
   log?: { debug(message: string): void; warn?(message: string): void }
+  /** Ask the helper to flash a pointer pulse / window border after inputs. */
+  overlayFeedback?: boolean
   publishPanelState?: (sessionId: string, state: PanelStreamState) => void
   /** Binary panel-media sink; absent on hosts without panel media. Returns
    *  true when the frame reached an active panel viewer. */
@@ -314,6 +337,8 @@ interface SessionState extends ObservationState {
   ime: ImeState | null
   /** Panel-initiated live screen stream (one per session, independent of app grants). */
   stream: SessionStreamInternal | null
+  /** Screen annotations this session created: overlay element id -> expiry. */
+  overlay: Map<string, number> | null
 }
 
 const MAX_SESSIONS = 100
@@ -491,11 +516,127 @@ function isKnownChordKey(token: string): boolean {
   return /^f([1-9]|1\d|2[0-4])$/.test(token)
 }
 
+const OVERLAY_KINDS: ReadonlySet<string> = new Set(['rect', 'ellipse', 'arrow', 'line', 'text'])
+const OVERLAY_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+const ANNOTATE_MAX_ITEMS = 16
+const ANNOTATE_DEFAULT_TTL_MS = 10_000
+const ANNOTATE_MIN_TTL_MS = 200
+const ANNOTATE_MAX_TTL_MS = 60_000
+const ANNOTATE_MAX_TEXT = 200
+const ANNOTATE_MAX_DIMENSION = 20_000
+const ANNOTATE_MAX_PIXELS = 16_000_000
+
+function finiteNumber(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new CuaHelperError('INVALID_ARGUMENT', `${field} must be a finite number`)
+  }
+  return value
+}
+
+function optionalIntegerInRange(value: unknown, field: string, min: number, max: number): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new CuaHelperError('INVALID_ARGUMENT', `${field} must be an integer between ${min} and ${max}`)
+  }
+  return value
+}
+
+function optionalOverlayColor(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !OVERLAY_COLOR_RE.test(value)) {
+    throw new CuaHelperError('INVALID_ARGUMENT', `${field} must be a #rrggbb color`)
+  }
+  return value
+}
+
+function normalizeAnnotateItems(raw: unknown): AnnotateItem[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new CuaHelperError('INVALID_ARGUMENT', 'items must be a non-empty array of annotations')
+  }
+  if (raw.length > ANNOTATE_MAX_ITEMS) {
+    throw new CuaHelperError('INVALID_ARGUMENT', `at most ${ANNOTATE_MAX_ITEMS} annotation items are allowed per call`)
+  }
+  return raw.map((entry, index): AnnotateItem => {
+    const prefix = `items[${index}]`
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix} must be an object`)
+    }
+    const item = entry as Record<string, unknown>
+    const kind = item.kind
+    if (typeof kind !== 'string' || !OVERLAY_KINDS.has(kind)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.kind must be one of: rect, ellipse, arrow, line, text`)
+    }
+    const color = optionalOverlayColor(item.color, `${prefix}.color`)
+    if (kind === 'rect' || kind === 'ellipse') {
+      const width = finiteNumber(item.width, `${prefix}.width`)
+      const height = finiteNumber(item.height, `${prefix}.height`)
+      if (width <= 0 || height <= 0 || width > ANNOTATE_MAX_DIMENSION || height > ANNOTATE_MAX_DIMENSION) {
+        throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.width and height must be between 1 and ${ANNOTATE_MAX_DIMENSION}`)
+      }
+      if (width * height > ANNOTATE_MAX_PIXELS) {
+        throw new CuaHelperError('INVALID_ARGUMENT', `${prefix} covers too many pixels (max ${ANNOTATE_MAX_PIXELS})`)
+      }
+      const strokeWidth = optionalIntegerInRange(item.strokeWidth, `${prefix}.strokeWidth`, 1, 16)
+      if (item.fill !== undefined && typeof item.fill !== 'boolean') {
+        throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.fill must be a boolean`)
+      }
+      return {
+        kind: kind === 'rect' ? 'rect' : 'ellipse',
+        x: finiteNumber(item.x, `${prefix}.x`),
+        y: finiteNumber(item.y, `${prefix}.y`),
+        width,
+        height,
+        ...(color ? { color } : {}),
+        ...(strokeWidth !== undefined ? { strokeWidth } : {}),
+        ...(typeof item.fill === 'boolean' ? { fill: item.fill } : {}),
+      }
+    }
+    if (kind === 'line' || kind === 'arrow') {
+      const x1 = finiteNumber(item.x1, `${prefix}.x1`)
+      const y1 = finiteNumber(item.y1, `${prefix}.y1`)
+      const x2 = finiteNumber(item.x2, `${prefix}.x2`)
+      const y2 = finiteNumber(item.y2, `${prefix}.y2`)
+      if (x1 === x2 && y1 === y2) {
+        throw new CuaHelperError('INVALID_ARGUMENT', `${prefix} line endpoints must differ`)
+      }
+      const strokeWidth = optionalIntegerInRange(item.strokeWidth, `${prefix}.strokeWidth`, 1, 16)
+      return {
+        kind: kind === 'line' ? 'line' : 'arrow',
+        x1,
+        y1,
+        x2,
+        y2,
+        ...(color ? { color } : {}),
+        ...(strokeWidth !== undefined ? { strokeWidth } : {}),
+      }
+    }
+    if (typeof item.text !== 'string' || item.text.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.text must be a non-empty string`)
+    }
+    if (item.text.length > ANNOTATE_MAX_TEXT) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.text must be at most ${ANNOTATE_MAX_TEXT} characters`)
+    }
+    if (/[\r\n]/.test(item.text)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.text must be a single line`)
+    }
+    const fontSize = optionalIntegerInRange(item.fontSize, `${prefix}.fontSize`, 10, 48)
+    return {
+      kind: 'text',
+      x: finiteNumber(item.x, `${prefix}.x`),
+      y: finiteNumber(item.y, `${prefix}.y`),
+      text: item.text,
+      ...(color ? { color } : {}),
+      ...(fontSize !== undefined ? { fontSize } : {}),
+    }
+  })
+}
+
 export class ComputerUseService {
   private readonly client: HelperClient | null
   private readonly problem: string | null
   private readonly exists: (path: string) => boolean
   private readonly isDirectory: (path: string) => boolean
+  private readonly overlayFeedback: boolean
   private readonly permissions: AppPermissionService
   private readonly sessions = new Map<string, SessionState>()
   private readonly windowApps = new Map<string, AppIdentity | null>()
@@ -507,6 +648,7 @@ export class ComputerUseService {
   private readonly publishPanelState?: (sessionId: string, state: PanelStreamState) => void
   private readonly publishPanelMedia?: (sessionId: string, frame: PanelMediaFrame) => boolean
   private readonly panelTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly overlayExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly panelDirty = new Set<string>()
   private readonly lastErrors = new Map<CapabilityDiagnostic['id'], { code: string; message: string; at: number }>()
   private ruleSeq = 0
@@ -515,6 +657,7 @@ export class ComputerUseService {
     const platform = options.platform ?? process.platform
     const exists = options.exists ?? existsSync
     this.now = options.now ?? (() => Date.now())
+    this.overlayFeedback = options.overlayFeedback !== false
     this.publishPanelState = options.publishPanelState
     this.publishPanelMedia = options.publishPanelMedia
     this.exists = exists
@@ -578,6 +721,8 @@ export class ComputerUseService {
     }
     for (const timer of this.panelTimers.values()) clearTimeout(timer)
     this.panelTimers.clear()
+    for (const timer of this.overlayExpiryTimers.values()) clearTimeout(timer)
+    this.overlayExpiryTimers.clear()
     this.panelDirty.clear()
     for (const state of this.sessions.values()) this.stopAllRules(state, 'disposed', true)
     this.sessions.clear()
@@ -735,6 +880,7 @@ export class ComputerUseService {
     if (args.button !== undefined) params.button = args.button
     if (args.count !== undefined) params.count = args.count
     if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
     return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'click', params)
   }
@@ -756,6 +902,7 @@ export class ComputerUseService {
     const params: Record<string, unknown> = { windowId, from, to }
     if (args.button !== undefined) params.button = args.button
     if (args.durationMs !== undefined) params.durationMs = args.durationMs
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
     return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'drag', params)
   }
@@ -784,6 +931,7 @@ export class ComputerUseService {
     if (args.dx !== undefined) params.dx = args.dx
     if (args.dy !== undefined) params.dy = args.dy
     if (at) params.at = at
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
     return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'scroll', params)
   }
@@ -799,13 +947,15 @@ export class ComputerUseService {
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
     const lease = await this.authorizeActive(call, app, state)
+    const params: Record<string, unknown> = { windowId, text }
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     const result = await this.dispatchForState<Record<string, unknown>>(
       state,
       call.sessionId,
       lease,
       call.signal,
       'typeText',
-      { windowId, text },
+      params,
     )
     this.updateImeState(state, result)
     return result
@@ -817,14 +967,182 @@ export class ComputerUseService {
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
     const lease = await this.authorizeActive(call, app, state)
+    const params: Record<string, unknown> = { windowId, chord }
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     return this.dispatchForState<Record<string, unknown>>(
       state,
       call.sessionId,
       lease,
       call.signal,
       'pressKey',
-      { windowId, chord },
+      params,
     )
+  }
+
+  overlaySupported(): boolean {
+    return this.client?.info?.capabilities.overlay?.supported === true
+  }
+
+  private overlayFeedbackEnabled(): boolean {
+    return this.overlayFeedback && this.overlaySupported()
+  }
+
+  /** Draw transient annotations over the screen. Coordinates are in the
+   *  referenced capture's pixel space (same convention as click x/y). */
+  async annotate(call: CuaCall, args: AnnotateArgs): Promise<AnnotateResult> {
+    const client = this.requireClient()
+    if (!this.overlaySupported()) {
+      throw new CuaHelperError('OVERLAY_UNSUPPORTED', 'The helper does not support screen overlays; update the helper')
+    }
+    const items = normalizeAnnotateItems(args.items)
+    let ttlMs = ANNOTATE_DEFAULT_TTL_MS
+    if (args.ttlMs !== undefined) {
+      ttlMs = requireInteger(args.ttlMs, 'ttlMs')
+      if (ttlMs < ANNOTATE_MIN_TTL_MS || ttlMs > ANNOTATE_MAX_TTL_MS) {
+        throw new CuaHelperError('INVALID_ARGUMENT', `ttlMs must be between ${ANNOTATE_MIN_TTL_MS} and ${ANNOTATE_MAX_TTL_MS}`)
+      }
+    }
+    const state = this.state(call.sessionId)
+    this.pruneCaptures(state)
+    const captureId = typeof args.captureId === 'string' && args.captureId.length > 0 ? args.captureId : state.captureId
+    if (!captureId) {
+      throw new CuaHelperError('OBSERVATION_REQUIRED', 'Call cua_screenshot for the active window before cua_annotate.')
+    }
+    const capture = state.captures.get(captureId)
+    if (!capture || capture.windowId !== state.windowId) {
+      throw new CuaHelperError('STALE_SNAPSHOT', 'The capture is unknown, expired, or belongs to another window; take a new screenshot.')
+    }
+    const bounds = capture.bounds
+    if (!bounds) {
+      throw new CuaHelperError('STALE_SNAPSHOT', 'The capture has no screen bounds; take a new screenshot.')
+    }
+    const scale = capture.scale > 0 ? capture.scale : 1
+    const maxLocalX = Math.max(0, capture.windowWidth - 1)
+    const maxLocalY = Math.max(0, capture.windowHeight - 1)
+    const toScreenX = (value: number): number => bounds.x + Math.min(maxLocalX, Math.max(0, Math.floor(value / scale)))
+    const toScreenY = (value: number): number => bounds.y + Math.min(maxLocalY, Math.max(0, Math.floor(value / scale)))
+    const toSize = (value: number): number => Math.max(1, Math.round(value / scale))
+    const elements = items.map((item) => {
+      if (item.kind === 'rect' || item.kind === 'ellipse') {
+        return {
+          kind: item.kind,
+          x: toScreenX(item.x),
+          y: toScreenY(item.y),
+          width: toSize(item.width),
+          height: toSize(item.height),
+          ...(item.color ? { color: item.color } : {}),
+          ...(item.strokeWidth !== undefined ? { strokeWidth: item.strokeWidth } : {}),
+          ...(item.fill !== undefined ? { fill: item.fill } : {}),
+        }
+      }
+      if (item.kind === 'line' || item.kind === 'arrow') {
+        return {
+          kind: item.kind,
+          x1: toScreenX(item.x1),
+          y1: toScreenY(item.y1),
+          x2: toScreenX(item.x2),
+          y2: toScreenY(item.y2),
+          ...(item.color ? { color: item.color } : {}),
+          ...(item.strokeWidth !== undefined ? { strokeWidth: item.strokeWidth } : {}),
+        }
+      }
+      return {
+        kind: 'text',
+        x: toScreenX(item.x),
+        y: toScreenY(item.y),
+        text: item.text,
+        ...(item.color ? { color: item.color } : {}),
+        ...(item.fontSize !== undefined ? { fontSize: item.fontSize } : {}),
+      }
+    })
+    const result = await client.call<{ ids?: unknown; expiresAt?: unknown }>(
+      'overlayShow',
+      { elements, ttlMs },
+      { signal: call.signal },
+    )
+    if (!Array.isArray(result?.ids) || typeof result?.expiresAt !== 'number' || !Number.isFinite(result.expiresAt)) {
+      throw new CuaHelperError('PROTOCOL_ERROR', 'Helper overlayShow response is missing ids or expiresAt')
+    }
+    const ids = result.ids.filter((id): id is string => typeof id === 'string')
+    const expiresAt = result.expiresAt
+    const now = this.now()
+    const tracked = state.overlay ?? new Map<string, number>()
+    for (const [id, expiry] of tracked) {
+      if (expiry <= now) tracked.delete(id)
+    }
+    for (const id of ids) tracked.set(id, expiresAt)
+    state.overlay = tracked
+    this.scheduleOverlayExpiry(call.sessionId, state)
+    this.schedulePanelState(call.sessionId)
+    return { ids, expiresAt }
+  }
+
+  /** Clear this session's annotations (all tracked ids when `ids` is omitted
+   *  or empty; ids not owned by this session are ignored). */
+  async clearOverlay(sessionId: string, ids?: unknown): Promise<number> {
+    const state = this.state(sessionId)
+    const tracked = state.overlay
+    if (!tracked || tracked.size === 0) return 0
+    let wanted: string[]
+    if (ids === undefined) {
+      wanted = Array.from(tracked.keys())
+    } else {
+      if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || id.length === 0)) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'ids must be an array of overlay element ids')
+      }
+      wanted = ids.length === 0 ? Array.from(tracked.keys()) : (ids as string[]).filter((id) => tracked.has(id))
+      if (wanted.length === 0) return 0
+    }
+    const client = this.client
+    if (!client || !this.overlaySupported()) {
+      state.overlay = null
+      this.clearOverlayExpiry(sessionId)
+      return 0
+    }
+    const result = await client.call<{ cleared?: unknown }>('overlayClear', { ids: wanted })
+    if (typeof result?.cleared !== 'number' || !Number.isFinite(result.cleared)) {
+      throw new CuaHelperError('PROTOCOL_ERROR', 'Helper overlayClear response is missing cleared')
+    }
+    for (const id of wanted) tracked.delete(id)
+    if (tracked.size === 0) state.overlay = null
+    this.scheduleOverlayExpiry(sessionId, state)
+    this.schedulePanelState(sessionId)
+    return result.cleared
+  }
+
+  private overlayView(state: SessionState): PanelOverlayView {
+    const supported = this.overlaySupported()
+    const now = this.now()
+    const count = state.overlay ? Array.from(state.overlay.values()).filter((expiry) => expiry > now).length : 0
+    return { supported, active: supported && count > 0, count }
+  }
+
+  private clearOverlayExpiry(sessionId: string): void {
+    const timer = this.overlayExpiryTimers.get(sessionId)
+    if (timer) clearTimeout(timer)
+    this.overlayExpiryTimers.delete(sessionId)
+  }
+
+  // Republishes panel state when the earliest tracked annotation expires so
+  // the Clear annotations button hides without waiting for the next poll.
+  private scheduleOverlayExpiry(sessionId: string, state: SessionState): void {
+    this.clearOverlayExpiry(sessionId)
+    if (!state.overlay || state.overlay.size === 0) return
+    const now = this.now()
+    let earliest = Infinity
+    for (const expiry of state.overlay.values()) {
+      if (expiry > now && expiry < earliest) earliest = expiry
+    }
+    if (!Number.isFinite(earliest)) return
+    const timer = setTimeout(() => {
+      this.overlayExpiryTimers.delete(sessionId)
+      const current = this.sessions.get(sessionId)
+      if (!current) return
+      this.schedulePanelState(sessionId)
+      this.scheduleOverlayExpiry(sessionId, current)
+    }, Math.max(0, earliest - now) + 5)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    this.overlayExpiryTimers.set(sessionId, timer)
   }
 
   async invoke(call: CuaCall, elementId: string): Promise<Record<string, unknown>> {
@@ -1002,6 +1320,16 @@ export class ComputerUseService {
     diagnostics.push(entry('preview', info ? 'ready' : 'unknown', undefined, streamCapability?.supported
       ? `Thumbnails + live screen stream (WGC, up to ${streamCapability.maxFps} fps)`
       : 'Thumbnails via screenshot preview'))
+    const overlayCapability = info?.capabilities.overlay
+    if (!info) {
+      diagnostics.push(entry('overlay', 'unknown'))
+    } else if (!overlayCapability || !overlayCapability.supported) {
+      diagnostics.push(entry('overlay', 'unavailable', 'OVERLAY_UNSUPPORTED', 'Screen overlays are not supported by this helper'))
+    } else if (!overlayCapability.captureExcluded) {
+      diagnostics.push(entry('overlay', 'ready', undefined, `Annotations + agent feedback (up to ${overlayCapability.maxElements} elements; capture exclusion unavailable)`))
+    } else {
+      diagnostics.push(entry('overlay', 'ready', undefined, `Annotations + agent feedback (up to ${overlayCapability.maxElements} elements, excluded from captures)`))
+    }
     diagnostics.push(entry('clipboard', 'unavailable', 'NOT_IMPLEMENTED', 'Clipboard access is not implemented'))
     void sessionId
     return diagnostics
@@ -1031,6 +1359,7 @@ export class ComputerUseService {
             ...(info.capabilities.dpiAwareness ? { dpiAwareness: info.capabilities.dpiAwareness } : {}),
             ...(info.capabilities.inputModes ? { inputModes: info.capabilities.inputModes } : {}),
             ...(info.capabilities.stream ? { stream: info.capabilities.stream } : {}),
+            ...(info.capabilities.overlay ? { overlay: info.capabilities.overlay } : {}),
           }
         : null,
       appId: state.app?.id ?? null,
@@ -1048,6 +1377,7 @@ export class ComputerUseService {
       windowDisplay: state.windowDisplay,
       ime: state.ime,
       stream: state.stream ? screenStreamView(state.stream) : null,
+      overlay: this.overlayView(state),
     }
   }
 
@@ -1645,6 +1975,7 @@ export class ComputerUseService {
           if (evicted) {
             this.stopAllRules(evicted, 'evicted', true)
             this.stopStreamOnEvict(evicted)
+            this.clearOverlayOnEvict(oldest, evicted)
           }
           this.sessions.delete(oldest)
         }
@@ -1663,6 +1994,7 @@ export class ComputerUseService {
         ime: null,
         windowDisplay: null,
         stream: null,
+        overlay: null,
       }
       this.sessions.set(sessionId, state)
       return state
@@ -1772,11 +2104,24 @@ export class ComputerUseService {
       for (const [sessionId, state] of this.sessions) {
         this.stopAllRules(state, 'helper_restarted')
         this.stopStreamForRestart(state)
+        // A restarted helper has no overlay windows left; drop stale ids.
+        state.overlay = null
+        this.clearOverlayExpiry(sessionId)
         this.resetTarget(state)
         this.schedulePanelState(sessionId)
       }
       this.lastErrors.clear()
     }
+  }
+
+  private clearOverlayOnEvict(sessionId: string, state: SessionState): void {
+    const overlay = state.overlay
+    state.overlay = null
+    this.clearOverlayExpiry(sessionId)
+    if (!overlay || overlay.size === 0) return
+    const client = this.client
+    if (!client || !this.overlaySupported()) return
+    void client.call('overlayClear', { ids: Array.from(overlay.keys()) }).catch(() => undefined)
   }
 
   private async resolveWindowIdentity(windowId: string, signal: AbortSignal): Promise<AppIdentity> {
@@ -2062,6 +2407,7 @@ function capabilityForError(error: unknown): CapabilityDiagnostic['id'] | null {
   // Expected runtime state changes, not capability failures.
   if (code === 'DISPLAY_CHANGED' || code === 'OWNED_MODAL_OPEN' || code === 'WINDOW_CHANGED') return null
   if (code.startsWith('STREAM_')) return 'preview'
+  if (code.startsWith('OVERLAY_')) return 'overlay'
   if (code.startsWith('HELPER_') || code === 'UNSUPPORTED' || code === 'PROTOCOL_ERROR' || code === 'PROTOCOL_MISMATCH') return 'helper'
   if (code === 'NO_INTERACTIVE_DESKTOP') return 'desktop'
   if (code.startsWith('SCREENSHOT_') || code === 'WINDOW_MINIMIZED') return 'capture'

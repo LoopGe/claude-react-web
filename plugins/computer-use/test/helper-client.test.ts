@@ -416,6 +416,32 @@ describe('CuaHelperClient', () => {
     expect(DEFAULT_HELPER_TIMEOUTS.streamStop).toBe(2_000)
   })
 
+  it('parses the additive overlay capability and forwards overlay methods', async () => {
+    const legacy = createClient('normal')
+    const legacyInfo = await legacy.start()
+    expect(legacyInfo.capabilities.overlay).toBeUndefined()
+
+    const client = createClient('overlay')
+    const info = await client.start()
+    expect(info.capabilities.overlay).toEqual({
+      supported: true,
+      kinds: ['rect', 'ellipse', 'arrow', 'line', 'text'],
+      maxElements: 64,
+      maxTextLength: 200,
+      maxTtlMs: 60000,
+      captureExcluded: true,
+    })
+    const shown = await client.call<{ ids: string[]; expiresAt: number }>('overlayShow', {
+      elements: [{ kind: 'rect', x: 1, y: 2, width: 3, height: 4 }],
+      ttlMs: 1000,
+    })
+    expect(shown.ids).toEqual(['o1'])
+    const cleared = await client.call<{ cleared: number }>('overlayClear', { ids: shown.ids })
+    expect(cleared.cleared).toBe(1)
+    expect(DEFAULT_HELPER_TIMEOUTS.overlayShow).toBe(3_000)
+    expect(DEFAULT_HELPER_TIMEOUTS.overlayClear).toBe(2_000)
+  })
+
   it('surfaces spawn failures and refuses unsupported platforms', async () => {
     const missing = createClient('normal', {
       executablePath: join(tempDir(), 'does-not-exist.exe'),

@@ -1,7 +1,7 @@
 // Transport for the Windows CUA helper process: framed JSON over stdio,
 // a single-flight queue, cancellation, timeouts, and crash safe restarts.
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { MonitorInfo, PanelStreamCapabilities } from './rpc-types.js'
+import type { MonitorInfo, PanelOverlayCapabilities, PanelStreamCapabilities } from './rpc-types.js'
 
 export const PROTOCOL_VERSION = 1
 export const FRAME_HEADER_BYTES = 4
@@ -33,6 +33,8 @@ export const DEFAULT_HELPER_TIMEOUTS: Readonly<Record<string, number>> = {
   streamStart: 5_000,
   streamFrame: 3_000,
   streamStop: 2_000,
+  overlayShow: 3_000,
+  overlayClear: 2_000,
   shutdown: 2_000,
 }
 
@@ -64,6 +66,8 @@ export interface CuaHelperCapabilities {
   inputModes?: string[]
   /** Live screen-stream capability when the helper supports it (additive). */
   stream?: PanelStreamCapabilities
+  /** Screen-overlay capability when the helper supports it (additive). */
+  overlay?: PanelOverlayCapabilities
 }
 
 export interface CuaHelperEnvironment {
@@ -197,6 +201,21 @@ function parseStreamCapabilities(value: unknown): PanelStreamCapabilities | unde
     maxFrameBytes: finiteNonNegative(record.maxFrameBytes),
     formats: stringList(record.formats),
     targets: stringList(record.targets),
+  }
+}
+
+/** Parse the additive overlay capability; malformed shapes are tolerated so
+ *  older helpers keep working without overlays. */
+function parseOverlayCapabilities(value: unknown): PanelOverlayCapabilities | undefined {
+  const record = asRecord(value)
+  if (!record || typeof record.supported !== 'boolean') return undefined
+  return {
+    supported: record.supported,
+    kinds: stringList(record.kinds),
+    maxElements: finiteNonNegative(record.maxElements),
+    maxTextLength: finiteNonNegative(record.maxTextLength),
+    maxTtlMs: finiteNonNegative(record.maxTtlMs),
+    captureExcluded: record.captureExcluded === true,
   }
 }
 
@@ -586,6 +605,7 @@ export class CuaHelperClient {
     const captureBackends = asRecord(capabilities.captureBackends)
     const metadata = asRecord(capabilities.metadata)
     const stream = parseStreamCapabilities(capabilities.stream)
+    const overlay = parseOverlayCapabilities(capabilities.overlay)
     const environment = asRecord(hello.environment)
     const displays = environment && Array.isArray(environment.displays)
       ? environment.displays
@@ -637,6 +657,7 @@ export class CuaHelperClient {
           ? { inputModes: capabilities.inputModes.filter((item): item is string => typeof item === 'string') }
           : {}),
         ...(stream ? { stream } : {}),
+        ...(overlay ? { overlay } : {}),
       },
       ...(environment
         ? {

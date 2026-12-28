@@ -46,21 +46,21 @@ var STYLE = `
 .cua-stream-view { display:flex; flex-direction:column; gap:6px; }
 .cua-stream-image { display:block; width:100%; height:auto; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-elev); }
 `;
-var STREAM_REASON_FALLBACKS = {
-  user: "Stopped by you.",
-  replaced: "Stopped because a new screen stream started.",
-  idle: "Stopped after 10 seconds without a viewer.",
-  expired: "Stopped after the 30-minute limit.",
-  helper_restarted: "Stopped because the helper restarted.",
-  desktop_locked: "The desktop was locked or is not interactive.",
-  monitor_changed: "The capture monitor changed or was disconnected.",
-  capture_failed: "Screen capture failed.",
-  error: "The screen stream stopped because of an error.",
-  stopped: "The screen stream stopped."
+var STREAM_REASON_COPY = {
+  user: { key: "cua.stream.reason.user", fallback: "Stopped by you." },
+  replaced: { key: "cua.stream.reason.replaced", fallback: "Stopped because a new screen stream started." },
+  idle: { key: "cua.stream.reason.idle", fallback: "Stopped after 10 seconds without a viewer." },
+  expired: { key: "cua.stream.reason.expired", fallback: "Stopped after the 30-minute limit." },
+  helper_restarted: { key: "cua.stream.reason.helperRestarted", fallback: "Stopped because the helper restarted." },
+  desktop_locked: { key: "cua.stream.reason.desktopLocked", fallback: "The desktop was locked or is not interactive." },
+  monitor_changed: { key: "cua.stream.reason.monitorChanged", fallback: "The capture monitor changed or was disconnected." },
+  capture_failed: { key: "cua.stream.reason.captureFailed", fallback: "Screen capture failed." },
+  error: { key: "cua.stream.reason.error", fallback: "The screen stream stopped because of an error." },
+  stopped: { key: "cua.stream.reason.stopped", fallback: "The screen stream stopped." }
 };
 function streamReasonText(reason, t) {
-  const fallback = STREAM_REASON_FALLBACKS[reason];
-  if (fallback) return t(`cua.stream.reason.${reason}`, fallback);
+  const copy = STREAM_REASON_COPY[reason];
+  if (copy) return t(copy.key, copy.fallback);
   return t("cua.stream.reason.other", "Stopped ({reason}).", { reason });
 }
 var AUDIT_ACTION_COPY = {
@@ -122,9 +122,13 @@ function mountPanel(host, container, ctx) {
   const watchMedia = ctx.services?.watchPanelMedia;
   const root = h("div", "cua-root");
   root.append(styleNode());
+  const clearOverlayButton = actionButton(t("cua.overlay.clear", "Clear annotations"), () => void clearOverlay());
+  clearOverlayButton.classList.add("cua-clear-overlay");
+  clearOverlayButton.hidden = true;
   const header = h("div", "cua-header");
   header.append(
     h("span", "cua-title", t("cua.title", "Computer Use")),
+    clearOverlayButton,
     h("button", "btn btn-sm cua-refresh", t("cua.refresh", "Refresh"))
   );
   const safety = h(
@@ -299,7 +303,8 @@ function mountPanel(host, container, ctx) {
     input: ["cua.diag.input", "Input"],
     metadata: ["cua.diag.metadata", "Window metadata"],
     preview: ["cua.diag.preview", "Preview"],
-    clipboard: ["cua.diag.clipboard", "Clipboard"]
+    clipboard: ["cua.diag.clipboard", "Clipboard"],
+    overlay: ["cua.diag.overlay", "Overlay"]
   };
   function renderDiagnostics(items) {
     diagnosticsList.replaceChildren();
@@ -737,6 +742,7 @@ function mountPanel(host, container, ctx) {
       previewCaptureId = null;
     }
     renderStream();
+    clearOverlayButton.hidden = status.overlay?.active !== true;
     renderActivity(status.activity);
   }
   async function refresh(opts = {}) {
@@ -793,6 +799,15 @@ function mountPanel(host, container, ctx) {
     observer.observe(root);
     return () => observer.disconnect();
   });
+  async function clearOverlay() {
+    if (closed) return;
+    try {
+      await host.sessionRpc(ctx.sessionId, "clearOverlay", {});
+      if (!closed) await refresh({ silent: true });
+    } catch (error) {
+      if (!closed) setLine(statusLine, messageOf(error), "error");
+    }
+  }
   async function revokeSession(app) {
     if (closed) return;
     setLine(authStatus, "");

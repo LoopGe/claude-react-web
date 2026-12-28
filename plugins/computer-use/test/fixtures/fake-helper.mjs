@@ -10,6 +10,15 @@ const mode = process.argv[2] ?? 'normal'
 const logPath = process.argv[3] ?? ''
 const STREAM_MODES = new Set(['stream', 'streamStopped', 'streamMalformed'])
 const streamCapable = STREAM_MODES.has(mode)
+const overlayCapable = mode === 'overlay'
+const OVERLAY_CAPABILITY = {
+  supported: true,
+  kinds: ['rect', 'ellipse', 'arrow', 'line', 'text'],
+  maxElements: 64,
+  maxTextLength: 200,
+  maxTtlMs: 60000,
+  captureExcluded: true,
+}
 const TINY_JPEG_BASE64 = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')
 const STREAM_DISPLAYS = [
   {
@@ -88,6 +97,7 @@ function helloResult(params = {}) {
       input: 'sendInput',
       ...(mode === 'extended' ? { dpiAwareness: 'perMonitorV2', inputModes: ['unicode'] } : {}),
       ...(streamCapable ? { stream: STREAM_CAPABILITY } : {}),
+      ...(overlayCapable ? { overlay: OVERLAY_CAPABILITY } : {}),
       ...(mode === 'streamMalformed'
         ? {
             stream: {
@@ -323,6 +333,26 @@ function handle(message) {
       }
       const stopped = streams.delete(params.streamId)
       send({ id, ok: true, result: { stopped } })
+      return
+    }
+    case 'overlayShow': {
+      if (!overlayCapable) {
+        send({ id, ok: false, error: { code: 'UNKNOWN_METHOD', message: `Unknown method: ${method}` } })
+        return
+      }
+      const elements = Array.isArray(params.elements) ? params.elements : []
+      const ids = elements.map((element, index) =>
+        element && typeof element.id === 'string' && element.id.length > 0 ? element.id : `o${index + 1}`)
+      send({ id, ok: true, result: { ids, expiresAt: 9_999 } })
+      return
+    }
+    case 'overlayClear': {
+      if (!overlayCapable) {
+        send({ id, ok: false, error: { code: 'UNKNOWN_METHOD', message: `Unknown method: ${method}` } })
+        return
+      }
+      const ids = Array.isArray(params.ids) ? params.ids : []
+      send({ id, ok: true, result: { cleared: ids.length } })
       return
     }
     case 'errorDetails':

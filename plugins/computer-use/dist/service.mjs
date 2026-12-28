@@ -55,6 +55,8 @@ var DEFAULT_HELPER_TIMEOUTS = {
   streamStart: 5e3,
   streamFrame: 3e3,
   streamStop: 2e3,
+  overlayShow: 3e3,
+  overlayClear: 2e3,
   shutdown: 2e3
 };
 var CuaHelperError = class extends Error {
@@ -125,6 +127,18 @@ function parseStreamCapabilities(value) {
     maxFrameBytes: finiteNonNegative(record.maxFrameBytes),
     formats: stringList(record.formats),
     targets: stringList(record.targets)
+  };
+}
+function parseOverlayCapabilities(value) {
+  const record = asRecord(value);
+  if (!record || typeof record.supported !== "boolean") return void 0;
+  return {
+    supported: record.supported,
+    kinds: stringList(record.kinds),
+    maxElements: finiteNonNegative(record.maxElements),
+    maxTextLength: finiteNonNegative(record.maxTextLength),
+    maxTtlMs: finiteNonNegative(record.maxTtlMs),
+    captureExcluded: record.captureExcluded === true
   };
 }
 function parseMonitorInfo(value) {
@@ -489,6 +503,7 @@ var CuaHelperClient = class {
     const captureBackends = asRecord(capabilities.captureBackends);
     const metadata = asRecord(capabilities.metadata);
     const stream = parseStreamCapabilities(capabilities.stream);
+    const overlay = parseOverlayCapabilities(capabilities.overlay);
     const environment = asRecord(hello.environment);
     const displays = environment && Array.isArray(environment.displays) ? environment.displays.map((item) => parseMonitorInfo(item)).filter((item) => item !== null) : void 0;
     return {
@@ -521,7 +536,8 @@ var CuaHelperClient = class {
         } : {},
         ...typeof capabilities.dpiAwareness === "string" && capabilities.dpiAwareness.length > 0 ? { dpiAwareness: capabilities.dpiAwareness } : {},
         ...Array.isArray(capabilities.inputModes) ? { inputModes: capabilities.inputModes.filter((item) => typeof item === "string") } : {},
-        ...stream ? { stream } : {}
+        ...stream ? { stream } : {},
+        ...overlay ? { overlay } : {}
       },
       ...environment ? {
         environment: {
@@ -2052,11 +2068,122 @@ function isKnownChordKey(token) {
   if (token.length === 1) return true;
   return /^f([1-9]|1\d|2[0-4])$/.test(token);
 }
+var OVERLAY_KINDS = /* @__PURE__ */ new Set(["rect", "ellipse", "arrow", "line", "text"]);
+var OVERLAY_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+var ANNOTATE_MAX_ITEMS = 16;
+var ANNOTATE_DEFAULT_TTL_MS = 1e4;
+var ANNOTATE_MIN_TTL_MS = 200;
+var ANNOTATE_MAX_TTL_MS = 6e4;
+var ANNOTATE_MAX_TEXT = 200;
+var ANNOTATE_MAX_DIMENSION = 2e4;
+var ANNOTATE_MAX_PIXELS = 16e6;
+function finiteNumber(value, field) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new CuaHelperError("INVALID_ARGUMENT", `${field} must be a finite number`);
+  }
+  return value;
+}
+function optionalIntegerInRange(value, field, min, max) {
+  if (value === void 0) return void 0;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw new CuaHelperError("INVALID_ARGUMENT", `${field} must be an integer between ${min} and ${max}`);
+  }
+  return value;
+}
+function optionalOverlayColor(value, field) {
+  if (value === void 0) return void 0;
+  if (typeof value !== "string" || !OVERLAY_COLOR_RE.test(value)) {
+    throw new CuaHelperError("INVALID_ARGUMENT", `${field} must be a #rrggbb color`);
+  }
+  return value;
+}
+function normalizeAnnotateItems(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new CuaHelperError("INVALID_ARGUMENT", "items must be a non-empty array of annotations");
+  }
+  if (raw.length > ANNOTATE_MAX_ITEMS) {
+    throw new CuaHelperError("INVALID_ARGUMENT", `at most ${ANNOTATE_MAX_ITEMS} annotation items are allowed per call`);
+  }
+  return raw.map((entry, index) => {
+    const prefix = `items[${index}]`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `${prefix} must be an object`);
+    }
+    const item = entry;
+    const kind = item.kind;
+    if (typeof kind !== "string" || !OVERLAY_KINDS.has(kind)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `${prefix}.kind must be one of: rect, ellipse, arrow, line, text`);
+    }
+    const color = optionalOverlayColor(item.color, `${prefix}.color`);
+    if (kind === "rect" || kind === "ellipse") {
+      const width = finiteNumber(item.width, `${prefix}.width`);
+      const height = finiteNumber(item.height, `${prefix}.height`);
+      if (width <= 0 || height <= 0 || width > ANNOTATE_MAX_DIMENSION || height > ANNOTATE_MAX_DIMENSION) {
+        throw new CuaHelperError("INVALID_ARGUMENT", `${prefix}.width and height must be between 1 and ${ANNOTATE_MAX_DIMENSION}`);
+      }
+      if (width * height > ANNOTATE_MAX_PIXELS) {
+        throw new CuaHelperError("INVALID_ARGUMENT", `${prefix} covers too many pixels (max ${ANNOTATE_MAX_PIXELS})`);
+      }
+      const strokeWidth = optionalIntegerInRange(item.strokeWidth, `${prefix}.strokeWidth`, 1, 16);
+      if (item.fill !== void 0 && typeof item.fill !== "boolean") {
+        throw new CuaHelperError("INVALID_ARGUMENT", `${prefix}.fill must be a boolean`);
+      }
+      return {
+        kind: kind === "rect" ? "rect" : "ellipse",
+        x: finiteNumber(item.x, `${prefix}.x`),
+        y: finiteNumber(item.y, `${prefix}.y`),
+        width,
+        height,
+        ...color ? { color } : {},
+        ...strokeWidth !== void 0 ? { strokeWidth } : {},
+        ...typeof item.fill === "boolean" ? { fill: item.fill } : {}
+      };
+    }
+    if (kind === "line" || kind === "arrow") {
+      const x1 = finiteNumber(item.x1, `${prefix}.x1`);
+      const y1 = finiteNumber(item.y1, `${prefix}.y1`);
+      const x2 = finiteNumber(item.x2, `${prefix}.x2`);
+      const y2 = finiteNumber(item.y2, `${prefix}.y2`);
+      if (x1 === x2 && y1 === y2) {
+        throw new CuaHelperError("INVALID_ARGUMENT", `${prefix} line endpoints must differ`);
+      }
+      const strokeWidth = optionalIntegerInRange(item.strokeWidth, `${prefix}.strokeWidth`, 1, 16);
+      return {
+        kind: kind === "line" ? "line" : "arrow",
+        x1,
+        y1,
+        x2,
+        y2,
+        ...color ? { color } : {},
+        ...strokeWidth !== void 0 ? { strokeWidth } : {}
+      };
+    }
+    if (typeof item.text !== "string" || item.text.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `${prefix}.text must be a non-empty string`);
+    }
+    if (item.text.length > ANNOTATE_MAX_TEXT) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `${prefix}.text must be at most ${ANNOTATE_MAX_TEXT} characters`);
+    }
+    if (/[\r\n]/.test(item.text)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", `${prefix}.text must be a single line`);
+    }
+    const fontSize = optionalIntegerInRange(item.fontSize, `${prefix}.fontSize`, 10, 48);
+    return {
+      kind: "text",
+      x: finiteNumber(item.x, `${prefix}.x`),
+      y: finiteNumber(item.y, `${prefix}.y`),
+      text: item.text,
+      ...color ? { color } : {},
+      ...fontSize !== void 0 ? { fontSize } : {}
+    };
+  });
+}
 var ComputerUseService = class {
   client;
   problem;
   exists;
   isDirectory;
+  overlayFeedback;
   permissions;
   sessions = /* @__PURE__ */ new Map();
   windowApps = /* @__PURE__ */ new Map();
@@ -2068,6 +2195,7 @@ var ComputerUseService = class {
   publishPanelState;
   publishPanelMedia;
   panelTimers = /* @__PURE__ */ new Map();
+  overlayExpiryTimers = /* @__PURE__ */ new Map();
   panelDirty = /* @__PURE__ */ new Set();
   lastErrors = /* @__PURE__ */ new Map();
   ruleSeq = 0;
@@ -2075,6 +2203,7 @@ var ComputerUseService = class {
     const platform = options.platform ?? process.platform;
     const exists = options.exists ?? existsSync;
     this.now = options.now ?? (() => Date.now());
+    this.overlayFeedback = options.overlayFeedback !== false;
     this.publishPanelState = options.publishPanelState;
     this.publishPanelMedia = options.publishPanelMedia;
     this.exists = exists;
@@ -2136,6 +2265,8 @@ var ComputerUseService = class {
     }
     for (const timer of this.panelTimers.values()) clearTimeout(timer);
     this.panelTimers.clear();
+    for (const timer of this.overlayExpiryTimers.values()) clearTimeout(timer);
+    this.overlayExpiryTimers.clear();
     this.panelDirty.clear();
     for (const state of this.sessions.values()) this.stopAllRules(state, "disposed", true);
     this.sessions.clear();
@@ -2282,6 +2413,7 @@ var ComputerUseService = class {
     if (args.button !== void 0) params.button = args.button;
     if (args.count !== void 0) params.count = args.count;
     if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers;
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     return this.dispatchForState(state, call.sessionId, lease, call.signal, "click", params);
   }
@@ -2302,6 +2434,7 @@ var ComputerUseService = class {
     const params = { windowId, from, to };
     if (args.button !== void 0) params.button = args.button;
     if (args.durationMs !== void 0) params.durationMs = args.durationMs;
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     return this.dispatchForState(state, call.sessionId, lease, call.signal, "drag", params);
   }
@@ -2329,6 +2462,7 @@ var ComputerUseService = class {
     if (args.dx !== void 0) params.dx = args.dx;
     if (args.dy !== void 0) params.dy = args.dy;
     if (at) params.at = at;
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     return this.dispatchForState(state, call.sessionId, lease, call.signal, "scroll", params);
   }
@@ -2343,13 +2477,15 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     const lease = await this.authorizeActive(call, app, state);
+    const params = { windowId, text };
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const result = await this.dispatchForState(
       state,
       call.sessionId,
       lease,
       call.signal,
       "typeText",
-      { windowId, text }
+      params
     );
     this.updateImeState(state, result);
     return result;
@@ -2360,14 +2496,175 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     const lease = await this.authorizeActive(call, app, state);
+    const params = { windowId, chord };
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     return this.dispatchForState(
       state,
       call.sessionId,
       lease,
       call.signal,
       "pressKey",
-      { windowId, chord }
+      params
     );
+  }
+  overlaySupported() {
+    return this.client?.info?.capabilities.overlay?.supported === true;
+  }
+  overlayFeedbackEnabled() {
+    return this.overlayFeedback && this.overlaySupported();
+  }
+  /** Draw transient annotations over the screen. Coordinates are in the
+   *  referenced capture's pixel space (same convention as click x/y). */
+  async annotate(call, args) {
+    const client = this.requireClient();
+    if (!this.overlaySupported()) {
+      throw new CuaHelperError("OVERLAY_UNSUPPORTED", "The helper does not support screen overlays; update the helper");
+    }
+    const items = normalizeAnnotateItems(args.items);
+    let ttlMs = ANNOTATE_DEFAULT_TTL_MS;
+    if (args.ttlMs !== void 0) {
+      ttlMs = requireInteger(args.ttlMs, "ttlMs");
+      if (ttlMs < ANNOTATE_MIN_TTL_MS || ttlMs > ANNOTATE_MAX_TTL_MS) {
+        throw new CuaHelperError("INVALID_ARGUMENT", `ttlMs must be between ${ANNOTATE_MIN_TTL_MS} and ${ANNOTATE_MAX_TTL_MS}`);
+      }
+    }
+    const state = this.state(call.sessionId);
+    this.pruneCaptures(state);
+    const captureId = typeof args.captureId === "string" && args.captureId.length > 0 ? args.captureId : state.captureId;
+    if (!captureId) {
+      throw new CuaHelperError("OBSERVATION_REQUIRED", "Call cua_screenshot for the active window before cua_annotate.");
+    }
+    const capture = state.captures.get(captureId);
+    if (!capture || capture.windowId !== state.windowId) {
+      throw new CuaHelperError("STALE_SNAPSHOT", "The capture is unknown, expired, or belongs to another window; take a new screenshot.");
+    }
+    const bounds = capture.bounds;
+    if (!bounds) {
+      throw new CuaHelperError("STALE_SNAPSHOT", "The capture has no screen bounds; take a new screenshot.");
+    }
+    const scale = capture.scale > 0 ? capture.scale : 1;
+    const maxLocalX = Math.max(0, capture.windowWidth - 1);
+    const maxLocalY = Math.max(0, capture.windowHeight - 1);
+    const toScreenX = (value) => bounds.x + Math.min(maxLocalX, Math.max(0, Math.floor(value / scale)));
+    const toScreenY = (value) => bounds.y + Math.min(maxLocalY, Math.max(0, Math.floor(value / scale)));
+    const toSize = (value) => Math.max(1, Math.round(value / scale));
+    const elements = items.map((item) => {
+      if (item.kind === "rect" || item.kind === "ellipse") {
+        return {
+          kind: item.kind,
+          x: toScreenX(item.x),
+          y: toScreenY(item.y),
+          width: toSize(item.width),
+          height: toSize(item.height),
+          ...item.color ? { color: item.color } : {},
+          ...item.strokeWidth !== void 0 ? { strokeWidth: item.strokeWidth } : {},
+          ...item.fill !== void 0 ? { fill: item.fill } : {}
+        };
+      }
+      if (item.kind === "line" || item.kind === "arrow") {
+        return {
+          kind: item.kind,
+          x1: toScreenX(item.x1),
+          y1: toScreenY(item.y1),
+          x2: toScreenX(item.x2),
+          y2: toScreenY(item.y2),
+          ...item.color ? { color: item.color } : {},
+          ...item.strokeWidth !== void 0 ? { strokeWidth: item.strokeWidth } : {}
+        };
+      }
+      return {
+        kind: "text",
+        x: toScreenX(item.x),
+        y: toScreenY(item.y),
+        text: item.text,
+        ...item.color ? { color: item.color } : {},
+        ...item.fontSize !== void 0 ? { fontSize: item.fontSize } : {}
+      };
+    });
+    const result = await client.call(
+      "overlayShow",
+      { elements, ttlMs },
+      { signal: call.signal }
+    );
+    if (!Array.isArray(result?.ids) || typeof result?.expiresAt !== "number" || !Number.isFinite(result.expiresAt)) {
+      throw new CuaHelperError("PROTOCOL_ERROR", "Helper overlayShow response is missing ids or expiresAt");
+    }
+    const ids = result.ids.filter((id) => typeof id === "string");
+    const expiresAt = result.expiresAt;
+    const now = this.now();
+    const tracked = state.overlay ?? /* @__PURE__ */ new Map();
+    for (const [id, expiry] of tracked) {
+      if (expiry <= now) tracked.delete(id);
+    }
+    for (const id of ids) tracked.set(id, expiresAt);
+    state.overlay = tracked;
+    this.scheduleOverlayExpiry(call.sessionId, state);
+    this.schedulePanelState(call.sessionId);
+    return { ids, expiresAt };
+  }
+  /** Clear this session's annotations (all tracked ids when `ids` is omitted
+   *  or empty; ids not owned by this session are ignored). */
+  async clearOverlay(sessionId, ids) {
+    const state = this.state(sessionId);
+    const tracked = state.overlay;
+    if (!tracked || tracked.size === 0) return 0;
+    let wanted;
+    if (ids === void 0) {
+      wanted = Array.from(tracked.keys());
+    } else {
+      if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || id.length === 0)) {
+        throw new CuaHelperError("INVALID_ARGUMENT", "ids must be an array of overlay element ids");
+      }
+      wanted = ids.length === 0 ? Array.from(tracked.keys()) : ids.filter((id) => tracked.has(id));
+      if (wanted.length === 0) return 0;
+    }
+    const client = this.client;
+    if (!client || !this.overlaySupported()) {
+      state.overlay = null;
+      this.clearOverlayExpiry(sessionId);
+      return 0;
+    }
+    const result = await client.call("overlayClear", { ids: wanted });
+    if (typeof result?.cleared !== "number" || !Number.isFinite(result.cleared)) {
+      throw new CuaHelperError("PROTOCOL_ERROR", "Helper overlayClear response is missing cleared");
+    }
+    for (const id of wanted) tracked.delete(id);
+    if (tracked.size === 0) state.overlay = null;
+    this.scheduleOverlayExpiry(sessionId, state);
+    this.schedulePanelState(sessionId);
+    return result.cleared;
+  }
+  overlayView(state) {
+    const supported = this.overlaySupported();
+    const now = this.now();
+    const count = state.overlay ? Array.from(state.overlay.values()).filter((expiry) => expiry > now).length : 0;
+    return { supported, active: supported && count > 0, count };
+  }
+  clearOverlayExpiry(sessionId) {
+    const timer = this.overlayExpiryTimers.get(sessionId);
+    if (timer) clearTimeout(timer);
+    this.overlayExpiryTimers.delete(sessionId);
+  }
+  // Republishes panel state when the earliest tracked annotation expires so
+  // the Clear annotations button hides without waiting for the next poll.
+  scheduleOverlayExpiry(sessionId, state) {
+    this.clearOverlayExpiry(sessionId);
+    if (!state.overlay || state.overlay.size === 0) return;
+    const now = this.now();
+    let earliest = Infinity;
+    for (const expiry of state.overlay.values()) {
+      if (expiry > now && expiry < earliest) earliest = expiry;
+    }
+    if (!Number.isFinite(earliest)) return;
+    const timer = setTimeout(() => {
+      this.overlayExpiryTimers.delete(sessionId);
+      const current = this.sessions.get(sessionId);
+      if (!current) return;
+      this.schedulePanelState(sessionId);
+      this.scheduleOverlayExpiry(sessionId, current);
+    }, Math.max(0, earliest - now) + 5);
+    timer.unref?.();
+    this.overlayExpiryTimers.set(sessionId, timer);
   }
   async invoke(call, elementId) {
     this.requireClient();
@@ -2508,6 +2805,16 @@ var ComputerUseService = class {
     }
     const streamCapability = info?.capabilities.stream;
     diagnostics.push(entry("preview", info ? "ready" : "unknown", void 0, streamCapability?.supported ? `Thumbnails + live screen stream (WGC, up to ${streamCapability.maxFps} fps)` : "Thumbnails via screenshot preview"));
+    const overlayCapability = info?.capabilities.overlay;
+    if (!info) {
+      diagnostics.push(entry("overlay", "unknown"));
+    } else if (!overlayCapability || !overlayCapability.supported) {
+      diagnostics.push(entry("overlay", "unavailable", "OVERLAY_UNSUPPORTED", "Screen overlays are not supported by this helper"));
+    } else if (!overlayCapability.captureExcluded) {
+      diagnostics.push(entry("overlay", "ready", void 0, `Annotations + agent feedback (up to ${overlayCapability.maxElements} elements; capture exclusion unavailable)`));
+    } else {
+      diagnostics.push(entry("overlay", "ready", void 0, `Annotations + agent feedback (up to ${overlayCapability.maxElements} elements, excluded from captures)`));
+    }
     diagnostics.push(entry("clipboard", "unavailable", "NOT_IMPLEMENTED", "Clipboard access is not implemented"));
     void sessionId;
     return diagnostics;
@@ -2530,7 +2837,8 @@ var ComputerUseService = class {
         maxImageSide: info.limits.maxImageSide,
         ...info.capabilities.dpiAwareness ? { dpiAwareness: info.capabilities.dpiAwareness } : {},
         ...info.capabilities.inputModes ? { inputModes: info.capabilities.inputModes } : {},
-        ...info.capabilities.stream ? { stream: info.capabilities.stream } : {}
+        ...info.capabilities.stream ? { stream: info.capabilities.stream } : {},
+        ...info.capabilities.overlay ? { overlay: info.capabilities.overlay } : {}
       } : null,
       appId: state.app?.id ?? null,
       appName: state.app?.name ?? null,
@@ -2546,7 +2854,8 @@ var ComputerUseService = class {
       display: displayState(info?.environment),
       windowDisplay: state.windowDisplay,
       ime: state.ime,
-      stream: state.stream ? screenStreamView(state.stream) : null
+      stream: state.stream ? screenStreamView(state.stream) : null,
+      overlay: this.overlayView(state)
     };
   }
   /** Current preview bytes for a session (optionally pinned to a captureId). */
@@ -3064,6 +3373,7 @@ var ComputerUseService = class {
           if (evicted) {
             this.stopAllRules(evicted, "evicted", true);
             this.stopStreamOnEvict(evicted);
+            this.clearOverlayOnEvict(oldest, evicted);
           }
           this.sessions.delete(oldest);
         }
@@ -3081,7 +3391,8 @@ var ComputerUseService = class {
         rules: /* @__PURE__ */ new Map(),
         ime: null,
         windowDisplay: null,
-        stream: null
+        stream: null,
+        overlay: null
       };
       this.sessions.set(sessionId, state);
       return state;
@@ -3177,11 +3488,22 @@ var ComputerUseService = class {
       for (const [sessionId, state] of this.sessions) {
         this.stopAllRules(state, "helper_restarted");
         this.stopStreamForRestart(state);
+        state.overlay = null;
+        this.clearOverlayExpiry(sessionId);
         this.resetTarget(state);
         this.schedulePanelState(sessionId);
       }
       this.lastErrors.clear();
     }
+  }
+  clearOverlayOnEvict(sessionId, state) {
+    const overlay = state.overlay;
+    state.overlay = null;
+    this.clearOverlayExpiry(sessionId);
+    if (!overlay || overlay.size === 0) return;
+    const client = this.client;
+    if (!client || !this.overlaySupported()) return;
+    void client.call("overlayClear", { ids: Array.from(overlay.keys()) }).catch(() => void 0);
   }
   async resolveWindowIdentity(windowId, signal) {
     const identityUnavailable = () => new CuaHelperError("APP_IDENTITY_UNAVAILABLE", "The window has no readable application identity; it cannot be authorized.");
@@ -3401,6 +3723,7 @@ function capabilityForError(error) {
   const code = error.code;
   if (code === "DISPLAY_CHANGED" || code === "OWNED_MODAL_OPEN" || code === "WINDOW_CHANGED") return null;
   if (code.startsWith("STREAM_")) return "preview";
+  if (code.startsWith("OVERLAY_")) return "overlay";
   if (code.startsWith("HELPER_") || code === "UNSUPPORTED" || code === "PROTOCOL_ERROR" || code === "PROTOCOL_MISMATCH") return "helper";
   if (code === "NO_INTERACTIVE_DESKTOP") return "desktop";
   if (code.startsWith("SCREENSHOT_") || code === "WINDOW_MINIMIZED") return "capture";
@@ -3467,6 +3790,9 @@ function createComputerUseRpc(service) {
       case "streamStop":
         data = { ok: true, stream: await service.stopStream(rpc.sessionId, "user") };
         break;
+      case "clearOverlay":
+        data = { ok: true, cleared: await service.clearOverlay(rpc.sessionId, params.ids) };
+        break;
       case "revokeSession":
         data = {
           ok: true,
@@ -3481,6 +3807,43 @@ function createComputerUseRpc(service) {
 }
 
 // plugins/computer-use/src/tools.ts
+function toAnnotateItem(raw) {
+  const kind = typeof raw.kind === "string" ? raw.kind : "";
+  if (kind === "rect" || kind === "ellipse") {
+    return {
+      kind: kind === "rect" ? "rect" : "ellipse",
+      x: Number(raw.x),
+      y: Number(raw.y),
+      width: Number(raw.width),
+      height: Number(raw.height),
+      ...typeof raw.color === "string" ? { color: raw.color } : {},
+      ...typeof raw.stroke_width === "number" ? { strokeWidth: raw.stroke_width } : {},
+      ...typeof raw.fill === "boolean" ? { fill: raw.fill } : {}
+    };
+  }
+  if (kind === "line" || kind === "arrow") {
+    return {
+      kind: kind === "line" ? "line" : "arrow",
+      x1: Number(raw.x1),
+      y1: Number(raw.y1),
+      x2: Number(raw.x2),
+      y2: Number(raw.y2),
+      ...typeof raw.color === "string" ? { color: raw.color } : {},
+      ...typeof raw.stroke_width === "number" ? { strokeWidth: raw.stroke_width } : {}
+    };
+  }
+  if (kind === "text") {
+    return {
+      kind: "text",
+      x: Number(raw.x),
+      y: Number(raw.y),
+      text: typeof raw.text === "string" ? raw.text : "",
+      ...typeof raw.color === "string" ? { color: raw.color } : {},
+      ...typeof raw.font_size === "number" ? { fontSize: raw.font_size } : {}
+    };
+  }
+  throw new CuaHelperError("INVALID_ARGUMENT", "items[].kind must be one of: rect, ellipse, arrow, line, text");
+}
 var SUMMARY_MAX = 200;
 var APPROVAL_NOTE = "First use of an application requires the user's approval in a dialog; if a call fails with APP_ACCESS_DENIED, stop and do not bypass the decision.";
 function summarize(value) {
@@ -3620,6 +3983,36 @@ function buildComputerUseTools(z, defineTool, service) {
     offset: z.number().describe("Records to skip.").optional()
   });
   const selectorDescription = "Optional data selector: where[] conditions over whitelisted fields (windows: windowId, title, processName, executablePath, aumid, ownerWindowId, rootOwnerWindowId, modal, dpi, monitor.id, monitor.deviceName, monitor.bounds.x/y/width/height, monitor.dpi, monitor.scale, monitor.primary, bounds.x/y/width/height, foreground, minimized, maximized, elevated, integrity, pid, className; elements: elementId, parentId, role, name, value, automationId, className, enabled, focused, password, offscreen, patterns, bounds.x/y/width/height), optional orderBy, offset, limit.";
+  const annotateColorParam = z.string().describe("Optional #rrggbb color (defaults: shapes amber #ffb300, text white #ffffff).");
+  const annotateItemSchema = z.union([
+    z.object({
+      kind: z.enum(["rect", "ellipse"]).describe("Outline rectangle or ellipse."),
+      x: z.number().describe("Left edge x in the latest screenshot pixel coordinates."),
+      y: z.number().describe("Top edge y in the latest screenshot pixel coordinates."),
+      width: z.number().describe("Width in screenshot pixels."),
+      height: z.number().describe("Height in screenshot pixels."),
+      color: annotateColorParam.optional(),
+      stroke_width: z.number().describe("Stroke width 1-16 (default 3).").optional(),
+      fill: z.boolean().describe("Also fill the shape with a translucent tint.").optional()
+    }),
+    z.object({
+      kind: z.enum(["arrow", "line"]).describe("Straight line; arrow adds a head at (x2,y2)."),
+      x1: z.number().describe("Start x in the latest screenshot pixel coordinates."),
+      y1: z.number().describe("Start y in the latest screenshot pixel coordinates."),
+      x2: z.number().describe("End x in the latest screenshot pixel coordinates."),
+      y2: z.number().describe("End y in the latest screenshot pixel coordinates."),
+      color: annotateColorParam.optional(),
+      stroke_width: z.number().describe("Stroke width 1-16 (default 3).").optional()
+    }),
+    z.object({
+      kind: z.literal("text").describe("One-line text on a dark background pill."),
+      x: z.number().describe("Text box left edge x in the latest screenshot pixel coordinates."),
+      y: z.number().describe("Text box top edge y in the latest screenshot pixel coordinates."),
+      text: z.string().describe("Text to show (1-200 characters)."),
+      color: annotateColorParam.optional(),
+      font_size: z.number().describe("Font size in pixels 10-48 (default 16).").optional()
+    })
+  ]).describe("One annotation item, positioned in the latest screenshot pixel coordinates.");
   return [
     defineTool({
       name: "cua_list_windows",
@@ -3892,6 +4285,40 @@ ${hint}` : base }] },
           summary: "launched"
         };
       })
+    }),
+    defineTool({
+      name: "cua_annotate",
+      description: "Draw temporary annotations over the screen (rectangle, ellipse, line, arrow, or one-line text) to show the user what you mean, for example circling where to click. Coordinates use the latest screenshot's pixel coordinates (the same space as cua_click); take a screenshot of the active window first. Annotations are click-through, never intercept input, stay visible for ttl_ms (default 10 s, max 60 s), and do not appear in later screenshots.",
+      input: {
+        items: z.array(annotateItemSchema).describe("Annotations to draw (1-16 items)."),
+        ttl_ms: z.number().describe("How long the annotations stay on screen in milliseconds (200-60000, default 10000).").optional(),
+        capture_id: z.string().describe("Optional capture id from a previous cua_screenshot of the active window; defaults to the latest screenshot.").optional()
+      },
+      handler: async (args, ctx) => run(
+        ctx,
+        "cua_annotate",
+        `items=${Array.isArray(args.items) ? args.items.length : 0}${args.ttl_ms !== void 0 ? ` ttl_ms=${args.ttl_ms}` : ""}`,
+        async (call) => {
+          const items = (Array.isArray(args.items) ? args.items : []).map(
+            (item) => toAnnotateItem(item && typeof item === "object" ? item : {})
+          );
+          const result = await service.annotate(call, {
+            items,
+            ...args.ttl_ms !== void 0 ? { ttlMs: args.ttl_ms } : {},
+            ...args.capture_id !== void 0 ? { captureId: args.capture_id } : {}
+          });
+          const ttl = args.ttl_ms ?? 1e4;
+          return {
+            result: {
+              content: [{
+                type: "text",
+                text: `Annotated ${items.length} item(s) on screen for ${ttl} ms${result.ids.length > 0 ? ` (ids: ${result.ids.join(", ")})` : ""}.`
+              }]
+            },
+            summary: `${items.length} annotation(s)`
+          };
+        }
+      )
     })
   ];
 }
@@ -3932,6 +4359,7 @@ var service_default = definePlugin({
       exists: existsSync2,
       maxImageSide: clampConfig(config[`${PLUGIN_ID}.maxImageSide`], 64, 8e3, 2e3),
       maxScreenshotBytes: clampConfig(config[`${PLUGIN_ID}.maxScreenshotBytes`], 64 * 1024, 5 * 1024 * 1024, 4718592),
+      overlayFeedback: config[`${PLUGIN_ID}.overlayFeedback`] !== false,
       storage: ctx.storage,
       log: ctx.log,
       publishPanelState: (sessionId, state) => {

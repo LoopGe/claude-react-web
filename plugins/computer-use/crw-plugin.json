@@ -11,7 +11,7 @@
     "zh": "通过原生助手观察并操作 Windows 桌面窗口，按应用授权并支持打包应用身份匹配。"
   },
   "icon": "icon.svg",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "claude-react-web",
   "license": "MIT",
   "engines": {
@@ -139,6 +139,19 @@
             "zh": "缩放前的截图编码字节上限（65536-5242880）。"
           },
           "default": 4718592
+        },
+        {
+          "key": "computer-use.claude-react-web.overlayFeedback",
+          "type": "boolean",
+          "title": {
+            "en": "Agent feedback overlay",
+            "zh": "代理操作提示"
+          },
+          "description": {
+            "en": "Flash a pointer pulse and target-window border on screen after each input action.",
+            "zh": "每次输入操作后在屏幕上闪现指针脉冲与目标窗口边框。"
+          },
+          "default": true
         }
       ]
     }

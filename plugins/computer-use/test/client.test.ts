@@ -606,6 +606,36 @@ describe('computer-use panel client', () => {
     await vi.waitFor(() => expect(rpcCalls).toEqual([{ op: 'deleteRule', params: { ruleId: 'r1' } }]))
   })
 
+  it('renders the overlay diagnostic and clears active annotations', async () => {
+    const rpcCalls: Array<{ op: string; params?: unknown }> = []
+    let overlay = { supported: true, active: true, count: 2 }
+    const { container } = setup(
+      () => baseStatus({
+        diagnostics: [{ id: 'overlay', state: 'ready', detail: 'Annotations + agent feedback', lastCheckedAt: 1 }],
+        overlay,
+      }),
+      undefined,
+      {
+        onRpc: (_sessionId, op, params) => {
+          rpcCalls.push({ op, params })
+          if (op === 'clearOverlay') {
+            overlay = { supported: true, active: false, count: 0 }
+            return { ok: true, cleared: 2 }
+          }
+          return undefined
+        },
+      },
+    )
+    await vi.waitFor(() => expect(container.textContent).toContain('Annotations + agent feedback'))
+    expect(container.textContent).toContain('Overlay')
+    const clearButton = container.querySelector<HTMLButtonElement>('.cua-clear-overlay')
+    expect(clearButton).not.toBeNull()
+    await vi.waitFor(() => expect(clearButton?.hidden).toBe(false))
+    clearButton?.click()
+    await vi.waitFor(() => expect(rpcCalls.some((call) => call.op === 'clearOverlay')).toBe(true))
+    await vi.waitFor(() => expect(clearButton?.hidden).toBe(true))
+  })
+
   it('applies pushed panel state and fetches preview bytes by captureId', async () => {
     let listener: ((update: { revision: number; state: unknown }) => void) | undefined
     const { container } = setup(
@@ -1547,13 +1577,15 @@ describe('computer-use panel client', () => {
       'cua.stream.reason.replaced',
       'cua.stream.reason.idle',
       'cua.stream.reason.expired',
-      'cua.stream.reason.helper_restarted',
-      'cua.stream.reason.desktop_locked',
-      'cua.stream.reason.monitor_changed',
-      'cua.stream.reason.capture_failed',
+      'cua.stream.reason.helperRestarted',
+      'cua.stream.reason.desktopLocked',
+      'cua.stream.reason.monitorChanged',
+      'cua.stream.reason.captureFailed',
       'cua.stream.reason.error',
       'cua.stream.reason.stopped',
       'cua.stream.reason.other',
+      'cua.diag.overlay',
+      'cua.overlay.clear',
     ]
     const en = enPluginPanels as Record<string, string>
     const zh = zhPluginPanels as Record<string, string>

@@ -37,6 +37,7 @@ namespace Crw.Cua
         private readonly SnapshotStore _snapshots = new SnapshotStore();
         private readonly CaptureStore _captures = new CaptureStore();
         private readonly StreamService _streams = new StreamService();
+        private readonly OverlayService _overlays = new OverlayService();
         private ActiveRequest _active;
         private volatile bool _hardStop;
         private int _parentPid;
@@ -63,7 +64,8 @@ namespace Crw.Cua
                 "inputForegroundOnly", true,
                 "metadata", Json.Map("aumid", true, "packageFamily", true, "ownerWindow", true),
                 "dpiAwareness", "perMonitorV2",
-                "stream", StreamService.CapabilitiesJson());
+                "stream", StreamService.CapabilitiesJson(),
+                "overlay", OverlayService.CapabilitiesJson());
         }
 
         internal static Dictionary<string, object> BuildEnvironment()
@@ -103,6 +105,7 @@ namespace Crw.Cua
             _stop.Wait();
             _hardStop = true;
             _streams.StopAll();
+            _overlays.StopAll();
             lock (_stateLock)
             {
                 if (_active != null)
@@ -263,13 +266,15 @@ namespace Crw.Cua
                 case "streamStart": return _streams.Start(request.Params, context);
                 case "streamFrame": return _streams.Frame(request.Params);
                 case "streamStop": return _streams.Stop(request.Params);
+                case "overlayShow": return _overlays.Show(request.Params, context);
+                case "overlayClear": return _overlays.Clear(request.Params, context);
                 case "activateWindow": return InputService.ActivateWindow(_windows, request.Params, context);
                 case "launchApp": return InputService.LaunchApp(request.Params, context);
-                case "click": return InputService.Click(_windows, _snapshots, _captures, request.Params, context);
-                case "drag": return InputService.Drag(_windows, _snapshots, _captures, request.Params, context);
-                case "scroll": return InputService.Scroll(_windows, _snapshots, _captures, request.Params, context);
-                case "typeText": return InputService.TypeText(_windows, request.Params, context);
-                case "pressKey": return InputService.PressKey(_windows, request.Params, context);
+                case "click": return InputService.Click(_overlays, _windows, _snapshots, _captures, request.Params, context);
+                case "drag": return InputService.Drag(_overlays, _windows, _snapshots, _captures, request.Params, context);
+                case "scroll": return InputService.Scroll(_overlays, _windows, _snapshots, _captures, request.Params, context);
+                case "typeText": return InputService.TypeText(_overlays, _windows, request.Params, context);
+                case "pressKey": return InputService.PressKey(_overlays, _windows, request.Params, context);
                 case "invokeElement": return AccessibilityActions.InvokeElement(_windows, _snapshots, request.Params, context);
                 case "setValue": return AccessibilityActions.SetValue(_windows, _snapshots, request.Params, context);
                 default: throw new NativeFailure("UNKNOWN_METHOD", "Unknown method: " + request.Method);
@@ -402,6 +407,7 @@ namespace Crw.Cua
         {
             _hardStop = true;
             _streams.StopAll();
+            _overlays.StopAll();
             lock (_stateLock)
             {
                 if (_active != null)

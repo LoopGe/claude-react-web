@@ -44,6 +44,8 @@ namespace Crw.Cua
                 StreamJpegBudget();
                 StreamSlotSemantics();
                 CapabilitiesAdvertiseStream();
+                OverlayArgumentValidation();
+                CapabilitiesAdvertiseOverlay();
                 Console.Out.WriteLine("SELFTEST OK " + _passed);
                 return 0;
             }
@@ -1217,6 +1219,80 @@ namespace Crw.Cua
             Check(StreamService.MaxActiveStreams == 2, "stream limit is 2");
             Check(StreamService.CanStartStream(0) && StreamService.CanStartStream(1) && !StreamService.CanStartStream(2), "stream limit helper");
             Check(StreamService.FormatStreamId(3) == "st3", "stream id format");
+        }
+
+        private static void OverlayArgumentValidation()
+        {
+            long expires = 5000;
+            List<OverlayElement> parsed = OverlayProtocol.ParseElements(Json.List(
+                Json.Map("kind", "rect", "x", 10, "y", 20, "width", 100, "height", 50),
+                Json.Map("kind", "ellipse", "x", 0, "y", 0, "width", 40, "height", 40, "fill", true, "color", "#00ff00", "strokeWidth", 5),
+                Json.Map("kind", "line", "x1", 1, "y1", 2, "x2", 30, "y2", 40),
+                Json.Map("kind", "arrow", "x1", 0, "y1", 0, "x2", 50, "y2", 10, "id", "arrow_1"),
+                Json.Map("kind", "text", "x", 5, "y", 6, "text", "shown", "fontSize", 20, "color", "#ffffff")), expires);
+            Check(parsed.Count == 5, "overlay parses five element kinds");
+            Check(parsed[0].X1 == 10 && parsed[0].Y1 == 20 && parsed[0].X2 == 110 && parsed[0].Y2 == 70, "overlay rect corners");
+            Check(parsed[0].ColorRgb == OverlayProtocol.DefaultShapeColorRgb && parsed[0].StrokeWidth == 3 && !parsed[0].Fill, "overlay rect defaults");
+            Check(parsed[1].Fill && parsed[1].ColorRgb == 0x00FF00 && parsed[1].StrokeWidth == 5, "overlay ellipse style");
+            Check(parsed[2].Kind == "line" && parsed[2].X2 == 30 && parsed[2].Y2 == 40, "overlay line endpoints");
+            Check(parsed[3].Id == "arrow_1", "overlay explicit id");
+            Check(parsed[4].Text == "shown" && parsed[4].FontSize == 20 && parsed[4].ColorRgb == 0xFFFFFF, "overlay text fields");
+            Check(parsed[0].ExpiresAt == expires, "overlay expiry assigned");
+
+            Check(OverlayProtocol.ParseTtl(Json.Map()) == OverlayProtocol.DefaultTtlMs, "overlay default ttl");
+            Check(OverlayProtocol.ParseTtl(Json.Map("ttlMs", OverlayProtocol.MinTtlMs)) == OverlayProtocol.MinTtlMs, "overlay min ttl");
+            Check(OverlayProtocol.ParseTtl(Json.Map("ttlMs", OverlayProtocol.MaxTtlMs)) == OverlayProtocol.MaxTtlMs, "overlay max ttl");
+
+            var desktop = new NativeMethods.RECT { Left = -1920, Top = 0, Right = 2880, Bottom = 1800 };
+            List<OverlayElement> clamped = OverlayProtocol.ParseElements(Json.List(
+                Json.Map("kind", "rect", "x", -5000, "y", -50, "width", 100, "height", 100),
+                Json.Map("kind", "rect", "x", 2800, "y", 1700, "width", 400, "height", 400),
+                Json.Map("kind", "text", "x", 99999, "y", -99999, "text", "edge")), expires);
+            OverlayProtocol.ClampToDesktop(clamped, desktop);
+            Check(clamped[0].X1 == -1920 && clamped[0].Y1 == 0, "overlay clamps to the desktop origin");
+            Check(clamped[0].X2 > clamped[0].X1 && clamped[0].Y2 > clamped[0].Y1, "overlay clamp keeps shapes non-empty");
+            Check(clamped[1].X2 <= 2880 && clamped[1].Y2 <= 1800, "overlay clamps to the desktop far edge");
+            Check(clamped[2].X1 == 2879 && clamped[2].Y1 == 0, "overlay clamps text anchors");
+
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(null, expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List("not-an-object"), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "circle", "x", 0, "y", 0, "width", 1, "height", 1)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 0, "height", 1)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 1, "height", 1, "color", "red")), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 1, "height", 1, "strokeWidth", 17)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "line", "x1", 5, "y1", 5, "x2", 5, "y2", 5)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "text", "x", 0, "y", 0, "text", new string('a', OverlayProtocol.MaxTextLength + 1))), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "text", "x", 0, "y", 0, "text", "hi", "fontSize", 9)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "text", "x", 0, "y", 0, "text", "hi", "id", "bad id!")), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "text", "x", 0, "y", 0, "text", "a\nb")), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 1, "height", 1, "id", "fb-pulse")), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 20001, "height", 1)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 20000, "height", 20000)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseTtl(Json.Map("ttlMs", 100)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseTtl(Json.Map("ttlMs", 60001)); });
+            var tooMany = new List<object>();
+            for (int i = 0; i < OverlayProtocol.MaxElements + 1; i++)
+                tooMany.Add(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 1, "height", 1));
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(tooMany, expires); });
+        }
+
+        private static void CapabilitiesAdvertiseOverlay()
+        {
+            Dictionary<string, object> capabilities = HelperServer.BuildCapabilities();
+            var overlay = capabilities["overlay"] as Dictionary<string, object>;
+            Check(overlay != null, "capabilities expose overlay");
+            if (overlay != null)
+            {
+                Check(overlay["supported"] is bool, "overlay supported is boolean");
+                Check((bool)overlay["supported"] == WindowsInfo.IsSupported, "overlay supported tracks the OS build");
+                Check(Convert.ToInt32(overlay["maxElements"]) == OverlayProtocol.MaxElements, "overlay maxElements");
+                Check(Convert.ToInt32(overlay["maxTextLength"]) == OverlayProtocol.MaxTextLength, "overlay maxTextLength");
+                Check(Convert.ToInt32(overlay["maxTtlMs"]) == OverlayProtocol.MaxTtlMs, "overlay maxTtlMs");
+                Check(overlay["captureExcluded"] is bool, "overlay captureExcluded is boolean");
+                var kinds = overlay["kinds"] as List<object>;
+                Check(kinds != null && kinds.Count == 5 && (string)kinds[0] == "rect" && (string)kinds[4] == "text", "overlay kinds advertised");
+            }
         }
 
         private sealed class ChunkedStream : Stream

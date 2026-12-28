@@ -175,6 +175,7 @@ namespace Crw.Cua
         }
 
         public static Dictionary<string, object> Click(
+            OverlayService overlays,
             WindowRegistry registry,
             SnapshotStore snapshots,
             CaptureStore captures,
@@ -231,10 +232,12 @@ namespace Crw.Cua
                 if (buttonDown) TrySend(MouseEvent(upFlag, 0));
                 for (int i = pressed.Count - 1; i >= 0; i--) TrySend(KeyEvent(pressed[i], false, true));
             }
+            Feedback(overlays, parameters, point, window);
             return Json.Map("clicked", true, "button", button, "count", count, "x", point.X, "y", point.Y);
         }
 
         public static Dictionary<string, object> Drag(
+            OverlayService overlays,
             WindowRegistry registry,
             SnapshotStore snapshots,
             CaptureStore captures,
@@ -286,10 +289,12 @@ namespace Crw.Cua
             {
                 if (buttonDown) TrySend(MouseEvent(upFlag, 0));
             }
+            Feedback(overlays, parameters, to, window);
             return Json.Map("dragged", true, "button", button, "fromX", from.X, "fromY", from.Y, "toX", to.X, "toY", to.Y);
         }
 
         public static Dictionary<string, object> Scroll(
+            OverlayService overlays,
             WindowRegistry registry,
             SnapshotStore snapshots,
             CaptureStore captures,
@@ -339,10 +344,12 @@ namespace Crw.Cua
                 Send(new NativeMethods.INPUT[] { MouseEvent(NativeMethods.MOUSEEVENTF_HWHEEL, unchecked((uint)(120 * Math.Sign(dx)))) });
                 Thread.Sleep(10);
             }
+            Feedback(overlays, parameters, point, window);
             return Json.Map("scrolled", true, "dx", dx, "dy", dy, "x", point.X, "y", point.Y);
         }
 
         public static Dictionary<string, object> TypeText(
+            OverlayService overlays,
             WindowRegistry registry,
             Dictionary<string, object> parameters,
             RequestContext context)
@@ -401,6 +408,7 @@ namespace Crw.Cua
                 imeOpen = null;
                 imeLikely = false;
             }
+            Feedback(overlays, parameters, null, window);
             return BuildTypeTextResult(text.Length, keyboardLayout, imeOpen, imeLikely);
         }
 
@@ -513,6 +521,7 @@ namespace Crw.Cua
         }
 
         public static Dictionary<string, object> PressKey(
+            OverlayService overlays,
             WindowRegistry registry,
             Dictionary<string, object> parameters,
             RequestContext context)
@@ -561,7 +570,21 @@ namespace Crw.Cua
                 for (int i = pressedModifiers.Count - 1; i >= 0; i--)
                     TrySend(KeyEvent(pressedModifiers[i], false, true));
             }
+            Feedback(overlays, parameters, null, window);
             return Json.Map("pressed", chordText);
+        }
+
+        // Transient agent feedback overlay (pointer pulse / target window
+        // border) after a successful input. Opt-in per request via `feedback`.
+        private static void Feedback(
+            OverlayService overlays,
+            Dictionary<string, object> parameters,
+            NativeMethods.POINT? point,
+            ResolvedWindow window)
+        {
+            if (overlays == null) return;
+            if (!Arg.OptBool(parameters, "feedback", false)) return;
+            overlays.Feedback(point, window);
         }
 
         public static void EnsureForeground(ResolvedWindow window, RequestContext context)
