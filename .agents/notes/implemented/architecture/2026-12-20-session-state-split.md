@@ -555,6 +555,10 @@ also aligns the property name with the bucket it now lives in.
   rebuild quiesce/execution, drain-preserve-replay, crash pending-input
   recovery and quiesce eligibility/blockers; `SessionManager` keeps the facade
   and wrapper seams (`buildPumpDeps` and the pump loop stay on the manager).
+- `server/providers/native/session-context-usage.ts`: `NativeContextUsageService`
+  owning native context-usage probe/pricing/breakdown/raw-index logic over the
+  explicit `NativeContextUsageHost` getters; `NativeSession` keeps
+  `turnSystemParts`, session-owned usage/sample fields and thin wrappers.
 
 ## Consequences
 
@@ -682,7 +686,11 @@ Given up / known edges:
   (`session-lifecycle.ts` must not import the manager or pump). Rebuild/quiesce
   and pending-input recovery coverage stays in the `session-manager.test.ts`
   rebuild/drain-preserve-replay/crash-recovery sections, with
-  `session-recovery.ts` included in the boundaries guard.
+  `session-recovery.ts` included in the boundaries guard. Native context
+  usage extraction is covered by `native-session.test.ts`,
+  `memory-loop.test.ts`, `native-session-read-file.test.ts` and
+  `e2e-context-window.test.ts` (350 cases), plus `native/host-free.test.ts`
+  and `native/vocabulary/neutrality.test.ts` structural guards.
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the
