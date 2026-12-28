@@ -63,12 +63,15 @@ expect(tree.children).toHaveLength(2)
 ```
 
 `createTestClientHostApi()` provides a typed DOM-free `PluginClientHostApi`
-for `activate(host)` tests: it exposes `ui`, records
+for `activate(host)` tests: it exposes `ui` (including the plugin API 2.12
+settings builders `settingsGroup` / `settingsRow` / `switch` / `textField` /
+`linkButton`), records
 `registerPanelView` / `registerPanel` / `registerSettingsPage` calls under
 `registeredPanelViews` / `registeredPanels` / `registeredSettingsPages`, backs
 `effect` / `signal` with the same recording scope as
 `createTestPluginContext()`, captures `log` calls under `logs`, and rejects
-`executeCommand` / `sessionRpc` until a test stubs them:
+`executeCommand` / `sessionRpc` / `updateSessionSettings` until a test stubs
+them:
 
 ```ts
 const host = createTestClientHostApi({ pluginId: 'com.example.memory' })

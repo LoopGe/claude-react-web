@@ -13,17 +13,31 @@
 // place), adapted to a position:fixed body portal so left/top are viewport
 // coordinates directly.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useT } from '../i18n/useT'
 import { readTextSelection, selectedText } from '../utils/text-selection'
 import { QUOTE_MARK_PATHS, QUOTE_MARK_TRANSFORM, QUOTE_MARK_VIEWBOX } from '../utils/richPromptDom'
 
+/** What a selection came from, handed to the action callback alongside the
+ *  projected text. */
+export interface QuoteSelectionContext {
+  range: Range
+  source: HTMLElement
+}
+
 interface Props {
-  /** The transcript scroll region selection sources live in. */
+  /** The scroll region selection sources live in. */
   rootRef: RefObject<HTMLElement | null>
-  /** Insert the projected passage into the composer (host owns the caret). */
-  onQuote: (text: string) => void
+  /** Act on the projected passage (host owns what happens next); `context`
+   *  carries the DOM range/source the selection came from. */
+  onQuote: (text: string, context: QuoteSelectionContext) => void
+  /** Override the button's visible label (defaults to the composer Quote action). */
+  label?: string
+  /** Override the button's accessible name (defaults to the composer Quote aria). */
+  ariaLabel?: string
+  /** Override the leading icon (defaults to the quote mark). */
+  icon?: ReactNode
 }
 
 interface Target {
@@ -80,7 +94,7 @@ function visibleBounds(root: HTMLElement, source: HTMLElement, view: Window): Bo
   return bounds
 }
 
-export function QuoteSelectionToolbar({ rootRef, onQuote }: Props) {
+export function QuoteSelectionToolbar({ rootRef, onQuote, label, ariaLabel, icon }: Props) {
   const t = useT('chat')
   const [target, setTarget] = useState<Target | null>(null)
   const targetRef = useRef<Target | null>(null)
@@ -210,6 +224,9 @@ export function QuoteSelectionToolbar({ rootRef, onQuote }: Props) {
     doc.addEventListener('scroll', schedulePlacement, true)
     view.addEventListener('resize', schedulePlacement)
     view.addEventListener('blur', cancel)
+    // The toolbar is lazy-loaded: a selection made while the module was still
+    // loading must still raise the button once it mounts.
+    updateSelection()
     return () => {
       doc.removeEventListener('selectionchange', updateSelection)
       doc.removeEventListener('pointerdown', pointerDown, true)
@@ -228,8 +245,9 @@ export function QuoteSelectionToolbar({ rootRef, onQuote }: Props) {
     const current = targetRef.current
     if (current === null) return
     const text = current.text
+    const context = { range: current.range, source: current.source }
     document.getSelection()?.removeAllRanges()
-    onQuote(text)
+    onQuote(text, context)
     dismiss()
   }, [dismiss, onQuote])
 
@@ -239,20 +257,22 @@ export function QuoteSelectionToolbar({ rootRef, onQuote }: Props) {
       ref={buttonRef}
       type="button"
       className="quote-selection-toolbar"
-      aria-label={t('composer.quote.aria')}
+      aria-label={ariaLabel ?? t('composer.quote.aria')}
       // Keep focus (and the transcript selection) on pointerdown so the click
       // reads a stable target; the click handler clears the selection itself.
       onPointerDown={(e) => e.preventDefault()}
       onClick={handleClick}
     >
-      <svg className="quote-selection-mark" viewBox={QUOTE_MARK_VIEWBOX} fill="none" aria-hidden="true">
-        <g transform={QUOTE_MARK_TRANSFORM}>
-          {QUOTE_MARK_PATHS.map((d) => (
-            <path key={d} d={d} fill="currentColor" />
-          ))}
-        </g>
-      </svg>
-      {t('composer.quote.action')}
+      {icon ?? (
+        <svg className="quote-selection-mark" viewBox={QUOTE_MARK_VIEWBOX} fill="none" aria-hidden="true">
+          <g transform={QUOTE_MARK_TRANSFORM}>
+            {QUOTE_MARK_PATHS.map((d) => (
+              <path key={d} d={d} fill="currentColor" />
+            ))}
+          </g>
+        </svg>
+      )}
+      {label ?? t('composer.quote.action')}
     </button>,
     document.body,
   )

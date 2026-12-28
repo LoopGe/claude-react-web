@@ -58,6 +58,8 @@ export default definePlugin({
       exists: existsSync,
       maxImageSide: clampConfig(config[`${PLUGIN_ID}.maxImageSide`], 64, 8000, 2000),
       maxScreenshotBytes: clampConfig(config[`${PLUGIN_ID}.maxScreenshotBytes`], 64 * 1024, 5 * 1024 * 1024, 4_718_592),
+      overlayFeedback: config[`${PLUGIN_ID}.overlayFeedback`] !== false,
+      actionFrame: config[`${PLUGIN_ID}.actionFrame`] === true,
       storage: ctx.storage,
       log: ctx.log,
       publishPanelState: (sessionId, state) => {

@@ -38,6 +38,9 @@ namespace Crw.Cua
         public bool CanRangeValue;
         public bool CanScrollItem;
         public List<string> PatternNames;
+        /** UIA RuntimeId joined with '/', used to match elements across
+         *  observations for show_diff. Null when the provider reports none. */
+        public string RuntimeId;
     }
 
     internal sealed class SnapshotRecord
@@ -51,6 +54,11 @@ namespace Crw.Cua
         public uint Dpi;
         public MonitorInfo Monitor;
         public double UiaScale = 1.0;
+        public int MaxNodes;
+        public int MaxDepth;
+        public bool Truncated;
+        public bool Unreadable;
+        public List<SnapshotElement> Order = new List<SnapshotElement>();
         public Dictionary<string, SnapshotElement> Elements = new Dictionary<string, SnapshotElement>(StringComparer.Ordinal);
 
         public WindowGeometry ToGeometry()
@@ -115,6 +123,14 @@ namespace Crw.Cua
             return record;
         }
 
+        /** Look up a retained snapshot without throwing (diff baselines). */
+        public SnapshotRecord Find(string snapshotId)
+        {
+            if (string.IsNullOrEmpty(snapshotId)) return null;
+            SnapshotRecord record;
+            return _records.TryGetValue(snapshotId, out record) ? record : null;
+        }
+
         private void Touch(string id)
         {
             if (_order.Remove(id)) _order.Add(id);
@@ -166,6 +182,8 @@ namespace Crw.Cua
             int maxDepth = Arg.OptInt(parameters, "maxDepth", 12);
             if (maxDepth < 1) maxDepth = 1;
             if (maxDepth > 32) maxDepth = 32;
+            bool showDiff = Arg.OptBool(parameters, "showDiff", false);
+            string baselineId = Arg.OptString(parameters, "baselineSnapshotId", null);
 
             ResolvedWindow window = registry.Resolve(requestedWindowId);
             DesktopSession.RequireInteractive();
@@ -214,12 +232,33 @@ namespace Crw.Cua
 
             WindowGeometry after = WindowGeometry.Capture(window.Hwnd);
             WindowGeometry.RequireUnchanged(before, after, GeometryContext.Observed);
+            record.MaxNodes = maxNodes;
+            record.MaxDepth = maxDepth;
+            record.Truncated = state.Truncated;
+            record.Unreadable = state.Unreadable;
+            Dictionary<string, object> diffInfo = null;
+            List<object> outputElements = state.Serialized;
+            if (showDiff)
+            {
+                SnapshotRecord baseline = snapshots.Find(baselineId);
+                string unavailable = DiffUnavailable(baseline, record, windowId, maxNodes, maxDepth, state);
+                if (unavailable != null)
+                {
+                    diffInfo = Json.Map("full", true, "reason", unavailable);
+                }
+                else
+                {
+                    SnapshotDiffResult diff = SnapshotDiff.Compute(baseline, state);
+                    diffInfo = diff.ToJson(baseline.Id);
+                    outputElements = diff.Serialized;
+                }
+            }
             snapshots.Add(state.Record);
             List<object> projected;
             int matchedCount;
             try
             {
-                projected = ApplyQuery(state.Serialized, parameters, out matchedCount);
+                projected = ApplyQuery(outputElements, parameters, out matchedCount);
             }
             catch (NativeFailure) { throw; }
             catch (Exception)
@@ -227,7 +266,7 @@ namespace Crw.Cua
                 throw new NativeFailure("INVALID_ARGUMENT", "query is invalid");
             }
 
-            return Json.Map(
+            Dictionary<string, object> response = Json.Map(
                 "snapshotId", state.Record.Id,
                 "windowId", windowId,
                 "title", title,
@@ -241,6 +280,28 @@ namespace Crw.Cua
                 "nodeCount", state.Nodes.Count,
                 "matchedCount", matchedCount,
                 "elements", projected);
+            if (diffInfo != null) response["diff"] = diffInfo;
+            return response;
+        }
+
+        private static string DiffUnavailable(
+            SnapshotRecord baseline,
+            SnapshotRecord current,
+            string windowId,
+            int maxNodes,
+            int maxDepth,
+            TraversalState state)
+        {
+            if (baseline == null) return "NO_BASELINE";
+            if (baseline.WindowId != windowId) return "WINDOW_CHANGED";
+            if (baseline.WindowLeft != current.WindowLeft || baseline.WindowTop != current.WindowTop ||
+                baseline.WindowWidth != current.WindowWidth || baseline.WindowHeight != current.WindowHeight ||
+                baseline.Dpi != current.Dpi)
+                return "WINDOW_CHANGED";
+            if (baseline.MaxNodes != maxNodes || baseline.MaxDepth != maxDepth) return "OPTIONS_CHANGED";
+            if (baseline.Truncated || state.Truncated) return "TRUNCATED";
+            if (baseline.Unreadable || state.Unreadable) return "UNREADABLE";
+            return null;
         }
 
         // UIA normally reports physical screen pixels to a PerMonitorV2 client.
@@ -520,6 +581,7 @@ namespace Crw.Cua
             cache.Add(ValuePattern.ValueProperty);
             cache.Add(RangeValuePattern.ValueProperty);
             cache.Add(TogglePattern.ToggleStateProperty);
+            cache.Add(AutomationElement.RuntimeIdProperty);
             return cache;
         }
 
@@ -553,6 +615,7 @@ namespace Crw.Cua
             node.ParentId = parentId;
             state.Nodes.Add(node);
             state.Record.Elements[elementId] = node;
+            state.Record.Order.Add(node);
             state.Serialized.Add(SerializeNode(node));
             state.EstimatedBytes += estimated;
 
@@ -615,6 +678,25 @@ namespace Crw.Cua
                     PatternNames = patterns
                 };
 
+                try
+                {
+                    object runtimeValue = Property(element, AutomationElement.RuntimeIdProperty);
+                    int[] runtimeParts = runtimeValue as int[];
+                    if (runtimeParts != null && runtimeParts.Length > 0)
+                    {
+                        var runtimeText = new StringBuilder();
+                        for (int i = 0; i < runtimeParts.Length; i++)
+                        {
+                            if (i > 0) runtimeText.Append('/');
+                            runtimeText.Append(runtimeParts[i].ToString(CultureInfo.InvariantCulture));
+                        }
+                        node.RuntimeId = runtimeText.ToString();
+                    }
+                }
+                catch (ElementNotAvailableException) { }
+                catch (InvalidOperationException) { }
+                catch (COMException) { }
+
                 if (!password)
                 {
                     string value = null;
@@ -663,7 +745,7 @@ namespace Crw.Cua
             catch (InvalidOperationException) { state.Unreadable = true; return null; }
         }
 
-        private static Dictionary<string, object> SerializeNode(SnapshotElement node)
+        internal static Dictionary<string, object> SerializeNode(SnapshotElement node)
         {
             var map = Json.Map(
                 "elementId", node.ElementId,

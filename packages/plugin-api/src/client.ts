@@ -5,7 +5,12 @@
 // into it. The package entry re-exports these, so the public SDK surface is
 // unchanged.
 
-import type { PluginCommandContext, PluginCommandResult, PluginEffectHost } from './types.js'
+import type {
+  PluginCommandContext,
+  PluginCommandResult,
+  PluginEffectHost,
+  PluginSessionSettingValue,
+} from './types.js'
 
 export interface PluginPanelStateUpdate {
   /** Host-assigned monotonic revision for this panel/session. */
@@ -291,6 +296,60 @@ export interface PluginPanelUiKit {
     focusId?: string
   }): PluginPanelNode
 
+  /** Bordered settings section with a head (title + optional description) and
+   *  `settingsRow` children. Host `.settings-group` vocabulary. */
+  settingsGroup(input: {
+    key?: string
+    title: string
+    description?: string
+    children: PluginPanelChild
+  }): PluginPanelNode
+
+  /** Settings row: title + optional hint on the left, `children` control on
+   *  the right (`stack: true` stacks the control under the text for wide
+   *  inputs). `hint` accepts inline nodes (e.g. a `linkButton`). */
+  settingsRow(input: {
+    key?: string
+    title: string
+    hint?: PluginPanelChild
+    stack?: boolean
+    children: PluginPanelChild
+  }): PluginPanelNode
+
+  /** Accessible on/off switch (`role="switch"`, `aria-checked`). `label` is
+   *  the accessible name; the visible row title lives in `settingsRow`. */
+  switch(input: {
+    key?: string
+    checked: boolean
+    label: string
+    onChange: (next: boolean) => void
+    disabled?: boolean
+    focusId?: string
+  }): PluginPanelNode
+
+  /** Controlled text input that commits on blur / Enter and cancels on
+   *  Escape. The host keeps the draft while focused and syncs it to `value`
+   *  when unfocused, so a host refresh cannot overwrite typing. */
+  textField(input: {
+    key?: string
+    value: string
+    label: string
+    placeholder?: string
+    onCommit: (next: string) => void
+    disabled?: boolean
+    focusId?: string
+  }): PluginPanelNode
+
+  /** Inline text-link action (host `.settings-reset-link` styling), e.g. a
+   *  "reset to default" affordance inside a settings row hint. */
+  linkButton(input: {
+    key?: string
+    label: string
+    onClick: () => void
+    disabled?: boolean
+    focusId?: string
+  }): PluginPanelNode
+
   /** Filter chips in an accessible toggle group; host keys each chip by `id`
    *  so `pressed` updates in place. */
   chips(input: {
@@ -400,9 +459,10 @@ export interface PluginPanelUiKit {
   }): PluginPanelNode
 }
 
-/** Context handed to a tree view's `create()`. `cwd` and `services` are live
- *  getters (they follow session relocation and locale/toast updates without
- *  recreating the view); `locale` is read from `services.locale`. */
+/** Context handed to a tree view's `create()`. `cwd`, `services` and the
+ *  session-settings getters are LIVE (they follow session updates / locale
+ *  changes without recreating the view); `locale` is read from
+ *  `services.locale`. */
 export interface PluginPanelViewContext {
   readonly pluginId: string
   readonly panelId: string
@@ -411,6 +471,18 @@ export interface PluginPanelViewContext {
   readonly cwd: string | undefined
   /** Live host services (getter); locale / translate / toast updates are visible. */
   readonly services: PluginPanelServices | undefined
+  /** Effective values of this plugin's declared `contributes.sessionSettings`
+   *  (schema defaults overlaid with the session's explicit overrides). Absent
+   *  when the plugin declares none, is not enabled/compatible, or its settings
+   *  are suppressed (e.g. a shadowed memory provider). Plugin API 2.12. */
+  readonly sessionSettings?: Readonly<Record<string, PluginSessionSettingValue>>
+  /** Explicit non-default overrides only (`{}` when none are set; absent when
+   *  the plugin has no active settings section). Use to decide whether a
+   *  "reset to default" action applies. Plugin API 2.12. */
+  readonly explicitSessionSettings?: Readonly<Record<string, PluginSessionSettingValue>>
+  /** False while the session cannot accept settings writes (dormant or
+   *  terminated), matching Session Settings' own control gate. Plugin API 2.12. */
+  readonly sessionSettingsEditable?: boolean
   /** Coalesced re-render request: the host calls `view.render()` again. No-op
    *  after teardown or when the panel is not mounted. */
   invalidate(): void
@@ -454,6 +526,16 @@ export interface PluginClientHostApi extends PluginEffectHost {
    *  the result is data, never a host-rendered command result. Throws a
    *  `SessionRpcError` on failure. */
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
+  /** Write a partial patch to THIS plugin's per-session settings (`null`
+   *  clears one key back to the schema default). The host validates against
+   *  the plugin's declared `contributes.sessionSettings` schema (and the
+   *  active memory provider's `resolve`) before persisting; rejects on
+   *  failure. Scoped to the calling plugin's id; the updated values arrive
+   *  through `PluginPanelViewContext.sessionSettings`. Plugin API 2.12. */
+  updateSessionSettings(
+    sessionId: string,
+    patch: Record<string, PluginSessionSettingValue | null>,
+  ): Promise<void>
   log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void
   registerPanel(panelId: string, mount: PluginPanelMount): () => void
   /** Register the DOM surface for a page declared in `contributes.settingsPages` inside Plugin Center. */

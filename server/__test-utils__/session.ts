@@ -1,11 +1,16 @@
 // Shared Session fixture helpers for server tests.
 
 import { createSessionRuntime, type Session } from '../session-types.js'
-import type { SessionMetaLive } from '../session-meta.js'
+import type { SessionMeta, SessionMetaLive } from '../session-meta.js'
 import type { SessionManager } from '../session-manager.js'
+import { SessionExecController } from '../session-exec.js'
+import type { TeamService } from '../team-service.js'
+import type { TeamToolPort } from '../providers/team-port.js'
 import type { ProviderSessionHandle } from '../providers/types.js'
 import type { AuxUsageTracker } from '../aux-usage.js'
 import type { SendLifecycleState } from '../session-turn.js'
+import type { TaskOutputStore } from '../task-output-store.js'
+import type { SessionSpawnOptions } from '../session-spawn-options.js'
 import type { SDKMessage } from '../../shared/sdk-shapes/index.js'
 import type { TranscriptHolder } from '../transcript-sidecar.js'
 import type { TranscriptWriter } from '../transcript-writer.js'
@@ -174,7 +179,100 @@ export interface TurnTestView {
   onInputConsumed(id: string, msg: unknown): void
 }
 
+/** Test-side view of the private task-work service behind the manager facade. */
+export interface TaskWorkTestView {
+  taskOutputStore: TaskOutputStore
+  hydrate(id: string, session: Session): void
+  persist(session: Session): void
+  recordSnapshot(sessionId: string): void
+}
+
+/** Narrow access to SessionManager's task-work service (tests only). */
+export function taskWorkOf(sm: SessionManager): TaskWorkTestView {
+  return (sm as unknown as { taskWork: TaskWorkTestView }).taskWork
+}
+
+/** Narrow access to SessionManager's spawn-options builder (tests only). */
+export function spawnOptionsOf(sm: SessionManager): SessionSpawnOptions {
+  return (sm as unknown as { spawnOptions: SessionSpawnOptions }).spawnOptions
+}
+
+/** Test-side view of the private deletion registry behind the manager facade. */
+export interface DeletionRegistryTestView {
+  pendingTitleWrites: Map<string, Promise<void>>
+  ordinaryDeleted: Set<string>
+  activeDeletes: Set<string>
+  isTombstoned(id: string): boolean
+  isPermanentlyDeleted(id: string): boolean
+  hasActiveDeletion(id: string): boolean
+  isOrdinaryTombstoned(id: string): boolean
+  beginDeletion(id: string): void
+  failDeletion(id: string, allowResume: boolean): void
+  finishPermanentDeletion(id: string): void
+  finishOrdinaryDeletion(id: string): void
+  allowExplicitAdoption(id: string): void
+  clearOrdinaryTombstone(id: string): void
+  replacementForPermanentClear(id: string): string | undefined
+  setPermanentClearReplacement(id: string, replacementId: string): void
+  clearPermanentClearReplacement(id: string): void
+  trackTitleWrite(id: string, write: () => Promise<void>): void
+  waitForTitleWrites(id: string): Promise<void>
+}
+
+/** Narrow access to SessionManager's deletion registry (tests only). */
+export function deletionOf(sm: SessionManager): DeletionRegistryTestView {
+  return (sm as unknown as { deletion: DeletionRegistryTestView }).deletion
+}
+
+/** Test-side view of the private deletion coordinator behind the manager facade. */
+export interface DeletionCoordinatorTestView {
+  deleteProviderTranscript(providerName: string, id: string, opts: { single: boolean }): Promise<boolean>
+  hasSurvivingWorktreeConsumer(id: string, meta: SessionMeta): Promise<boolean>
+  deleteSourceForPermanentClear(id: string, replacementId: string): Promise<void>
+  deleteLocked(id: string, opts: { deleteTranscript: boolean; cleanupWorktree: boolean }): Promise<void>
+}
+
+/** Narrow access to SessionManager's deletion coordinator (tests only). */
+export function deletionCoordinatorOf(sm: SessionManager): DeletionCoordinatorTestView {
+  return (sm as unknown as { deletionCoordinator: DeletionCoordinatorTestView }).deletionCoordinator
+}
+
 /** Narrow access to SessionManager's turn controller (tests only). */
 export function turnOf(sm: SessionManager): TurnTestView {
   return (sm as unknown as { turn: TurnTestView }).turn
+}
+
+/** Narrow access to SessionManager's team host adapter (tests only). */
+export function teamHostOf(sm: SessionManager): {
+  service: TeamService
+  toolPort: TeamToolPort
+} {
+  return (sm as unknown as { teamHost: { service: TeamService; toolPort: TeamToolPort } }).teamHost
+}
+
+/** Narrow access to SessionManager's team service (tests only). */
+export function teamServiceOf(sm: SessionManager): TeamService {
+  return teamHostOf(sm).service
+}
+
+/** Narrow access to SessionManager's team tool port (tests only). */
+export function teamToolPortOf(sm: SessionManager): TeamToolPort {
+  return teamHostOf(sm).toolPort
+}
+
+/** Test-side view of the private exec controller behind the manager facade. */
+export interface ExecTestView {
+  park(session: Session): void
+  clear(session: Session): void
+  isRunning(session: Session): boolean
+}
+
+/** Narrow access to SessionManager's exec controller (tests only). */
+export function execOf(sm: SessionManager): ExecTestView {
+  const exec = (sm as unknown as { exec: SessionExecController }).exec
+  return {
+    park: (session) => { exec.parkForTest(session) },
+    clear: (session) => { exec.clearForTest(session) },
+    isRunning: (session) => exec.isRunning(session),
+  }
 }

@@ -8,9 +8,12 @@
 //   - dismiss: close the review and end the turn; planning stays on, so the
 //              user's next message continues from the plan.
 
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PermissionRequest } from '../types'
 import { Markdown } from './Markdown'
+import { AnnotatablePlan, type PlanAnnotationSelection } from './PlanAnnotations'
+import { PlanAnnotationPopover } from './PlanAnnotationPopover'
+import type { AnchorAlign, AnchorRect } from './AnchoredPopover'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
@@ -19,9 +22,20 @@ import { Overlay } from './Overlay'
 import { HoverHint } from './HoverHint'
 import { IconClipboardList, IconMinus } from './icons/ToolIcons'
 import { useT } from '../i18n/useT'
+import {
+  composePlanReviewFeedback,
+  nextAnnotationSequence,
+  normalizeAnnotationQuote,
+  type PlanAnnotation,
+  type PlanReviewDraft,
+} from '../utils/plan-annotations'
 
 export type PlanReviewRequest = Extract<PermissionRequest, { kind: 'plan-review' }>
 export type PlanReviewAction = 'approve' | 'revise' | 'dismiss'
+
+type AnnotationEditor =
+  | { kind: 'new'; quote: string; blockIndex: number; anchor: AnchorRect; align: AnchorAlign }
+  | { kind: 'edit'; id: string; anchor: AnchorRect; align: AnchorAlign }
 
 /** Plan markdown body, shared by the review dialog and the Team approvals
  *  card's inline plan-review row. */
@@ -42,13 +56,41 @@ interface Props {
   /** Hide the overlay so the user can read the transcript; the inline plan
    *  card provides a reopen affordance. */
   onMinimize?: () => void
+  /** Draft annotations + overall feedback to seed from (Chat keeps them
+   *  across minimize → reopen; the dialog unmounts when minimized). */
+  initialDraft?: PlanReviewDraft
+  /** Write-through for the draft live while the dialog is mounted. */
+  onDraftChange?: (draft: PlanReviewDraft) => void
 }
 
-export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, request, onDecide, onMinimize }: Props) {
+export const PlanReviewDialog = memo(function PlanReviewDialog({
+  open = true,
+  request,
+  onDecide,
+  onMinimize,
+  initialDraft,
+  onDraftChange,
+}: Props) {
   const t = useT('transcript')
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState<'review' | 'feedback'>('review')
-  const [feedback, setFeedback] = useState('')
+  const [feedback, setFeedback] = useState(initialDraft?.feedback ?? '')
+  const [annotations, setAnnotations] = useState<PlanAnnotation[]>(() => initialDraft?.annotations ?? [])
+  // The open comment popover: a new draft anchored at a selection, or an edit
+  // of a saved annotation anchored at its pin.
+  const [editor, setEditor] = useState<AnnotationEditor | null>(null)
+  // Restored drafts keep their ids across unmount, so resume past the highest.
+  const nextAnnotationId = useRef(nextAnnotationSequence(initialDraft?.annotations ?? []))
+  // Live anchor element for the popover (the pin button when editing; null
+  // for a selection-anchored draft).
+  const popoverTriggerRef = useRef<HTMLElement | null>(null)
+  const onDraftChangeRef = useRef(onDraftChange)
+  useLayoutEffect(() => {
+    onDraftChangeRef.current = onDraftChange
+  })
+  useEffect(() => {
+    onDraftChangeRef.current?.({ annotations, feedback })
+  }, [annotations, feedback])
   const busyRef = useRef(false)
   const feedbackRef = useRef<HTMLTextAreaElement>(null)
   const requestChangesRef = useRef<HTMLButtonElement>(null)
@@ -64,16 +106,93 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
     previousView.current = view
   }, [view])
 
+  const closeEditor = useCallback(() => {
+    popoverTriggerRef.current = null
+    setEditor(null)
+  }, [])
+
+  // The selection toolbar's Comment action: open a new draft popover at the
+  // passage, or edit the existing annotation if the same passage was already
+  // annotated.
+  const beginAnnotation = useCallback((selection: PlanAnnotationSelection) => {
+    if (selection.quote === '') return
+    const quote = normalizeAnnotationQuote(selection.quote)
+    const existing = annotations.find(
+      (a) => a.blockIndex === selection.blockIndex && normalizeAnnotationQuote(a.quote) === quote,
+    )
+    popoverTriggerRef.current = null
+    if (existing) setEditor({ kind: 'edit', id: existing.id, anchor: selection.anchor, align: 'start' })
+    else setEditor({ kind: 'new', quote: selection.quote, blockIndex: selection.blockIndex, anchor: selection.anchor, align: 'start' })
+  }, [annotations])
+
+  // A pin click toggles its annotation's popover (the same trigger click is
+  // exempt from the popover's outside-mousedown dismissal).
+  const openPinAnnotation = useCallback((id: string, anchor: AnchorRect, trigger: HTMLElement) => {
+    if (editor?.kind === 'edit' && editor.id === id) {
+      popoverTriggerRef.current = null
+      setEditor(null)
+      return
+    }
+    popoverTriggerRef.current = trigger
+    setEditor({ kind: 'edit', id, anchor, align: 'end' })
+  }, [editor])
+
+  const saveAnnotation = useCallback((comment: string) => {
+    if (editor === null) return
+    if (editor.kind === 'new') {
+      nextAnnotationId.current += 1
+      const created: PlanAnnotation = {
+        id: `plan-annotation-${nextAnnotationId.current}`,
+        blockIndex: editor.blockIndex,
+        quote: editor.quote,
+        comment,
+      }
+      setAnnotations((prev) => [...prev, created])
+    } else {
+      const editedId = editor.id
+      setAnnotations((prev) => prev.map((a) => (a.id === editedId ? { ...a, comment } : a)))
+    }
+    popoverTriggerRef.current = null
+    setEditor(null)
+  }, [editor])
+
+  const deleteAnnotation = useCallback(() => {
+    if (editor?.kind !== 'edit') return
+    const deletedId = editor.id
+    setAnnotations((prev) => prev.filter((a) => a.id !== deletedId))
+    popoverTriggerRef.current = null
+    setEditor(null)
+  }, [editor])
+
   const submit = (action: PlanReviewAction, text?: string) => {
     if (busyRef.current) return
     busyRef.current = true
     setBusy(true)
-    onDecide(action, text)
+    onDecide(action, action === 'revise' ? composePlanReviewFeedback(annotations, text ?? '') : text)
   }
 
-  // Esc = dismiss: end this turn and let the user reply directly. Planning
-  // stays on, so this is NOT a denial of the plan itself.
-  const handleEscape = () => submit('dismiss')
+  // Escape inside a text field (comment or overall feedback) must not
+  // dismiss the review: the shared Escape stack swallows the key while
+  // canCloseOnEscape is false, so the first Esc just stays in the field.
+  const canCloseOnEscape = useCallback(() => {
+    if (busyRef.current) return false
+    const active = document.activeElement
+    if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
+      return active.closest('.perm-card') === null
+    }
+    return true
+  }, [])
+
+  // Esc closes the open comment popover first (its own floating surface
+  // usually wins this; this is the guard when focus sits in the dialog body);
+  // otherwise dismiss: end this turn and let the user reply directly.
+  const handleEscape = () => {
+    if (editor !== null) {
+      closeEditor()
+      return
+    }
+    submit('dismiss')
+  }
 
   const measureSectionHeight = useCallback(() => {
     const section = sectionRef.current
@@ -88,6 +207,10 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
     { measureTargetHeight: measureSectionHeight, observe: sectionContentRef },
   )
 
+  const editingAnnotation = editor?.kind === 'edit'
+    ? (annotations.find((a) => a.id === editor.id) ?? null)
+    : null
+
   return (
     <Overlay
       variant="perm"
@@ -97,7 +220,7 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
       backdropDismiss={false}
       escapeBehavior="custom"
       onEscape={handleEscape}
-      canCloseOnEscape={() => !busyRef.current}
+      canCloseOnEscape={canCloseOnEscape}
       focusEscapeSelector=".chat-panel"
       trapRefTarget="backdrop"
       cardClassName="perm-card-plan"
@@ -121,9 +244,30 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
 
       <div className="modal-section" ref={sectionRefMerged}>
         <div className="modal-section-content" ref={sectionContentRef} role="presentation">
-          <PlanPreview plan={request.plan} />
+          <AnnotatablePlan
+            plan={request.plan}
+            annotations={annotations}
+            onAnnotate={beginAnnotation}
+            onOpenAnnotation={openPinAnnotation}
+          />
         </div>
       </div>
+
+      {editor !== null && (editor.kind === 'new' || editingAnnotation !== null) && (
+        <PlanAnnotationPopover
+          key={editor.kind === 'new' ? `new:${editor.blockIndex}:${editor.quote}` : `edit:${editor.id}`}
+          quote={editor.kind === 'new' ? editor.quote : editingAnnotation!.quote}
+          initialComment={editor.kind === 'new' ? '' : (editingAnnotation?.comment ?? '')}
+          anchor={editor.anchor}
+          triggerRef={popoverTriggerRef}
+          align={editor.align}
+          existing={editor.kind === 'edit'}
+          disabled={busy}
+          onSave={saveAnnotation}
+          onCancel={closeEditor}
+          onDelete={deleteAnnotation}
+        />
+      )}
 
       <div className="modal-footer u-col u-items-stretch u-gap-2">
         {view === 'review' ? (
@@ -178,7 +322,7 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({ open = true, re
               >
                 <button
                   className="btn btn-primary u-grow"
-                  onClick={() => submit('revise', feedback.trim())}
+                  onClick={() => submit('revise', feedback)}
                   disabled={busy}
                 >
                   {t('plan.dialog.send')}

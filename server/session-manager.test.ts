@@ -12,13 +12,12 @@ import * as nodeFs from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { rmRf } from './__test-utils__/index.js'
-import { liveSessionOf, liveSessionsOf, liveSessionMaybeOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
+import { deletionOf, deletionCoordinatorOf, execOf, liveSessionOf, liveSessionsOf, liveSessionMaybeOf, spawnOptionsOf, taskWorkOf, transcriptOf, turnOf, usageCompactionOf } from './__test-utils__/session.js'
 import { SUBSCRIBER_QUEUE_CAP } from './async-subscription.js'
 import { encodeCwd, subagentTranscriptPath } from './subagent-watcher.js'
 import { hasNativeSessionLog } from './providers/native/session-log/log.js'
 import { claudeCliTranscriptHandler } from '../plugins/claude-plugins/src/adoption.js'
 import { createPluginTranscriptAdapter } from './transcript-importers/plugin-adapter.js'
-import type { TaskOutputStore } from './task-output-store.js'
 import type { AgentProvider, ProviderCapabilities, ProviderSessionHandle } from './providers/types.js'
 import { ProviderRegistry } from './providers/registry.js'
 import { MemoryProviderRegistry } from './memory-providers/registry.js'
@@ -227,6 +226,7 @@ const waitFor = async (cond: () => boolean | Promise<boolean>, timeoutMs = 2_000
 
 // Import AFTER vi.mock so the SessionManager picks up the mocked SDK.
 import { SessionManager, resolveConfiguredModel, backfillSubagentCompletions, mergeResultFrames, projectSeedImageRefs, sidecarImageContentByUuid } from './session-manager.js'
+import { SessionCatalogService } from './session-catalog.js'
 import { FILE_REFERENCE_GUIDANCE } from './file-reference-guidance.js'
 import { ensureWorktreeForResume } from './session-worktree.js'
 import type { Session } from './session-types.js'
@@ -1646,27 +1646,29 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const internals = sm as unknown as {
       autoResume: (session: unknown) => Promise<boolean>
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
     }
     const session = liveSessionOf(sm, info.id)
     // Establish the autoResume precondition (a completed turn).
     ;(session as { meta: { lastTurnAt?: number } }).meta.lastTurnAt = Date.now()
     let releaseResumeOpts!: (opts: Record<string, unknown>) => void
-    internals.buildResumeOpts = vi.fn((): Promise<Record<string, unknown>> => new Promise((resolve) => {
-      releaseResumeOpts = resolve
+    const buildSpy = vi.spyOn(spawnOptionsOf(sm), 'buildResumeOptions').mockImplementation((): Promise<Options> => new Promise((resolve) => {
+      releaseResumeOpts = resolve as (opts: Record<string, unknown>) => void
     }))
     ;(session as unknown as { exiting: boolean }).exiting = true
-
-    const resuming = internals.autoResume(session)
-    // A concurrent unload() (Delete / shutdown) removes the session from the
-    // live map while the resume setup is still pending.
-    await sm.unload(info.id)
-    // Release resume opts — the post-await liveness re-check must see the
-    // session is gone and return WITHOUT respawning a Query for a dead session.
-    releaseResumeOpts({ resume: info.id })
-    await expect(resuming).resolves.toBe(true)
-    // No respawn happened: still exactly one mock handle (the original).
-    expect(mockHandles).toHaveLength(1)
+    try {
+      const resuming = internals.autoResume(session)
+      // A concurrent unload() (Delete / shutdown) removes the session from the
+      // live map while the resume setup is still pending.
+      await sm.unload(info.id)
+      // Release resume opts — the post-await liveness re-check must see the
+      // session is gone and return WITHOUT respawning a Query for a dead session.
+      releaseResumeOpts({ resume: info.id })
+      await expect(resuming).resolves.toBe(true)
+      // No respawn happened: still exactly one mock handle (the original).
+      expect(mockHandles).toHaveLength(1)
+    } finally {
+      buildSpy.mockRestore()
+    }
   })
 
   it('rejects a user turn when the provider input is already closed', async () => {
@@ -2100,7 +2102,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
-    const smPrivate = sm as unknown as { pendingTitleWrites: Map<string, Promise<void>> }
+    const smPrivate = deletionOf(sm)
     let rejectTitleWrite!: (err: Error) => void
     const titleWrite = new Promise<void>((_resolve, reject) => { rejectTitleWrite = reject })
     smPrivate.pendingTitleWrites.set(info.id, titleWrite)
@@ -2163,13 +2165,13 @@ describe('SessionManager', () => {
     process.env.CLAUDE_CONFIG_DIR = dir
     const smPrivate = sm as unknown as {
       opLock: { run: <T>(id: string, fn: () => Promise<T>) => Promise<T> }
-      pendingTitleWrites: Map<string, Promise<void>>
     }
+    const deletion = deletionOf(sm)
     let releaseLock!: () => void
     const lockGate = new Promise<void>((resolve) => { releaseLock = resolve })
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
-    smPrivate.pendingTitleWrites.set(info.id, titleFailure)
+    deletion.pendingTitleWrites.set(info.id, titleFailure)
     const holder = smPrivate.opLock.run(info.id, () => lockGate)
     try {
       writeTranscriptArtifacts(dir, info.id)
@@ -2182,7 +2184,7 @@ describe('SessionManager', () => {
       expect(mockHandles).toHaveLength(2)
     } finally {
       releaseLock()
-      smPrivate.pendingTitleWrites.delete(info.id)
+      deletion.pendingTitleWrites.delete(info.id)
       if (realConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
       else process.env.CLAUDE_CONFIG_DIR = realConfigDir
     }
@@ -2192,7 +2194,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
-    const smPrivate = sm as unknown as { pendingTitleWrites: Map<string, Promise<void>> }
+    const smPrivate = deletionOf(sm)
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
     smPrivate.pendingTitleWrites.set(info.id, titleFailure)
@@ -2241,7 +2243,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
-    const smPrivate = sm as unknown as { pendingTitleWrites: Map<string, Promise<void>> }
+    const smPrivate = deletionOf(sm)
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
     smPrivate.pendingTitleWrites.set(info.id, titleFailure)
@@ -2266,9 +2268,7 @@ describe('SessionManager', () => {
     const info = await sm.create({})
     const realConfigDir = process.env.CLAUDE_CONFIG_DIR
     process.env.CLAUDE_CONFIG_DIR = dir
-    const smPrivate = sm as unknown as {
-      pendingTitleWrites: Map<string, Promise<void>>
-    }
+    const smPrivate = deletionOf(sm)
     const titleFailure = Promise.reject(new Error('title write failed'))
     void titleFailure.catch(() => {})
     smPrivate.pendingTitleWrites.set(info.id, titleFailure)
@@ -4841,22 +4841,16 @@ describe('SessionManager', () => {
   })
 
   it('retains completed ordinary-delete tombstones without evicting old ids', () => {
-    const smPrivate = sm as unknown as {
-      finishOrdinaryDelete: (id: string) => void
-      ordinaryDeletedSessionIds: Set<string>
-      deletedSessionIds: Set<string>
-      permanentDeleteCounts: Map<string, number>
-    }
+    const deletion = deletionOf(sm)
     for (let i = 0; i < 1025; i++) {
       const id = `deleted-${i}`
-      smPrivate.deletedSessionIds.add(id)
-      smPrivate.permanentDeleteCounts.set(id, 1)
-      smPrivate.finishOrdinaryDelete(id)
+      deletion.beginDeletion(id)
+      deletion.finishOrdinaryDeletion(id)
     }
-    expect(smPrivate.ordinaryDeletedSessionIds.size).toBe(1025)
-    expect(smPrivate.ordinaryDeletedSessionIds.has('deleted-0')).toBe(true)
-    expect(smPrivate.ordinaryDeletedSessionIds.has('deleted-1024')).toBe(true)
-    expect(smPrivate.deletedSessionIds.size).toBe(0)
+    expect(deletion.ordinaryDeleted.size).toBe(1025)
+    expect(deletion.ordinaryDeleted.has('deleted-0')).toBe(true)
+    expect(deletion.ordinaryDeleted.has('deleted-1024')).toBe(true)
+    expect(deletion.activeDeletes.size).toBe(0)
   })
 
   it('ordinary delete still allows re-adopting the preserved transcript', async () => {
@@ -4906,8 +4900,7 @@ describe('SessionManager', () => {
 
   it('does not write a transcript title after deletion starts', async () => {
     const info = await sm.create({})
-    const smPrivate = sm as unknown as { deletedSessionIds: Set<string> }
-    smPrivate.deletedSessionIds.add(info.id)
+    deletionOf(sm).beginDeletion(info.id)
     mockRenameSession.mockClear()
     await sm.rename(info.id, 'Too late')
     expect(mockRenameSession).not.toHaveBeenCalled()
@@ -5220,10 +5213,9 @@ describe('SessionManager', () => {
     let restartReachedOptions = false
     const smPrivate = sm as unknown as {
       deleteLockMaxWaitMs: number
-      buildResumeOpts: (session: Session) => Promise<Options>
     }
     smPrivate.deleteLockMaxWaitMs = 0
-    const restartSpy = vi.spyOn(smPrivate, 'buildResumeOpts').mockImplementation(() => {
+    const restartSpy = vi.spyOn(spawnOptionsOf(sm), 'buildResumeOptions').mockImplementation(() => {
       restartReachedOptions = true
       return gate
     })
@@ -12562,9 +12554,9 @@ describe('SessionManager', () => {
       await expect(sm.execInSession(info.id, 'echo hi', { share: true })).rejects.toMatchObject({ status: 409, message: REBUILD_REQUIRED })
       // An in-flight exec is executing work — quiesceEligible must wait for it.
       const s = live(info.id)
-      s.runtime.misc.execAbort = new AbortController()
+      execOf(sm).park(s)
       expect(sm.quiesceEligible(s)).toBe(false)
-      s.runtime.misc.execAbort = undefined
+      execOf(sm).clear(s)
       expect(sm.quiesceEligible(s)).toBe(true)
     })
   })
@@ -13875,14 +13867,14 @@ describe('SessionManager', () => {
 
     type PrivateSm = {
       applySessionMcpServers: (...args: unknown[]) => Promise<unknown>
-      buildResumeOpts: (...args: unknown[]) => Promise<unknown>
+      buildResumeOptions: (...args: unknown[]) => Promise<unknown>
     }
 
     /** Park the FIRST call of a private async seam on a gate; later calls pass
      *  straight through. Returns the gate and the call log (first arg). */
     function parkFirstCall(name: keyof PrivateSm): { gate: ReturnType<typeof deferred>; calls: unknown[] } {
-      const target = sm as unknown as PrivateSm
-      const orig = target[name].bind(sm)
+      const target = spawnOptionsOf(sm) as unknown as PrivateSm
+      const orig = target[name].bind(target)
       const gate = deferred()
       const calls: unknown[] = []
       vi.spyOn(target, name).mockImplementation(async (...args: unknown[]) => {
@@ -13959,7 +13951,7 @@ describe('SessionManager', () => {
       try {
         __setConfigForTest({ profiles: [profile('A'), profile('B')], activeProfileId: 'A' })
         const x = await liveWithTurn({ profileId: 'A', model: 'vendor/model-A' })
-        const { gate, calls } = parkFirstCall('buildResumeOpts')
+        const { gate, calls } = parkFirstCall('buildResumeOptions')
         const handlesBefore = mockHandles.length
 
         const pinning = sm.setProfile(x, 'B', 'now')
@@ -13983,7 +13975,7 @@ describe('SessionManager', () => {
 
     it('interrupt(X) is not blocked by a parked restart(X)', async () => {
       const x = await liveWithTurn()
-      const { gate } = parkFirstCall('buildResumeOpts')
+      const { gate } = parkFirstCall('buildResumeOptions')
       const restarting = sm.restart(x)
       await tick()
       await within(sm.interrupt(x), 1000)
@@ -14073,14 +14065,14 @@ describe('SessionManager', () => {
     function managerWithHistory(messages: Array<Record<string, unknown>>): SessionManager {
       const info = { id: 's-search', title: 'Search', cwd: TEST_CWD, provider: 'test', lastTurnAt: 10, lastActivityAt: 10 }
       const provider = { readHistoryEntries: async () => messages.map((message, index) => ({ index, message })) }
-      return {
-        list: () => [info],
-        sessions: new Map(),
-        store: undefined,
+      const catalog = new SessionCatalogService({
         providers: new Map([['test', provider]]),
-        defaultProvider: 'test',
-        searchMessages: SessionManager.prototype.searchMessages,
-      } as unknown as SessionManager
+        defaultProvider: () => 'test',
+        store: () => undefined,
+        getLiveSession: () => undefined,
+      } as never)
+      ;(catalog as unknown as { list(): unknown[] }).list = () => [info]
+      return catalog as unknown as SessionManager
     }
 
     it('finds attachment names without cross-segment phrases or handle internals', async () => {
@@ -14110,19 +14102,19 @@ describe('SessionManager', () => {
       const provider = (message: Record<string, unknown>) => ({
         readHistoryEntries: async () => [{ index: 0, message }],
       })
-      const sm = {
-        list: () => [older, newer],
-        sessions: new Map(),
-        store: undefined,
+      const catalog = new SessionCatalogService({
         providers: new Map([
           ['text', provider({ type: 'user', uuid: 'older-text', parent_tool_use_id: null, message: { role: 'user', content: 'report' } })],
           ['file', provider({ type: 'user', uuid: 'newer-file', parent_tool_use_id: null, message: { role: 'user', content: [
             { type: 'file', attachment: { id: 'upload-1', name: 'report.pdf', size: 42, digest: 'a'.repeat(64) } },
           ] } })],
         ]),
-        defaultProvider: 'test',
-        searchMessages: SessionManager.prototype.searchMessages,
-      } as unknown as SessionManager
+        defaultProvider: () => 'test',
+        store: () => undefined,
+        getLiveSession: () => undefined,
+      } as never)
+      ;(catalog as unknown as { list(): unknown[] }).list = () => [older, newer]
+      const sm = catalog as unknown as SessionManager
 
       const hits = await sm.searchMessages('report', { limit: 1 })
 
@@ -14205,7 +14197,7 @@ describe('SessionManager', () => {
       const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
       const s1 = liveSessionOf(sm, info.id)
       ;liveSessionsOf(sm).set('sess-known', s1)
-      ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
+      taskWorkOf(sm).hydrate('sess-known', s1)
       await vi.waitFor(() => {
         expect(s1.runtime.tasks.tasks.get('t1')?.result).toBe('FROM-DISK')
         // vi.waitFor's 1s default is tight under parallel-suite load (disk
@@ -14230,7 +14222,7 @@ describe('SessionManager', () => {
         { taskId: 't2', toolUseId: 'tu2', description: 'STALE', status: 'completed',
           result: 'STALE-RESULT', updatedAt: 99, endedAt: 100 },
       ])
-      ;(sm as unknown as { hydrateTasks: (id: string, s: unknown) => void }).hydrateTasks('sess-known', s1)
+      taskWorkOf(sm).hydrate('sess-known', s1)
       await new Promise((r) => setTimeout(r, 20))
       expect(s1.runtime.tasks.tasks.get('t2')?.result).toBe('LIVE-ONE') // unchanged — hydrate only fills holes
       expect(s1.runtime.tasks.tasks.get('t2')?.description).not.toBe('STALE')
@@ -14399,7 +14391,7 @@ describe('SessionManager', () => {
     // dormant reads, and the first-touch orphan sweep.
 
     const spoolStore = (manager: SessionManager) =>
-      (manager as unknown as { taskOutputStore: TaskOutputStore }).taskOutputStore
+      taskWorkOf(manager).taskOutputStore
 
     const seedRun = async (
       manager: SessionManager,
@@ -14720,13 +14712,12 @@ describe('MCP re-spawn semantics', () => {
     mockHandles[0].emit({ type: 'result', session_id: info.id })
     await tick()
     const internals = sm as unknown as {
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
     const session = liveSessionOf(sm, info.id)
-    const resumeOpts = await internals.buildResumeOpts(session)
+    const resumeOpts = await spawnOptionsOf(sm).buildResumeOptions(session)
     // Precondition: the stamp is present on the resume opts when they leave
-    // buildResumeOpts (snapshotMeta is NOT called on this path, so the stamp
+    // buildResumeOptions (snapshotMeta is NOT called on this path, so the stamp
     // is dead weight here — but must not reach the SDK either way).
     expect((resumeOpts as { enabledMcpServers?: string[] }).enabledMcpServers).toEqual(['global-a'])
     await internals.respawnInPlace(session, resumeOpts as Record<string, unknown>, 'test')
@@ -14757,11 +14748,10 @@ describe('MCP re-spawn semantics', () => {
     mockHandles[0].emit({ type: 'result', session_id: info.id })
     await tick()
     const internals = sm as unknown as {
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
     const session = liveSessionOf(sm, info.id)
-    const resumeOpts = await internals.buildResumeOpts(session)
+    const resumeOpts = await spawnOptionsOf(sm).buildResumeOptions(session)
     await internals.respawnInPlace(session, resumeOpts as Record<string, unknown>, 'test')
     const opts = mockHandles[1].options as { disallowedTools?: string[] }
     expect(opts.disallowedTools).toEqual(['WebSearch'])
@@ -17404,11 +17394,7 @@ describe('clear() worktree isolation', () => {
       id: 'survivor', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false,
       cwd: aliasPath, worktree: { ...worktree, path: aliasPath },
     })
-    const smPrivate = sm as unknown as {
-      hasSurvivingWorktreeConsumer: (id: string, meta: unknown) => Promise<boolean>
-    }
-
-    expect(await smPrivate.hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
+    expect(await deletionCoordinatorOf(sm).hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
   })
 
   it('protects a worktree used as another session plain cwd', async () => {
@@ -17417,11 +17403,7 @@ describe('clear() worktree isolation', () => {
     const worktree = { mainRepoPath: repo, branch: 'crw/test', baseSha: '0'.repeat(40), path: wtPath }
     store.upsert({ id: 'source', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, cwd: wtPath, worktree })
     store.upsert({ id: 'plain-cwd', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, cwd: wtPath })
-    const smPrivate = sm as unknown as {
-      hasSurvivingWorktreeConsumer: (id: string, meta: unknown) => Promise<boolean>
-    }
-
-    expect(await smPrivate.hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
+    expect(await deletionCoordinatorOf(sm).hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
   })
 
   it('protects a worktree containing another session nested plain cwd', async () => {
@@ -17431,11 +17413,7 @@ describe('clear() worktree isolation', () => {
     const worktree = { mainRepoPath: repo, branch: 'crw/test', baseSha: '0'.repeat(40), path: wtPath }
     store.upsert({ id: 'source', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, cwd: wtPath, worktree })
     store.upsert({ id: 'nested-cwd', createdAt: 1, lastActivityAt: 1, messageCount: 0, terminated: false, cwd: nestedCwd })
-    const smPrivate = sm as unknown as {
-      hasSurvivingWorktreeConsumer: (id: string, meta: unknown) => Promise<boolean>
-    }
-
-    expect(await smPrivate.hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
+    expect(await deletionCoordinatorOf(sm).hasSurvivingWorktreeConsumer('source', store.get('source')!)).toBe(true)
   })
 
   it('permanent clear and its deletion retry preserve the replacement worktree', async () => {
@@ -17836,11 +17814,10 @@ describe('file-reference guidance (spawn + resume wiring)', () => {
   it('buildResumeOpts (autoResume / crash-recovery / restart) carries the guidance', async () => {
     const info = await sm.create({ cwd: TEST_CWD, model: 'test-model' })
     const internals = sm as unknown as {
-      buildResumeOpts: (session: unknown) => Promise<Record<string, unknown>>
       respawnInPlace: (session: unknown, opts: Record<string, unknown>, reason: string) => Promise<void>
     }
     const session = liveSessionOf(sm, info.id)
-    const resumeOpts = await internals.buildResumeOpts(session)
+    const resumeOpts = await spawnOptionsOf(sm).buildResumeOptions(session)
     const sp = resumeOpts.systemPrompt as { type?: string; append?: string }
     expect(sp?.type).toBe('preset')
     expect(sp?.append).toContain(FILE_REFERENCE_GUIDANCE)

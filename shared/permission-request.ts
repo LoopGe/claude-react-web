@@ -82,6 +82,12 @@ export type PermissionRequestBase<S> =
       createdAt: number
     }
 
+/** Longest `feedback` string the plan-review route accepts. Inline plan
+ *  annotations compose into one structured string, so the cap leaves room for
+ *  several quoted passages plus the overall feedback (the pre-annotation
+ *  free-text box capped out at 4000). */
+export const PLAN_REVIEW_FEEDBACK_MAX_CHARS = 16000
+
 /** True when a permission ask may offer a session-wide "always allow": it
  *  carries a non-empty suggestion list and the SDK did not suppress the rule
  *  (a suppressed rule would grant more than this ask's own action). Shared

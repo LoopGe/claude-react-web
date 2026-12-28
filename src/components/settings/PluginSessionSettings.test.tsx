@@ -120,6 +120,24 @@ describe('PluginSessionSettingsSections', () => {
     expect(container.querySelector('.settings-group')).toBeNull()
   })
 
+  it('omits sections declared location: panel from General', () => {
+    const base = plugin()
+    const section = base.contributions.sessionSettings[0]
+    const panelPlugin: AppPluginClientInfo = {
+      ...base,
+      contributions: {
+        ...base.contributions,
+        sessionSettings: [
+          { ...section, id: 'panel', location: 'panel', title: { en: 'Panel only', zh: '仅面板' } },
+          { ...section, id: 'settings', title: { en: 'General only', zh: '仅通用' } },
+        ],
+      },
+    }
+    const { container } = renderSections({ plugins: [panelPlugin] })
+    const titles = [...container.querySelectorAll('.settings-group-head h4')].map((el) => el.textContent)
+    expect(titles).toEqual(['General only'])
+  })
+
   it('renders plugin-declared text and host labels in the active locale', () => {
     const { container } = renderSections({
       locale: 'zh',

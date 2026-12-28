@@ -111,10 +111,28 @@ export interface PanelMediaFrame {
   bytes: Uint8Array
 }
 
+/** Screen-overlay capability reported by the helper hello (additive). */
+export interface PanelOverlayCapabilities {
+  supported: boolean
+  kinds: string[]
+  maxElements: number
+  maxTextLength: number
+  maxTtlMs: number
+  /** Overlay windows are excluded from screen captures on this helper host. */
+  captureExcluded: boolean
+}
+
+/** Small session view of active annotations (status.overlay). */
+export interface PanelOverlayView {
+  supported: boolean
+  active: boolean
+  count: number
+}
+
 export type CapabilityState = 'ready' | 'degraded' | 'unavailable' | 'unknown'
 
 export interface CapabilityDiagnostic {
-  id: 'helper' | 'desktop' | 'capture' | 'uia' | 'input' | 'metadata' | 'preview' | 'clipboard'
+  id: 'helper' | 'desktop' | 'capture' | 'uia' | 'input' | 'metadata' | 'preview' | 'clipboard' | 'overlay'
   state: CapabilityState
   reason?: string
   detail?: string
@@ -134,6 +152,8 @@ export interface PanelHelperInfo {
   inputModes?: string[]
   /** Live screen-stream capability when reported by the helper (additive). */
   stream?: PanelStreamCapabilities
+  /** Screen-overlay capability when reported by the helper (additive). */
+  overlay?: PanelOverlayCapabilities
 }
 
 export interface WatchRuleView {
@@ -173,6 +193,10 @@ export interface PanelStatus {
   ime?: ImeState | null
   /** Panel-initiated live screen stream state (null when none was started). */
   stream: ScreenStreamView | null
+  /** Active screen annotations for this session (additive). */
+  overlay?: PanelOverlayView
+  /** Keys/buttons this session currently holds down (additive, helper 0.7.0). */
+  heldInputs?: string[]
 }
 
 /** Panel stream state: same status shape without preview bytes. */

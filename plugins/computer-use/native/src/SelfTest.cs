@@ -44,6 +44,13 @@ namespace Crw.Cua
                 StreamJpegBudget();
                 StreamSlotSemantics();
                 CapabilitiesAdvertiseStream();
+                OverlayArgumentValidation();
+                CapabilitiesAdvertiseOverlay();
+                SnapshotDiffMatching();
+                HeldInputTracking();
+                PatternActionTable();
+                RelativeCoordinates();
+                CapabilitiesAdvertiseInputExtras();
                 Console.Out.WriteLine("SELFTEST OK " + _passed);
                 return 0;
             }
@@ -1217,6 +1224,238 @@ namespace Crw.Cua
             Check(StreamService.MaxActiveStreams == 2, "stream limit is 2");
             Check(StreamService.CanStartStream(0) && StreamService.CanStartStream(1) && !StreamService.CanStartStream(2), "stream limit helper");
             Check(StreamService.FormatStreamId(3) == "st3", "stream id format");
+        }
+
+        private static void OverlayArgumentValidation()
+        {
+            long expires = 5000;
+            List<OverlayElement> parsed = OverlayProtocol.ParseElements(Json.List(
+                Json.Map("kind", "rect", "x", 10, "y", 20, "width", 100, "height", 50),
+                Json.Map("kind", "ellipse", "x", 0, "y", 0, "width", 40, "height", 40, "fill", true, "color", "#00ff00", "strokeWidth", 5),
+                Json.Map("kind", "line", "x1", 1, "y1", 2, "x2", 30, "y2", 40),
+                Json.Map("kind", "arrow", "x1", 0, "y1", 0, "x2", 50, "y2", 10, "id", "arrow_1"),
+                Json.Map("kind", "text", "x", 5, "y", 6, "text", "shown", "fontSize", 20, "color", "#ffffff")), expires);
+            Check(parsed.Count == 5, "overlay parses five element kinds");
+            Check(parsed[0].X1 == 10 && parsed[0].Y1 == 20 && parsed[0].X2 == 110 && parsed[0].Y2 == 70, "overlay rect corners");
+            Check(parsed[0].ColorRgb == OverlayProtocol.DefaultShapeColorRgb && parsed[0].StrokeWidth == 3 && !parsed[0].Fill, "overlay rect defaults");
+            Check(parsed[1].Fill && parsed[1].ColorRgb == 0x00FF00 && parsed[1].StrokeWidth == 5, "overlay ellipse style");
+            Check(parsed[2].Kind == "line" && parsed[2].X2 == 30 && parsed[2].Y2 == 40, "overlay line endpoints");
+            Check(parsed[3].Id == "arrow_1", "overlay explicit id");
+            Check(parsed[4].Text == "shown" && parsed[4].FontSize == 20 && parsed[4].ColorRgb == 0xFFFFFF, "overlay text fields");
+            Check(parsed[0].ExpiresAt == expires, "overlay expiry assigned");
+
+            Check(OverlayProtocol.ParseTtl(Json.Map()) == OverlayProtocol.DefaultTtlMs, "overlay default ttl");
+            Check(OverlayProtocol.ParseTtl(Json.Map("ttlMs", OverlayProtocol.MinTtlMs)) == OverlayProtocol.MinTtlMs, "overlay min ttl");
+            Check(OverlayProtocol.ParseTtl(Json.Map("ttlMs", OverlayProtocol.MaxTtlMs)) == OverlayProtocol.MaxTtlMs, "overlay max ttl");
+
+            var desktop = new NativeMethods.RECT { Left = -1920, Top = 0, Right = 2880, Bottom = 1800 };
+            List<OverlayElement> clamped = OverlayProtocol.ParseElements(Json.List(
+                Json.Map("kind", "rect", "x", -5000, "y", -50, "width", 100, "height", 100),
+                Json.Map("kind", "rect", "x", 2800, "y", 1700, "width", 400, "height", 400),
+                Json.Map("kind", "text", "x", 99999, "y", -99999, "text", "edge")), expires);
+            OverlayProtocol.ClampToDesktop(clamped, desktop);
+            Check(clamped[0].X1 == -1920 && clamped[0].Y1 == 0, "overlay clamps to the desktop origin");
+            Check(clamped[0].X2 > clamped[0].X1 && clamped[0].Y2 > clamped[0].Y1, "overlay clamp keeps shapes non-empty");
+            Check(clamped[1].X2 <= 2880 && clamped[1].Y2 <= 1800, "overlay clamps to the desktop far edge");
+            Check(clamped[2].X1 == 2879 && clamped[2].Y1 == 0, "overlay clamps text anchors");
+
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(null, expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List("not-an-object"), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "circle", "x", 0, "y", 0, "width", 1, "height", 1)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 0, "height", 1)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 1, "height", 1, "color", "red")), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 1, "height", 1, "strokeWidth", 17)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "line", "x1", 5, "y1", 5, "x2", 5, "y2", 5)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "text", "x", 0, "y", 0, "text", new string('a', OverlayProtocol.MaxTextLength + 1))), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "text", "x", 0, "y", 0, "text", "hi", "fontSize", 9)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "text", "x", 0, "y", 0, "text", "hi", "id", "bad id!")), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "text", "x", 0, "y", 0, "text", "a\nb")), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 1, "height", 1, "id", "fb-pulse")), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 20001, "height", 1)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(Json.List(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 20000, "height", 20000)), expires); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseTtl(Json.Map("ttlMs", 100)); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseTtl(Json.Map("ttlMs", 60001)); });
+            var tooMany = new List<object>();
+            for (int i = 0; i < OverlayProtocol.MaxElements + 1; i++)
+                tooMany.Add(Json.Map("kind", "rect", "x", 0, "y", 0, "width", 1, "height", 1));
+            ExpectFailure("INVALID_ARGUMENT", delegate { OverlayProtocol.ParseElements(tooMany, expires); });
+        }
+
+        private static void CapabilitiesAdvertiseOverlay()
+        {
+            Dictionary<string, object> capabilities = HelperServer.BuildCapabilities();
+            var overlay = capabilities["overlay"] as Dictionary<string, object>;
+            Check(overlay != null, "capabilities expose overlay");
+            if (overlay != null)
+            {
+                Check(overlay["supported"] is bool, "overlay supported is boolean");
+                Check((bool)overlay["supported"] == WindowsInfo.IsSupported, "overlay supported tracks the OS build");
+                Check(Convert.ToInt32(overlay["maxElements"]) == OverlayProtocol.MaxElements, "overlay maxElements");
+                Check(Convert.ToInt32(overlay["maxTextLength"]) == OverlayProtocol.MaxTextLength, "overlay maxTextLength");
+                Check(Convert.ToInt32(overlay["maxTtlMs"]) == OverlayProtocol.MaxTtlMs, "overlay maxTtlMs");
+                Check(overlay["captureExcluded"] is bool, "overlay captureExcluded is boolean");
+                var kinds = overlay["kinds"] as List<object>;
+                Check(kinds != null && kinds.Count == 5 && (string)kinds[0] == "rect" && (string)kinds[4] == "text", "overlay kinds advertised");
+            }
+        }
+
+        private static void SnapshotDiffMatching()
+        {
+            var baseline = new SnapshotRecord { Id = "s1", WindowId = "w1", MaxNodes = 500, MaxDepth = 12 };
+            SnapshotElement Base(string id, string parent, string role, string name, string runtime, string value)
+            {
+                var element = new SnapshotElement
+                {
+                    ElementId = id, ParentId = parent, Role = role, Name = name, AutomationId = "",
+                    ClassName = "", RuntimeId = runtime, Value = value, Enabled = true,
+                    PatternNames = new List<string>()
+                };
+                baseline.Elements[id] = element;
+                baseline.Order.Add(element);
+                return element;
+            }
+            Base("e1", null, "Window", "Editor", "1/100", null);
+            Base("e2", "e1", "Button", "Save", "1/101", null);
+            Base("e3", "e1", "Text", "Old", "1/102", "old");
+
+            var current = new SnapshotRecord { Id = "s2", WindowId = "w1", MaxNodes = 500, MaxDepth = 12 };
+            var nodes = new List<SnapshotElement>();
+            SnapshotElement Cur(string traversalId, string parent, string role, string name, string runtime, string value)
+            {
+                var element = new SnapshotElement
+                {
+                    ElementId = traversalId, ParentId = parent, Role = role, Name = name, AutomationId = "",
+                    ClassName = "", RuntimeId = runtime, Value = value, Enabled = true,
+                    PatternNames = new List<string>()
+                };
+                nodes.Add(element);
+                current.Elements[traversalId] = element;
+                current.Order.Add(element);
+                return element;
+            }
+            Cur("e1", null, "Window", "Editor", "1/100", null);
+            Cur("e2", "e1", "Button", "Save as", "1/101", null);
+            Cur("e3", "e1", "Edit", "New", "1/103", "hello");
+            var state = new TraversalState { Record = current, MaxNodes = 500, MaxDepth = 12 };
+            state.Nodes.AddRange(nodes);
+            SnapshotDiffResult diff = SnapshotDiff.Compute(baseline, state);
+            Check(diff.Added.Count == 1 && diff.Added[0] == "e4", "diff added gets next id");
+            Check(diff.Removed.Count == 1 && diff.Removed[0] == "e3", "diff removed lists old id");
+            Check(diff.Updated.Count == 1 && diff.Updated[0].ElementId == "e2", "diff updated keeps id");
+            bool nameChange = false;
+            foreach (SnapshotDiffChange change in diff.Updated[0].Changes)
+            {
+                if (change.Field == "name" && (string)change.From == "Save" && (string)change.To == "Save as")
+                    nameChange = true;
+            }
+            Check(nameChange, "diff name change reported");
+            Check(diff.Serialized.Count == 2, "diff serializes added and updated only");
+            Check(nodes[2].ElementId == "e4", "added node remapped");
+            Check(current.Elements.ContainsKey("e4") && !current.Elements.ContainsKey("e3"), "record rebuilt under remapped ids");
+
+            // Runtime-less fallback: same structure matches by fingerprint.
+            var fpBaseline = new SnapshotRecord { Id = "s3", WindowId = "w2", MaxNodes = 500, MaxDepth = 12 };
+            var root = new SnapshotElement { ElementId = "e1", ParentId = null, Role = "Window", Name = "App", AutomationId = "", ClassName = "", Enabled = true, PatternNames = new List<string>() };
+            var button = new SnapshotElement { ElementId = "e2", ParentId = "e1", Role = "Button", Name = "OK", AutomationId = "", ClassName = "", Enabled = true, PatternNames = new List<string>() };
+            fpBaseline.Elements["e1"] = root; fpBaseline.Elements["e2"] = button;
+            fpBaseline.Order.Add(root); fpBaseline.Order.Add(button);
+            var fpCurrent = new SnapshotRecord { Id = "s4", WindowId = "w2", MaxNodes = 500, MaxDepth = 12 };
+            var fpRoot = new SnapshotElement { ElementId = "e1", ParentId = null, Role = "Window", Name = "App", AutomationId = "", ClassName = "", Enabled = true, PatternNames = new List<string>() };
+            var fpButton = new SnapshotElement { ElementId = "e2", ParentId = "e1", Role = "Button", Name = "OK", AutomationId = "", ClassName = "", Enabled = true, PatternNames = new List<string>() };
+            fpCurrent.Order.Add(fpRoot); fpCurrent.Order.Add(fpButton);
+            var fpState = new TraversalState { Record = fpCurrent, MaxNodes = 500, MaxDepth = 12 };
+            fpState.Nodes.Add(fpRoot); fpState.Nodes.Add(fpButton);
+            SnapshotDiffResult fpDiff = SnapshotDiff.Compute(fpBaseline, fpState);
+            Check(fpDiff.Added.Count == 0 && fpDiff.Removed.Count == 0 && fpDiff.Updated.Count == 0, "fingerprint fallback matches unchanged tree");
+            Check(fpDiff.UnchangedCount == 2, "fingerprint fallback counts unchanged");
+
+            // Runtime match reports a parent move.
+            var moveBaseline = new SnapshotRecord { Id = "s5", WindowId = "w3", MaxNodes = 500, MaxDepth = 12 };
+            var mRoot = new SnapshotElement { ElementId = "e1", ParentId = null, Role = "Window", Name = "App", AutomationId = "", ClassName = "", RuntimeId = "2/1", Enabled = true, PatternNames = new List<string>() };
+            var mA = new SnapshotElement { ElementId = "e2", ParentId = "e1", Role = "Pane", Name = "A", AutomationId = "", ClassName = "", RuntimeId = "2/2", Enabled = true, PatternNames = new List<string>() };
+            var mB = new SnapshotElement { ElementId = "e3", ParentId = "e1", Role = "Pane", Name = "B", AutomationId = "", ClassName = "", RuntimeId = "2/3", Enabled = true, PatternNames = new List<string>() };
+            var mChild = new SnapshotElement { ElementId = "e4", ParentId = "e2", Role = "Button", Name = "Go", AutomationId = "", ClassName = "", RuntimeId = "2/4", Enabled = true, PatternNames = new List<string>() };
+            moveBaseline.Elements["e1"] = mRoot; moveBaseline.Elements["e2"] = mA; moveBaseline.Elements["e3"] = mB; moveBaseline.Elements["e4"] = mChild;
+            moveBaseline.Order.Add(mRoot); moveBaseline.Order.Add(mA); moveBaseline.Order.Add(mB); moveBaseline.Order.Add(mChild);
+            var moveCurrent = new SnapshotRecord { Id = "s6", WindowId = "w3", MaxNodes = 500, MaxDepth = 12 };
+            var cRoot = new SnapshotElement { ElementId = "e1", ParentId = null, Role = "Window", Name = "App", AutomationId = "", ClassName = "", RuntimeId = "2/1", Enabled = true, PatternNames = new List<string>() };
+            var cA = new SnapshotElement { ElementId = "e2", ParentId = "e1", Role = "Pane", Name = "A", AutomationId = "", ClassName = "", RuntimeId = "2/2", Enabled = true, PatternNames = new List<string>() };
+            var cB = new SnapshotElement { ElementId = "e3", ParentId = "e1", Role = "Pane", Name = "B", AutomationId = "", ClassName = "", RuntimeId = "2/3", Enabled = true, PatternNames = new List<string>() };
+            var cChild = new SnapshotElement { ElementId = "e4", ParentId = "e3", Role = "Button", Name = "Go", AutomationId = "", ClassName = "", RuntimeId = "2/4", Enabled = true, PatternNames = new List<string>() };
+            moveCurrent.Order.Add(cRoot); moveCurrent.Order.Add(cA); moveCurrent.Order.Add(cB); moveCurrent.Order.Add(cChild);
+            var moveState = new TraversalState { Record = moveCurrent, MaxNodes = 500, MaxDepth = 12 };
+            moveState.Nodes.Add(cRoot); moveState.Nodes.Add(cA); moveState.Nodes.Add(cB); moveState.Nodes.Add(cChild);
+            SnapshotDiffResult moveDiff = SnapshotDiff.Compute(moveBaseline, moveState);
+            bool moved = false;
+            foreach (SnapshotDiffMoved move in moveDiff.Moved)
+            {
+                if (move.ElementId == "e4" && move.FromParentId == "e2" && move.ToParentId == "e3") moved = true;
+            }
+            Check(moved, "runtime match reports moved element");
+        }
+
+        private static void HeldInputTracking()
+        {
+            HeldInputStore.AddKey("owner-a", KeyChord.VkShift, false, "shift");
+            HeldInputStore.AddButton("owner-a", "left");
+            List<string> list = HeldInputStore.List("owner-a");
+            Check(list.Count == 2 && list[0] == "shift" && list[1] == "left button", "held list order and labels");
+            ExpectFailure("INPUT_BUSY", delegate { HeldInputStore.RequireKeyAvailable("owner-a", KeyChord.VkShift); });
+            ExpectFailure("INPUT_BUSY", delegate { HeldInputStore.RequireButtonAvailable("owner-a", "left"); });
+            HeldInputStore.RequireKeyAvailable("owner-a", KeyChord.VkControl);
+            HeldInputStore.RequireButtonAvailable("owner-b", "left");
+            HeldInputStore.RemoveKey("owner-a", KeyChord.VkShift);
+            Check(HeldInputStore.List("owner-a").Count == 1, "remove key");
+            List<HeldInputRecord> taken = HeldInputStore.Take("owner-a");
+            Check(taken.Count == 1 && taken[0].Kind == "button" && taken[0].Name == "left", "take clears owner");
+            Check(HeldInputStore.Count("owner-a") == 0, "owner cleared");
+        }
+
+        private static void PatternActionTable()
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (PatternActionSpec spec in PatternActions.Specs)
+            {
+                Check(!string.IsNullOrEmpty(spec.Name) && spec.Pattern != null && spec.Bind != null, "action spec complete");
+                Check(names.Add(spec.Name), "action name unique: " + spec.Name);
+            }
+            Check(PatternActions.Find("ExpandCollapse.Expand") != null, "find expand");
+            Check(PatternActions.Find("Missing.Action") == null, "unknown action null");
+            PatternActionSpec value = PatternActions.Find("Value.SetValue");
+            ExpectFailure("INVALID_ARGUMENT", delegate { value.Bind(null); });
+            ExpectFailure("INVALID_ARGUMENT", delegate { value.Bind(new Dictionary<string, object>()); });
+            Check(value.Bind(new Dictionary<string, object> { { "value", "hello" } }) != null, "value bind");
+            PatternActionSpec scroll = PatternActions.Find("Scroll.SetScrollPercent");
+            ExpectFailure("INVALID_ARGUMENT", delegate
+            {
+                scroll.Bind(new Dictionary<string, object> { { "horizontalPercent", 150L }, { "verticalPercent", -1L } });
+            });
+            Check(scroll.Bind(new Dictionary<string, object> { { "horizontalPercent", -1L }, { "verticalPercent", 50L } }) != null, "scroll bind");
+            Check(PatternActions.Find("Invoke.Invoke").Bind(null) != null, "no-arg bind");
+            ExpectFailure("INVALID_ARGUMENT", delegate
+            {
+                PatternActions.Find("Invoke.Invoke").Bind(new Dictionary<string, object> { { "x", 1L } });
+            });
+        }
+
+        private static void RelativeCoordinates()
+        {
+            Check(InputService.RelativeToLocal(0, 300) == 0, "relative min");
+            Check(InputService.RelativeToLocal(999, 300) == 299, "relative max");
+            Check(InputService.RelativeToLocal(500, 301) == 150, "relative middle");
+            Check(InputService.RelativeToLocal(999, 1) == 0, "relative degenerate");
+        }
+
+        private static void CapabilitiesAdvertiseInputExtras()
+        {
+            Dictionary<string, object> capabilities = HelperServer.BuildCapabilities();
+            var inputExtras = capabilities["inputExtras"] as Dictionary<string, object>;
+            Check(inputExtras != null, "capabilities expose inputExtras");
+            foreach (string key in new string[] { "mouseMove", "toggleMouse", "keyEvent", "holdMs", "relative", "show" })
+                Check(inputExtras.ContainsKey(key) && (bool)inputExtras[key], "inputExtras." + key);
+            var uiaExtras = capabilities["uiaExtras"] as Dictionary<string, object>;
+            Check(uiaExtras != null && (bool)uiaExtras["diff"] && (bool)uiaExtras["actions"], "capabilities expose uiaExtras");
         }
 
         private sealed class ChunkedStream : Stream

@@ -783,14 +783,6 @@ export interface SessionMiscState {
   bootStartedAt?: number
   initAtMs?: number
   firstTurnAtMs?: number
-  /** Abort handle for the current in-flight `!`/`!!` exec, if any. `!` is
-   *  serial (the client's sendingRef blocks concurrent commands), so at most
-   *  one exec runs per session at a time — no exec-id tracking needed.
-   *  execInSession sets this before awaiting execCommand and clears it in a
-   *  finally; the /exec/abort route fires it to SIGKILL the child. Not
-   *  persisted (runtime-only); unload() aborts any in-flight exec to avoid
-   *  leaking the child process. */
-  execAbort?: AbortController
 }
 
 /** Per-session runtime state grouped by domain. Created at spawn with

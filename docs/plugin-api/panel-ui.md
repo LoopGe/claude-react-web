@@ -71,6 +71,11 @@ interface PluginPanelViewContext {
   readonly cwd: string | undefined
   /** Live host services (getter); locale / translate / toast updates are visible. */
   readonly services: PluginPanelServices | undefined
+  /** Plugin API 2.12 live getters — declared per-session settings, see
+   *  "Session settings" below. */
+  readonly sessionSettings?: Readonly<Record<string, boolean | string>>
+  readonly explicitSessionSettings?: Readonly<Record<string, boolean | string>>
+  readonly sessionSettingsEditable?: boolean
   /** Coalesced re-render request: the host calls view.render() again. */
   invalidate(): void
   /** Close the host overlay/page. */
@@ -96,10 +101,12 @@ Lifecycle rules:
 - **One view per `(pluginId, panelId, sessionId)`.** The host creates it once
   per mounted panel surface and keeps it across side-panel keep-alive while
   another page shows; a session switch unmounts and recreates it.
-- **`cwd`, `services` and `locale` are live getters.** A locale switch (or a
-  session relocation) updates the context and re-renders the retained view —
-  it does not recreate it, so query/filter/detail state and fetched data
-  survive.
+- **`cwd`, `services`, `locale` and the session-settings getters are live.**
+  A locale switch, a session relocation or a session-settings update
+  (plugin API 2.12: `sessionSettings` / `explicitSessionSettings` /
+  `sessionSettingsEditable`) updates the context and re-renders the retained
+  view — it does not recreate it, so query/filter/detail state and fetched
+  data survive.
 - **`render()` is pure and cheap.** It runs on mount and after each
   `invalidate()`. Do not mutate state, start requests or create DOM inside
   it. `invalidate()` coalesces to one follow-up render (including when called
@@ -139,6 +146,12 @@ of failing at activation. A plugin that declares a wider range (so it can
 load on 2.9) must `Object.prototype.hasOwnProperty.call(host, 'ui')` /
 check `typeof host.registerPanelView === 'function'` before using the tree
 API, and keep a DOM fallback.
+
+Plugin API 2.12 adds the settings primitives (`settingsGroup`,
+`settingsRow`, `switch`, `textField`, `linkButton`), the session-settings
+context getters and `host.updateSessionSettings`. Declare
+`"pluginApi": "^2.12.0"` when using them; a 2.11 host reports the plugin
+incompatible instead of providing partial settings controls.
 
 ## Tree model
 
@@ -211,6 +224,11 @@ focusable builders also accept `focusId?: string`.
 | `ui.caption` | `{ icon?, text }` | Muted caption / footer line. |
 | `ui.divider` | — | Hairline separator. |
 | `ui.searchField` | `{ value, placeholder, ariaLabel, onInput, focusId? }` | Controlled search input; `onInput(nextValue)` receives the next string. Host keeps element identity, focus, selection and IME across re-renders. |
+| `ui.settingsGroup` | `{ title, description?, children }` | Bordered settings section with a head (title + optional description); children are `settingsRow` nodes. Host `.settings-group` vocabulary (2.12). |
+| `ui.settingsRow` | `{ title, hint?, stack?, children }` | Settings row: title + hint on the left, `children` control on the right; `stack: true` stacks the control under the text for wide inputs. `hint` accepts inline nodes (e.g. a `linkButton`). (2.12) |
+| `ui.switch` | `{ checked, label, onChange, disabled?, focusId? }` | Accessible on/off switch (`role="switch"`, `aria-checked`). `label` is the accessible name; the visible title lives in `settingsRow`. (2.12) |
+| `ui.textField` | `{ value, label, placeholder?, onCommit, disabled?, focusId? }` | Controlled text input that commits on blur / Enter and cancels on Escape; the host keeps the draft while focused and syncs to `value` when unfocused. (2.12) |
+| `ui.linkButton` | `{ label, onClick, disabled?, focusId? }` | Inline text-link action (host reset-link styling), e.g. a reset-to-default affordance inside a row hint. (2.12) |
 | `ui.chips` | `{ ariaLabel, items: [{ id, label, count?, tone?, pressed?, onClick, focusId? }] }` | Filter chips in an accessible toggle group; host keys each chip by `id` so `pressed` updates in place. |
 | `ui.list` | `{ title, count?, label?, children }` | Card-shaped list surface with header. |
 | `ui.group` | `{ title, count?, tone?, children }` | List group header + row container. |
@@ -222,6 +240,39 @@ focusable builders also accept `focusId?: string`.
 | `ui.emptyState` | `{ icon?, title, description?, action? }` | Empty state with an optional action node (e.g. `ui.button({ label: 'Retry', onClick })`). |
 | `ui.skeleton` | `{ variant?: 'list' \| 'detail', label? }` | Host-owned `aria-busy` loading skeleton; `input` itself is optional. `label` announces what is loading. |
 | `ui.icon` | `{ name, label? }` | Host icon glyph for custom placements. `label` renders an accessible label; omitted = decorative (`aria-hidden`). |
+
+### Session settings
+
+Plugin API 2.12 adds the read side of declared per-session settings to
+`PluginPanelViewContext` (live getters, like `cwd` / `services`):
+
+```ts
+interface PluginPanelViewContext {
+  /** Effective values (schema defaults + explicit overrides); undefined when
+   *  this plugin declares no active sessionSettings section. */
+  readonly sessionSettings?: Readonly<Record<string, boolean | string>>
+  /** Explicit non-default overrides only (decides reset-link visibility). */
+  readonly explicitSessionSettings?: Readonly<Record<string, boolean | string>>
+  /** False while the session cannot accept writes (dormant / terminated). */
+  readonly sessionSettingsEditable?: boolean
+}
+```
+
+- `sessionSettings` is absent when the plugin is disabled/incompatible, when
+  its `sessionSettings` contribution is suppressed (e.g. a shadowed memory
+  provider), or when it declares none — hide the settings group in that case.
+- Writes go through `host.updateSessionSettings(sessionId, patch)` (see
+  [client-ui.md](client-ui.md#session-settings-plugin-api-212)); the host
+  validates against the same manifest schema and broadcasts the updated
+  session, which re-renders the view with fresh values. Maintain a local busy
+  flag while the write is in flight and surface errors with
+  `services.notify('error', …)`.
+- `settingsGroup` / `settingsRow` / `switch` / `textField` / `linkButton`
+  render the same rows as Session Settings. Drive titles, descriptions,
+  placeholders, defaults and keys from the plugin's own manifest
+  `contributes.sessionSettings` section so there is one schema source.
+- Enum settings have no panel primitive yet (no consumer); the host Settings
+  page still renders them.
 
 ## Focus, scroll, IME and accessibility
 

@@ -80,22 +80,22 @@ type WatchPanelMedia = (
   listener: (frame: PanelMediaFrameMessage) => void,
 ) => () => void
 
-const STREAM_REASON_FALLBACKS: Record<string, string> = {
-  user: 'Stopped by you.',
-  replaced: 'Stopped because a new screen stream started.',
-  idle: 'Stopped after 10 seconds without a viewer.',
-  expired: 'Stopped after the 30-minute limit.',
-  helper_restarted: 'Stopped because the helper restarted.',
-  desktop_locked: 'The desktop was locked or is not interactive.',
-  monitor_changed: 'The capture monitor changed or was disconnected.',
-  capture_failed: 'Screen capture failed.',
-  error: 'The screen stream stopped because of an error.',
-  stopped: 'The screen stream stopped.',
+const STREAM_REASON_COPY: Record<string, { key: string; fallback: string }> = {
+  user: { key: 'cua.stream.reason.user', fallback: 'Stopped by you.' },
+  replaced: { key: 'cua.stream.reason.replaced', fallback: 'Stopped because a new screen stream started.' },
+  idle: { key: 'cua.stream.reason.idle', fallback: 'Stopped after 10 seconds without a viewer.' },
+  expired: { key: 'cua.stream.reason.expired', fallback: 'Stopped after the 30-minute limit.' },
+  helper_restarted: { key: 'cua.stream.reason.helperRestarted', fallback: 'Stopped because the helper restarted.' },
+  desktop_locked: { key: 'cua.stream.reason.desktopLocked', fallback: 'The desktop was locked or is not interactive.' },
+  monitor_changed: { key: 'cua.stream.reason.monitorChanged', fallback: 'The capture monitor changed or was disconnected.' },
+  capture_failed: { key: 'cua.stream.reason.captureFailed', fallback: 'Screen capture failed.' },
+  error: { key: 'cua.stream.reason.error', fallback: 'The screen stream stopped because of an error.' },
+  stopped: { key: 'cua.stream.reason.stopped', fallback: 'The screen stream stopped.' },
 }
 
 function streamReasonText(reason: string, t: Translate): string {
-  const fallback = STREAM_REASON_FALLBACKS[reason]
-  if (fallback) return t(`cua.stream.reason.${reason}`, fallback)
+  const copy = STREAM_REASON_COPY[reason]
+  if (copy) return t(copy.key, copy.fallback)
   return t('cua.stream.reason.other', 'Stopped ({reason}).', { reason })
 }
 
@@ -172,9 +172,13 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   const root = h('div', 'cua-root')
   root.append(styleNode())
 
+  const clearOverlayButton = actionButton(t('cua.overlay.clear', 'Clear annotations'), () => void clearOverlay())
+  clearOverlayButton.classList.add('cua-clear-overlay')
+  clearOverlayButton.hidden = true
   const header = h('div', 'cua-header')
   header.append(
     h('span', 'cua-title', t('cua.title', 'Computer Use')),
+    clearOverlayButton,
     h('button', 'btn btn-sm cua-refresh', t('cua.refresh', 'Refresh')),
   )
 
@@ -309,6 +313,10 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   let stateEpoch = 0
   let currentStream: ScreenStreamView | null = null
   let streamStarting = false
+  // A hidden side-panel slot keeps the panel mounted (display:none), so
+  // `document.hidden` stays false; the root's intersection is the only signal
+  // that the panel is not actually visible. Assume visible until told otherwise.
+  let panelIntersecting = true
   let mediaDisposer: (() => void) | null = null
   let streamImageUrl: string | null = null
   let streamPreviousUrl: string | null = null
@@ -368,6 +376,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     metadata: ['cua.diag.metadata', 'Window metadata'],
     preview: ['cua.diag.preview', 'Preview'],
     clipboard: ['cua.diag.clipboard', 'Clipboard'],
+    overlay: ['cua.diag.overlay', 'Overlay'],
   }
 
   function renderDiagnostics(items: CapabilityDiagnostic[]): void {
@@ -500,9 +509,13 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     streamViewBox.hidden = true
   }
 
+  function isPanelHidden(): boolean {
+    return document.hidden || !panelIntersecting
+  }
+
   function handleStreamFrame(frame: PanelMediaFrameMessage): void {
     if (closed) return
-    if (streamSection.hidden || document.hidden) return
+    if (streamSection.hidden || isPanelHidden()) return
     // The first frame can arrive before the streamStart RPC response sets
     // currentStream; accept it while the start request is in flight.
     if (currentStream?.active !== true && !streamStarting) return
@@ -530,7 +543,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   }
 
   function attachPanelMedia(): void {
-    if (closed || mediaDisposer || typeof watchMedia !== 'function' || document.hidden) return
+    if (closed || mediaDisposer || typeof watchMedia !== 'function' || isPanelHidden()) return
     mediaDisposer = watchMedia(ctx.pluginId, ctx.panelId, handleStreamFrame)
   }
 
@@ -643,7 +656,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       streamConfirm.hidden = true
       currentStream = view && typeof view === 'object' ? view : null
       streamStarting = false
-      if (document.hidden) {
+      if (isPanelHidden()) {
         await stopScreenStream()
         return
       }
@@ -693,11 +706,12 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     }
   }
 
-  function onVisibilityChange(): void {
+  function syncPanelVisibility(): void {
     if (closed) return
-    if (document.hidden) {
-      // Drop the media subscription while hidden so a hidden tab never counts
-      // as a viewer keeping a stream alive, then stop any stream it owns.
+    if (isPanelHidden()) {
+      // Drop the media subscription while hidden so a hidden panel (tab or
+      // side-panel slot) never counts as a viewer keeping a stream alive, then
+      // stop any stream it owns.
       detachPanelMedia()
       if (currentStream?.active === true || streamStarting) {
         void stopScreenStream()
@@ -707,6 +721,12 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       return
     }
     attachPanelMedia()
+  }
+
+  function setPanelIntersecting(intersecting: boolean): void {
+    if (closed || panelIntersecting === intersecting) return
+    panelIntersecting = intersecting
+    syncPanelVisibility()
   }
 
   function renderDeviceInfo(status: PanelStatus | PanelStreamStatus): void {
@@ -853,6 +873,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       previewCaptureId = null
     }
     renderStream()
+    clearOverlayButton.hidden = status.overlay?.active !== true
     renderActivity(status.activity)
   }
 
@@ -901,9 +922,30 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     }
   })
   const stopVisibility = host.effect(() => {
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+    document.addEventListener('visibilitychange', syncPanelVisibility)
+    return () => document.removeEventListener('visibilitychange', syncPanelVisibility)
   })
+  // A hidden keep-alive side-panel slot (or a collapsed host surface) never
+  // fires `visibilitychange`; the root stops intersecting instead, which must
+  // end the live stream the same way.
+  const stopIntersection = host.effect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => setPanelIntersecting(entries[entries.length - 1].isIntersecting),
+      { threshold: 0 },
+    )
+    observer.observe(root)
+    return () => observer.disconnect()
+  })
+
+  async function clearOverlay(): Promise<void> {
+    if (closed) return
+    try {
+      await host.sessionRpc(ctx.sessionId, 'clearOverlay', {})
+      if (!closed) await refresh({ silent: true })
+    } catch (error) {
+      if (!closed) setLine(statusLine, messageOf(error), 'error')
+    }
+  }
 
   async function revokeSession(app: SessionAppView): Promise<void> {
     if (closed) return
@@ -941,6 +983,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     stopPanelState()
     stopMedia()
     stopVisibility()
+    stopIntersection()
     stopPolling()
     root.remove()
   }

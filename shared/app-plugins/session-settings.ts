@@ -120,3 +120,12 @@ export function effectivePluginSessionSettings(
   }
   return out
 }
+
+/** Whether a session currently accepts per-session plugin-settings writes.
+ *  Session Settings disables its controls and panel views report
+ *  `sessionSettingsEditable: false` when this is false. */
+export function isPluginSessionSettingsEditable(
+  session: { running: boolean; terminated: boolean },
+): boolean {
+  return session.running && !session.terminated
+}

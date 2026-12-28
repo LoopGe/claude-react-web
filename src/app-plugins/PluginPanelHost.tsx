@@ -3,6 +3,7 @@
 // session changes) and keeps a missing/failed panel from crashing the app.
 
 import { useCallback, useEffect, useRef } from 'react'
+import type { PluginSessionSettingsMap } from '../../shared/app-plugins/session-settings.js'
 import {
   usePluginPanelSurface,
   type PluginPanelContext,
@@ -16,6 +17,10 @@ interface Props {
   panelId: string
   sessionId: string
   cwd?: string
+  /** Session per-plugin settings (`SessionInfo.pluginSettings`), for panel views. */
+  pluginSettings?: PluginSessionSettingsMap
+  /** Whether the session accepts settings writes (view panels only). */
+  settingsEditable?: boolean
   onClose: () => void
   /** Host services (toasts, pushed Git snapshots) the panel may use. */
   services?: PluginPanelServices
@@ -25,7 +30,16 @@ interface Props {
  *  is enabled but its client bundle never registered the surface — e.g. a
  *  failed download or a version that declares the panel but not the matching
  *  client module. */
-export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose, services }: Props) {
+export function PluginPanelHost({
+  pluginId,
+  panelId,
+  sessionId,
+  cwd,
+  pluginSettings,
+  settingsEditable,
+  onClose,
+  services,
+}: Props) {
   const t = useT('pluginCenter')
   const entry = usePluginPanelSurface(pluginId, panelId)
   const mount = entry?.kind === 'mount' ? entry.mount : null
@@ -102,6 +116,8 @@ export function PluginPanelHost({ pluginId, panelId, sessionId, cwd, onClose, se
           sessionId={sessionId}
           cwd={cwd}
           services={services}
+          pluginSettings={pluginSettings}
+          settingsEditable={settingsEditable}
           close={closeView}
           definition={viewDefinition}
         />

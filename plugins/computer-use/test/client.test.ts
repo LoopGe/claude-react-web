@@ -606,6 +606,36 @@ describe('computer-use panel client', () => {
     await vi.waitFor(() => expect(rpcCalls).toEqual([{ op: 'deleteRule', params: { ruleId: 'r1' } }]))
   })
 
+  it('renders the overlay diagnostic and clears active annotations', async () => {
+    const rpcCalls: Array<{ op: string; params?: unknown }> = []
+    let overlay = { supported: true, active: true, count: 2 }
+    const { container } = setup(
+      () => baseStatus({
+        diagnostics: [{ id: 'overlay', state: 'ready', detail: 'Annotations + agent feedback', lastCheckedAt: 1 }],
+        overlay,
+      }),
+      undefined,
+      {
+        onRpc: (_sessionId, op, params) => {
+          rpcCalls.push({ op, params })
+          if (op === 'clearOverlay') {
+            overlay = { supported: true, active: false, count: 0 }
+            return { ok: true, cleared: 2 }
+          }
+          return undefined
+        },
+      },
+    )
+    await vi.waitFor(() => expect(container.textContent).toContain('Annotations + agent feedback'))
+    expect(container.textContent).toContain('Overlay')
+    const clearButton = container.querySelector<HTMLButtonElement>('.cua-clear-overlay')
+    expect(clearButton).not.toBeNull()
+    await vi.waitFor(() => expect(clearButton?.hidden).toBe(false))
+    clearButton?.click()
+    await vi.waitFor(() => expect(rpcCalls.some((call) => call.op === 'clearOverlay')).toBe(true))
+    await vi.waitFor(() => expect(clearButton?.hidden).toBe(true))
+  })
+
   it('applies pushed panel state and fetches preview bytes by captureId', async () => {
     let listener: ((update: { revision: number; state: unknown }) => void) | undefined
     const { container } = setup(
@@ -1343,6 +1373,153 @@ describe('computer-use panel client', () => {
     }
   })
 
+  it('stops the stream when a hidden keep-alive panel slot stops intersecting the viewport', async () => {
+    const stubs = installObjectUrlStubs()
+    const originalObserver = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver')
+    const instances: Array<{
+      callback: IntersectionObserverCallback
+      targets: Element[]
+      disconnected: boolean
+    }> = []
+    class FakeIntersectionObserver {
+      readonly callback: IntersectionObserverCallback
+      readonly targets: Element[] = []
+      disconnected = false
+      constructor(callback: IntersectionObserverCallback) {
+        this.callback = callback
+        instances.push(this)
+      }
+      observe(target: Element): void {
+        this.targets.push(target)
+      }
+      unobserve(): void {}
+      disconnect(): void {
+        this.disconnected = true
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return []
+      }
+    }
+    Object.defineProperty(globalThis, 'IntersectionObserver', {
+      configurable: true,
+      writable: true,
+      value: FakeIntersectionObserver,
+    })
+    let listener: ((frame: {
+      streamId: string
+      seq: number
+      mimeType: string
+      width: number
+      height: number
+      capturedAt: number
+      bytes: Uint8Array
+    }) => void) | undefined
+    let mediaSubscribes = 0
+    const unsubscribe = vi.fn()
+    let status = streamStatus({ stream: streamView() })
+    const ops: string[] = []
+    try {
+      const { container, cleanup } = setup(
+        () => status,
+        undefined,
+        {
+          watchPanelMedia: (_pluginId, _panelId, cb) => {
+            mediaSubscribes += 1
+            listener = cb
+            return unsubscribe
+          },
+          onRpc: (_sessionId, op) => {
+            ops.push(op)
+            if (op === 'streamStop') {
+              status = streamStatus({ stream: streamView({ active: false, state: 'stopped', reason: 'user' }) })
+              return { ok: true, stream: status.stream }
+            }
+            return undefined
+          },
+        },
+      )
+      await vi.waitFor(() => expect(listener).toBeTypeOf('function'))
+      await vi.waitFor(() => expect(container.querySelector<HTMLElement>('.cua-stream')?.hidden).toBe(false))
+      const observer = instances[instances.length - 1]
+      expect(observer).toBeDefined()
+      expect(observer.targets).toContain(container.querySelector('.cua-root'))
+      expect(ops).not.toContain('streamStop')
+
+      listener!({
+        streamId: 's1',
+        seq: 1,
+        mimeType: 'image/jpeg',
+        width: 480,
+        height: 270,
+        capturedAt: 5,
+        bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      })
+      expect(container.querySelector<HTMLImageElement>('.cua-stream-image')?.getAttribute('src')).toBe('blob:cua-1')
+
+      // Switching to another side-panel tab hides the keep-alive slot with
+      // `hidden` (display:none): document.hidden stays false, only the root's
+      // intersection changes. The owned stream must stop and media detach.
+      observer.callback(
+        [{ isIntersecting: false } as IntersectionObserverEntry],
+        observer as unknown as IntersectionObserver,
+      )
+      await vi.waitFor(() => expect(ops).toContain('streamStop'))
+      expect(unsubscribe).toHaveBeenCalledTimes(1)
+      expect(container.querySelector('.cua-stream-image')?.hasAttribute('src')).toBe(false)
+      expect(container.querySelector<HTMLButtonElement>('.cua-stream-start')?.hidden).toBe(false)
+
+      // The slot is hidden (document.hidden stays false). A stream still
+      // reported active must not render frames, and a page-level visibility
+      // event must neither re-subscribe media nor leave the stream running.
+      status = streamStatus({ stream: streamView() })
+      container.querySelector<HTMLButtonElement>('.cua-refresh')?.click()
+      await vi.waitFor(() => expect(container.querySelector<HTMLButtonElement>('.cua-stream-stop')?.hidden).toBe(false))
+      const urlsBefore = stubs.createObjectURL.mock.calls.length
+      listener!({
+        streamId: 's1',
+        seq: 2,
+        mimeType: 'image/jpeg',
+        width: 480,
+        height: 270,
+        capturedAt: 6,
+        bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      })
+      expect(stubs.createObjectURL.mock.calls.length).toBe(urlsBefore)
+      const stopsBefore = ops.filter((op) => op === 'streamStop').length
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.waitFor(() => expect(ops.filter((op) => op === 'streamStop').length).toBe(stopsBefore + 1))
+      expect(mediaSubscribes).toBe(1)
+
+      // Showing the tab again re-attaches the media subscription.
+      observer.callback(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        observer as unknown as IntersectionObserver,
+      )
+      await vi.waitFor(() => expect(mediaSubscribes).toBe(2))
+      status = streamStatus({ stream: streamView() })
+      container.querySelector<HTMLButtonElement>('.cua-refresh')?.click()
+      await vi.waitFor(() => expect(container.querySelector<HTMLButtonElement>('.cua-stream-stop')?.hidden).toBe(false))
+      listener!({
+        streamId: 's1',
+        seq: 3,
+        mimeType: 'image/jpeg',
+        width: 480,
+        height: 270,
+        capturedAt: 7,
+        bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+      })
+      expect(container.querySelector<HTMLImageElement>('.cua-stream-image')?.getAttribute('src')).toBe('blob:cua-2')
+
+      cleanup()
+      cleanups.length = 0
+      expect(observer.disconnected).toBe(true)
+    } finally {
+      if (originalObserver) Object.defineProperty(globalThis, 'IntersectionObserver', originalObserver)
+      else delete (globalThis as unknown as Record<string, unknown>).IntersectionObserver
+      stubs.restore()
+    }
+  })
+
   it('renders stopped and error reasons with lastError details and no display list fallback', async () => {
     const idle = setup(streamStatus({ stream: streamView({ active: false, state: 'stopped', reason: 'idle' }) }), undefined, {
       watchPanelMedia: () => () => {},
@@ -1400,13 +1577,15 @@ describe('computer-use panel client', () => {
       'cua.stream.reason.replaced',
       'cua.stream.reason.idle',
       'cua.stream.reason.expired',
-      'cua.stream.reason.helper_restarted',
-      'cua.stream.reason.desktop_locked',
-      'cua.stream.reason.monitor_changed',
-      'cua.stream.reason.capture_failed',
+      'cua.stream.reason.helperRestarted',
+      'cua.stream.reason.desktopLocked',
+      'cua.stream.reason.monitorChanged',
+      'cua.stream.reason.captureFailed',
       'cua.stream.reason.error',
       'cua.stream.reason.stopped',
       'cua.stream.reason.other',
+      'cua.diag.overlay',
+      'cua.overlay.clear',
     ]
     const en = enPluginPanels as Record<string, string>
     const zh = zhPluginPanels as Record<string, string>

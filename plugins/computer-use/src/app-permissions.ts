@@ -55,7 +55,16 @@ export interface CuaCall {
   approve(request: PluginApprovalRequest): Promise<PluginApprovalResult>
 }
 
-export type AccessPurpose = 'operate' | 'launch'
+export type AccessPurpose = 'operate' | 'launch' | 'screen'
+
+/** Synthetic application identity that carries the desktop/monitor capture
+ *  grant. It has no executable path or matching attributes, so it never
+ *  merges with a real application record; it lives in the same permission
+ *  document and is revoked through the same session / always-allow controls. */
+export const SCREEN_CAPTURE_IDENTITY: AppIdentity = {
+  id: 'screen-capture',
+  name: 'Screen capture (all monitors)',
+}
 
 export interface SessionAllow {
   revision: number
@@ -375,6 +384,24 @@ export function buildApprovalRequest(
   purpose: AccessPurpose,
   remember: boolean,
 ): PluginApprovalRequest {
+  if (purpose === 'screen') {
+    return {
+      title: {
+        en: 'Allow computer use to view the screen?',
+        zh: '允许电脑操作查看屏幕内容吗？',
+      },
+      detail: {
+        en: 'Access covers everything visible on all monitors, not just one application.',
+        zh: '本次授权覆盖所有显示器上的全部可见内容，不只是单个应用。',
+      },
+      warning: {
+        en: 'The assistant can capture everything visible on screen, including other applications and notifications. Protected desktops (UAC, lock screen) are not captured.',
+        zh: '助手可截取屏幕上所有可见内容，包括其他应用与通知；UAC、锁屏等受保护桌面不会被截取。',
+      },
+      subject: { name: app.name },
+      remember,
+    }
+  }
   const launch = purpose === 'launch'
   return {
     title: launch

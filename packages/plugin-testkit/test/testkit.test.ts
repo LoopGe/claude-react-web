@@ -113,6 +113,14 @@ describe('plugin-testkit', () => {
     expect(ui.divider()).toEqual({ type: 'divider', props: {} })
     expect(ui.skeleton().type).toBe('skeleton')
     expect(ui.searchField({ value: 'q', placeholder: 'Search', ariaLabel: 'Search memory', onInput: () => {} }).props.value).toBe('q')
+    expect(ui.settingsGroup({ title: 'Memory', children: [] })).toEqual({
+      type: 'settingsGroup',
+      props: { title: 'Memory' },
+      children: [],
+    })
+    expect(ui.settingsRow({ title: 'Auto-memory', children: ui.switch({ checked: true, label: 'Auto-memory', onChange: () => {} }) }).type).toBe('settingsRow')
+    expect(ui.textField({ value: '/mem', label: 'Directory', onCommit: () => {} }).props.value).toBe('/mem')
+    expect(ui.linkButton({ label: 'Reset', onClick: () => {} }).props.label).toBe('Reset')
   })
 
   it('records panel view registration through the test client host API', async () => {
@@ -143,6 +151,9 @@ describe('plugin-testkit', () => {
     expect(view.render()).toMatchObject({ type: 'header', props: { title: 'Memory s-1' } })
     dispose()
     expect(host.registeredPanelViews).toHaveLength(0)
+    await expect(host.updateSessionSettings('s-1', { autoMemoryEnabled: false })).rejects.toThrow(
+      'updateSessionSettings is not stubbed',
+    )
     await host.dispose()
     expect(order).toEqual(['cleanup'])
   })

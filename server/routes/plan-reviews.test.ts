@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildPlanReviewRouter } from './plan-reviews.js'
+import { PLAN_REVIEW_FEEDBACK_MAX_CHARS } from '../../shared/permission-request.js'
 import type { SessionManager } from '../session-manager.js'
 
 function makeApp() {
@@ -28,7 +29,7 @@ describe('plan review routes', () => {
     [{}, "action must be 'approve', 'revise' or 'dismiss'"],
     [{ action: 'nope' }, "action must be 'approve', 'revise' or 'dismiss'"],
     [{ action: 'approve', feedback: 42 }, 'feedback must be a string'],
-    [{ action: 'approve', feedback: 'x'.repeat(4001) }, 'feedback is too long'],
+    [{ action: 'approve', feedback: 'x'.repeat(PLAN_REVIEW_FEEDBACK_MAX_CHARS + 1) }, 'feedback is too long'],
   ])('rejects invalid plan review payload %#', async (body, error) => {
     const { app, sm } = makeApp()
     const res = await app.request('/sessions/s1/plan-reviews/p1', {

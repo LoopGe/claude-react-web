@@ -17,6 +17,8 @@ import type {
   PluginPanelView,
   PluginPanelViewContext,
 } from '../../../packages/plugin-api/src/client.js'
+import type { PluginSessionSettingsContribution } from '../../../shared/app-plugins/contributions.js'
+import manifest from '../crw-plugin.json'
 
 /** English fallbacks for the plugin-panel dictionary keys used by this panel.
  *  The host translator wins when present; this table keeps the bundle
@@ -59,6 +61,12 @@ export const MEMORY_COPY = {
   'memory.loadError': 'Could not load the memory store.',
   'memory.retry': 'Retry',
   'memory.justNow': 'just now',
+  'memory.settings.reset': 'Reset (use default)',
+  'memory.settings.notSet': 'Not set (using default).',
+  'memory.settings.isEnabled': 'Enabled.',
+  'memory.settings.isDisabled': 'Disabled.',
+  'memory.settings.descResume': 'Resume the session to change these settings.',
+  'memory.settings.updateFailed': 'Could not update memory settings.',
 } as const
 
 type CopyKey = keyof typeof MEMORY_COPY
@@ -119,6 +127,13 @@ interface DetailState {
   bytes: number
   error: string | null
 }
+
+/** Settings schema read from the plugin's own manifest — single source for
+ *  keys, types, defaults, titles, descriptions and placeholders. The host
+ *  still owns validation and persistence for these declared values. */
+const SETTINGS_SECTIONS: readonly PluginSessionSettingsContribution[] =
+  ((manifest as unknown as { contributes?: { sessionSettings?: PluginSessionSettingsContribution[] } })
+    .contributes?.sessionSettings ?? [])
 
 function isMemoryType(value: unknown): value is MemoryType {
   return typeof value === 'string' && (MEMORY_TYPES as readonly string[]).includes(value)
@@ -256,6 +271,7 @@ function createMemoryView(host: PluginClientHostApi, context: PluginPanelViewCon
   let detail: DetailState = { status: 'loading', content: null, truncated: false, bytes: 0, error: null }
   let auditSeq = 0
   let fileSeq = 0
+  let settingsBusy = false
 
   const invalidate = (): void => {
     if (!disposed) context.invalidate()
@@ -348,6 +364,121 @@ function createMemoryView(host: PluginClientHostApi, context: PluginPanelViewCon
     invalidate()
   }
 
+  async function commitSetting(key: string, value: boolean | string | null): Promise<void> {
+    if (settingsBusy || context.sessionSettingsEditable === false) return
+    settingsBusy = true
+    invalidate()
+    try {
+      await host.updateSessionSettings(context.sessionId, { [key]: value })
+    } catch (err) {
+      const prefix = translate(context, 'memory.settings.updateFailed')
+      const message = errorMessage(err)
+      context.services?.notify?.('error', message ? `${prefix} ${message}` : prefix)
+    } finally {
+      settingsBusy = false
+      invalidate()
+    }
+  }
+
+  function renderSettings(): PluginPanelChild {
+    const effective = context.sessionSettings
+    if (!effective || SETTINGS_SECTIONS.length === 0) return null
+    const explicit = context.explicitSessionSettings ?? {}
+    const editableFlag = context.sessionSettingsEditable !== false
+    const disabled = !editableFlag || settingsBusy
+    const loc = locale()
+    const groups: PluginPanelNode[] = []
+
+    for (const section of SETTINGS_SECTIONS) {
+      const rows: PluginPanelChild[] = []
+      for (const prop of section.properties) {
+        if (prop.type !== 'boolean' && prop.type !== 'string') continue
+        const title = localizedText(prop.title, loc) ?? prop.key
+        const description = localizedText(prop.description, loc)
+        const isExplicit = explicit[prop.key] !== undefined
+        const raw = effective[prop.key]
+        const boolValue = typeof raw === 'boolean' ? raw : prop.default === true
+        const stringValue = typeof raw === 'string'
+          ? raw
+          : typeof prop.default === 'string'
+            ? prop.default
+            : ''
+        const hint: PluginPanelChild[] = []
+        if (description) hint.push(description, ' ')
+        if (!editableFlag) hint.push(translate(context, 'memory.settings.descResume'))
+        else if (prop.type === 'boolean') {
+          hint.push(
+            !isExplicit
+              ? translate(context, 'memory.settings.notSet')
+              : boolValue
+                ? translate(context, 'memory.settings.isEnabled')
+                : translate(context, 'memory.settings.isDisabled'),
+          )
+        }
+        if (isExplicit) {
+          hint.push(' ', ui.linkButton({
+            key: `reset-${prop.key}`,
+            label: translate(context, 'memory.settings.reset'),
+            onClick: () => {
+              void commitSetting(prop.key, null)
+            },
+            disabled,
+            focusId: `memory-reset-${prop.key}`,
+          }))
+        }
+
+        if (prop.type === 'boolean') {
+          rows.push(ui.settingsRow({
+            key: prop.key,
+            title,
+            hint,
+            children: ui.switch({
+              key: `switch-${prop.key}`,
+              checked: boolValue,
+              label: title,
+              disabled,
+              focusId: `memory-switch-${prop.key}`,
+              onChange: (next) => {
+                void commitSetting(prop.key, next)
+              },
+            }),
+          }))
+          continue
+        }
+
+        const placeholder = localizedText(prop.placeholder, loc)
+          ?? (typeof prop.default === 'string' ? prop.default : '')
+        rows.push(ui.settingsRow({
+          key: prop.key,
+          stack: true,
+          title,
+          hint,
+          children: ui.textField({
+            key: `field-${prop.key}`,
+            value: stringValue,
+            label: title,
+            placeholder,
+            disabled,
+            focusId: `memory-field-${prop.key}`,
+            onCommit: (next) => {
+              const trimmed = next.trim()
+              if (trimmed === stringValue) return
+              void commitSetting(prop.key, trimmed === '' ? null : trimmed)
+            },
+          }),
+        }))
+      }
+      if (rows.length === 0) continue
+      groups.push(ui.settingsGroup({
+        key: section.id,
+        title: localizedText(section.title, loc) ?? section.id,
+        description: localizedText(section.description, loc),
+        children: rows,
+      }))
+    }
+    return groups
+  }
+
   function renderList(): PluginPanelNode {
     const now = Date.now()
     const loc = locale()
@@ -380,7 +511,7 @@ function createMemoryView(host: PluginClientHostApi, context: PluginPanelViewCon
       }),
     })
 
-    const children: PluginPanelChild[] = [header]
+    const children: PluginPanelChild[] = [header, renderSettings()]
     if (auditError) {
       children.push(
         ui.note({

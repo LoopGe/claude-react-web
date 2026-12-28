@@ -138,6 +138,13 @@ export const zh = {
   'plan.dialog.feedbackAria': '计划反馈',
   'plan.dialog.sendHint': '发送这条反馈——助手会在本回合继续规划',
   'plan.dialog.send': '发送反馈',
+  'plan.annotate.action': '批注',
+  'plan.annotate.actionAria': '为选中的文字添加批注',
+  'plan.annotate.hint': '选中计划中的文字即可添加行内批注。',
+  'plan.annotate.popoverAria': '计划批注',
+  'plan.annotate.commentPlaceholder': '这里希望助手怎么改？',
+  'plan.annotate.commentAria': '对“{quote}”的批注',
+  'plan.annotate.pinAria': '批注 {index}：{quote}',
 
   'plan.statusApproved': '已批准',
   'plan.statusRevisionRequested': '已要求修改',

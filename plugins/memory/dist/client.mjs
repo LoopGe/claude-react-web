@@ -1,3 +1,113 @@
+// crw-plugin.json
+var crw_plugin_default = {
+  $schema: "https://claude-react-web.dev/schemas/app-plugin-v2.json",
+  manifestVersion: 2,
+  id: "memory.claude-react-web",
+  name: { en: "Memory", zh: "\u8BB0\u5FC6" },
+  description: {
+    en: "Learned project memory: a writable memory store with an index, turn-start recall, background consolidation (dream), per-session controls, and a session side-panel audit list.",
+    zh: "\u5B66\u4E60\u578B\u9879\u76EE\u8BB0\u5FC6\uFF1A\u53EF\u5199\u7684\u8BB0\u5FC6\u5B58\u50A8\u4E0E\u7D22\u5F15\u3001\u8F6E\u6B21\u5F00\u59CB\u65F6\u7684\u56DE\u5FC6\u3001\u540E\u53F0\u6574\u5408\uFF08dream\uFF09\u3001\u4F1A\u8BDD\u7EA7\u8BBE\u7F6E\uFF0C\u4EE5\u53CA\u4F1A\u8BDD\u4FA7\u680F\u4E2D\u7684\u5BA1\u8BA1\u5217\u8868\u3002"
+  },
+  version: "1.1.0",
+  publisher: "claude-react-web",
+  license: "MIT",
+  engines: { claudeReactWeb: "^0.8.0", pluginApi: "^2.12.0", node: ">=20" },
+  runtime: { service: "dist/service.mjs", client: "dist/client.mjs" },
+  activationEvents: ["onStartup"],
+  permissions: ["memory.provider"],
+  contributes: {
+    memoryProvider: {
+      id: "auto-memory",
+      title: { en: "Auto-memory", zh: "\u81EA\u52A8\u8BB0\u5FC6" },
+      description: { en: "Learned-memory store, recall and consolidation", zh: "\u5B66\u4E60\u578B\u8BB0\u5FC6\u7684\u5B58\u50A8\u3001\u56DE\u5FC6\u4E0E\u6574\u5408" },
+      priority: 100
+    },
+    sessionSettings: [
+      {
+        id: "memory",
+        title: { en: "Memory", zh: "\u8BB0\u5FC6" },
+        description: {
+          en: "Per-session auto-memory directory and background consolidation.",
+          zh: "\u672C\u4F1A\u8BDD\u7684\u81EA\u52A8\u8BB0\u5FC6\u76EE\u5F55\u4E0E\u540E\u53F0\u6574\u5408\u8BBE\u7F6E\u3002"
+        },
+        location: "panel",
+        properties: [
+          {
+            key: "autoMemoryEnabled",
+            type: "boolean",
+            title: { en: "Auto-memory", zh: "\u81EA\u52A8\u8BB0\u5FC6" },
+            description: {
+              en: "Lets the assistant read from and write to this project's auto-memory directory; recalled memories appear in the transcript.",
+              zh: "\u5141\u8BB8\u52A9\u624B\u8BFB\u5199\u672C\u9879\u76EE\u7684\u81EA\u52A8\u8BB0\u5FC6\u76EE\u5F55\uFF1B\u88AB\u56DE\u5FC6\u8D77\u6765\u7684\u8BB0\u5FC6\u4F1A\u51FA\u73B0\u5728\u8F6C\u5F55\u4E2D\u3002"
+            },
+            default: true
+          },
+          {
+            key: "autoMemoryDirectory",
+            type: "string",
+            title: { en: "Memory directory", zh: "\u8BB0\u5FC6\u76EE\u5F55" },
+            description: {
+              en: "Overrides the default memory directory (supports ~/). Cleared to restore the default.",
+              zh: "\u8986\u76D6\u9ED8\u8BA4\u7684\u8BB0\u5FC6\u76EE\u5F55\uFF08\u652F\u6301 ~/\uFF09\u3002\u6E05\u7A7A\u53EF\u6062\u590D\u9ED8\u8BA4\u3002"
+            },
+            placeholder: { en: "<state dir>/native-memory/<project>/", zh: "<\u72B6\u6001\u76EE\u5F55>/native-memory/<\u9879\u76EE>/" }
+          },
+          {
+            key: "autoDreamEnabled",
+            type: "boolean",
+            title: { en: "Background memory consolidation", zh: "\u540E\u53F0\u8BB0\u5FC6\u6574\u5408" },
+            description: {
+              en: "Auto-dream: consolidates accumulated memories in the background so recall stays relevant.",
+              zh: "Auto-dream\uFF1A\u5728\u540E\u53F0\u6574\u5408\u7D2F\u79EF\u7684\u8BB0\u5FC6\uFF0C\u8BA9\u56DE\u5FC6\u4FDD\u6301\u76F8\u5173\u3002"
+            },
+            default: true
+          }
+        ]
+      }
+    ],
+    configuration: {
+      properties: [
+        {
+          key: "memory.claude-react-web.dreamAfterMs",
+          type: "number",
+          title: { en: "Dream interval (ms)", zh: "\u6574\u5408\u95F4\u9694\uFF08\u6BEB\u79D2\uFF09" },
+          description: {
+            en: "Minimum time since a project's last consolidation before another dream may run. Default 24 hours.",
+            zh: "\u8DDD\u8BE5\u9879\u76EE\u4E0A\u6B21\u6574\u5408\u7684\u6700\u77ED\u65F6\u95F4\uFF0C\u4E4B\u540E\u624D\u53EF\u80FD\u518D\u6B21\u540E\u53F0\u6574\u5408\u3002\u9ED8\u8BA4 24 \u5C0F\u65F6\u3002"
+          },
+          default: 864e5
+        },
+        {
+          key: "memory.claude-react-web.dreamSessionCount",
+          type: "number",
+          title: { en: "Dream session threshold", zh: "\u6574\u5408\u4F1A\u8BDD\u9608\u503C" },
+          description: {
+            en: "Minimum number of other same-project sessions touched since the last consolidation before a dream may run.",
+            zh: "\u81EA\u4E0A\u6B21\u6574\u5408\u4EE5\u6765\uFF0C\u540C\u9879\u76EE\u5176\u4ED6\u4F1A\u8BDD\u88AB\u89E6\u53CA\u7684\u6700\u5C11\u6570\u91CF\uFF0C\u8FBE\u5230\u540E\u624D\u53EF\u80FD\u540E\u53F0\u6574\u5408\u3002"
+          },
+          default: 5
+        }
+      ]
+    },
+    panels: [
+      {
+        id: "memory",
+        title: { en: "Memory", zh: "\u8BB0\u5FC6" },
+        location: "session.side",
+        order: 20
+      }
+    ],
+    commands: [
+      {
+        id: "memory.claude-react-web.rpc",
+        title: { en: "Memory RPC", zh: "\u8BB0\u5FC6 RPC" },
+        showInPalette: false,
+        clientData: true
+      }
+    ]
+  }
+};
+
 // src/client.ts
 var MEMORY_COPY = {
   "memory.title": "Memory",
@@ -35,7 +145,13 @@ var MEMORY_COPY = {
   "memory.fileLoadError": "Could not load this memory file.",
   "memory.loadError": "Could not load the memory store.",
   "memory.retry": "Retry",
-  "memory.justNow": "just now"
+  "memory.justNow": "just now",
+  "memory.settings.reset": "Reset (use default)",
+  "memory.settings.notSet": "Not set (using default).",
+  "memory.settings.isEnabled": "Enabled.",
+  "memory.settings.isDisabled": "Disabled.",
+  "memory.settings.descResume": "Resume the session to change these settings.",
+  "memory.settings.updateFailed": "Could not update memory settings."
 };
 var MEMORY_TYPES = ["project", "feedback", "reference", "user"];
 var TYPE_ORDER = [...MEMORY_TYPES, "other"];
@@ -46,6 +162,7 @@ var TYPE_META = {
   user: { icon: "user", tone: "ok" },
   other: { icon: "file", tone: "neutral" }
 };
+var SETTINGS_SECTIONS = crw_plugin_default.contributes?.sessionSettings ?? [];
 function isMemoryType(value) {
   return typeof value === "string" && MEMORY_TYPES.includes(value);
 }
@@ -161,6 +278,7 @@ function createMemoryView(host, context) {
   let detail = { status: "loading", content: null, truncated: false, bytes: 0, error: null };
   let auditSeq = 0;
   let fileSeq = 0;
+  let settingsBusy = false;
   const invalidate = () => {
     if (!disposed) context.invalidate();
   };
@@ -241,6 +359,107 @@ function createMemoryView(host, context) {
     filter = next;
     invalidate();
   }
+  async function commitSetting(key, value) {
+    if (settingsBusy || context.sessionSettingsEditable === false) return;
+    settingsBusy = true;
+    invalidate();
+    try {
+      await host.updateSessionSettings(context.sessionId, { [key]: value });
+    } catch (err) {
+      const prefix = translate(context, "memory.settings.updateFailed");
+      const message = errorMessage(err);
+      context.services?.notify?.("error", message ? `${prefix} ${message}` : prefix);
+    } finally {
+      settingsBusy = false;
+      invalidate();
+    }
+  }
+  function renderSettings() {
+    const effective = context.sessionSettings;
+    if (!effective || SETTINGS_SECTIONS.length === 0) return null;
+    const explicit = context.explicitSessionSettings ?? {};
+    const editableFlag = context.sessionSettingsEditable !== false;
+    const disabled = !editableFlag || settingsBusy;
+    const loc = locale();
+    const groups = [];
+    for (const section of SETTINGS_SECTIONS) {
+      const rows = [];
+      for (const prop of section.properties) {
+        if (prop.type !== "boolean" && prop.type !== "string") continue;
+        const title = localizedText(prop.title, loc) ?? prop.key;
+        const description = localizedText(prop.description, loc);
+        const isExplicit = explicit[prop.key] !== void 0;
+        const raw = effective[prop.key];
+        const boolValue = typeof raw === "boolean" ? raw : prop.default === true;
+        const stringValue = typeof raw === "string" ? raw : typeof prop.default === "string" ? prop.default : "";
+        const hint = [];
+        if (description) hint.push(description, " ");
+        if (!editableFlag) hint.push(translate(context, "memory.settings.descResume"));
+        else if (prop.type === "boolean") {
+          hint.push(
+            !isExplicit ? translate(context, "memory.settings.notSet") : boolValue ? translate(context, "memory.settings.isEnabled") : translate(context, "memory.settings.isDisabled")
+          );
+        }
+        if (isExplicit) {
+          hint.push(" ", ui.linkButton({
+            key: `reset-${prop.key}`,
+            label: translate(context, "memory.settings.reset"),
+            onClick: () => {
+              void commitSetting(prop.key, null);
+            },
+            disabled,
+            focusId: `memory-reset-${prop.key}`
+          }));
+        }
+        if (prop.type === "boolean") {
+          rows.push(ui.settingsRow({
+            key: prop.key,
+            title,
+            hint,
+            children: ui.switch({
+              key: `switch-${prop.key}`,
+              checked: boolValue,
+              label: title,
+              disabled,
+              focusId: `memory-switch-${prop.key}`,
+              onChange: (next) => {
+                void commitSetting(prop.key, next);
+              }
+            })
+          }));
+          continue;
+        }
+        const placeholder = localizedText(prop.placeholder, loc) ?? (typeof prop.default === "string" ? prop.default : "");
+        rows.push(ui.settingsRow({
+          key: prop.key,
+          stack: true,
+          title,
+          hint,
+          children: ui.textField({
+            key: `field-${prop.key}`,
+            value: stringValue,
+            label: title,
+            placeholder,
+            disabled,
+            focusId: `memory-field-${prop.key}`,
+            onCommit: (next) => {
+              const trimmed = next.trim();
+              if (trimmed === stringValue) return;
+              void commitSetting(prop.key, trimmed === "" ? null : trimmed);
+            }
+          })
+        }));
+      }
+      if (rows.length === 0) continue;
+      groups.push(ui.settingsGroup({
+        key: section.id,
+        title: localizedText(section.title, loc) ?? section.id,
+        description: localizedText(section.description, loc),
+        children: rows
+      }));
+    }
+    return groups;
+  }
   function renderList() {
     const now = Date.now();
     const loc = locale();
@@ -265,7 +484,7 @@ function createMemoryView(host, context) {
         focusId: "memory-refresh"
       })
     });
-    const children = [header];
+    const children = [header, renderSettings()];
     if (auditError) {
       children.push(
         ui.note({

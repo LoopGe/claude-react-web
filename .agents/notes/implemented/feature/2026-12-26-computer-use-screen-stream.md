@@ -137,7 +137,12 @@ an older host still loads the plugin and simply hides the feature.
   `lastError`. When the document hides, the panel detaches the media
   subscription and calls `streamStop` if it owns a starting or active stream;
   unmounting does the same (also while a start RPC is in flight, stopping the
-  stream once the start resolves). All copy has en/zh `pluginPanels` keys.
+  stream once the start resolves). A hidden keep-alive side-panel slot stays
+  mounted (`hidden` → `display:none`), so `document.hidden` never flips there;
+  the panel root is therefore also observed with `IntersectionObserver` and a
+  non-intersecting root is treated like a hidden document (same detach + stop
+  path, and the visible transition re-attaches media). All copy has en/zh
+  `pluginPanels` keys.
 
 ## Alternatives considered
 
@@ -210,7 +215,8 @@ an older host still loads the plugin and simply hides the feature.
   stop, 30 min TTL, helper restart, stopped/error reasons, user stop, start
   replacement, dispose, no frame bytes in status/panel-state), RPC ops, the
   panel DOM (controls, inline confirm, frame Blob URL + caption, stop,
-  visibility-hidden/unmount cleanup, old-host hiding) and en/zh keys.
+  visibility-hidden/unmount cleanup, non-intersecting keep-alive slot stop +
+  media detach/re-attach, old-host hiding) and en/zh keys.
 - Host tests cover the envelope codec, panel-media sink validation/rate
   limits/watcher presence, media hub fan-out, frame-bridge/WS subscription and
   cleanup, binary sinks (WS drop threshold + desktop MessagePort), web/desktop
@@ -225,5 +231,7 @@ an older host still loads the plugin and simply hides the feature.
 - [Windows CUA helper process](../architecture/2026-12-16-windows-cua-helper.md)
 - [Computer Use compatibility (multi-monitor/DPI, owned dialogs, IME)](2026-12-26-computer-use-compatibility.md)
 - [Computer Use selectors, captures, preview rules, and diagnostics](2026-12-26-computer-use-selectors-captures-diagnostics.md)
+- [Computer Use model-visible screen watch (`cua_watch`)](2026-12-28-computer-use-model-visible-watch.md)
+  — separate model-facing bounded burst that reuses the same helper stream protocol
 - Plugin API 2.11 panel media: `docs/plugin-api/README.md`,
   `docs/plugin-api/client-ui.md`, `docs/plugin-api/manifest.md`

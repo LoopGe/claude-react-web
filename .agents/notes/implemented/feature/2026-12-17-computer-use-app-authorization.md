@@ -153,6 +153,12 @@ the host to computer-use identities and icons. The plugin owns its policy in
 shared plugin storage; the host only renders the generic approval dialog and
 enforces the manifest grants (`storage`, `ui.dialogs`).
 
+The same store later gained a synthetic `screen-capture` identity (name
+`Screen capture (all monitors)`, no executable path or matching attributes)
+for `cua_watch` desktop/monitor bursts: it uses the same session / always-allow
+/ deny / revoke controls and audit ring, has its own screen-specific approval
+copy, and never merges with an application record.
+
 ## Consequences
 
 The model can no longer observe, capture, act on, or launch an application
@@ -175,3 +181,4 @@ and there is no separate audit export beyond that ring.
 - [Windows CUA helper process](../architecture/2026-12-16-windows-cua-helper.md)
 - [Selectors, captures, preview rules, and diagnostics](2026-12-26-computer-use-selectors-captures-diagnostics.md)
 - [Panel-scoped plugin state stream](../architecture/2026-12-26-plugin-panel-state-stream.md)
+- [Computer Use model-visible screen watch (`cua_watch`)](2026-12-28-computer-use-model-visible-watch.md)

@@ -7,10 +7,10 @@
     "en": "Learned project memory: a writable memory store with an index, turn-start recall, background consolidation (dream), per-session controls, and a session side-panel audit list.",
     "zh": "学习型项目记忆：可写的记忆存储与索引、轮次开始时的回忆、后台整合（dream）、会话级设置，以及会话侧栏中的审计列表。"
   },
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "claude-react-web",
   "license": "MIT",
-  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.10.0", "node": ">=20" },
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.12.0", "node": ">=20" },
   "runtime": { "service": "dist/service.mjs", "client": "dist/client.mjs" },
   "activationEvents": ["onStartup"],
   "permissions": ["memory.provider"],
@@ -29,6 +29,7 @@
           "en": "Per-session auto-memory directory and background consolidation.",
           "zh": "本会话的自动记忆目录与后台整合设置。"
         },
+        "location": "panel",
         "properties": [
           {
             "key": "autoMemoryEnabled",

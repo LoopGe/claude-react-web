@@ -176,6 +176,46 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   `onTaskNotification`, `onTaskListChanged`, `onBackgroundTaskSettled`), and
   re-exports the moved helpers for compatibility. `session-manager.ts` imports
   the Stop-hook/process-exit helpers directly from the new module.
+- **Deletion state and orchestration live in `SessionDeletionRegistry` +
+  `SessionDeletionCoordinator`.** `server/session-deletion-registry.ts` is a
+  dependency-free state machine for active delete attempt counts, ordinary /
+  permanent tombstones, explicit adoption, permanent-clear replacement retry
+  and the title-write barrier. `server/session-deletion-coordinator.ts` owns
+  delete orchestration: team-root cascade/member notification, bounded op-lock
+  teardown, provider transcript deletion, strict app-sidecar cleanup,
+  permanent-delete rollback/re-adoption, worktree cleanup and `removed`
+  broadcast. `SessionManager` keeps the `delete`/`clear` public facade and
+  lifecycle hooks; tests use `deletionOf(sm)` / `deletionCoordinatorOf(sm)`.
+  No delete wire or persistence semantics changed.
+- **Spawn/resume Options and session settings live in
+  `SessionSpawnOptions` + `SessionControlService`.** `server/session-spawn-options.ts`
+  owns `base()` option assembly, MCP-selection application
+  (`applySessionMcpServers`/`applyGlobalMcpServers`), `buildResumeOptions`,
+  SDK-only option sanitization and the shared Side Chat/thinking helpers.
+  `server/session-control.ts` owns effective-settings sync, capability/model
+  derived projection, flag-setting persistence, session settings (agent,
+  model, effort, fast mode, thinking, task budget, prefs, permission mode,
+  hooks), plugin session settings/lookups, contribution selection, profile
+  pin/restart and workspace relocation (`setCwd`/`setAdditionalDirectories`).
+  Both take explicit host callbacks or narrow deps and never import
+  `SessionManager` or the pump. `server/working-dir.ts` holds the shared
+  cwd-missing helpers (re-exported by the manager for existing route imports).
+  No wire, persisted-meta or provider control-call semantics changed.
+- **Task persistence, reads/control and background watchers live in
+  `SessionTaskWorkService`.** The service (`server/session-task-work.ts`) owns
+  `TaskResultStore`, `TaskOutputStore` (shared with the native provider through
+  its `taskOutputStore` getter), hydration/revive/fork-copy/delete cleanup and
+  the service's background watcher registry. It exposes the task facade reads
+  and controls (`backgroundTasks`, `stopTask`, `subscribeTaskOutput`,
+  `readTaskOutput`, `readTaskResult`), Stop-hook/process-exit reconciliation,
+  watcher start/cancel/stop/settle hooks and the pure `backgroundSubagentCount`
+  / `backgroundWorkCount` projections. Dependencies enter through
+  `SessionTaskWorkHost` (`getSession`, live/known guards, provider-control
+  wrapper, caps, touch/persist, `broadcastGlobal`/`info` and
+  `schedulePendingRebuilds` routed through the manager method); the service
+  never imports `SessionManager` or the pump loop. `SessionManager` keeps the
+  public task facade, lifecycle ordering, bulk-delete rollback coordination and
+  the provider tasklist read; no wire, sidecar or output-spool format changed.
 - **Embedded-terminal slots and channels live in `SessionTerminalService`.**
   The service (`server/session-terminal.ts`) owns the per-session PTY slot map,
   `TerminalScreenStore`, terminal-channel subscribers and terminal metrics.
@@ -187,6 +227,101 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   versus delete-remove-file contracts, idle-frame-before-channel-end ordering,
   capability/unknown/cwd HTTP errors and bounded subscriber semantics. No
   wire, persistence or `SessionBroadcaster` terminal contract changed.
+- **TeamService is a facade over one `TeamRuntime` and six collaborators.**
+  `server/team-core.ts` owns the shared runtime state and store/concurrency/
+  host-member helpers (`TeamRuntime`: per-root/session locks, epochs, settings
+  cache, retired/teardown fences, actor/member resolution) plus the public
+  `TeamHost` protocol types. `server/team-snapshot-service.ts` owns snapshots,
+  subscriptions, cross-host polling, wait events and stale reminders;
+  `server/team-board-service.ts` owns task board validation, CAS actions and
+  auto-claim; `server/team-delivery-service.ts` owns message/notice delivery,
+  inbox buffering, idle flushes and root-migration inbox re-keying;
+  `server/team-membership-service.ts` owns team lifecycle, roster, spawning,
+  shutdown, disband, migration and member removal; `server/team-permission-service.ts`
+  owns writeScopes enforcement and permission-request collaboration;
+  `server/team-worktree-service.ts` owns worktree status/merge/discard
+  authorization. Collaborators receive `TeamRuntime` plus explicit callback
+  deps (`deliverAndRecord`, `broadcastSnapshot`, `pushTeamEvents`, `runExclusive`,
+  etc.) and never import `SessionManager`, the pump, or `team-service.ts`
+  back. `server/team-service.ts` keeps the existing public API and re-exports
+  the host protocol types; TeamService tests use `teamServiceTestView` from
+  `server/__test-utils__/team.ts`. No wire or TeamStore format changed.
+- **Host-side team bridge lives in `SessionTeamHostAdapter`.** `server/session-team-host.ts`
+  owns TeamService construction, implements the narrow `TeamHost` port
+  (session state/member projection, teammate lifecycle and config/permission
+  application, worktree status/merge/discard host ops, team binding/migration/
+  cleanup), builds the `TeamToolPort`, and carries the stop-suppression state
+  and team-mode/user-write orchestration that used to live in `SessionManager`.
+  The manager supplies explicit host callbacks (`SessionTeamHostDeps`) for
+  session spawn/fork/transcript, metadata persistence/broadcast, op locks,
+  config setters, worktree git operations and deletion; the adapter never
+  imports `SessionManager` or the pump loop. `SessionManager` retains only its
+  public team API facade stubs and lifecycle wiring; tests use
+  `teamServiceOf(sm)` / `teamToolPortOf(sm)` from
+  `server/__test-utils__/session.ts`. No team wire behavior or persistence
+  format changed.
+- **Local shell exec state lives in `SessionExecController`.** `server/session-exec.ts`
+  owns `!`/`!!` execution, the per-live-`Session` `WeakMap<Session, AbortController>`
+  (removed from `SessionMiscState`), synthetic `<bash-*>` message assembly,
+  local-ring vs shared-SDK dispatch through `SessionTurnController`, and
+  unload/abort child-process cancellation. `SessionManager` keeps
+  `execInSession`/`abortExec` public facades; rebuild/quiesce blockers and
+  unload call `exec.isRunning`/`exec.abortFor`. Tests use `execOf(sm)` from
+  `server/__test-utils__/session.ts`; no wire or persistence format changed.
+- **Cut seeds, fork and discard live in `SessionCutService` +
+  `SessionForkDiscardService`.** `server/session-cut.ts` owns reconciled
+  cut-at-anchor seed composition (anchor result-frame identity append, durable
+  span frames, dormant subagent completion backfill), turn-anchor loading/
+  backfill, discard-anchor listing/previews and the shared result-frame
+  helpers. `server/session-fork-discard.ts` owns `fork`/`discard` under the
+  source op lock: readiness gates, provider fork options/MCP/skill/fastMode
+  replay, pre-spawn task sidecar copy, transcript fork seed/start marker,
+  turn-anchor/result-frame/subagent/snapshot sidecar inheritance and truncation,
+  `deleteOriginal` cleanup and worktree removal. Host operations enter through
+  explicit callbacks (`spawnFork`, `unload`, transcript deletion, worktree
+  removal, admission/transcript probes); `SessionManager` keeps the public
+  `fork`/`discard`/`listDiscardAnchors` facades and `teamHost` cut callbacks.
+  `session-cut.test.ts` covers preview/listing/refusal; `createSideChat` is
+  absent on current main. No wire, sidecar, journal or persistence format
+  changed.
+- **Read-side catalog, history/search, import and debug queries live in
+  `SessionCatalogService`.** `server/session-catalog.ts` owns `get`/`list`/
+  `listActivity`, resumable and transcript-import listing/import, history
+  pages/search, subagent transcript reads/resolution, debug summaries/details
+  and tasklist projections plus `mergedSessionHistory`. It takes explicit deps
+  (`providers`, `transcriptImporters`, stores, `defaultProvider`) and host
+  callbacks (`info`, `infoFromMeta`, `broadcastGlobal`, pending counts,
+  diagnostics/tool-server/context-usage reads, op lock, and
+  `readProviderHistoryPage` routed back through the manager wrapper so existing
+  history-page spies observe `getHistoryPage`/resume reads) — no
+  `SessionManager` or pump import. `SessionManager` keeps the public facades and
+  private `info`/`infoFromMeta`; `catalog.readProviderHistoryPage` remains the
+  provider implementation behind that wrapper. No wire, sidecar or persistence
+  format changed.
+- **Lifecycle orchestration lives in `SessionLifecycleCoordinator`.** The
+  coordinator (`server/session-lifecycle.ts`) owns the session-pool lifecycle
+  state machines: incremental resume coalescing (`resumeInFlight`), per-session
+  auto-resume caps (`autoResumeCounts`), `create`/`spawn`, `resume`/`doResume`,
+  same-id `respawnFresh`/`respawnInPlace`, disk adoption and optional native
+  adoption (`adoptDiskSession`/`adoptToNativeIfPossible`), `clear`/`doClear`,
+  `unload`/`shutdown`, deferred publication and discard of unpublished
+  sessions, snapshot capture / active-worktree application / CLI-debug
+  resolution, and pump-exit handling (`autoResume`, `handlePumpExit`,
+  `closePumpExit`, `abandonPumpExit`). It holds no `SessionManager` reference:
+  domain services/stores enter through `SessionLifecycleDeps` and manager-resident
+  helpers enter through the explicit `deps.host` callback seam (`spawn`,
+  `respawnFresh`, `respawnInPlace`, `destroyProviderHandle`,
+  `adoptDiskSession`, `adoptToNativeIfPossible`, `readProviderHistoryPage`,
+  metadata persist/patch/broadcast/info, transcript/rebuild/task/hook helpers,
+  pump and pending-notification hooks). Internal calls to the respawn/destroy/
+  adopt/spawn seams route through `deps.host.*` so manager wrapper spies still
+  observe them. `SessionManager` keeps the public lifecycle facade and
+  synchronous/async wrapper shapes (wrapper delegation preserves the original
+  promise-resolution timing for existing tests) plus `resetAutoResume`,
+  `autoResume`/`resolveCliDebug` test hooks; `resolveConfiguredModel` moved with
+  the lifecycle helpers and is re-exported from `session-manager.ts` for
+  existing imports. No wire, transient persistence, deletion or lifecycle
+  semantics changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -304,6 +439,28 @@ also aligns the property name with the bucket it now lives in.
   moved from the pump suite; `reconcileTasksFromStopHook` /
   `settleTasksOnProcessExit` / `applyTaskToolResults` / `taskNotificationWithOutput`
   retain the pump loop's existing callback ordering at the call sites.
+- `server/session-deletion-registry.ts` / `server/session-deletion-registry.test.ts`:
+  pure deletion state machine (tombstones, attempt counts, adoption,
+  replacement retry, title-write barrier).
+- `server/session-deletion-coordinator.ts` / `server/session-deletion-coordinator.test.ts`:
+  deletion orchestration (team cascade, op-lock teardown, transcript/sidecar
+  cleanup, permanent-delete rollback, worktree cleanup and broadcast).
+- `server/session-spawn-options.ts` / `server/session-spawn-options.test.ts`:
+  `SessionSpawnOptions` owning base/resume option assembly, MCP selection
+  application, app-only key sanitization and Side Chat/thinking helpers.
+- `server/session-control.ts` / `server/session-control.test.ts`:
+  `SessionControlService` owning settings/projections/plugin settings/
+  contribution selection/profile-restart/workspace relocation; focused tests
+  cover model/effort/thinking/permission modes, plugin settings, profile/
+  restart buckets, live-in-place and dormant workspace updates.
+- `server/working-dir.ts`: shared `cwdMissing` / `workingDirMissingMsg`
+  helpers re-exported from `session-manager.ts` for route compatibility.
+- `server/session-task-work.ts` / `server/session-task-work.test.ts`:
+  `SessionTaskWorkService` owning task-result/output stores, hydration/revive/
+  fork/delete persistence, task read/control APIs, watcher orchestration,
+  Stop-hook/process-exit reconciliation and background-work counts; focused
+  tests cover hydration races/native restart, fork copy/removal, control and
+  dormant reads, watcher seed/cancel and count exclusions.
 - `server/session-terminal.ts` / `server/session-terminal.test.ts`:
   `SessionTerminalService` owning PTY slots, persisted screens, terminal
   subscribers and metrics; focused tests cover host resolution/error mapping,
@@ -335,6 +492,37 @@ also aligns the property name with the bucket it now lives in.
   private-session cast shapes.
 - `server/session-services.test.ts`: spawn callback resolution/precedence,
   stored-interaction replay, dialog-kind pairing, handle binding.
+- `server/team-core.ts` plus `server/team-snapshot-service.ts`,
+  `server/team-board-service.ts`, `server/team-delivery-service.ts`,
+  `server/team-membership-service.ts`, `server/team-permission-service.ts`,
+  `server/team-worktree-service.ts`: TeamService collaborators sharing one
+  `TeamRuntime`; `server/team-service.ts` is the public facade. Team tests keep
+  using `server/__test-utils__/team.ts` for private collaborator access.
+- `server/session-team-host.ts`: `SessionTeamHostAdapter` owning TeamService
+  construction, the `TeamHost` implementation, `TeamToolPort` wiring, team
+  spawn/config/worktree/migration host operations and stop-suppression state;
+  `SessionManager` keeps public team facade stubs and passes host callbacks
+  through `SessionTeamHostDeps`.
+- `server/session-exec.ts` / `server/session-exec.test.ts`: `SessionExecController`
+  owning `!`/`!!` shell execution, per-session abort controllers, synthetic
+  bash frames and local/shared dispatch; manager keeps the public facade and
+  delegates rebuild/quiesce checks and unload cancellation.
+- `server/session-cut.ts` / `server/session-cut.test.ts`: `SessionCutService`
+  owning cut-at-anchor seed composition, anchor sidecar backfill and discard
+  anchor previews; `server/session-fork-discard.ts`: `SessionForkDiscardService`
+  owning fork/discard orchestration, sidecar inheritance/cleanup and provider
+  spawn callbacks; manager keeps the public fork/discard/list facades.
+- `server/session-catalog.ts` / `server/session-catalog.test.ts`:
+  `SessionCatalogService` owning read-side list/get/activity, resumable and
+  transcript-import listing/import, history/search, subagent transcript
+  reads, debug snapshots and tasklist projections plus
+  `mergedSessionHistory`.
+- `server/session-lifecycle.ts`: `SessionLifecycleCoordinator` owning
+  create/spawn, resume coalescing/adoption, same-id respawn, clear, unload,
+  shutdown, deferred publication, snapshot/worktree/debug capture and
+  pump-exit/auto-resume; `SessionManager` keeps the public lifecycle facade and
+  supplies host callbacks (`buildPumpDeps` and the pump loop stay on the
+  manager). `resolveConfiguredModel` is re-exported from the manager.
 
 ## Consequences
 
@@ -391,6 +579,44 @@ Given up / known edges:
   loop/orchestration and callback ordering, and must not absorb task-map
   mutation back into the loop. The pump's compatibility re-exports can be
   removed once downstream imports are fully migrated.
+- Task durability, reads/control and background watcher lifecycle belong in
+  `SessionTaskWorkService`; new task features should extend the service with
+  host callbacks rather than growing manager task fields. Tests that need the
+  private service use `taskWorkOf(sm)` from `server/__test-utils__/session.ts`.
+- Spawn/resume Options construction and session setting/control flows belong
+  in `SessionSpawnOptions` / `SessionControlService` with explicit host
+  callbacks; tests that need the private spawn builder use `spawnOptionsOf(sm)`.
+  MCP/Skill forwarding proxies and the provider tasklist read intentionally
+  remain in the manager.
+- Deletion tombstones and title-write barriers belong in
+  `SessionDeletionRegistry`, and delete orchestration belongs in
+  `SessionDeletionCoordinator`; tests use `deletionOf(sm)` /
+  `deletionCoordinatorOf(sm)`. `clear` and team-migration orchestration remain
+  in the manager and call the coordinator for source/replacement deletion.
+- Team coordination logic belongs in the six TeamService collaborators backed
+  by `TeamRuntime`, not in `team-service.ts` or `SessionManager`. Host-side team
+  operations belong in `SessionTeamHostAdapter` with explicit deps callbacks;
+  new cross-collaborator side effects go through explicit deps callbacks; tests
+  needing private collaborator state use `__test-utils__/team.ts` or
+  `teamServiceOf(sm)` / `teamToolPortOf(sm)` from
+  `server/__test-utils__/session.ts`.
+- In-flight `!`/`!!` abort state belongs in `SessionExecController`, not
+  `Session.runtime.misc`; tests simulating an active exec use `execOf(sm)`.
+- Fork/discard orchestration and cut-seed projection belong in
+  `SessionForkDiscardService` / `SessionCutService`; new fork/discard features
+  extend their explicit deps rather than growing `SessionManager`. Sidecar
+  formats and cut semantics stay in `session-cut.ts` as the single source.
+- Read-side catalog/history/search/import/debug/tasklist queries belong in
+  `SessionCatalogService` with explicit deps; routes keep their existing
+  `SessionManager` facade calls (a future `SessionCatalogPort` can narrow them
+  without moving code again).
+- Lifecycle state (`resumeInFlight`, `autoResumeCounts`, deferred publication)
+  and lifecycle orchestration belong in `SessionLifecycleCoordinator`; new
+  lifecycle features extend its explicit deps/host callbacks rather than
+  growing `SessionManager` fields or importing the manager/pump back. The
+  manager's synchronous spawn/respawn wrappers and host callback routing must
+  stay intact so existing facade spies and promise-timing contracts keep
+  working.
 
 ## Testing
 
@@ -403,11 +629,20 @@ Given up / known edges:
 - `server/session-state-boundary.test.ts`: no direct `*.meta.<field> =`
   assignments outside `session-meta.ts`.
 - `server/session-usage-compaction.test.ts`, `server/session-turn.test.ts`,
-  `server/session-task-events.test.ts`, `server/session-terminal.test.ts` and
+  `server/session-task-events.test.ts`, `server/session-task-work.test.ts`,
+  `server/session-deletion-registry.test.ts`,
+  `server/session-deletion-coordinator.test.ts`,
+  `server/session-spawn-options.test.ts`, `server/session-control.test.ts`,
+  `server/session-terminal.test.ts` and
   `server/session-coordinator-boundaries.test.ts`: focused coordinator/service
   tests plus the structural import-direction guard; `session-pump.test.ts`
   retains pump-loop task lifecycle/persist-hook coverage and imports the moved
-  helpers from `session-pump.ts` (the compatibility re-export).
+  helpers from `session-pump.ts` (the compatibility re-export). Lifecycle
+  extraction is covered by the full `server/session-manager.test.ts` suite
+  (create/resume/clear/unload/respawn/adoption/auto-resume/deferred
+  publication/shutdown and wrapper-spy timing cases) plus
+  `server/session-manager-team.test.ts` and the coordinator boundaries guard
+  (`session-lifecycle.ts` must not import the manager or pump).
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the

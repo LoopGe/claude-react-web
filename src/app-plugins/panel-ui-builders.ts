@@ -5,6 +5,7 @@
 // plugin state. The host renderer (`panel-ui.tsx`) interprets the returned
 // plain objects with its own components. Plugins never create or mutate DOM.
 
+import type { PluginSessionSettingValue } from '../../shared/app-plugins/session-settings.js'
 import type { PluginPanelServices } from './panel-registry'
 
 export type PluginPanelTone = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' | 'alt'
@@ -152,6 +153,43 @@ export interface PluginPanelUiKit {
     onInput: (value: string) => void
     focusId?: string
   }): PluginPanelNode
+  settingsGroup(input: {
+    key?: string
+    title: string
+    description?: string
+    children: PluginPanelChild
+  }): PluginPanelNode
+  settingsRow(input: {
+    key?: string
+    title: string
+    hint?: PluginPanelChild
+    stack?: boolean
+    children: PluginPanelChild
+  }): PluginPanelNode
+  switch(input: {
+    key?: string
+    checked: boolean
+    label: string
+    onChange: (next: boolean) => void
+    disabled?: boolean
+    focusId?: string
+  }): PluginPanelNode
+  textField(input: {
+    key?: string
+    value: string
+    label: string
+    placeholder?: string
+    onCommit: (next: string) => void
+    disabled?: boolean
+    focusId?: string
+  }): PluginPanelNode
+  linkButton(input: {
+    key?: string
+    label: string
+    onClick: () => void
+    disabled?: boolean
+    focusId?: string
+  }): PluginPanelNode
   chips(input: {
     key?: string
     ariaLabel: string
@@ -236,6 +274,9 @@ export interface PluginPanelViewContext {
   readonly sessionId: string
   readonly cwd: string | undefined
   readonly services: PluginPanelServices | undefined
+  readonly sessionSettings?: Readonly<Record<string, PluginSessionSettingValue>>
+  readonly explicitSessionSettings?: Readonly<Record<string, PluginSessionSettingValue>>
+  readonly sessionSettingsEditable?: boolean
   invalidate(): void
   close(): void
 }
@@ -294,6 +335,21 @@ export const panelUi: PluginPanelUiKit = {
   },
   searchField(props) {
     return node('searchField', { ...props })
+  },
+  settingsGroup({ children, ...props }) {
+    return node('settingsGroup', props, children)
+  },
+  settingsRow({ children, ...props }) {
+    return node('settingsRow', props, children)
+  },
+  switch(props) {
+    return node('switch', { ...props })
+  },
+  textField(props) {
+    return node('textField', { ...props })
+  },
+  linkButton(props) {
+    return node('linkButton', { ...props })
   },
   chips(props) {
     return node('chips', { ...props })

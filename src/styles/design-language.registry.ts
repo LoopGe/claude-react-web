@@ -35,6 +35,7 @@ export const FLOATING_SURFACES = [
   'monitor-detail-pop',
   'todo-detail-pop',
   'stats-pop',
+  'plan-annotation-popover',
   'quote-selection-toolbar',
   'lightbox-toolbar',
   'tasks-panel',

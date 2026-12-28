@@ -5,9 +5,12 @@ import { pluginPanelRegistry } from './panel-registry'
 import { PluginPanelHost } from './PluginPanelHost'
 import { panelUi } from './panel-ui-builders'
 import type { PluginPanelViewContext, PluginPanelViewDefinition } from './panel-ui-builders'
+import { PluginRegistryContext, type PluginRegistryApi } from './plugin-registry-context'
 import { usePluginTranslateServices } from './usePluginPanelServices'
 import { LocaleContext } from '../i18n/useT'
 import type { LocaleId } from '../../shared/i18n/locales'
+import type { AppPluginClientInfo } from '../../shared/app-plugins/runtime-state.js'
+import type { PluginSessionSettingsMap } from '../../shared/app-plugins/session-settings.js'
 
 afterEach(() => pluginPanelRegistry.unregisterPlugin('demo'))
 
@@ -126,6 +129,90 @@ describe('PluginPanelHost', () => {
 
     unmount()
     expect(counts.dispose).toBe(2)
+  })
+
+  it('derives live session settings for view panels from the registry and session pluginSettings', async () => {
+    let captured: PluginPanelViewContext | undefined
+    let creates = 0
+    const definition: PluginPanelViewDefinition = {
+      create(context) {
+        captured = context
+        creates += 1
+        return {
+          render() {
+            const effective = context.sessionSettings
+            return panelUi.page({
+              label: 'Settings view',
+              children: panelUi.header({
+                title: effective
+                  ? `${String(effective.autoMemoryEnabled)}:${String(context.explicitSessionSettings?.autoMemoryDirectory ?? 'none')}:${context.sessionSettingsEditable ? 'editable' : 'locked'}`
+                  : 'nosettings',
+              }),
+            })
+          },
+        }
+      },
+    }
+    pluginPanelRegistry.registerView('demo', 'settings-view', definition)
+    const plugin = {
+      id: 'demo',
+      enabled: true,
+      compatible: true,
+      contributions: {
+        sessionSettings: [{
+          id: 'demo.memory',
+          title: 'Memory',
+          location: 'panel',
+          properties: [
+            { key: 'autoMemoryEnabled', type: 'boolean', title: 'Auto-memory', default: true },
+            { key: 'autoMemoryDirectory', type: 'string', title: 'Directory' },
+          ],
+        }],
+      },
+    } as unknown as AppPluginClientInfo
+    const registry: PluginRegistryApi = {
+      plugins: [plugin],
+      refresh: async () => {},
+      get: (id) => (id === 'demo' ? plugin : undefined),
+    }
+    const host = (pluginSettings?: PluginSessionSettingsMap, settingsEditable = true) => (
+      <PluginRegistryContext.Provider value={registry}>
+        <PluginPanelHost
+          pluginId="demo"
+          panelId="settings-view"
+          sessionId="s1"
+          pluginSettings={pluginSettings}
+          settingsEditable={settingsEditable}
+          onClose={() => {}}
+        />
+      </PluginRegistryContext.Provider>
+    )
+    const { rerender, unmount } = render(host())
+
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'true:none:editable' })).toBeTruthy())
+    expect(captured?.sessionSettings).toEqual({ autoMemoryEnabled: true })
+    expect(captured?.explicitSessionSettings).toEqual({})
+
+    rerender(host({ demo: { autoMemoryDirectory: '/custom' } }, false))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'true:/custom:locked' })).toBeTruthy())
+    expect(captured?.sessionSettings).toEqual({ autoMemoryEnabled: true, autoMemoryDirectory: '/custom' })
+    expect(captured?.sessionSettingsEditable).toBe(false)
+    expect(creates).toBe(1)
+
+    unmount()
+
+    const disabledRegistry: PluginRegistryApi = {
+      plugins: [{ ...plugin, enabled: false }],
+      refresh: async () => {},
+      get: (id) => (id === 'demo' ? { ...plugin, enabled: false } : undefined),
+    }
+    render(
+      <PluginRegistryContext.Provider value={disabledRegistry}>
+        <PluginPanelHost pluginId="demo" panelId="settings-view" sessionId="s1" onClose={() => {}} />
+      </PluginRegistryContext.Provider>,
+    )
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'nosettings' })).toBeTruthy())
+    expect(captured?.sessionSettings).toBeUndefined()
   })
 
   it('exposes the active locale through the shared panel services', () => {

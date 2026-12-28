@@ -7,6 +7,7 @@ import {
   type CuaHelperCallOptions,
   type CuaHelperClientOptions,
   type CuaHelperHelloResult,
+  type CuaHelperInputExtras,
 } from './helper-client.js'
 import {
   appIdentityFromPath,
@@ -14,6 +15,7 @@ import {
   type AppIdentity,
 } from './app-identity.js'
 import {
+  SCREEN_CAPTURE_IDENTITY,
   AppPermissionService,
   type AccessLease,
   type AccessPurpose,
@@ -28,6 +30,7 @@ import type {
   MonitorInfo,
   PanelDisplayState,
   PanelMediaFrame,
+  PanelOverlayView,
   PanelPreview,
   PanelStatus,
   PanelStreamState,
@@ -107,6 +110,8 @@ export interface RawObserve {
   /** Monitor the window was on at observation time; additive helper field. */
   monitor?: MonitorInfo
   elements: RawElement[]
+  /** show_diff result from helper 0.7.0 (additive; absent on old helpers). */
+  diff?: unknown
 }
 
 export interface WindowsResult {
@@ -151,6 +156,7 @@ export interface ObserveArgs {
   query?: unknown
   fields?: unknown
   detail?: unknown
+  showDiff?: boolean
 }
 
 export interface ScreenshotArgs {
@@ -171,6 +177,8 @@ export interface ClickArgs {
   button?: MouseButton
   count?: number
   modifiers?: ModifierName[]
+  holdMs?: number
+  relative?: boolean
 }
 
 export interface DragArgs {
@@ -184,6 +192,7 @@ export interface DragArgs {
   toCaptureId?: string
   button?: MouseButton
   durationMs?: number
+  relative?: boolean
 }
 
 export interface ScrollArgs {
@@ -193,12 +202,144 @@ export interface ScrollArgs {
   atX?: number
   atY?: number
   atCaptureId?: string
+  relative?: boolean
+}
+
+export interface MoveArgs {
+  elementId?: string
+  x?: number
+  y?: number
+  captureId?: string
+  relative?: boolean
+}
+
+export interface ToggleMouseArgs {
+  button: MouseButton
+  state: 'down' | 'up'
+}
+
+export interface KeyEventArgs {
+  key: string
+  state: 'down' | 'up'
+}
+
+export interface ListActionsArgs {
+  elementId: string
+}
+
+export interface PerformActionArgs {
+  elementId: string
+  action: string
+  argument?: Record<string, unknown>
+}
+
+export interface SelectTextArgs {
+  elementId: string
+  text: string
+  prefix?: string
+  suffix?: string
+  selectionType?: 'text' | 'cursor_before' | 'cursor_after'
 }
 
 export interface LaunchArgs {
   path: string
   args?: string[]
   cwd?: string
+}
+
+/** One overlay annotation item in capture pixel coordinates (same space as
+ *  click x/y on the referenced screenshot). */
+export type AnnotateItem =
+  | { kind: 'rect'; x: number; y: number; width: number; height: number; color?: string; strokeWidth?: number; fill?: boolean }
+  | { kind: 'ellipse'; x: number; y: number; width: number; height: number; color?: string; strokeWidth?: number; fill?: boolean }
+  | { kind: 'line'; x1: number; y1: number; x2: number; y2: number; color?: string; strokeWidth?: number }
+  | { kind: 'arrow'; x1: number; y1: number; x2: number; y2: number; color?: string; strokeWidth?: number }
+  | { kind: 'text'; x: number; y: number; text: string; color?: string; fontSize?: number }
+
+export interface AnnotateArgs {
+  items: AnnotateItem[]
+  ttlMs?: number
+  captureId?: string
+}
+
+export interface AnnotateResult {
+  ids: string[]
+  expiresAt: number
+}
+
+export type WatchTarget = 'window' | 'desktop' | 'monitor'
+
+export interface WatchArgs {
+  target?: unknown
+  windowId?: unknown
+  monitorId?: unknown
+  fps?: unknown
+  durationMs?: unknown
+  maxFrames?: unknown
+  maxSide?: unknown
+}
+
+/** One sampled frame of a `cua_watch` burst (base64 image data). */
+export interface WatchFrame {
+  index: number
+  /** Milliseconds since the watch started when the frame was received. */
+  tMs: number
+  width: number
+  height: number
+  capturedAt: number
+  mimeType: string
+  data: string
+  /** Identical consecutive samples skipped before this frame. */
+  skipped: number
+}
+
+export type WatchStopReason = 'max_frames' | 'duration' | 'stream_stopped' | 'sample_limit'
+
+export interface WatchResult {
+  target: WatchTarget
+  windowId?: string
+  monitorId?: string
+  fps: number
+  durationMs: number
+  frames: WatchFrame[]
+  /** Total identical consecutive samples skipped across the burst. */
+  skipped: number
+  reason: WatchStopReason
+}
+
+/** Timing/limit options shared by both watch paths. */
+interface WatchBurstOptions {
+  fps: number
+  durationMs: number
+  maxFrames: number
+  maxSide: number
+}
+
+/** Collects burst samples, collapsing identical consecutive image data. */
+class WatchFrameCollector {
+  readonly frames: WatchFrame[] = []
+  skipped = 0
+  private pendingSkipped = 0
+  private lastData: string | null = null
+
+  add(frame: Omit<WatchFrame, 'index' | 'skipped'>): void {
+    if (frame.data === this.lastData) {
+      this.pendingSkipped += 1
+      this.skipped += 1
+      return
+    }
+    this.frames.push({ index: this.frames.length, ...frame, skipped: this.pendingSkipped })
+    this.pendingSkipped = 0
+    this.lastData = frame.data
+  }
+}
+
+/** Best-effort post-action frame attached when `actionFrame` is enabled. */
+export interface ActionFrame {
+  data: string
+  mimeType: string
+  width: number
+  height: number
 }
 
 export interface ComputerUseServiceOptions {
@@ -212,6 +353,10 @@ export interface ComputerUseServiceOptions {
   storage?: PermissionStorage
   now?: () => number
   log?: { debug(message: string): void; warn?(message: string): void }
+  /** Ask the helper to flash a pointer pulse / window border after inputs. */
+  overlayFeedback?: boolean
+  /** Attach one post-action frame to input tool results (default false). */
+  actionFrame?: boolean
   publishPanelState?: (sessionId: string, state: PanelStreamState) => void
   /** Binary panel-media sink; absent on hosts without panel media. Returns
    *  true when the frame reached an active panel viewer. */
@@ -252,6 +397,13 @@ interface WatchRuleInternal {
   timer?: ReturnType<typeof setInterval>
   expiryTimer?: ReturnType<typeof setTimeout>
   running?: boolean
+  /** Start time of the in-flight run; a tick that finds `running` past
+   *  `RULE_RUN_TIMEOUT_MS` treats the run as stalled and disowns it. */
+  runStartedAt: number
+  /** Monotonic id of the current run; the next run bumps it, disowning the
+   *  previous run so its late result can neither write rule state nor clear a
+   *  newer run. */
+  runToken: number
 }
 
 /** Observation-derived state that display changes invalidate while keeping the target. */
@@ -307,6 +459,10 @@ interface SessionState extends ObservationState {
   ime: ImeState | null
   /** Panel-initiated live screen stream (one per session, independent of app grants). */
   stream: SessionStreamInternal | null
+  /** Screen annotations this session created: overlay element id -> expiry. */
+  overlay: Map<string, number> | null
+  /** Keys/buttons this session currently holds down (helper `held` names). */
+  heldInputs: string[]
 }
 
 const MAX_SESSIONS = 100
@@ -319,6 +475,14 @@ const PANEL_STATE_DEBOUNCE_MS = 150
 const RULE_MIN_INTERVAL_MS = 250
 const RULE_MAX_INTERVAL_MS = 60_000
 const RULE_MAX_TTL_MS = 60 * 60_000
+/** A tick that finds the previous run still in flight after this long treats
+ *  it as stalled: the stall is reported as `RULE_TIMEOUT` and a fresh run
+ *  starts instead of the rule going silent for the rest of its TTL. A
+ *  panel-created rule matches one window (`limit: 1`), so a normal run is one
+ *  listWindows + one screenshot, each bounded by its helper timeout (10 s,
+ *  plus the 1 s cancel grace); a broader selector can legitimately take
+ *  longer and is simply retried on the next tick. */
+export const RULE_RUN_TIMEOUT_MS = 25_000
 export const STREAM_IDLE_STOP_MS = 10_000
 export const STREAM_MAX_TTL_MS = 30 * 60_000
 export const STREAM_PULL_MIN_MS = 100
@@ -328,6 +492,24 @@ const STREAM_MAX_FPS = 8
 const STREAM_MAX_SIDE = 480
 const STREAM_QUALITY = 60
 const STREAM_MAX_FRAME_BYTES = 131_072
+export const WATCH_DEFAULT_FPS = 2
+const WATCH_MIN_FPS = 1
+const WATCH_MAX_FPS = 4
+export const WATCH_DEFAULT_DURATION_MS = 1500
+const WATCH_MIN_DURATION_MS = 500
+const WATCH_MAX_DURATION_MS = 5000
+export const WATCH_DEFAULT_MAX_FRAMES = 4
+const WATCH_MAX_FRAMES = 8
+const WATCH_DEFAULT_MAX_SIDE = 480
+const WATCH_MAX_SIDE_MIN = 160
+const WATCH_MAX_SIDE_MAX = 960
+/** Extra wait for the first stream frame (WGC startup) beyond durationMs. */
+const WATCH_FIRST_FRAME_GRACE_MS = 1500
+/** Window watch samples are real screenshots and each creates a helper capture
+ *  record (the helper keeps the latest 32 globally); cap the samples so a long
+ *  static burst cannot churn the helper capture store. */
+const WATCH_MAX_WINDOW_SAMPLES = 12
+const ACTION_FRAME_MAX_SIDE = 480
 const STREAM_RESTART_ERROR_CODES: ReadonlySet<string> = new Set([
   'HELPER_EXITED',
   'HELPER_DISPOSED',
@@ -420,7 +602,50 @@ function requireInteger(value: number, field: string): number {
   return value
 }
 
+function watchInteger(value: unknown, field: string, min: number, max: number, fallback: number): number {
+  return optionalIntegerInRange(value, field, min, max) ?? fallback
+}
+
+function abortError(signal: AbortSignal): Error {
+  const reason = signal.reason
+  if (reason instanceof Error) return reason
+  return new CuaHelperError('CANCELLED', 'Request cancelled')
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortError(signal))
+  if (ms <= 0) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(abortError(signal))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 const MOUSE_BUTTONS: ReadonlySet<string> = new Set(['left', 'right', 'middle'])
+/** Named UIA pattern actions accepted by cua_perform_action (helper
+ *  PatternActions table); validated here before any approval prompt. */
+export const PATTERN_ACTIONS: ReadonlySet<string> = new Set([
+  'Invoke.Invoke',
+  'Toggle.Toggle',
+  'SelectionItem.Select',
+  'SelectionItem.AddToSelection',
+  'SelectionItem.RemoveFromSelection',
+  'ExpandCollapse.Expand',
+  'ExpandCollapse.Collapse',
+  'ScrollItem.ScrollIntoView',
+  'Value.SetValue',
+  'RangeValue.SetValue',
+  'Scroll.SetScrollPercent',
+  'Scroll.Scroll',
+])
 const CHORD_MODIFIERS: ReadonlySet<string> = new Set(['ctrl', 'control', 'shift', 'alt', 'win', 'windows', 'meta'])
 const CHORD_NAMED_KEYS: ReadonlySet<string> = new Set([
   'enter', 'return', 'tab', 'escape', 'esc', 'space', 'backspace', 'back', 'delete', 'del',
@@ -476,11 +701,128 @@ function isKnownChordKey(token: string): boolean {
   return /^f([1-9]|1\d|2[0-4])$/.test(token)
 }
 
+const OVERLAY_KINDS: ReadonlySet<string> = new Set(['rect', 'ellipse', 'arrow', 'line', 'text'])
+const OVERLAY_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+const ANNOTATE_MAX_ITEMS = 16
+const ANNOTATE_DEFAULT_TTL_MS = 10_000
+const ANNOTATE_MIN_TTL_MS = 200
+const ANNOTATE_MAX_TTL_MS = 60_000
+const ANNOTATE_MAX_TEXT = 200
+const ANNOTATE_MAX_DIMENSION = 20_000
+const ANNOTATE_MAX_PIXELS = 16_000_000
+
+function finiteNumber(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new CuaHelperError('INVALID_ARGUMENT', `${field} must be a finite number`)
+  }
+  return value
+}
+
+function optionalIntegerInRange(value: unknown, field: string, min: number, max: number): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+    throw new CuaHelperError('INVALID_ARGUMENT', `${field} must be an integer between ${min} and ${max}`)
+  }
+  return value
+}
+
+function optionalOverlayColor(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !OVERLAY_COLOR_RE.test(value)) {
+    throw new CuaHelperError('INVALID_ARGUMENT', `${field} must be a #rrggbb color`)
+  }
+  return value
+}
+
+function normalizeAnnotateItems(raw: unknown): AnnotateItem[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new CuaHelperError('INVALID_ARGUMENT', 'items must be a non-empty array of annotations')
+  }
+  if (raw.length > ANNOTATE_MAX_ITEMS) {
+    throw new CuaHelperError('INVALID_ARGUMENT', `at most ${ANNOTATE_MAX_ITEMS} annotation items are allowed per call`)
+  }
+  return raw.map((entry, index): AnnotateItem => {
+    const prefix = `items[${index}]`
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix} must be an object`)
+    }
+    const item = entry as Record<string, unknown>
+    const kind = item.kind
+    if (typeof kind !== 'string' || !OVERLAY_KINDS.has(kind)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.kind must be one of: rect, ellipse, arrow, line, text`)
+    }
+    const color = optionalOverlayColor(item.color, `${prefix}.color`)
+    if (kind === 'rect' || kind === 'ellipse') {
+      const width = finiteNumber(item.width, `${prefix}.width`)
+      const height = finiteNumber(item.height, `${prefix}.height`)
+      if (width <= 0 || height <= 0 || width > ANNOTATE_MAX_DIMENSION || height > ANNOTATE_MAX_DIMENSION) {
+        throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.width and height must be between 1 and ${ANNOTATE_MAX_DIMENSION}`)
+      }
+      if (width * height > ANNOTATE_MAX_PIXELS) {
+        throw new CuaHelperError('INVALID_ARGUMENT', `${prefix} covers too many pixels (max ${ANNOTATE_MAX_PIXELS})`)
+      }
+      const strokeWidth = optionalIntegerInRange(item.strokeWidth, `${prefix}.strokeWidth`, 1, 16)
+      if (item.fill !== undefined && typeof item.fill !== 'boolean') {
+        throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.fill must be a boolean`)
+      }
+      return {
+        kind: kind === 'rect' ? 'rect' : 'ellipse',
+        x: finiteNumber(item.x, `${prefix}.x`),
+        y: finiteNumber(item.y, `${prefix}.y`),
+        width,
+        height,
+        ...(color ? { color } : {}),
+        ...(strokeWidth !== undefined ? { strokeWidth } : {}),
+        ...(typeof item.fill === 'boolean' ? { fill: item.fill } : {}),
+      }
+    }
+    if (kind === 'line' || kind === 'arrow') {
+      const x1 = finiteNumber(item.x1, `${prefix}.x1`)
+      const y1 = finiteNumber(item.y1, `${prefix}.y1`)
+      const x2 = finiteNumber(item.x2, `${prefix}.x2`)
+      const y2 = finiteNumber(item.y2, `${prefix}.y2`)
+      if (x1 === x2 && y1 === y2) {
+        throw new CuaHelperError('INVALID_ARGUMENT', `${prefix} line endpoints must differ`)
+      }
+      const strokeWidth = optionalIntegerInRange(item.strokeWidth, `${prefix}.strokeWidth`, 1, 16)
+      return {
+        kind: kind === 'line' ? 'line' : 'arrow',
+        x1,
+        y1,
+        x2,
+        y2,
+        ...(color ? { color } : {}),
+        ...(strokeWidth !== undefined ? { strokeWidth } : {}),
+      }
+    }
+    if (typeof item.text !== 'string' || item.text.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.text must be a non-empty string`)
+    }
+    if (item.text.length > ANNOTATE_MAX_TEXT) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.text must be at most ${ANNOTATE_MAX_TEXT} characters`)
+    }
+    if (/[\r\n]/.test(item.text)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', `${prefix}.text must be a single line`)
+    }
+    const fontSize = optionalIntegerInRange(item.fontSize, `${prefix}.fontSize`, 10, 48)
+    return {
+      kind: 'text',
+      x: finiteNumber(item.x, `${prefix}.x`),
+      y: finiteNumber(item.y, `${prefix}.y`),
+      text: item.text,
+      ...(color ? { color } : {}),
+      ...(fontSize !== undefined ? { fontSize } : {}),
+    }
+  })
+}
+
 export class ComputerUseService {
   private readonly client: HelperClient | null
   private readonly problem: string | null
   private readonly exists: (path: string) => boolean
   private readonly isDirectory: (path: string) => boolean
+  private readonly overlayFeedback: boolean
+  private readonly actionFrameEnabled: boolean
   private readonly permissions: AppPermissionService
   private readonly sessions = new Map<string, SessionState>()
   private readonly windowApps = new Map<string, AppIdentity | null>()
@@ -492,6 +834,7 @@ export class ComputerUseService {
   private readonly publishPanelState?: (sessionId: string, state: PanelStreamState) => void
   private readonly publishPanelMedia?: (sessionId: string, frame: PanelMediaFrame) => boolean
   private readonly panelTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly overlayExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly panelDirty = new Set<string>()
   private readonly lastErrors = new Map<CapabilityDiagnostic['id'], { code: string; message: string; at: number }>()
   private ruleSeq = 0
@@ -500,6 +843,8 @@ export class ComputerUseService {
     const platform = options.platform ?? process.platform
     const exists = options.exists ?? existsSync
     this.now = options.now ?? (() => Date.now())
+    this.overlayFeedback = options.overlayFeedback !== false
+    this.actionFrameEnabled = options.actionFrame === true
     this.publishPanelState = options.publishPanelState
     this.publishPanelMedia = options.publishPanelMedia
     this.exists = exists
@@ -520,6 +865,7 @@ export class ComputerUseService {
         if (state.app?.id !== event.appId) continue
         if (event.sessionId !== undefined && event.sessionId !== sessionId) continue
         this.stopAllRules(state, 'revoked')
+        this.releaseHeldInputs(sessionId)
         this.resetTarget(state)
         this.schedulePanelState(sessionId)
       }
@@ -563,7 +909,12 @@ export class ComputerUseService {
     }
     for (const timer of this.panelTimers.values()) clearTimeout(timer)
     this.panelTimers.clear()
+    for (const timer of this.overlayExpiryTimers.values()) clearTimeout(timer)
+    this.overlayExpiryTimers.clear()
     this.panelDirty.clear()
+    for (const sessionId of this.sessions.keys()) {
+      this.releaseHeldInputs(sessionId)
+    }
     for (const state of this.sessions.values()) this.stopAllRules(state, 'disposed', true)
     this.sessions.clear()
     this.windowApps.clear()
@@ -604,6 +955,10 @@ export class ComputerUseService {
       if (selector) params.query = selector
       if (projection.fields) params.fields = projection.fields
       if (projection.detail) params.detail = projection.detail
+      if (args.showDiff === true) {
+        params.showDiff = true
+        if (state.snapshotId) params.baselineSnapshotId = state.snapshotId
+      }
       const result = await this.dispatchForState<RawObserve>(
         state,
         call.sessionId,
@@ -653,6 +1008,319 @@ export class ComputerUseService {
     }
     this.schedulePanelState(call.sessionId)
     return result
+  }
+
+  /** Sample a bounded burst of frames for the model (`cua_watch`). Window
+   *  targets reuse the per-application grant; desktop/monitor targets need the
+   *  synthetic screen-capture grant. All arguments are validated before any
+   *  approval prompt, and nothing here touches the panel stream, the active
+   *  target, or the capture LRU. */
+  async watch(call: CuaCall, args: WatchArgs = {}): Promise<WatchResult> {
+    const targetValue = args.target === undefined ? 'window' : args.target
+    if (targetValue !== 'window' && targetValue !== 'desktop' && targetValue !== 'monitor') {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'target must be "window", "desktop", or "monitor"')
+    }
+    const target: WatchTarget = targetValue
+    let windowId: string | undefined
+    let monitorId: string | undefined
+    if (target === 'window') {
+      if (args.monitorId !== undefined) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'monitorId is only valid when target is "monitor"')
+      }
+      if (args.windowId !== undefined) {
+        if (typeof args.windowId !== 'string' || args.windowId.trim().length === 0) {
+          throw new CuaHelperError('INVALID_ARGUMENT', 'windowId must be a non-empty string')
+        }
+        windowId = args.windowId.trim()
+      }
+    } else if (target === 'monitor') {
+      if (args.windowId !== undefined) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'windowId is only valid when target is "window"')
+      }
+      if (typeof args.monitorId !== 'string' || args.monitorId.trim().length === 0) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'monitorId is required when target is "monitor"')
+      }
+      monitorId = args.monitorId.trim()
+    } else {
+      if (args.windowId !== undefined) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'windowId is only valid when target is "window"')
+      }
+      if (args.monitorId !== undefined) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'monitorId is only valid when target is "monitor"')
+      }
+    }
+    const fps = watchInteger(args.fps, 'fps', WATCH_MIN_FPS, WATCH_MAX_FPS, WATCH_DEFAULT_FPS)
+    const durationMs = watchInteger(
+      args.durationMs,
+      'durationMs',
+      WATCH_MIN_DURATION_MS,
+      WATCH_MAX_DURATION_MS,
+      WATCH_DEFAULT_DURATION_MS,
+    )
+    const maxFrames = watchInteger(args.maxFrames, 'maxFrames', 1, WATCH_MAX_FRAMES, WATCH_DEFAULT_MAX_FRAMES)
+    const maxSide = watchInteger(
+      args.maxSide,
+      'maxSide',
+      WATCH_MAX_SIDE_MIN,
+      WATCH_MAX_SIDE_MAX,
+      WATCH_DEFAULT_MAX_SIDE,
+    )
+    const burst: WatchBurstOptions = { fps, durationMs, maxFrames, maxSide }
+    if (target === 'window') {
+      return this.watchWindow(call, { windowId, ...burst })
+    }
+    return this.watchScreen(call, { target, monitorId, ...burst })
+  }
+
+  private async watchWindow(
+    call: CuaCall,
+    options: WatchBurstOptions & { windowId?: string },
+  ): Promise<WatchResult> {
+    this.requireClient()
+    const state = this.state(call.sessionId)
+    const windowId = options.windowId ?? this.requireActiveWindow(state)
+    const app = state.windowId === windowId && state.app
+      ? state.app
+      : await this.resolveWindowIdentity(windowId, call.signal)
+    const lease = await this.authorizeWindowApp(call, windowId, app, 'operate', state)
+    const started = this.now()
+    const deadline = started + options.durationMs
+    const interval = Math.max(1, Math.round(1000 / options.fps))
+    const collector = new WatchFrameCollector()
+    let nextAt = started
+    let samples = 0
+    while (collector.frames.length < options.maxFrames && samples < WATCH_MAX_WINDOW_SAMPLES) {
+      const now = this.now()
+      if (collector.frames.length > 0 && now >= deadline) break
+      if (now < nextAt) {
+        await delay(Math.min(nextAt, deadline) - now, call.signal)
+        if (collector.frames.length > 0 && this.now() >= deadline) break
+      }
+      const shot = await this.dispatchForState<RawScreenshot>(
+        state,
+        call.sessionId,
+        lease,
+        call.signal,
+        'screenshot',
+        { windowId, maxSide: options.maxSide },
+        { retryOnExit: true },
+      )
+      samples += 1
+      const t = this.now()
+      collector.add({
+        tMs: Math.max(0, t - started),
+        width: shot.pixelWidth,
+        height: shot.pixelHeight,
+        capturedAt: shot.capturedAt,
+        mimeType: shot.mimeType,
+        data: shot.data,
+      })
+      nextAt = t + interval
+    }
+    const reason: WatchStopReason = collector.frames.length >= options.maxFrames
+      ? 'max_frames'
+      : samples >= WATCH_MAX_WINDOW_SAMPLES ? 'sample_limit' : 'duration'
+    if (collector.frames.length === 0) {
+      throw new CuaHelperError(
+        'NO_FRAMES',
+        `No window frames were captured within ${options.durationMs} ms; retry with a longer duration_ms.`,
+      )
+    }
+    return {
+      target: 'window',
+      windowId,
+      fps: options.fps,
+      durationMs: options.durationMs,
+      frames: collector.frames,
+      skipped: collector.skipped,
+      reason,
+    }
+  }
+
+  private async watchScreen(
+    call: CuaCall,
+    options: WatchBurstOptions & { target: 'desktop' | 'monitor'; monitorId?: string },
+  ): Promise<WatchResult> {
+    const client = this.requireClient()
+    if (client.info === null) {
+      // Watch may be the first helper call of the session; start the helper
+      // (hello) so the stream capability check reads real capabilities.
+      await client.call('ping', {}, { signal: call.signal })
+    }
+    if (client.info?.capabilities.stream?.supported !== true) {
+      throw new CuaHelperError(
+        'STREAM_UNSUPPORTED',
+        'Screen capture streaming is not supported by this helper; update the helper.',
+      )
+    }
+    if (options.target === 'monitor' && options.monitorId) {
+      // Validate against the reported monitors before asking for screen access.
+      const displays = client.info.environment?.displays
+      if (
+        Array.isArray(displays)
+        && displays.length > 0
+        && !displays.some((display) => display.id === options.monitorId)
+      ) {
+        throw new CuaHelperError(
+          'INVALID_ARGUMENT',
+          `monitorId must be one of the reported monitor ids: ${displays.map((display) => display.id).join(', ')}`,
+        )
+      }
+    }
+    const lease = await this.authorizeApp(call, SCREEN_CAPTURE_IDENTITY, 'screen')
+    const params: Record<string, unknown> = {
+      target: options.target,
+      fps: options.fps,
+      maxSide: options.maxSide,
+      quality: STREAM_QUALITY,
+      maxFrameBytes: STREAM_MAX_FRAME_BYTES,
+    }
+    if (options.monitorId) params.monitorId = options.monitorId
+    return this.permissions.runLease(lease, call.signal, async (leaseSignal) => {
+      let streamId: string | null = null
+      try {
+        const started = this.now()
+        const startResult = await client.call<RawStreamStartResult>('streamStart', params, { signal: leaseSignal })
+        if (
+          !startResult
+          || typeof startResult !== 'object'
+          || typeof startResult.streamId !== 'string'
+          || startResult.streamId.length === 0
+        ) {
+          throw new CuaHelperError('PROTOCOL_ERROR', 'Helper streamStart did not return a stream id.')
+        }
+        streamId = startResult.streamId
+        const nominalWidth = typeof startResult.width === 'number' && Number.isFinite(startResult.width)
+          ? Math.trunc(startResult.width)
+          : 0
+        const nominalHeight = typeof startResult.height === 'number' && Number.isFinite(startResult.height)
+          ? Math.trunc(startResult.height)
+          : 0
+        const resultMonitorId = typeof startResult.monitorId === 'string' && startResult.monitorId.length > 0
+          ? startResult.monitorId
+          : options.monitorId
+        const deadline = started + options.durationMs
+        const firstDeadline = deadline + WATCH_FIRST_FRAME_GRACE_MS
+        const pollInterval = Math.max(50, Math.round(500 / options.fps))
+        const collector = new WatchFrameCollector()
+        let seq = 0
+        let nextPollAt = started
+        let reason: WatchStopReason = 'duration'
+        while (collector.frames.length < options.maxFrames) {
+          const endAt = collector.frames.length === 0 ? firstDeadline : deadline
+          const now = this.now()
+          if (now >= endAt) break
+          if (now < nextPollAt) {
+            await delay(Math.min(nextPollAt, endAt) - now, leaseSignal)
+            if (this.now() >= (collector.frames.length === 0 ? firstDeadline : deadline)) break
+          }
+          const result = await client.call<RawStreamFrameResult>(
+            'streamFrame',
+            { streamId, sinceSeq: seq },
+            { signal: leaseSignal },
+          )
+          const rawState = typeof result?.state === 'string' ? result.state : undefined
+          const resultError = parseStreamError(result?.error)
+          if (typeof result?.seq === 'number' && Number.isFinite(result.seq)) {
+            seq = Math.max(seq, Math.trunc(result.seq))
+          }
+          if (rawState === 'error' || resultError !== null) {
+            throw new CuaHelperError(
+              resultError?.code ?? 'STREAM_ERROR',
+              resultError?.message ?? 'Screen capture stream failed.',
+            )
+          }
+          if (rawState === 'stopped' || (result?.active === false && rawState !== 'starting' && rawState !== 'active')) {
+            // The helper reports desktop lock and monitor changes as a stopped
+            // stream with a reason (no error object); surface them as errors.
+            const stopReason = typeof result?.reason === 'string' ? result.reason : ''
+            if (stopReason === 'desktop_locked') {
+              throw new CuaHelperError('NO_INTERACTIVE_DESKTOP', 'The desktop is locked or not interactive.')
+            }
+            if (stopReason === 'monitor_changed') {
+              throw new CuaHelperError(
+                'DISPLAY_CHANGED',
+                'The display layout changed while watching; take a new screenshot.',
+              )
+            }
+            reason = 'stream_stopped'
+            break
+          }
+          const data = typeof result?.data === 'string' && result.data.length > 0 ? result.data : null
+          if (data !== null) {
+            const t = this.now()
+            collector.add({
+              tMs: Math.max(0, t - started),
+              width: typeof result?.width === 'number' && Number.isFinite(result.width)
+                ? Math.trunc(result.width)
+                : nominalWidth,
+              height: typeof result?.height === 'number' && Number.isFinite(result.height)
+                ? Math.trunc(result.height)
+                : nominalHeight,
+              capturedAt: typeof result?.capturedAt === 'number' && Number.isFinite(result.capturedAt)
+                ? result.capturedAt
+                : t,
+              mimeType: typeof result?.mimeType === 'string' && result.mimeType.length > 0
+                ? result.mimeType
+                : 'image/jpeg',
+              data,
+            })
+          }
+          nextPollAt = this.now() + pollInterval
+        }
+        if (collector.frames.length >= options.maxFrames) reason = 'max_frames'
+        if (collector.frames.length === 0) {
+          throw new CuaHelperError(
+            'NO_FRAMES',
+            `No screen frames were captured within ${options.durationMs} ms; retry with a longer duration_ms.`,
+          )
+        }
+        return {
+          target: options.target,
+          ...(resultMonitorId ? { monitorId: resultMonitorId } : {}),
+          fps: options.fps,
+          durationMs: options.durationMs,
+          frames: collector.frames,
+          skipped: collector.skipped,
+          reason,
+        }
+      } finally {
+        // Stop even when the lease was aborted (revocation / cancellation):
+        // no signal, short helper timeout, best effort.
+        if (streamId) await client.call('streamStop', { streamId }).catch(() => undefined)
+      }
+    })
+  }
+
+  /** One post-action frame for input tool results when `actionFrame` is on.
+   *  Best effort: returns null on any failure and never changes the target,
+   *  the capture LRU, the preview, or panel state (direct helper screenshot,
+   *  no preview bytes). */
+  async actionFrame(call: CuaCall): Promise<ActionFrame | null> {
+    if (!this.actionFrameEnabled) return null
+    try {
+      const state = this.state(call.sessionId)
+      if (!state.windowId || !state.app) return null
+      const windowId = state.windowId
+      const lease = await this.authorizeWindowApp(call, windowId, state.app, 'operate', state)
+      const shot = await this.dispatchForState<RawScreenshot>(
+        state,
+        call.sessionId,
+        lease,
+        call.signal,
+        'screenshot',
+        { windowId, maxSide: ACTION_FRAME_MAX_SIDE },
+        { retryOnExit: true },
+      )
+      return {
+        data: shot.data,
+        mimeType: shot.mimeType,
+        width: shot.pixelWidth,
+        height: shot.pixelHeight,
+      }
+    } catch {
+      return null
+    }
   }
 
   async activate(call: CuaCall, windowId?: string): Promise<Record<string, unknown>> {
@@ -706,7 +1374,15 @@ export class ComputerUseService {
     this.requireClient()
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
-    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId)
+    if (args.holdMs !== undefined) {
+      requireInteger(args.holdMs, 'holdMs')
+      if (args.holdMs < 0 || args.holdMs > 5000) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'holdMs must be between 0 and 5000')
+      }
+    }
+    if (args.relative === true) await this.ensureInputExtras(call, 'relative')
+    if (args.holdMs !== undefined && args.holdMs > 0) await this.ensureInputExtras(call, 'holdMs')
+    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId, args.relative === true)
     if (!target) throw new CuaHelperError('INVALID_ARGUMENT', 'Provide element_id or x and y for the click point.')
     validateMouseButton(args.button)
     validateModifiers(args.modifiers)
@@ -716,20 +1392,48 @@ export class ComputerUseService {
         throw new CuaHelperError('INVALID_ARGUMENT', 'count must be between 1 and 3')
       }
     }
-    const params: Record<string, unknown> = { windowId, target }
+    const params: Record<string, unknown> = { windowId, target, owner: call.sessionId }
     if (args.button !== undefined) params.button = args.button
     if (args.count !== undefined) params.count = args.count
     if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers
+    if (args.holdMs !== undefined) params.holdMs = args.holdMs
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'click', params)
+    const holdBudget = 5_000 + (args.holdMs ?? 0) * (args.count ?? 1) + 2_000
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'click',
+      params,
+      { timeoutMs: holdBudget },
+    )
+    this.trackHeld(state, result)
+    return result
   }
 
   async drag(call: CuaCall, args: DragArgs): Promise<Record<string, unknown>> {
     this.requireClient()
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
-    const from = this.targetFrom(state, args.fromElementId, args.fromX, args.fromY, args.fromCaptureId)
-    const to = this.targetFrom(state, args.toElementId, args.toX, args.toY, args.toCaptureId)
+    if (args.relative === true) await this.ensureInputExtras(call, 'relative')
+    const from = this.targetFrom(
+      state,
+      args.fromElementId,
+      args.fromX,
+      args.fromY,
+      args.fromCaptureId,
+      args.relative === true,
+    )
+    const to = this.targetFrom(
+      state,
+      args.toElementId,
+      args.toX,
+      args.toY,
+      args.toCaptureId,
+      args.relative === true,
+    )
     if (!from || !to) {
       throw new CuaHelperError(
         'INVALID_ARGUMENT',
@@ -738,11 +1442,21 @@ export class ComputerUseService {
     }
     validateMouseButton(args.button)
     if (args.durationMs !== undefined) requireInteger(args.durationMs, 'durationMs')
-    const params: Record<string, unknown> = { windowId, from, to }
+    const params: Record<string, unknown> = { windowId, from, to, owner: call.sessionId }
     if (args.button !== undefined) params.button = args.button
     if (args.durationMs !== undefined) params.durationMs = args.durationMs
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'drag', params)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'drag',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
   }
 
   async scroll(call: CuaCall, args: ScrollArgs): Promise<Record<string, unknown>> {
@@ -752,7 +1466,8 @@ export class ComputerUseService {
     const hasAt = args.atElementId !== undefined || args.atX !== undefined || args.atY !== undefined
     let at: Record<string, unknown> | undefined
     if (hasAt) {
-      at = this.targetFrom(state, args.atElementId, args.atX, args.atY, args.atCaptureId)
+      if (args.relative === true) await this.ensureInputExtras(call, 'relative')
+      at = this.targetFrom(state, args.atElementId, args.atX, args.atY, args.atCaptureId, args.relative === true)
       if (!at) throw new CuaHelperError('INVALID_ARGUMENT', 'Provide at_element_id or at_x and at_y for the scroll point.')
     }
     if (args.dx !== undefined) requireInteger(args.dx, 'dx')
@@ -765,12 +1480,22 @@ export class ComputerUseService {
     if (dx === 0 && dy === 0) {
       throw new CuaHelperError('INVALID_ARGUMENT', 'dx or dy must be non-zero')
     }
-    const params: Record<string, unknown> = { windowId }
+    const params: Record<string, unknown> = { windowId, owner: call.sessionId }
     if (args.dx !== undefined) params.dx = args.dx
     if (args.dy !== undefined) params.dy = args.dy
     if (at) params.at = at
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'scroll', params)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'scroll',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
   }
 
   async typeText(call: CuaCall, text: string): Promise<Record<string, unknown>> {
@@ -784,15 +1509,18 @@ export class ComputerUseService {
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
     const lease = await this.authorizeActive(call, app, state)
+    const params: Record<string, unknown> = { windowId, text, owner: call.sessionId }
+    if (this.overlayFeedbackEnabled()) params.feedback = true
     const result = await this.dispatchForState<Record<string, unknown>>(
       state,
       call.sessionId,
       lease,
       call.signal,
       'typeText',
-      { windowId, text },
+      params,
     )
     this.updateImeState(state, result)
+    this.trackHeld(state, result)
     return result
   }
 
@@ -802,14 +1530,443 @@ export class ComputerUseService {
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(
+    const params: Record<string, unknown> = { windowId, chord, owner: call.sessionId }
+    if (this.overlayFeedbackEnabled()) params.feedback = true
+    const result = await this.dispatchForState<Record<string, unknown>>(
       state,
       call.sessionId,
       lease,
       call.signal,
       'pressKey',
-      { windowId, chord },
+      params,
     )
+    this.trackHeld(state, result)
+    return result
+  }
+
+  async move(call: CuaCall, args: MoveArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    if (args.relative === true) await this.ensureInputExtras(call, 'relative')
+    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId, args.relative === true)
+    if (!target) throw new CuaHelperError('INVALID_ARGUMENT', 'Provide element_id or x and y for the move point.')
+    await this.ensureInputExtras(call, 'mouseMove')
+    const params: Record<string, unknown> = { windowId, target, owner: call.sessionId }
+    if (this.overlayFeedbackEnabled()) params.feedback = true
+    const lease = await this.authorizeActive(call, app, state)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'mouseMove',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
+  }
+
+  async toggleMouse(call: CuaCall, args: ToggleMouseArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    validateMouseButton(args.button)
+    if (args.state !== 'down' && args.state !== 'up') {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'state must be "down" or "up"')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureInputExtras(call, 'toggleMouse')
+    const params: Record<string, unknown> = {
+      windowId,
+      button: args.button,
+      state: args.state,
+      owner: call.sessionId,
+    }
+    if (args.state === 'down' && this.overlayFeedbackEnabled()) params.feedback = true
+    const lease = await this.authorizeActive(call, app, state)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'toggleMouse',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
+  }
+
+  async keyEvent(call: CuaCall, args: KeyEventArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (typeof args.key !== 'string' || args.key.trim().length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'key must be a non-empty key name')
+    }
+    if (args.state !== 'down' && args.state !== 'up') {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'state must be "down" or "up"')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureInputExtras(call, 'keyEvent')
+    const params: Record<string, unknown> = {
+      windowId,
+      key: args.key.trim(),
+      state: args.state,
+      owner: call.sessionId,
+    }
+    if (args.state === 'down' && this.overlayFeedbackEnabled()) params.feedback = true
+    const lease = await this.authorizeActive(call, app, state)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'sendKeyEvent',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
+  }
+
+  async show(call: CuaCall, windowId?: string): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (windowId !== undefined && (typeof windowId !== 'string' || windowId.trim().length === 0)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'windowId must be a non-empty string')
+    }
+    const state = this.state(call.sessionId)
+    const target = windowId !== undefined ? windowId.trim() : this.requireActiveWindow(state)
+    await this.ensureInputExtras(call, 'show')
+    const app = state.windowId === target && state.app
+      ? state.app
+      : await this.resolveWindowIdentity(target, call.signal)
+    const lease = await this.authorizeWindowApp(call, target, app, 'operate', state)
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'showWindow',
+      { windowId: target },
+    )
+  }
+
+  async listActions(call: CuaCall, args: ListActionsArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (typeof args.elementId !== 'string' || args.elementId.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'element_id is required')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureUiaActions(call)
+    const snapshotId = this.requireSnapshot(state)
+    const lease = await this.authorizeActive(call, app, state)
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'listActions',
+      { windowId, snapshotId, elementId: args.elementId },
+    )
+  }
+
+  async performAction(call: CuaCall, args: PerformActionArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (typeof args.elementId !== 'string' || args.elementId.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'element_id is required')
+    }
+    if (typeof args.action !== 'string' || args.action.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'action is required')
+    }
+    if (!PATTERN_ACTIONS.has(args.action)) {
+      throw new CuaHelperError(
+        'INVALID_ARGUMENT',
+        `Unknown action "${args.action}"; call cua_list_actions for the supported action names`,
+      )
+    }
+    if (
+      args.argument !== undefined
+      && (args.argument === null || typeof args.argument !== 'object' || Array.isArray(args.argument))
+    ) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'argument must be an object')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureUiaActions(call)
+    const snapshotId = this.requireSnapshot(state)
+    const params: Record<string, unknown> = {
+      windowId,
+      snapshotId,
+      elementId: args.elementId,
+      action: args.action,
+    }
+    if (args.argument !== undefined) params.argument = args.argument
+    const lease = await this.authorizeActive(call, app, state)
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'performAction',
+      params,
+    )
+  }
+
+  async selectText(call: CuaCall, args: SelectTextArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (typeof args.elementId !== 'string' || args.elementId.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'element_id is required')
+    }
+    if (typeof args.text !== 'string' || args.text.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'text must not be empty')
+    }
+    if (args.text.length > 2000) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'text exceeds 2000 characters')
+    }
+    if (args.prefix !== undefined && (typeof args.prefix !== 'string' || args.prefix.length > 500)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'prefix must be a string of at most 500 characters')
+    }
+    if (args.suffix !== undefined && (typeof args.suffix !== 'string' || args.suffix.length > 500)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'suffix must be a string of at most 500 characters')
+    }
+    if (
+      args.selectionType !== undefined
+      && args.selectionType !== 'text'
+      && args.selectionType !== 'cursor_before'
+      && args.selectionType !== 'cursor_after'
+    ) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'selection_type must be text, cursor_before or cursor_after')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureUiaActions(call)
+    const snapshotId = this.requireSnapshot(state)
+    const params: Record<string, unknown> = {
+      windowId,
+      snapshotId,
+      elementId: args.elementId,
+      text: args.text,
+    }
+    if (args.prefix !== undefined) params.prefix = args.prefix
+    if (args.suffix !== undefined) params.suffix = args.suffix
+    if (args.selectionType !== undefined) params.selectionType = args.selectionType
+    const lease = await this.authorizeActive(call, app, state)
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'selectText',
+      params,
+    )
+  }
+
+  heldInputs(sessionId: string): string[] {
+    return this.sessions.get(sessionId)?.heldInputs.slice() ?? []
+  }
+
+  /** Release keys/buttons this session still holds (revocation, eviction, dispose). */
+  releaseHeldInputs(sessionId: string): void {
+    const state = this.sessions.get(sessionId)
+    if (state) state.heldInputs = []
+    const client = this.client
+    if (!client) return
+    void client.call('releaseHeld', { owner: sessionId }).catch(() => undefined)
+  }
+
+  private trackHeld(state: SessionState, result: unknown): void {
+    if (!result || typeof result !== 'object') return
+    const held = (result as { held?: unknown }).held
+    if (!Array.isArray(held)) return
+    state.heldInputs = held.filter((item): item is string => typeof item === 'string')
+  }
+
+  private async ensureInputExtras(
+    call: CuaCall,
+    feature: keyof CuaHelperInputExtras,
+  ): Promise<void> {
+    const client = this.requireClient()
+    if (client.info === null) {
+      await client.call('ping', {}, { signal: call.signal })
+    }
+    if (client.info?.capabilities.inputExtras?.[feature] !== true) {
+      throw new CuaHelperError('UNSUPPORTED', `This helper does not support ${feature}; update the helper`)
+    }
+  }
+
+  private async ensureUiaActions(call: CuaCall): Promise<void> {
+    const client = this.requireClient()
+    if (client.info === null) {
+      await client.call('ping', {}, { signal: call.signal })
+    }
+    if (client.info?.capabilities.uiaExtras?.actions !== true) {
+      throw new CuaHelperError('UNSUPPORTED', 'This helper does not support UIA actions; update the helper')
+    }
+  }
+
+  overlaySupported(): boolean {
+    return this.client?.info?.capabilities.overlay?.supported === true
+  }
+
+  private overlayFeedbackEnabled(): boolean {
+    return this.overlayFeedback && this.overlaySupported()
+  }
+
+  /** Draw transient annotations over the screen. Coordinates are in the
+   *  referenced capture's pixel space (same convention as click x/y). */
+  async annotate(call: CuaCall, args: AnnotateArgs): Promise<AnnotateResult> {
+    const client = this.requireClient()
+    if (!this.overlaySupported()) {
+      throw new CuaHelperError('OVERLAY_UNSUPPORTED', 'The helper does not support screen overlays; update the helper')
+    }
+    const items = normalizeAnnotateItems(args.items)
+    let ttlMs = ANNOTATE_DEFAULT_TTL_MS
+    if (args.ttlMs !== undefined) {
+      ttlMs = requireInteger(args.ttlMs, 'ttlMs')
+      if (ttlMs < ANNOTATE_MIN_TTL_MS || ttlMs > ANNOTATE_MAX_TTL_MS) {
+        throw new CuaHelperError('INVALID_ARGUMENT', `ttlMs must be between ${ANNOTATE_MIN_TTL_MS} and ${ANNOTATE_MAX_TTL_MS}`)
+      }
+    }
+    const state = this.state(call.sessionId)
+    this.pruneCaptures(state)
+    const captureId = typeof args.captureId === 'string' && args.captureId.length > 0 ? args.captureId : state.captureId
+    if (!captureId) {
+      throw new CuaHelperError('OBSERVATION_REQUIRED', 'Call cua_screenshot for the active window before cua_annotate.')
+    }
+    const capture = state.captures.get(captureId)
+    if (!capture || capture.windowId !== state.windowId) {
+      throw new CuaHelperError('STALE_SNAPSHOT', 'The capture is unknown, expired, or belongs to another window; take a new screenshot.')
+    }
+    const bounds = capture.bounds
+    if (!bounds) {
+      throw new CuaHelperError('STALE_SNAPSHOT', 'The capture has no screen bounds; take a new screenshot.')
+    }
+    const scale = capture.scale > 0 ? capture.scale : 1
+    const maxLocalX = Math.max(0, capture.windowWidth - 1)
+    const maxLocalY = Math.max(0, capture.windowHeight - 1)
+    const toScreenX = (value: number): number => bounds.x + Math.min(maxLocalX, Math.max(0, Math.floor(value / scale)))
+    const toScreenY = (value: number): number => bounds.y + Math.min(maxLocalY, Math.max(0, Math.floor(value / scale)))
+    const toSize = (value: number): number => Math.max(1, Math.round(value / scale))
+    const elements = items.map((item) => {
+      if (item.kind === 'rect' || item.kind === 'ellipse') {
+        return {
+          kind: item.kind,
+          x: toScreenX(item.x),
+          y: toScreenY(item.y),
+          width: toSize(item.width),
+          height: toSize(item.height),
+          ...(item.color ? { color: item.color } : {}),
+          ...(item.strokeWidth !== undefined ? { strokeWidth: item.strokeWidth } : {}),
+          ...(item.fill !== undefined ? { fill: item.fill } : {}),
+        }
+      }
+      if (item.kind === 'line' || item.kind === 'arrow') {
+        return {
+          kind: item.kind,
+          x1: toScreenX(item.x1),
+          y1: toScreenY(item.y1),
+          x2: toScreenX(item.x2),
+          y2: toScreenY(item.y2),
+          ...(item.color ? { color: item.color } : {}),
+          ...(item.strokeWidth !== undefined ? { strokeWidth: item.strokeWidth } : {}),
+        }
+      }
+      return {
+        kind: 'text',
+        x: toScreenX(item.x),
+        y: toScreenY(item.y),
+        text: item.text,
+        ...(item.color ? { color: item.color } : {}),
+        ...(item.fontSize !== undefined ? { fontSize: item.fontSize } : {}),
+      }
+    })
+    const result = await client.call<{ ids?: unknown; expiresAt?: unknown }>(
+      'overlayShow',
+      { elements, ttlMs },
+      { signal: call.signal },
+    )
+    if (!Array.isArray(result?.ids) || typeof result?.expiresAt !== 'number' || !Number.isFinite(result.expiresAt)) {
+      throw new CuaHelperError('PROTOCOL_ERROR', 'Helper overlayShow response is missing ids or expiresAt')
+    }
+    const ids = result.ids.filter((id): id is string => typeof id === 'string')
+    const expiresAt = result.expiresAt
+    const now = this.now()
+    const tracked = state.overlay ?? new Map<string, number>()
+    for (const [id, expiry] of tracked) {
+      if (expiry <= now) tracked.delete(id)
+    }
+    for (const id of ids) tracked.set(id, expiresAt)
+    state.overlay = tracked
+    this.scheduleOverlayExpiry(call.sessionId, state)
+    this.schedulePanelState(call.sessionId)
+    return { ids, expiresAt }
+  }
+
+  /** Clear this session's annotations (all tracked ids when `ids` is omitted
+   *  or empty; ids not owned by this session are ignored). */
+  async clearOverlay(sessionId: string, ids?: unknown): Promise<number> {
+    const state = this.state(sessionId)
+    const tracked = state.overlay
+    if (!tracked || tracked.size === 0) return 0
+    let wanted: string[]
+    if (ids === undefined) {
+      wanted = Array.from(tracked.keys())
+    } else {
+      if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || id.length === 0)) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'ids must be an array of overlay element ids')
+      }
+      wanted = ids.length === 0 ? Array.from(tracked.keys()) : (ids as string[]).filter((id) => tracked.has(id))
+      if (wanted.length === 0) return 0
+    }
+    const client = this.client
+    if (!client || !this.overlaySupported()) {
+      state.overlay = null
+      this.clearOverlayExpiry(sessionId)
+      return 0
+    }
+    const result = await client.call<{ cleared?: unknown }>('overlayClear', { ids: wanted })
+    if (typeof result?.cleared !== 'number' || !Number.isFinite(result.cleared)) {
+      throw new CuaHelperError('PROTOCOL_ERROR', 'Helper overlayClear response is missing cleared')
+    }
+    for (const id of wanted) tracked.delete(id)
+    if (tracked.size === 0) state.overlay = null
+    this.scheduleOverlayExpiry(sessionId, state)
+    this.schedulePanelState(sessionId)
+    return result.cleared
+  }
+
+  private overlayView(state: SessionState): PanelOverlayView {
+    const supported = this.overlaySupported()
+    const now = this.now()
+    const count = state.overlay ? Array.from(state.overlay.values()).filter((expiry) => expiry > now).length : 0
+    return { supported, active: supported && count > 0, count }
+  }
+
+  private clearOverlayExpiry(sessionId: string): void {
+    const timer = this.overlayExpiryTimers.get(sessionId)
+    if (timer) clearTimeout(timer)
+    this.overlayExpiryTimers.delete(sessionId)
+  }
+
+  // Republishes panel state when the earliest tracked annotation expires so
+  // the Clear annotations button hides without waiting for the next poll.
+  private scheduleOverlayExpiry(sessionId: string, state: SessionState): void {
+    this.clearOverlayExpiry(sessionId)
+    if (!state.overlay || state.overlay.size === 0) return
+    const now = this.now()
+    let earliest = Infinity
+    for (const expiry of state.overlay.values()) {
+      if (expiry > now && expiry < earliest) earliest = expiry
+    }
+    if (!Number.isFinite(earliest)) return
+    const timer = setTimeout(() => {
+      this.overlayExpiryTimers.delete(sessionId)
+      const current = this.sessions.get(sessionId)
+      if (!current) return
+      this.schedulePanelState(sessionId)
+      this.scheduleOverlayExpiry(sessionId, current)
+    }, Math.max(0, earliest - now) + 5)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    this.overlayExpiryTimers.set(sessionId, timer)
   }
 
   async invoke(call: CuaCall, elementId: string): Promise<Record<string, unknown>> {
@@ -987,6 +2144,16 @@ export class ComputerUseService {
     diagnostics.push(entry('preview', info ? 'ready' : 'unknown', undefined, streamCapability?.supported
       ? `Thumbnails + live screen stream (WGC, up to ${streamCapability.maxFps} fps)`
       : 'Thumbnails via screenshot preview'))
+    const overlayCapability = info?.capabilities.overlay
+    if (!info) {
+      diagnostics.push(entry('overlay', 'unknown'))
+    } else if (!overlayCapability || !overlayCapability.supported) {
+      diagnostics.push(entry('overlay', 'unavailable', 'OVERLAY_UNSUPPORTED', 'Screen overlays are not supported by this helper'))
+    } else if (!overlayCapability.captureExcluded) {
+      diagnostics.push(entry('overlay', 'ready', undefined, `Annotations + agent feedback (up to ${overlayCapability.maxElements} elements; capture exclusion unavailable)`))
+    } else {
+      diagnostics.push(entry('overlay', 'ready', undefined, `Annotations + agent feedback (up to ${overlayCapability.maxElements} elements, excluded from captures)`))
+    }
     diagnostics.push(entry('clipboard', 'unavailable', 'NOT_IMPLEMENTED', 'Clipboard access is not implemented'))
     void sessionId
     return diagnostics
@@ -1016,6 +2183,7 @@ export class ComputerUseService {
             ...(info.capabilities.dpiAwareness ? { dpiAwareness: info.capabilities.dpiAwareness } : {}),
             ...(info.capabilities.inputModes ? { inputModes: info.capabilities.inputModes } : {}),
             ...(info.capabilities.stream ? { stream: info.capabilities.stream } : {}),
+            ...(info.capabilities.overlay ? { overlay: info.capabilities.overlay } : {}),
           }
         : null,
       appId: state.app?.id ?? null,
@@ -1033,6 +2201,8 @@ export class ComputerUseService {
       windowDisplay: state.windowDisplay,
       ime: state.ime,
       stream: state.stream ? screenStreamView(state.stream) : null,
+      overlay: this.overlayView(state),
+      heldInputs: state.heldInputs.slice(),
     }
   }
 
@@ -1090,6 +2260,8 @@ export class ComputerUseService {
       createdAt: now,
       expiresAt: now + ttl,
       state: 'active',
+      runStartedAt: 0,
+      runToken: 0,
     }
     rule.timer = setInterval(() => void this.runRule(sessionId, id), interval)
     ;(rule.timer as unknown as { unref?: () => void }).unref?.()
@@ -1502,39 +2674,57 @@ export class ComputerUseService {
   private async runRule(sessionId: string, ruleId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     const rule = state?.rules.get(ruleId)
-    if (!state || !rule || rule.state !== 'active' || rule.running) return
+    if (!state || !rule || rule.state !== 'active') return
+    if (rule.running) {
+      if (this.now() - rule.runStartedAt < RULE_RUN_TIMEOUT_MS) return
+      // The previous run outlived the deadline. Surface the stall now (the
+      // retry below then clears it on success); the new run token disowns the
+      // stalled run, so its late result is ignored.
+      rule.lastError = 'RULE_TIMEOUT'
+      rule.running = false
+      this.schedulePanelState(sessionId)
+    }
     if (this.now() >= rule.expiresAt) {
       this.stopRule(rule, 'expired')
       this.schedulePanelState(sessionId)
       return
     }
     rule.running = true
+    rule.runStartedAt = this.now()
+    const token = rule.runToken + 1
+    rule.runToken = token
+    const signal = new AbortController().signal
+    // A run owns the rule only while it is the current token, the rule is
+    // still active in this session's map, and it has not been disowned.
+    const ownsRun = (): boolean =>
+      rule.runToken === token
+      && rule.state === 'active'
+      && this.sessions.get(sessionId)?.rules.get(ruleId) === rule
     try {
       if (!this.client) return
-      const controller = new AbortController()
-      const listed = await this.listWindows(controller.signal)
-      const afterList = this.sessions.get(sessionId)?.rules.get(ruleId)
-      if (!afterList || afterList.state !== 'active') return
+      const listed = await this.listWindows(signal)
+      if (!ownsRun()) return
       if (this.now() >= rule.expiresAt) {
-        this.stopRule(afterList, 'expired')
+        this.stopRule(rule, 'expired')
         return
       }
       const matched = applySelector(listed.windows as unknown as Array<Record<string, unknown>>, rule.selector) as unknown as RawWindow[]
       const call: CuaCall = {
         sessionId,
-        signal: controller.signal,
+        signal,
         approve: async () => ({ outcome: 'unavailable', reason: 'Preview rules require an existing app authorization.' }),
       }
       for (const window of matched.slice(0, 5)) {
         if (window.minimized) continue
-        const beforeCapture = this.sessions.get(sessionId)?.rules.get(ruleId)
-        if (!beforeCapture || beforeCapture.state !== 'active' || this.now() >= beforeCapture.expiresAt) return
+        if (!ownsRun() || this.now() >= rule.expiresAt) return
         try {
           await this.screenshot(call, { windowId: window.windowId, background: true })
+          if (!ownsRun()) return
           rule.lastCaptureAt = this.now()
           rule.lastError = undefined
           break
         } catch (error) {
+          if (!ownsRun()) return
           if (isAccessLost(error)) {
             this.stopRule(rule, 'stopped', 'revoked')
             break
@@ -1542,12 +2732,14 @@ export class ComputerUseService {
           rule.lastError = error instanceof CuaHelperError ? error.code : 'ERROR'
         }
       }
-      if (this.now() >= rule.expiresAt) this.stopRule(rule, 'expired')
+      if (ownsRun() && this.now() >= rule.expiresAt) this.stopRule(rule, 'expired')
     } catch (error) {
-      rule.lastError = error instanceof CuaHelperError ? error.code : 'ERROR'
-      if (isAccessLost(error)) this.stopRule(rule, 'stopped', 'revoked')
+      if (ownsRun()) {
+        rule.lastError = error instanceof CuaHelperError ? error.code : 'ERROR'
+        if (isAccessLost(error)) this.stopRule(rule, 'stopped', 'revoked')
+      }
     } finally {
-      rule.running = false
+      if (rule.runToken === token) rule.running = false
       this.schedulePanelState(sessionId)
     }
   }
@@ -1608,6 +2800,8 @@ export class ComputerUseService {
           if (evicted) {
             this.stopAllRules(evicted, 'evicted', true)
             this.stopStreamOnEvict(evicted)
+            this.clearOverlayOnEvict(oldest, evicted)
+            this.releaseHeldInputs(oldest)
           }
           this.sessions.delete(oldest)
         }
@@ -1626,6 +2820,8 @@ export class ComputerUseService {
         ime: null,
         windowDisplay: null,
         stream: null,
+        overlay: null,
+        heldInputs: [],
       }
       this.sessions.set(sessionId, state)
       return state
@@ -1735,11 +2931,24 @@ export class ComputerUseService {
       for (const [sessionId, state] of this.sessions) {
         this.stopAllRules(state, 'helper_restarted')
         this.stopStreamForRestart(state)
+        // A restarted helper has no overlay windows left; drop stale ids.
+        state.overlay = null
+        this.clearOverlayExpiry(sessionId)
         this.resetTarget(state)
         this.schedulePanelState(sessionId)
       }
       this.lastErrors.clear()
     }
+  }
+
+  private clearOverlayOnEvict(sessionId: string, state: SessionState): void {
+    const overlay = state.overlay
+    state.overlay = null
+    this.clearOverlayExpiry(sessionId)
+    if (!overlay || overlay.size === 0) return
+    const client = this.client
+    if (!client || !this.overlaySupported()) return
+    void client.call('overlayClear', { ids: Array.from(overlay.keys()) }).catch(() => undefined)
   }
 
   private async resolveWindowIdentity(windowId: string, signal: AbortSignal): Promise<AppIdentity> {
@@ -1814,13 +3023,14 @@ export class ComputerUseService {
     signal: AbortSignal,
     method: string,
     params: Record<string, unknown>,
-    options: { retryOnExit?: boolean } = {},
+    options: { retryOnExit?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     const client = this.requireClient()
     return this.permissions.runLease(lease, signal, (leaseSignal) =>
       client.call<T>(method, params, {
         signal: leaseSignal,
         ...(options.retryOnExit ? { retryOnExit: true } : {}),
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       }),
     )
   }
@@ -1836,7 +3046,7 @@ export class ComputerUseService {
     signal: AbortSignal,
     method: string,
     params: Record<string, unknown>,
-    options: { retryOnExit?: boolean } = {},
+    options: { retryOnExit?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     try {
       return await this.callHelper<T>(lease, signal, method, params, options)
@@ -1925,11 +3135,15 @@ export class ComputerUseService {
     x: number | undefined,
     y: number | undefined,
     captureId?: string,
+    relative = false,
   ): Record<string, unknown> | undefined {
     const hasElement = typeof elementId === 'string' && elementId.length > 0
     const hasX = typeof x === 'number'
     const hasY = typeof y === 'number'
     const hasCapture = typeof captureId === 'string' && captureId.length > 0
+    if (hasElement && relative) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'relative is only valid for point targets, not element_id.')
+    }
     if (hasElement && (hasX || hasY || hasCapture)) {
       throw new CuaHelperError('INVALID_ARGUMENT', 'Use either element_id or x/y, not both.')
     }
@@ -1938,7 +3152,11 @@ export class ComputerUseService {
     }
     if (hasX || hasY || hasCapture) {
       if (!hasX || !hasY) throw new CuaHelperError('INVALID_ARGUMENT', 'Both x and y are required for a point target.')
-      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      if (relative) {
+        if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 999 || y > 999) {
+          throw new CuaHelperError('INVALID_ARGUMENT', 'relative x and y must be integers from 0 to 999.')
+        }
+      } else if (!Number.isFinite(x) || !Number.isFinite(y)) {
         throw new CuaHelperError('INVALID_ARGUMENT', 'x and y must be finite numbers.')
       }
       this.pruneCaptures(state)
@@ -1956,7 +3174,7 @@ export class ComputerUseService {
           'The capture is unknown, expired, or belongs to another window; take a new screenshot.',
         )
       }
-      return { captureId: capture.id, x, y }
+      return { captureId: capture.id, x, y, ...(relative ? { relative: true } : {}) }
     }
     return undefined
   }
@@ -2025,6 +3243,7 @@ function capabilityForError(error: unknown): CapabilityDiagnostic['id'] | null {
   // Expected runtime state changes, not capability failures.
   if (code === 'DISPLAY_CHANGED' || code === 'OWNED_MODAL_OPEN' || code === 'WINDOW_CHANGED') return null
   if (code.startsWith('STREAM_')) return 'preview'
+  if (code.startsWith('OVERLAY_')) return 'overlay'
   if (code.startsWith('HELPER_') || code === 'UNSUPPORTED' || code === 'PROTOCOL_ERROR' || code === 'PROTOCOL_MISMATCH') return 'helper'
   if (code === 'NO_INTERACTIVE_DESKTOP') return 'desktop'
   if (code.startsWith('SCREENSHOT_') || code === 'WINDOW_MINIMIZED') return 'capture'

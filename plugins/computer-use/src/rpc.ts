@@ -51,6 +51,9 @@ export function createComputerUseRpc(service: ComputerUseService): PluginCommand
       case 'streamStop':
         data = { ok: true, stream: await service.stopStream(rpc.sessionId, 'user') }
         break
+      case 'clearOverlay':
+        data = { ok: true, cleared: await service.clearOverlay(rpc.sessionId, params.ids) }
+        break
       case 'revokeSession':
         data = {
           ok: true,

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, promises as fs } from 'node:fs'
 import { join, parse, resolve } from 'node:path'
 import { rmRf } from './__test-utils__/index.js'
+import { teamServiceTestView } from './__test-utils__/team.js'
 import { HttpError } from './errors.js'
 import { TeamStore } from './team-store.js'
 import {
@@ -318,7 +319,7 @@ async function waitFor(cond: () => boolean | Promise<boolean>, timeoutMs = 2_000
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 function waiterCount(svc: TeamService, rootId: string): number {
-  const states = (svc as unknown as { waitStates: Map<string, { waiters: Set<unknown> }> }).waitStates
+  const states = teamServiceTestView(svc).waitStates
   return states.get(rootId)?.waiters.size ?? 0
 }
 
@@ -480,15 +481,15 @@ describe('TeamService', () => {
       await service.pollOnce()
       expect(spy).toHaveBeenCalledTimes(1)
       expect(spy).toHaveBeenCalledWith(ROOT)
-      expect((service as unknown as { pollTimer: unknown }).pollTimer).not.toBeNull()
+      expect(teamServiceTestView(service).pollTimer).not.toBeNull()
 
       sub.unsubscribe()
-      expect((service as unknown as { pollTimer: unknown }).pollTimer).toBeNull()
+      expect(teamServiceTestView(service).pollTimer).toBeNull()
 
       const sub2 = await service.subscribe(ROOT)
-      expect((service as unknown as { pollTimer: unknown }).pollTimer).not.toBeNull()
+      expect(teamServiceTestView(service).pollTimer).not.toBeNull()
       service.dispose()
-      expect((service as unknown as { pollTimer: unknown }).pollTimer).toBeNull()
+      expect(teamServiceTestView(service).pollTimer).toBeNull()
       const reader = sub2.iterable[Symbol.asyncIterator]()
       await expect(reader.next()).resolves.toMatchObject({ done: true })
       spy.mockClear()
@@ -2292,7 +2293,7 @@ describe('TeamService', () => {
 
     it('does not resurrect a buffered delivery after the root is removed mid-append', async () => {
       host.sessions.get(WORKER)!.turnInFlight = true
-      const internals = service as unknown as { dropPendingForRoot: (rootId: string, reason: string) => void }
+      const internals = teamServiceTestView(service)
       const originalMutate = store.mutate.bind(store)
       let bumped = false
       vi.spyOn(store, 'mutate').mockImplementation(async (rootId, mutator) => {
@@ -3619,7 +3620,7 @@ describe('TeamService', () => {
 
       // Feature off: scan skips and the root leaves staleRoots.
       await stale.updateSettings(LEAD, { staleReminders: false })
-      const states = stale as unknown as { staleRoots: Set<string> }
+      const states = teamServiceTestView(stale)
       expect(states.staleRoots.has(ROOT)).toBe(false)
       await stale.scanStale(ROOT)
       expect(await boardNotices(stale)).toHaveLength(0)
@@ -3656,7 +3657,7 @@ describe('TeamService', () => {
 
     it('scans automatically on a timer while staleReminders is on and stops when disabled or removed', async () => {
       const ticker = new TeamService({ store, host, staleAfterMs: 15, staleScanMs: 15 })
-      const states = ticker as unknown as { staleTimer: unknown; staleRoots: Set<string> }
+      const states = teamServiceTestView(ticker)
       try {
         await ticker.updateSettings(LEAD, { staleReminders: true })
         expect(states.staleRoots.has(ROOT)).toBe(true)
@@ -3700,7 +3701,7 @@ describe('TeamService', () => {
       await stale.createTask(LEAD, { subject: 'migrated stale' })
       await sleep(90)
       await stale.transferTeamRoot(ROOT, NEW_ROOT)
-      const states = stale as unknown as { staleRoots: Set<string> }
+      const states = teamServiceTestView(stale)
       expect(states.staleRoots.has(NEW_ROOT)).toBe(true)
       expect(states.staleRoots.has(ROOT)).toBe(false)
 

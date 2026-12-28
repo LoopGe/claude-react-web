@@ -46,8 +46,9 @@ subagent runner — and calls the registered provider for a live native session.
   the `memory.provider` permission. `priority` is optional (default 1000,
   lower wins).
 - `sessionSettings` declares per-session settings sections (localized
-  `title` / `description` / `placeholder`, typed `default`, `enum` values).
-  Property keys are plugin-local and unique within their section.
+  `title` / `description` / `placeholder`, typed `default`, `enum` values,
+  optional `location`: `settings` default or `panel`). Property keys are
+  plugin-local and unique within their section.
 - `configuration` properties keep the existing plugin-configuration shape
   (qualified keys); `ctx.config.get()` returns them.
 
@@ -146,10 +147,17 @@ interface PluginMemoryProviderHandler {
 
 ## Session settings
 
-- A plugin's `sessionSettings` sections render in Session Settings (General)
-  from the plugin's resolved contributions (enabled + compatible plugins only);
-  properties render as boolean switches, text inputs, or enum selects with
-  localized title/description/placeholder and a reset-to-default link.
+- A plugin's `sessionSettings` sections default to rendering in Session
+  Settings (General) from the plugin's resolved contributions (enabled +
+  compatible plugins only); properties render as boolean switches, text
+  inputs, or enum selects with localized title/description/placeholder and a
+  reset-to-default link. Since plugin API 2.12 a section may declare
+  `location: 'panel'`: General omits it and the plugin's own panel renders the
+  rows via the `host.ui` settings primitives and live
+  `PluginPanelViewContext` session-settings getters, writing through
+  `host.updateSessionSettings` (the same validated route below). The bundled
+  memory plugin uses `location: 'panel'` in its Memory side-panel page; the
+  enum select has no panel primitive yet.
 - Explicit values persist on the session record (`pluginSettings[pluginId]`,
   only boolean/string values, keyed by plugin id); `null` clears a value back
   to the schema `default`. Explicit settings are validated against the
