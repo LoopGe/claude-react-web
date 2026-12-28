@@ -44,6 +44,7 @@ import { AutomationScheduler } from './automation-scheduler.js'
 import { createAutomationRunnerHost } from './automation-host.js'
 import { subscribeAutomationTurnReports } from './automation-turn-events.js'
 import { registerAutomationToolServer } from './sdk-tools/automation-tools.js'
+import { registerPluginDevToolServer } from './sdk-tools/plugin-dev-tools.js'
 import { cleanupCliLogs } from './cli-diagnostics.js'
 import { join } from 'node:path'
 import { stat } from 'node:fs/promises'
@@ -375,6 +376,16 @@ export async function createServerContext(opts: ServerContextOptions): Promise<S
     upstreamSkillTimeoutMs: serverConfig.connectorUpstreamSkillTimeoutMs,
   })
   await appPluginManager.initialize()
+  // Plugin authoring tools (docs / validate / approval-gated install / status)
+  // need the live manager, so they register after it initializes.
+  registerPluginDevToolServer({
+    registry: toolServerRegistry,
+    sm: sessionManager,
+    stateDir,
+    manager: appPluginManager,
+    hostVersion: pkg.version,
+    hostNodeMajor: Number((process.versions.node ?? '0.0.0').split('.')[0]),
+  })
   syncAppPlugins = () => appPluginManager.syncDesired()
   forwardAppPluginSettings(appPluginManager, () => settingsChangeHub.publish('app-plugins'))
   const appPluginGcTimer = setInterval(() => {

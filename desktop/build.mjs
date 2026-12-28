@@ -12,6 +12,7 @@
 import { build } from 'esbuild'
 import { mkdirSync, existsSync } from 'node:fs'
 import { copyPluginsMarketplace } from '../scripts/copy-plugins.mjs'
+import { copyPluginDocs } from '../scripts/copy-plugin-docs.mjs'
 
 mkdirSync('dist/desktop', { recursive: true })
 
@@ -63,6 +64,8 @@ await build({
 // dist/desktop/main.mjs. It is the same copy the npm package gets (build.mjs);
 // both hosts read one layout.
 copyPluginsMarketplace('dist/plugins')
+// App Plugin authoring docs + schema for the plugin-dev-tools MCP server.
+copyPluginDocs('dist/plugin-docs')
 
 // main.ts resolves the client at dist/client (one level up from dist/desktop),
 // so the desktop bundle and the web bundle share one client build. Just warn

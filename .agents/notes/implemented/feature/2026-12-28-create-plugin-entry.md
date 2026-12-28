@@ -4,29 +4,40 @@ Status: implemented
 
 ## Problem
 
-Authoring an App Plugin required knowing the manifest-v2 and runtime contracts and creating the files by hand. The Extensions page could install, enable and configure plugins, but had no entry point for making one. Meanwhile the automation flow already proved a low-cost pattern for a page-initiated agent task: a page button opens a fresh session with a builtin slash command and an example request prefilled in the composer.
+Authoring an App Plugin required knowing the manifest-v2 and runtime contracts and creating the files by hand. The Extensions page could install, enable and configure plugins, but had no entry point for making one. Meanwhile the automation flow already proved a low-cost pattern for a page-initiated agent task: a page button opens a fresh session with a builtin slash command and an example request prefilled in the composer. A generated plugin also needs the authoring corpus and a way to validate, install and inspect it without the user hunting for docs or manually re-entering the directory path.
 
 ## Decision
 
 The Extensions page header gains a `Create plugin` button. Clicking it creates a default session through `handleCreateDefaultSession` with a one-shot composer draft `/create-plugin <example>` (the example selected but the command kept), the same mechanism `/automation` uses.
 
-`/create-plugin` is a builtin prompt-template command in `server/providers/native/commands.ts`. Its body carries a self-contained v1 authoring brief: the plugin directory convention `.crw-plugins/<plugin-id>/`, a manifest-v2 example whose `engines.claudeReactWeb` / `engines.pluginApi` ranges are interpolated from the running host version and `HOST_PLUGIN_API_VERSION`, and the minimal runtime contract. Because `@claude-react-web/plugin-api` is not published to npm, the brief tells the model to write dependency-free ESM using the host-provided `ctx.tools.z` / `ctx.tools.defineTool`, and to register a tool provider declared in `contributes.toolServers`.
+`/create-plugin` is a builtin prompt-template command in `server/providers/native/commands.ts`. Its body carries the manifest-v2 shape (with `engines.claudeReactWeb` / `engines.pluginApi` interpolated from the running host version and `HOST_PLUGIN_API_VERSION`), the minimal runtime contract, and points at the `plugin-dev-tools` MCP server. Because `@claude-react-web/plugin-api` is not published to npm, generated plugins are dependency-free ESM using the host-provided `ctx.tools.z` / `ctx.tools.defineTool`.
 
-Installing stays a user action. The prompt asks the model to validate the files, print the directory path, and point the user at Extensions → Add plugin → Local directory; it never installs or enables the plugin itself. Complex authoring surfaces (client panels, connectors, API discovery, automated install) are deferred to a later iteration.
+A first-party in-process MCP server `plugin-dev-tools` (`server/sdk-tools/plugin-dev-tools.ts`) is registered after the AppPluginManager initializes and exposes four tools:
+
+- `plugin_dev_docs` lists or reads the bundled authoring docs. `scripts/copy-plugin-docs.mjs` copies `docs/plugin-api/*.md` and `schemas/app-plugin-v2.json` to `dist/plugin-docs/` in both the npm and desktop builds; source runs resolve the repository files.
+- `plugin_dev_validate` checks `crw-plugin.json` with the real host version/node major and verifies that declared `runtime.service` / `runtime.client` files exist as non-empty files whose realpath stays inside the plugin directory. It never executes plugin code, and any path argument must resolve inside the session workspace.
+- `plugin_dev_install` validates first, then asks for explicit user approval through `ctx.dialogs.approve` with the plugin id/version, directory and declared permissions plus an in-process trust warning. Only `approved` proceeds; `denied`, `cancelled` and `unavailable` install nothing. It installs the local directory with `store: false` (dev-linked, the same default as the Extensions local-directory flow), enables it unless `enable: false`, and returns the runtime state / `lastError`.
+- `plugin_dev_status` returns runtime state, `lastError`, source mode, permissions and tool-server/command ids for dev-linked plugins (or one explicit id), so the creating session can iterate.
+
+Installing remains a user decision: the normal tool permission prompt and the explicit approval dialog both stand in front of `manager.install`. Public docs lists/entries are capped (64 KiB per doc) so reading a full document cannot blow up the context.
 
 ## Alternatives considered
 
-**A structured create-plugin form on the Extensions page.** Rejected for v1: manifest fields, permissions and contribution points are too varied to model as a fixed form, and the result would still need free-text intent. The chat session can ask follow-up questions and iterate on the generated files.
+**A structured create-plugin form on the Extensions page.** Rejected: manifest fields, permissions and contribution points are too varied to model as a fixed form, and the result would still need free-text intent. The chat session can ask follow-up questions and iterate on the generated files.
 
 **An in-page generator that writes files directly.** Rejected: the host would need its own plugin-authoring code path and validation/rollback surface, duplicating what the agent's file tools already do, while installing generated code in-process remains a user decision.
 
-**A dedicated plugin-authoring tool server and bundled skill in v1.** Rejected as premature: it adds a new first-party tool surface and documentation packaging before the entry point has been validated. The template body covers the simple tool-provider case; the tool server and runtime API discovery can follow if generated plugins need more guidance.
+**Keeping the v1 prompt-only contract without tools.** Rejected after v1: the prompt had to inline a minimal manifest/runtime summary, the model could not read `docs/plugin-api` from the user's workspace, and the user had to manually install and diagnose the result. Bundling the docs and adding validate/install/status tools closes that loop without a new UI surface.
 
-**Auto-installing the generated plugin.** Rejected: plugin server code runs in-process with host trust (model B), so installation must remain an explicit Extensions-page action where declared permissions are visible.
+**Auto-installing the generated plugin or skipping the approval dialog.** Rejected: plugin server code runs in-process with host trust (model B). The ordinary tool permission prompt does not display declared permissions, so the dedicated approval dialog is the trust gate; non-interactive sessions (where no dialog answerer exists) are refused rather than auto-approved.
+
+**Restricting plugin-dev-tools to `/create-plugin` sessions.** Deferred: the server registers default-enabled like the other config tool servers, so any session can validate a plugin directory and the tool is discoverable through the existing Tool servers diagnostics/override switches. Scoping the injection to the creating session would add a new per-session enablement path.
 
 ## Consequences
 
 - The entry point reuses the automation draft pipeline with no new routes, storage or dependencies.
-- Generated plugins are intentionally limited to dependency-free server-side plugins until the plugin SDK is published; UI panels and connectors need a follow-up.
-- The prompt example is written into `.crw-plugins/` inside the session's default working directory, so generated source can appear in the user's project (hidden directory, not tracked by default).
+- Generated plugins are intentionally limited to dependency-free server-side plugins until the plugin SDK is published; UI panels and connectors can now be authored against the bundled docs but still need their own prebuilt client bundles.
+- The prompt and docs specify `.crw-plugins/` inside the session's default working directory, so generated source can appear in the user's project (hidden directory, not tracked by default).
+- `plugin-dev-tools` is injected into every session by default, adding four tool schemas; users can disable it through the existing first-party tool settings.
+- The bundled docs copy is a build output, so edits to `docs/plugin-api` reach shipped hosts only after a rebuild; tests pin listing/reading and the build copies both the docs and schema.
 - Adding `/create-plugin` extends the builtin slash catalog for every session, so any test or surface that lists builtin commands includes it automatically.

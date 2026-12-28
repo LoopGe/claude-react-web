@@ -6,6 +6,7 @@
 import { build } from 'esbuild'
 import { mkdirSync, writeFileSync, readFileSync, chmodSync } from 'node:fs'
 import { copyPluginsMarketplace } from './scripts/copy-plugins.mjs'
+import { copyPluginDocs } from './scripts/copy-plugin-docs.mjs'
 
 mkdirSync('dist', { recursive: true })
 
@@ -55,5 +56,7 @@ await build({
 // marketplace works offline without a runtime git clone. The desktop bundle
 // ships the same filtered copy (desktop/build.mjs) — one layout, two hosts.
 copyPluginsMarketplace('dist/plugins')
+// Bundle the App Plugin authoring docs + manifest schema for plugin-dev-tools.
+copyPluginDocs('dist/plugin-docs')
 
 console.log('✔ Built dist/cli.mjs + dist/daemon.mjs')

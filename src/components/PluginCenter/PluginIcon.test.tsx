@@ -65,6 +65,8 @@ describe('toolServerIconSrc', () => {
       .toBe('/tool-server-icons/skills-tools.svg')
     expect(toolServerIconSrc(undefined, { id: 'automation-tools', pluginId: HOST_TOOL_PLUGIN_ID }))
       .toBe('/tool-server-icons/automation-tools.svg')
+    expect(toolServerIconSrc(undefined, { id: 'plugin-dev-tools', pluginId: HOST_TOOL_PLUGIN_ID }))
+      .toBe('/tool-server-icons/plugin-dev-tools.svg')
     expect(toolServerIconSrc(undefined, { id: 'unknown-builtin', pluginId: HOST_TOOL_PLUGIN_ID }))
       .toBe('/tool-server-icons/default.svg')
   })

@@ -111,6 +111,11 @@ describe('builtin catalog', () => {
       'ctx.tools.register',
       'ctx.tools.z',
       `"pluginApi": "^${HOST_PLUGIN_API_VERSION}"`,
+      'mcp__plugin-dev-tools__*',
+      'plugin_dev_docs',
+      'plugin_dev_validate',
+      'plugin_dev_install',
+      'plugin_dev_status',
       'Add plugin',
     ]) {
       expect(createPlugin!.body).toContain(needle)

@@ -134,15 +134,23 @@ const AUTOMATION_COMMAND_BODY = [
 ].join('\n')
 
 /** `/create-plugin` prompt template: the Extensions page's Create plugin
- *  entry seeds this command into a fresh session. The model writes a
- *  dependency-free manifest-v2 tool-provider plugin under
- *  `.crw-plugins/<plugin-id>/`; installing stays a user action in Extensions. */
+ *  entry seeds this command into a fresh session. The model reads the bundled
+ *  authoring docs, writes a manifest-v2 plugin under `.crw-plugins/<id>/`,
+ *  validates it, and installs through the approval-gated `plugin-dev-tools`
+ *  server (manual local-directory install remains the fallback when the tools
+ *  are unavailable). */
 const CREATE_PLUGIN_COMMAND_BODY = [
   'Create a Claude React Web App Plugin for the request below.',
   '',
   'Request: $ARGUMENTS',
   '',
   'If the request is empty, ask what the plugin should do before writing any files.',
+  '',
+  'Tooling: when the `plugin-dev-tools` MCP server is available (`mcp__plugin-dev-tools__*`), use it:',
+  '- `plugin_dev_docs` without a topic lists the bundled authoring docs (readme, manifest, tool-provider, client-ui, panel-ui, connectors, effects, testing, schema); read the relevant ones before writing non-trivial plugins.',
+  '- `plugin_dev_validate` checks the directory after writing.',
+  '- `plugin_dev_install` validates, asks the user to approve installation and installs the plugin as a dev link; show the user the plugin id, version and declared permissions before calling it, and stop if the user does not approve.',
+  '- `plugin_dev_status` shows runtime state (including `lastError`) for iterating after install.',
   '',
   'Write the plugin under `.crw-plugins/<plugin-id>/` in the session working directory:',
   '- `crw-plugin.json` — manifest v2;',
@@ -174,7 +182,7 @@ const CREATE_PLUGIN_COMMAND_BODY = [
   '- Declare only the permissions the code uses in `permissions` (for example `"storage"`, `"ai.request"`, `"messages.selectedText"`, or `{ "permission": "network.fetch", "params": { "hosts": ["api.example.com"] } }`).',
   '- Plugin code runs in-process with host trust: keep it small, dependency-free, and avoid reading files outside the workspace except through host APIs.',
   '',
-  'Validate `crw-plugin.json` parses as JSON and `node --check dist/service.mjs` passes. Do not install or enable the plugin yourself: at the end, print the plugin directory path and tell the user to open Extensions → Add plugin → Local directory, select that folder, then enable its tool server. If the request needs a client panel or connector beyond a server-side tool provider, build the simplest server-side part and say what the follow-up would need.',
+  'Validate `crw-plugin.json` parses as JSON and `node --check dist/service.mjs` passes. Prefer `plugin_dev_install` when available; never install or enable the plugin without explicit user consent. If `plugin-dev-tools` is unavailable, print the plugin directory path and tell the user to open Extensions → Add plugin → Local directory, select that folder, then enable its tool server. If the request needs a client panel or connector beyond a server-side tool provider, read the relevant bundled docs and build the simplest complete part you can verify, saying what the follow-up would need.',
 ].join('\n')
 
 /** The builtin slash commands. `/init`, `/review`, `/automation` and

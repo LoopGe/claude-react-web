@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Animation speed: Off** — a fourth Theme preset that suppresses decorative motion app-wide (CSS transitions/animations, framer-motion dialogs and popovers, FLIP/reveal/WAAPI) while load-bearing progress indicators keep moving. Honors the OS reduced-motion preference as before; the OS setting still wins.
 - **Hover a message for its timestamp** — hovering a user or assistant card reveals its full date and time in a tooltip. Works on live and disk-restored messages alike; cards without a stamped time (streaming drafts, sending bubbles) show nothing.
 - **Create plugin from the Extensions page** — the page header's Create plugin button opens a new session prefilled with `/create-plugin` and an example request; describing what the plugin should do produces a manifest-v2 plugin under `.crw-plugins/`, ready to install from a local directory.
+- **Plugin development tools** — a new built-in `plugin-dev-tools` MCP server gives sessions the bundled App Plugin authoring docs (`plugin_dev_docs`), manifest and runtime-file validation (`plugin_dev_validate`), an approval-gated dev-linked local install (`plugin_dev_install`), and runtime status including activation errors (`plugin_dev_status`). `/create-plugin` uses these tools to validate and install the generated plugin after the user approves its declared permissions.
 
 ### Changed
 

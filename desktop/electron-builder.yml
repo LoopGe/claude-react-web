@@ -25,6 +25,7 @@ files:
   - dist/desktop/preload.cjs
   - dist/desktop/preload-update-dialog.cjs
   - dist/plugins/**
+  - dist/plugin-docs/**
   - dist/client/**
   - native/prebuilds/**
   - package.json
@@ -55,6 +56,7 @@ asarUnpack:
   # spawnable from the real filesystem, not from inside app.asar.
   - node_modules/@deepseek-ai/node-addon-system-linux-*/**
   - dist/plugins/**
+  - dist/plugin-docs/**
   # Native search addon (.node dlopen cannot read from inside app.asar). The
   # server loader resolves the app.asar.unpacked sibling for packaged hosts.
   - native/prebuilds/**
