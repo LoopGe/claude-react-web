@@ -1017,7 +1017,7 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
         <div className="automations-empty">{t('list.loading')}</div>
       ) : api.automations.length === 0 ? (
         <div className="automations-empty">
-          <span className="app-plugins-card-icon" aria-hidden="true"><IconClock size={18} /></span>
+          <span className="app-plugins-card-icon" aria-hidden="true"><IconClock size={20} /></span>
           <div>{t('list.empty')}</div>
           <div className="automations-hint">{t('list.emptyHint')}</div>
           <button type="button" className="btn btn-primary automations-empty-cta" onClick={onNewAutomation}>
@@ -1030,7 +1030,7 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
             <li key={record.id} className="app-plugins-row automations-item">
             <div className="app-plugins-card">
               <span className="app-plugins-card-icon" aria-hidden="true">
-                <IconClock size={18} />
+                <IconClock size={20} />
               </span>
               <div className="app-plugins-card-main">
                 <div className="app-plugins-row-head">
