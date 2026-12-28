@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Dependency-free plugin scaffold and authoring guide** — `create-plugin` now writes a plain ESM plugin (`crw-plugin.json`, `dist/service.mjs`, README) with no npm dependencies or build step, and the bundled authoring docs gain a `zero-dependency` guide explaining the raw `activate(ctx)` contract and how to translate the unpublished `@claude-react-web/plugin-api` examples; `/create-plugin` and `plugin_dev_docs` point at it first.
 - **Lazy tool servers for `/automation` and `/create-plugin`** — `automation-tools` and `plugin-dev-tools` are no longer injected into every session by default. Sending `/automation` or `/create-plugin` enables the matching server for that session on demand (and keeps it enabled for later turns); sessions that never use those commands no longer carry their tool schemas. Both servers can still be enabled globally or per session in the tool-server settings.
 - **Process sandbox on by default** — `sandbox.mode` now defaults to `workspace-write` on every platform (previously `off`). Turn it off in Global Settings → Server → Process sandbox, or set `sandbox: { "mode": "off" }` in `config.json`. On Windows, remove the standing workspace-repository ACE with `claude-react-web sandbox cleanup <dir>`.
 

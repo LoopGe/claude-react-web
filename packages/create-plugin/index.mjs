@@ -1,12 +1,25 @@
 #!/usr/bin/env node
+// Scaffold a dependency-free Claude React Web App Plugin (manifest v2).
+//
+// The generated plugin needs no npm install or build: the host runtime accepts
+// a plain ESM service module exporting activate(ctx), and supplies ctx.tools.z
+// / ctx.tools.defineTool. Keep the engine ranges below in sync with the host
+// (server/create-plugin-scaffold.test.ts pins them against the host package
+// version and HOST_PLUGIN_API_VERSION).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-const name = process.argv[2]?.trim()
-if (!name || !/^[a-z0-9][a-z0-9._-]*$/.test(name)) {
-  console.error('usage: node packages/create-plugin/index.mjs <plugin-id>')
+const HOST_VERSION = '0.8.0'
+const PLUGIN_API_VERSION = '2.12.0'
+
+const rawName = process.argv[2]?.trim()
+if (!rawName || !/^[a-z0-9][a-z0-9._-]*$/.test(rawName)) {
+  console.error('usage: node packages/create-plugin/index.mjs <plugin-id-or-name>')
   process.exit(1)
 }
+
+const id = rawName.includes('.') ? rawName : `com.example.${rawName}`
+const serverId = id.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 const dir = process.cwd()
 const files = {
@@ -14,93 +27,66 @@ const files = {
     {
       $schema: 'https://claude-react-web.dev/schemas/app-plugin-v2.json',
       manifestVersion: 2,
-      id: name,
-      name: name,
-      description: 'A Claude React Web App Plugin.',
+      id,
+      name: rawName,
+      description: 'A dependency-free Claude React Web App Plugin.',
       version: '0.1.0',
-      publisher: '',
       license: 'MIT',
-      engines: { claudeReactWeb: '^0.8.0', pluginApi: '^2.0.0', node: '>=20' },
+      engines: {
+        claudeReactWeb: `^${HOST_VERSION}`,
+        pluginApi: `^${PLUGIN_API_VERSION}`,
+        node: '>=20',
+      },
       runtime: { service: 'dist/service.mjs' },
       permissions: [],
       contributes: {
         toolServers: [
-          { id: `${name.split('.')[0]}-tools`, title: 'Tools', defaultEnabled: true, requiresCwd: true },
+          { id: serverId, title: `${rawName} tools`, defaultEnabled: true, requiresCwd: true },
         ],
       },
     },
     null,
     2,
   )}\n`,
-  'src/service.ts': `import { definePlugin, defineTool, defineToolServer, ok, z } from '@claude-react-web/plugin-api'
+  'dist/service.mjs': `// Dependency-free Claude React Web App Plugin service module.
+//
+// The host supplies ctx.tools.z (zod) and ctx.tools.defineTool at runtime, so
+// this plugin needs no npm install and no build step. Edit this file directly.
 
-export default definePlugin({
+export default {
   activate(ctx) {
-    ctx.tools.register('${name.split('.')[0]}-tools', defineToolServer({
+    ctx.tools.register('${serverId}', {
       tools: [
-        defineTool({
+        {
           name: 'ping',
           description: 'Return the bound session id.',
-          input: { message: z.string().optional() },
+          input: { message: ctx.tools.z.string().optional() },
           annotations: { readOnlyHint: true },
-          handler: async ({ message }, call) => ok({ sessionId: call.sessionId, message: message ?? 'ping' }),
-        }),
+          handler: async (args, call) => ({
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({ sessionId: call.sessionId, message: args.message ?? 'ping' }, null, 2),
+              },
+            ],
+          }),
+        },
       ],
-    }))
+    })
   },
-})
-`,
-  'build.mjs': `import { build } from 'esbuild'
-
-await build({
-  entryPoints: ['src/service.ts'],
-  outfile: 'dist/service.mjs',
-  bundle: true,
-  format: 'esm',
-  platform: 'node',
-  target: 'node20',
-})
-`,
-  'package.json': `${JSON.stringify(
-    {
-      name,
-      private: true,
-      version: '0.1.0',
-      type: 'module',
-      scripts: { build: 'node build.mjs', typecheck: 'tsc -p tsconfig.json' },
-      devDependencies: {
-        '@claude-react-web/plugin-api': '^2.0.0',
-        '@types/node': '^22.10.0',
-        esbuild: '^0.25.0',
-        typescript: '^5.6.0',
-      },
-    },
-    null,
-    2,
-  )}\n`,
-  'tsconfig.json': `{
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "strict": true,
-    "skipLibCheck": true,
-    "noEmit": true
-  },
-  "include": ["src"]
 }
 `,
-  'README.md': `# ${name}
+  'README.md': `# ${rawName}
 
-Claude React Web App Plugin (manifest v2).
+Claude React Web App Plugin (manifest v2), dependency-free ESM service module.
 
-\`\`\`bash
-npm install
-npm run build
-\`\`\`
+- \`crw-plugin.json\` — manifest
+- \`dist/service.mjs\` — plain ESM service module loaded by the host
 
-Install from Plugin Center with **Add plugin** → local directory, then enable
-the \`${name.split('.')[0]}-tools\` Tool Provider in the plugin's page.
+No \`npm install\` or build step is required: edit \`dist/service.mjs\` directly.
+
+Install from Extensions → **Add plugin** → **Local directory** and pick this
+folder, then enable the \`${serverId}\` tool server in the plugin page.
 `,
 }
 
@@ -122,4 +108,4 @@ for (const [file, body] of Object.entries(files)) {
 
 // Sanity: the manifest must parse.
 JSON.parse(readFileSync(join(dir, 'crw-plugin.json'), 'utf8'))
-console.log(`\n✔ ${name} scaffolded in ${dir}`)
+console.log(`\n✔ ${id} scaffolded in ${dir}`)

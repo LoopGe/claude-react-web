@@ -24,6 +24,11 @@ each call to a session and enforces a lease.
 
 ## Registration
 
+> The import below is the unpublished SDK helper shape. Without the SDK
+> package, write a plain `export default { activate(ctx) {…} }` and use the
+> host-provided `ctx.tools.z` / raw object literals — see
+> [zero-dependency.md](zero-dependency.md#translating-sdk-examples-in-the-other-docs).
+
 ```ts
 import { definePlugin, defineTool, defineToolServer, ok, z } from '@claude-react-web/plugin-api'
 

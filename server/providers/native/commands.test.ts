@@ -110,6 +110,7 @@ describe('builtin catalog', () => {
       'activate(ctx)',
       'ctx.tools.register',
       'ctx.tools.z',
+      'zero-dependency',
       `"pluginApi": "^${HOST_PLUGIN_API_VERSION}"`,
       'mcp__plugin-dev-tools__*',
       'plugin_dev_docs',

@@ -203,7 +203,7 @@ export function buildPluginDevTools(host: PluginDevToolsHost): HostBuiltinToolSe
   return [
     pluginTool(
       'plugin_dev_docs',
-      'List or read the bundled App Plugin authoring docs (manifest, tool-provider, client-ui, panel-ui, connectors, testing, schema, …). Call without a topic to list available doc ids, then read the ones you need.',
+      'List or read the bundled App Plugin authoring docs. Call without a topic to list available doc ids, then read `zero-dependency` and `readme` first; the other docs use unpublished `@claude-react-web/plugin-api` import examples to be translated to the dependency-free contract.',
       {
         topic: z
           .string()

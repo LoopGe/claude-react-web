@@ -1,7 +1,7 @@
 {
   "name": "@claude-react-web/create-plugin",
   "version": "2.0.0",
-  "description": "Scaffold a Claude React Web App Plugin (manifest v2, tool-provider template).",
+  "description": "Scaffold a dependency-free Claude React Web App Plugin (manifest v2, plain ESM tool provider).",
   "type": "module",
   "license": "MIT",
   "bin": {

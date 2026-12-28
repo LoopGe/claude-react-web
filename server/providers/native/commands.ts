@@ -147,7 +147,7 @@ const CREATE_PLUGIN_COMMAND_BODY = [
   'If the request is empty, ask what the plugin should do before writing any files.',
   '',
   'Tooling: when the `plugin-dev-tools` MCP server is available (`mcp__plugin-dev-tools__*`), use it:',
-  '- `plugin_dev_docs` without a topic lists the bundled authoring docs (readme, manifest, tool-provider, client-ui, panel-ui, connectors, effects, testing, schema); read the relevant ones before writing non-trivial plugins.',
+  '- `plugin_dev_docs` without a topic lists the bundled authoring docs. Read `zero-dependency` first (then `readme` and the relevant topic); the other docs\' TypeScript examples import `@claude-react-web/plugin-api`, which is not published — translate those helpers to the dependency-free contract (`ctx.tools.z`, `ctx.tools.defineTool`, plain object exports) instead of importing that package.',
   '- `plugin_dev_validate` checks the directory after writing.',
   '- `plugin_dev_install` validates, asks the user to approve installation and installs the plugin as a dev link; show the user the plugin id, version and declared permissions before calling it, and stop if the user does not approve.',
   '- `plugin_dev_status` shows runtime state (including `lastError`) for iterating after install.',

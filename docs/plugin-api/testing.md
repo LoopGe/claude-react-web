@@ -1,5 +1,10 @@
 # Testing a plugin
 
+> **Not published yet:** the `@claude-react-web/plugin-api` and
+> `@claude-react-web/plugin-testkit` npm packages are not on npm yet. For a
+> dependency-free plugin, follow [zero-dependency.md](zero-dependency.md) and
+> test `dist/service.mjs` with a small fake `ctx` until the packages ship.
+
 `@claude-react-web/plugin-testkit` provides a fake session-bound tool context,
 a server-runtime context that records registrations, and — since plugin API
 2.10 — a DOM-free panel UI kit / client host API for tree panel views. It has

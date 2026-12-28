@@ -5,8 +5,16 @@ Plugins. It documents the **only** shapes the host accepts; the implementation
 lives in `shared/app-plugins/`, `server/app-plugins/runtime-v2/`, and
 `server/tool-servers/`.
 
+> **The `@claude-react-web/plugin-api` npm package is not published yet.**
+> External and generated plugins should follow
+> [zero-dependency.md](zero-dependency.md): plain ESM exporting `activate(ctx)`
+> and using the host-provided `ctx` APIs. The TypeScript snippets in the other
+> documents are the internal SDK/reference shapes; translate their SDK helpers
+> as described in that guide instead of importing the package.
+
 | Document | Covers |
 | --- | --- |
+| [zero-dependency.md](zero-dependency.md) | **Start here:** plain ESM plugin with no npm install / build; SDK-helper translation table |
 | [manifest.md](manifest.md) | `crw-plugin.json`, ids, engines, permissions, contribution points |
 | [sessions.md](sessions.md) | `ctx.session`: send/interrupt/read/compact and outbound event subscription (`ctx.session.subscribe`) |
 | [session-badges.md](session-badges.md) | `contributes.sessionBadges` + `ctx.sessionBadges`: plugin glyphs on sidebar session rows |
@@ -82,9 +90,9 @@ boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
 - `plugins/tencent-meeting` — CLI connector using `ctx.cliAccounts` and `ctx.upstreamSkills`,
   with a pinned `@tencentcloud/tmeet` package.
 - `plugins/git-panel` — client-only panel, no server half.
-- `examples/hello-plugin` — minimal server-only example used by the scaffold.
-- `@claude-react-web/plugin-client` — client SDK for session-scoped Git HTTP
-  and host-pushed snapshots.
+- `examples/hello-plugin` — minimal server-only example.
+- `@claude-react-web/plugin-client` — unpublished client SDK for
+  session-scoped Git HTTP and host-pushed snapshots.
 
 ## Scaffold
 
@@ -92,8 +100,8 @@ boundary. See `docs/superpowers/specs/2026-12-01-plugin-center-design.md`.
 node packages/create-plugin/index.mjs my-plugin
 ```
 
-It writes a `crw-plugin.json`, a `src/service.ts`, a `build.mjs`, a
-`package.json`, a `tsconfig.json`, and a README. It never overwrites: every
-target is checked before the first write, so a refusal leaves the directory
-untouched. It does not install dependencies (`npm install` in the new
-directory does).
+It writes a dependency-free plugin: `crw-plugin.json`, `dist/service.mjs`
+(plain ESM using the host-provided `ctx` APIs) and a README. No `npm install`
+or build step is needed — edit `dist/service.mjs` directly. It never
+overwrites: every target is checked before the first write, so a refusal
+leaves the directory untouched.
