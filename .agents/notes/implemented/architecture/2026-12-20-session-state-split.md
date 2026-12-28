@@ -709,6 +709,8 @@ Given up / known edges:
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the
   extracted transcript coordinator and `server/session-manager.test.ts` /
+  `server/session-manager-helpers.test.ts` (pure backfill/merge/seed-projection/
+  model-resolution cases split out of the manager suite) /
   `compact-hooks.test.ts` / `session-outline.test.ts` use the shared coordinator
   test views for private access. `npm run typecheck`, `npm run lint`,
   `npm run verify:agent-notes` and `npm run build` pass, and the affected server
