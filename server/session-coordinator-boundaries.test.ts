@@ -31,4 +31,84 @@ describe('session coordinator module boundaries', () => {
     expect(taskEvents).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
     expect(taskEvents).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
+
+  it('keeps the spawn option builders independent of the manager and pump loop', () => {
+    const spawnOptions = sourceOf('session-spawn-options.ts')
+    expect(spawnOptions).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(spawnOptions).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps the control service independent of the manager and pump loop', () => {
+    const control = sourceOf('session-control.ts')
+    expect(control).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(control).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps the deletion registry pure of manager and pump imports', () => {
+    const registry = sourceOf('session-deletion-registry.ts')
+    expect(registry).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(registry).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+    expect(registry).not.toMatch(/from\s+['"]/); // registry is dependency-free
+  })
+
+  it('keeps the deletion coordinator independent of the manager and pump loop', () => {
+    const coordinator = sourceOf('session-deletion-coordinator.ts')
+    expect(coordinator).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(coordinator).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps the task-work service independent of the manager and pump loop', () => {
+    const taskWork = sourceOf('session-task-work.ts')
+    expect(taskWork).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(taskWork).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps the exec controller independent of the manager and pump loop', () => {
+    const exec = sourceOf('session-exec.ts')
+    expect(exec).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(exec).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps cut/fork-discard services independent of the manager and pump loop', () => {
+    for (const file of ['session-cut.ts', 'session-fork-discard.ts']) {
+      const source = sourceOf(file)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+    }
+  })
+
+  it('keeps the catalog service independent of the manager and pump loop', () => {
+    const catalog = sourceOf('session-catalog.ts')
+    expect(catalog).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(catalog).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps the lifecycle coordinator independent of the manager and pump loop', () => {
+    const lifecycle = sourceOf('session-lifecycle.ts')
+    expect(lifecycle).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(lifecycle).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
+  it('keeps team collaborators and the host adapter independent of the manager and pump loop', () => {
+    const teamFiles = [
+      'team-core.ts',
+      'team-snapshot-service.ts',
+      'team-board-service.ts',
+      'team-delivery-service.ts',
+      'team-membership-service.ts',
+      'team-permission-service.ts',
+      'team-worktree-service.ts',
+      'session-team-host.ts',
+    ]
+    for (const file of teamFiles) {
+      const source = sourceOf(file)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+    }
+    // The host adapter is the composition boundary over TeamService; team
+    // collaborators below it must never import the facade back.
+    for (const file of teamFiles.filter((name) => name !== 'session-team-host.ts')) {
+      expect(sourceOf(file), file).not.toMatch(/from\s+['"]\.\/team-service(?:\.[jt]s)?['"]/)
+    }
+  })
 })

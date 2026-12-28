@@ -79,9 +79,10 @@ describe('claude compat seam', () => {
 
   it('keeps CLI transcript readers inside an explicit allowlist', () => {
     // Files that still read CLI transcripts directly: the native history page
-    // cache, host subagent transcript reads, and permanent delete. Set equality
-    // keeps the list honest in both directions (no new importer sneaks in, no
-    // stale entry lingers). The compat seam itself no longer re-exports them.
+    // cache, cut-seed anchors, host subagent transcript reads, and
+    // permanent-delete cleanup. Set equality keeps the list honest in both
+    // directions (no new importer sneaks in, no stale entry lingers). The
+    // compat seam itself no longer re-exports them.
     const CLI_FILE_SYMBOLS = [
       'findTranscriptFile',
       'readTurnAnchorsFromDisk',
@@ -95,7 +96,8 @@ describe('claude compat seam', () => {
       .sort()
     expect(callers).toEqual([
       'server/jsonl-cache.ts',
-      'server/session-manager.ts',
+      'server/session-cut.ts',
+      'server/session-deletion-coordinator.ts',
       'server/subagent-transcripts.ts',
     ])
   })
