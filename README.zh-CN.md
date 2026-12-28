@@ -168,7 +168,7 @@ npm run start
 
 **能接第三方或自建网关吗？**
 
-可以，只要网关兼容 Anthropic Messages API。把 `baseUrl` 设为网关地址，`authToken` 会以 Bearer token 发送。
+可以。Profile 支持 Anthropic Messages API，也支持 OpenAI Chat Completions 兼容端点（按 `protocol` 选择）。把 `baseUrl` 设为网关地址，`authToken` 会以 Bearer token 发送。
 
 **需要先安装 Claude Code 吗？**
 
@@ -265,7 +265,7 @@ npm run verify   # typecheck + lint + agent-notes 检查 + 测试 + 构建
 | ------------------- | --------------------------------------------------------------------------------------- |
 | `npm run dev`       | 热重载服务端与 Vite 开发服务器并行                                                      |
 | `npm run build`     | `vite build` → `dist/client` 与 esbuild → `dist/cli.mjs`                                |
-| `npm run typecheck` | 对应用、Node、桌面端、浏览器测试、类型测试和 packages 各套 tsconfig 执行 `tsc --noEmit` |
+| `npm run typecheck` | 对应用、Node、桌面端、浏览器测试、类型测试、packages 和 plugins 各套 tsconfig 执行 `tsc --noEmit` |
 | `npm run lint`      | ESLint（含 `react-hooks`）                                                              |
 | `npm test`          | Vitest：服务端测试跑在 Node，客户端测试跑在 happy-dom                                   |
 | `npm run desktop`   | 构建并启动 Electron 桌面应用                                                            |

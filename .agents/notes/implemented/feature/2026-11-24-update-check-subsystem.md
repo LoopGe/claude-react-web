@@ -68,9 +68,9 @@ toast** (`Toast`/`PushOptions` gained `actions` + `hideDismiss` for this):
   dedup ref is the whole "later" mechanism: the tab stays silent, the next mount
   (reload, new tab, app restart) offers the version again. No snooze storage, no
   expiry timers.
-- **Skip this version** owns the persistent dismissal: localStorage on the web
-  (cross-tab), a capped JSON list under `userData` on desktop
-  (`desktop/update-skip-store.ts`, cross-restart). The dialog's close paths are
+- **Skip this version** owns the persistent dismissal: localStorage key
+  `claude-react-web:update-nag-dismissed-version` on both hosts (cross-tab /
+  cross-restart), written by `src/hooks/useUpdateNag.ts`. The dialog's close paths are
   stateless too; its explicit Skip button writes the key.
 
 A live nag whose offer becomes invalid (registry disabled, update applied to

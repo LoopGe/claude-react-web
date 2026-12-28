@@ -3,7 +3,7 @@
 // The desktop host used to keep its own state under Electron's userData. It
 // now shares the web build's `~/.claude-react-web` root so both hosts see the
 // same session logs, resume list, config, MCP servers and memory. Electron's
-// userData still owns shell-only files (update-skip, locale cache).
+// userData still owns shell-only files (locale cache).
 //
 // Older desktop installs already have data in `userData/state`. This module
 // moves that directory into the shared root when the shared root does not

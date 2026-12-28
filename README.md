@@ -168,7 +168,7 @@ No. Authentication is API-key only. There is no OAuth or subscription sign-in.
 
 **Does it work with third-party or self-hosted gateways?**
 
-Yes, if the gateway speaks the Anthropic Messages API. Set `baseUrl` to the gateway; `authToken` is sent as a Bearer token.
+Yes. A profile can target the Anthropic Messages API or an OpenAI Chat Completions-compatible endpoint (`protocol`). Set `baseUrl` to the gateway; `authToken` is sent as a Bearer token.
 
 **Do I need Claude Code installed?**
 
@@ -265,7 +265,7 @@ npm run verify   # typecheck + lint + agent-notes check + tests + build
 | ------------------- | ------------------------------------------------------------------------------------------- |
 | `npm run dev`       | Hot-reloading server and Vite dev server side by side                                       |
 | `npm run build`     | `vite build` → `dist/client` and esbuild → `dist/cli.mjs`                                   |
-| `npm run typecheck` | `tsc --noEmit` across the app, Node, desktop, browser-test, type-test, and packages configs |
+| `npm run typecheck` | `tsc --noEmit` across the app, Node, desktop, browser-test, type-test, packages, and plugin configs |
 | `npm run lint`      | ESLint (includes `react-hooks`)                                                             |
 | `npm test`          | Vitest: server tests in Node, client tests in happy-dom                                     |
 | `npm run desktop`   | Build and launch the Electron desktop app                                                   |
