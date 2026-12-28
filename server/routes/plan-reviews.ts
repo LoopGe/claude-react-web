@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { SessionManager } from '../session-manager.js'
 import { createLogger } from '../log.js'
 import { safeJson } from './index.js'
+import { PLAN_REVIEW_FEEDBACK_MAX_CHARS } from '../../shared/permission-request.js'
 
 const log = createLogger('plan-reviews')
 
@@ -25,7 +26,7 @@ export function buildPlanReviewRouter(sm: SessionManager): Hono {
       return c.json({ error: 'feedback must be a string' }, 400)
     }
     const feedback = typeof raw.feedback === 'string' ? raw.feedback.trim() : undefined
-    if (feedback && feedback.length > 4000) return c.json({ error: 'feedback is too long' }, 400)
+    if (feedback && feedback.length > PLAN_REVIEW_FEEDBACK_MAX_CHARS) return c.json({ error: 'feedback is too long' }, 400)
     log.info(`plan-review session=${id} pid=${pid} action=${raw.action}`)
     await sm.resolvePlanReview(id, pid, { action: raw.action, feedback })
     return c.json({ ok: true })

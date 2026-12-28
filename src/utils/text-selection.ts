@@ -22,12 +22,12 @@ export const TEXT_INTERACTION_EXCLUDE = 'data-text-interaction-exclude'
 const SOURCE_SELECTOR = `[${TEXT_INTERACTION_SOURCE}]`
 const EXCLUDE_SELECTOR = `[${TEXT_INTERACTION_EXCLUDE}]`
 
-const PROJECTED_BLOCK_TAGS = new Set([
+export const PROJECTED_BLOCK_TAGS = new Set([
   'ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'DD', 'DIV', 'DL', 'DT', 'FIGCAPTION',
   'FIGURE', 'FOOTER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'LI', 'MAIN',
   'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TBODY', 'TFOOT', 'THEAD', 'TR', 'UL',
 ])
-const PROJECTED_CELL_TAGS = new Set(['TD', 'TH'])
+export const PROJECTED_CELL_TAGS = new Set(['TD', 'TH'])
 
 function excluded(element: Element): boolean {
   if (element.matches(`.katex-mathml, ${EXCLUDE_SELECTOR}, [hidden], .sr-only`)) return true

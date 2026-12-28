@@ -129,7 +129,10 @@ describe('QuoteSelectionToolbar show / dismiss', () => {
     select(sources[0]!)
     await selectionChange()
     fireEvent.click(button()!)
-    expect(onQuote).toHaveBeenCalledWith('quoted passage')
+    expect(onQuote).toHaveBeenCalledWith(
+      'quoted passage',
+      expect.objectContaining({ range: expect.any(Range), source: sources[0] }),
+    )
     expect(button()).toBeNull()
   })
 })

@@ -94,6 +94,7 @@ import { ChatEmptyStateEnv } from './ChatEmptyStateEnv'
 import { PermissionDialog } from './PermissionDialog'
 import { PlanReviewDialog } from './PlanReviewDialog'
 import { QuestionDialog, type QuestionDraft } from './QuestionDialog'
+import type { PlanReviewDraft } from '../utils/plan-annotations'
 import { ElicitationDialog } from './ElicitationDialog'
 import { UserDialog } from './UserDialog'
 import { SubagentOverlay } from './SubagentOverlay'
@@ -1245,6 +1246,9 @@ export const Chat = memo(function Chat({
   // trigger re-renders, but we're not accessing `.current` during render,
   // which keeps `react-hooks/refs` quiet.
   const [questionDrafts] = useState<Map<string, QuestionDraft>>(() => new Map())
+  // Same retention rule for plan-review draft annotations + overall feedback
+  // (the dialog also unmounts when minimized).
+  const [planDrafts] = useState<Map<string, PlanReviewDraft>>(() => new Map())
 
 
   // Minimize/reopen state for the three pending-request kinds. All three
@@ -1320,13 +1324,15 @@ export const Chat = memo(function Chat({
   // minimize state is derived on read (see `minimizedQ` above), so we no
   // longer setState here.
   useEffect(() => {
-    const liveQ = new Set(
-      permissions.pending.filter((p) => p.kind === 'question').map((p) => p.id),
-    )
-    for (const id of questionDrafts.keys()) {
-      if (!liveQ.has(id)) questionDrafts.delete(id)
+    const dropSettled = (drafts: Map<string, unknown>, kind: PermissionRequest['kind']) => {
+      const live = new Set(permissions.pending.filter((p) => p.kind === kind).map((p) => p.id))
+      for (const id of drafts.keys()) {
+        if (!live.has(id)) drafts.delete(id)
+      }
     }
-  }, [permissions.pending, questionDrafts])
+    dropSettled(questionDrafts, 'question')
+    dropSettled(planDrafts, 'plan-review')
+  }, [permissions.pending, questionDrafts, planDrafts])
 
   // Message-area right-click menu. `selection` is captured at open time —
   // clicking a menu item can collapse the live selection, so we snapshot it.
@@ -2977,6 +2983,10 @@ export const Chat = memo(function Chat({
               key={pendingHead.id}
               open={pendingDialogOpen}
               request={pendingHead}
+              initialDraft={planDrafts.get(pendingHead.id)}
+              onDraftChange={(draft) => {
+                planDrafts.set(pendingHead.id, draft)
+              }}
               onDecide={(action, feedback) => {
                 void permissions.reviewPlan(pendingHead.id, { action, feedback })
               }}

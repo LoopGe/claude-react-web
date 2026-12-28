@@ -3222,7 +3222,8 @@
    contract (AnchoredPopover), so their popovers read as one family. The body
    is monitor-specific (status/task-id head, command block). */
 .todo-detail-pop,
-.monitor-detail-pop {
+.monitor-detail-pop,
+.plan-annotation-popover {
   position: fixed;
   z-index: var(--z-overlay);
   width: min(360px, calc(100vw - 16px));
@@ -3616,6 +3617,101 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
   color: var(--fg);
   font-size: var(--fs-base);
   font-weight: var(--fw-semibold);
+}
+
+/* --- Plan review annotations ------------------------------------------
+   The review dialog's plan surface is annotatable (PlanAnnotations.tsx):
+   top-level markdown blocks are stamped [data-plan-block]; saved annotations
+   show as numbered pins in the plan body's right gutter (real buttons in an
+   absolute layer, so clicking one opens its comment popover), and the quoted
+   passages are painted through the CSS Custom Highlight API. Pins are
+   controls on the plan; the popover is a registered floating glass surface
+   (glass-v2.css). */
+.perm-plan-content.plan-annotatable .plan-card-body {
+  position: relative;
+  padding-right: 30px;
+}
+.plan-annotation-markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.plan-annotation-pin {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--warn) 18%, var(--bg-elev));
+  color: var(--warn-text);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.plan-annotation-pin:hover {
+  background: color-mix(in srgb, var(--warn) 30%, var(--bg-elev));
+}
+.plan-annotation-pin:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+::highlight(plan-review-annotations) {
+  background-color: color-mix(in srgb, var(--warn) 26%, transparent);
+}
+.plan-annotate-hint {
+  margin-top: var(--space-2-5);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+/* Comment popover (AnchoredPopover shell): shares the detail-popover box
+   above (.todo-detail-pop / .monitor-detail-pop); only its column layout,
+   width and gap are its own. The glass material comes from glass-v2.css's
+   floating-surface roster. */
+.plan-annotation-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(340px, calc(100vw - 16px));
+  max-height: min(280px, calc(100vh - 16px));
+}
+.plan-annotation-popover-quote {
+  margin: 0;
+  padding-left: var(--space-2);
+  border-left: 2px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.plan-annotation-input {
+  min-height: 60px;
+  resize: vertical;
+}
+.plan-annotation-popover-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+.plan-annotation-popover-spacer {
+  flex: 1 1 auto;
+}
+.plan-annotation-popover .btn {
+  white-space: nowrap;
+}
+.plan-annotation-popover-delete {
+  color: var(--danger-text);
 }
 .decision-actions {
   /* Definite width, not just stretch: Chrome computes an auto-height

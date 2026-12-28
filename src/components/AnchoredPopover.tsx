@@ -10,8 +10,9 @@
 // `className`; this component owns the portal, dismissal and motion only.
 //
 // Consumers: TodoDetailPopover (TaskList rows), MonitorDetailPopover
-// (MonitorBar rows), and ProjectPopover (the ChatPanel project chip). Hover-
-// driven surfaces use HoverPopover instead.
+// (MonitorBar rows), ProjectPopover (the ChatPanel project chip), and
+// PlanAnnotationPopover (the plan-review comment popover). Hover-driven
+// surfaces use HoverPopover instead.
 
 import { memo, useLayoutEffect, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -19,10 +20,10 @@ import { motion, useIsPresent } from 'motion/react'
 import { usePopoverMotion } from '../utils/transitions'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
-import { useAnchorPosition, type AnchorRect } from '../hooks/useAnchorPosition'
+import { useAnchorPosition, type AnchorAlign, type AnchorRect } from '../hooks/useAnchorPosition'
 import { markPortaledSurface } from '../theme'
 
-export type { AnchorRect } from '../hooks/useAnchorPosition'
+export type { AnchorAlign, AnchorRect } from '../hooks/useAnchorPosition'
 
 export type AnchoredPopoverPlacement = 'above' | 'below'
 
@@ -38,6 +39,8 @@ interface Props {
   triggerRef: RefObject<HTMLElement | null>
   /** Preferred direction; insufficient space still flips to the other side. */
   placement?: AnchoredPopoverPlacement
+  /** Cross-axis alignment against the anchor. Default 'start'. */
+  align?: AnchorAlign
   surfaceParentId?: string
   onClose: () => void
   children: ReactNode
@@ -49,6 +52,7 @@ export const AnchoredPopover = memo(function AnchoredPopover({
   anchor,
   triggerRef,
   placement = 'above',
+  align = 'start',
   surfaceParentId,
   onClose,
   children,
@@ -56,7 +60,7 @@ export const AnchoredPopover = memo(function AnchoredPopover({
   const { popover } = usePopoverMotion()
   const { ref, x, y, hidden, remeasure } = useAnchorPosition(triggerRef, {
     side: placement === 'below' ? 'bottom' : 'top',
-    align: 'start',
+    align,
     fallbackRect: anchor ?? null,
   })
 

@@ -139,6 +139,13 @@ export const en = {
   'plan.dialog.feedbackAria': 'Plan feedback',
   'plan.dialog.sendHint': 'Send this feedback — the assistant keeps planning in this turn',
   'plan.dialog.send': 'Send feedback',
+  'plan.annotate.action': 'Comment',
+  'plan.annotate.actionAria': 'Comment on selected text',
+  'plan.annotate.hint': 'Select text in the plan to leave an inline comment.',
+  'plan.annotate.popoverAria': 'Plan annotation',
+  'plan.annotate.commentPlaceholder': 'What should the assistant change here?',
+  'plan.annotate.commentAria': 'Comment on {quote}',
+  'plan.annotate.pinAria': 'Annotation {index}: {quote}',
 
   'plan.statusApproved': 'Approved',
   'plan.statusRevisionRequested': 'Revision requested',
