@@ -82,6 +82,9 @@ nsis:
   installerLanguages:
     - en_US
     - zh_CN
+  # Silent-update install banner (native Win32 card + NSIS hooks). Its LangStrings
+  # must cover every installerLanguages entry — scripts/verify-installer-locales.mjs.
+  include: desktop/installer/installer.nsh
 linux:
   target: [AppImage, deb]
   category: Development

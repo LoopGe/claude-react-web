@@ -29,6 +29,7 @@ import { dirname, join } from 'node:path'
 
 import { runNpm } from '../scripts/run-npm.mjs'
 import { ensureNativePrebuilds, resolveTarget } from './prebuild-guard.mjs'
+import { buildInstallerBanner } from './installer/build.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const passthrough = process.argv.slice(2)
@@ -62,6 +63,18 @@ if (prebuilds.built) console.log('[package] built native prebuilds')
 
 run('npm', ['run', 'build:client'])
 run('npm', ['run', 'build:desktop'])
+
+// The NSIS include embeds the silent-update banner DLL (desktop/installer/).
+// Fail here with the toolchain error instead of a missing-file NSIS abort.
+if (target.platform === 'win32') {
+  console.log('[package] building installer update banner')
+  try {
+    buildInstallerBanner({ root })
+  } catch (err) {
+    console.error(`[package] installer update banner failed: ${err instanceof Error ? err.message : err}`)
+    process.exit(1)
+  }
+}
 
 const args = ['electron-builder', '--config', 'desktop/electron-builder.yml']
 

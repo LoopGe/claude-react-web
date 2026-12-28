@@ -108,6 +108,9 @@ Given up, knowingly:
   desktop host; the web three-state nag stands).
 - The quit path: [2026-12-14-desktop-close-to-background.md](2026-12-14-desktop-close-to-background.md) (one-shot
   quit-confirmation bypass, `autoInstallOnAppQuit` via `app.quit()`).
+- What the user sees after `quitAndInstall(true, true)` on Windows:
+  [2026-12-28-desktop-update-install-banner.md](2026-12-28-desktop-update-install-banner.md)
+  (native NSIS silent-update banner).
 - Prior art studied: DeepSeek Harness `apps/desktop/src/update-*` (custom
   dialog window, revision fences, discard-on-channel-switch — fences
   adopted, channels/mandatory/discard still out of scope).
