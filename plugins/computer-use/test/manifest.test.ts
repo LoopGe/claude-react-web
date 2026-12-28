@@ -34,7 +34,7 @@ describe('computer-use manifest', () => {
         'computer-use.claude-react-web.clear-denied',
       ]),
     )
-    expect(manifest).toMatchObject({ version: '0.9.0' })
+    expect(manifest).toMatchObject({ version: '0.10.0' })
     const properties = (manifest as {
       contributes?: { configuration?: { properties?: Array<{ key: string; type: string; default?: unknown }> } }
     }).contributes?.configuration?.properties ?? []

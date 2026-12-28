@@ -30,10 +30,13 @@ namespace Crw.Cua
             bool hasY = target.TryGetValue("y", out yValue) && yValue != null;
             bool hasElement = snapshotId != null || elementId != null;
             bool hasPoint = captureId != null || hasX || hasY;
+            bool relative = Arg.OptBool(target, "relative", false);
             if (hasElement == hasPoint)
                 throw new NativeFailure("INVALID_ARGUMENT", "target must specify either snapshotId+elementId or captureId+x+y");
             if (hasElement)
             {
+                if (relative)
+                    throw new NativeFailure("INVALID_ARGUMENT", "relative is only valid for point targets");
                 if (snapshotId == null || elementId == null)
                     throw new NativeFailure("INVALID_ARGUMENT", "element targets require snapshotId and elementId");
                 SnapshotRecord record;
@@ -86,18 +89,169 @@ namespace Crw.Cua
                 throw new NativeFailure("STALE_SNAPSHOT", "The capture belongs to another window; take a screenshot of this window");
             WindowGeometry geometry = WindowGeometry.Capture(window.Hwnd);
             WindowGeometry.RequireUnchanged(capture.ToGeometry(), geometry, GeometryContext.Screenshot);
-            double x = Arg.Number(target, "x");
-            double y = Arg.Number(target, "y");
-            if (x < 0 || y < 0 || x >= capture.PixelWidth || y >= capture.PixelHeight)
-                throw new NativeFailure("INVALID_ARGUMENT", "point is outside the referenced screenshot");
-            int localX = (int)Math.Floor(x / capture.Scale);
-            int localY = (int)Math.Floor(y / capture.Scale);
-            if (localX < 0 || localX >= capture.WindowWidth || localY < 0 || localY >= capture.WindowHeight)
-                throw new NativeFailure("INVALID_ARGUMENT", "point is outside the captured window");
+            int localX;
+            int localY;
+            if (relative)
+            {
+                long relX;
+                long relY;
+                if (!Arg.TryLong(xValue, out relX) || !Arg.TryLong(yValue, out relY) ||
+                    relX < 0 || relX > 999 || relY < 0 || relY > 999)
+                    throw new NativeFailure("INVALID_ARGUMENT", "relative x and y must be integers from 0 to 999");
+                localX = InputService.RelativeToLocal(relX, capture.WindowWidth);
+                localY = InputService.RelativeToLocal(relY, capture.WindowHeight);
+            }
+            else
+            {
+                double x = Arg.Number(target, "x");
+                double y = Arg.Number(target, "y");
+                if (x < 0 || y < 0 || x >= capture.PixelWidth || y >= capture.PixelHeight)
+                    throw new NativeFailure("INVALID_ARGUMENT", "point is outside the referenced screenshot");
+                localX = (int)Math.Floor(x / capture.Scale);
+                localY = (int)Math.Floor(y / capture.Scale);
+                if (localX < 0 || localX >= capture.WindowWidth || localY < 0 || localY >= capture.WindowHeight)
+                    throw new NativeFailure("INVALID_ARGUMENT", "point is outside the captured window");
+            }
             NativeMethods.POINT screen;
             screen.X = capture.Bounds.Left + localX;
             screen.Y = capture.Bounds.Top + localY;
             return screen;
+        }
+    }
+
+    internal sealed class HeldInputRecord
+    {
+        public string Kind; // "key" | "button"
+        public string Name;
+        public ushort Vk;
+        public bool Extended;
+    }
+
+    // Keys and mouse buttons held down across calls, tracked per owner
+    // (the plugin service passes the session id). A complete action refuses
+    // the same key or button while it is held; releaseHeld clears an owner.
+    internal static class HeldInputStore
+    {
+        private static readonly object Sync = new object();
+        private static readonly Dictionary<string, List<HeldInputRecord>> Owners =
+            new Dictionary<string, List<HeldInputRecord>>(StringComparer.Ordinal);
+
+        public static void RequireKeyAvailable(string owner, ushort vk)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                if (Owners.TryGetValue(owner, out list) && list.Exists(entry => entry.Kind == "key" && entry.Vk == vk))
+                    throw new NativeFailure("INPUT_BUSY", "This key is already held; release it before a complete action uses it");
+            }
+        }
+
+        public static void RequireButtonAvailable(string owner, string button)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                if (Owners.TryGetValue(owner, out list) && list.Exists(entry => entry.Kind == "button" && entry.Name == button))
+                    throw new NativeFailure("INPUT_BUSY", "This mouse button is already held; release it before a complete action uses it");
+            }
+        }
+
+        public static void AddKey(string owner, ushort vk, bool extended, string name)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                if (!Owners.TryGetValue(owner, out list))
+                {
+                    list = new List<HeldInputRecord>();
+                    Owners[owner] = list;
+                }
+                if (!list.Exists(entry => entry.Kind == "key" && entry.Vk == vk))
+                    list.Add(new HeldInputRecord { Kind = "key", Name = name, Vk = vk, Extended = extended });
+            }
+        }
+
+        public static void AddButton(string owner, string button)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                if (!Owners.TryGetValue(owner, out list))
+                {
+                    list = new List<HeldInputRecord>();
+                    Owners[owner] = list;
+                }
+                if (!list.Exists(entry => entry.Kind == "button" && entry.Name == button))
+                    list.Add(new HeldInputRecord { Kind = "button", Name = button });
+            }
+        }
+
+        public static bool RemoveKey(string owner, ushort vk)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                if (!Owners.TryGetValue(owner, out list)) return false;
+                int removed = list.RemoveAll(entry => entry.Kind == "key" && entry.Vk == vk);
+                if (list.Count == 0) Owners.Remove(owner);
+                return removed > 0;
+            }
+        }
+
+        public static bool RemoveButton(string owner, string button)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                if (!Owners.TryGetValue(owner, out list)) return false;
+                int removed = list.RemoveAll(entry => entry.Kind == "button" && entry.Name == button);
+                if (list.Count == 0) Owners.Remove(owner);
+                return removed > 0;
+            }
+        }
+
+        public static List<string> List(string owner)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                if (!Owners.TryGetValue(owner, out list)) return new List<string>();
+                var names = new List<string>();
+                foreach (HeldInputRecord entry in list)
+                    names.Add(entry.Kind == "button" ? entry.Name + " button" : entry.Name);
+                return names;
+            }
+        }
+
+        public static List<HeldInputRecord> Take(string owner)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                if (!Owners.TryGetValue(owner, out list)) return new List<HeldInputRecord>();
+                Owners.Remove(owner);
+                return list;
+            }
+        }
+
+        public static List<HeldInputRecord> TakeAll()
+        {
+            lock (Sync)
+            {
+                var all = new List<HeldInputRecord>();
+                foreach (List<HeldInputRecord> list in Owners.Values) all.AddRange(list);
+                Owners.Clear();
+                return all;
+            }
+        }
+
+        public static int Count(string owner)
+        {
+            lock (Sync)
+            {
+                List<HeldInputRecord> list;
+                return Owners.TryGetValue(owner, out list) ? list.Count : 0;
+            }
         }
     }
 
@@ -127,6 +281,214 @@ namespace Crw.Cua
             RequireInputAllowed(window);
             EnsureForeground(window, context);
             return Json.Map("activated", true, "windowId", WindowIds.Format(window.Entry.Id));
+        }
+
+        private const string DefaultOwner = "default";
+
+        // Maps a relative coordinate (0-999 thousandths of the window size) to
+        // a window-local pixel; used by point targets with relative: true.
+        public static int RelativeToLocal(long value, int windowSize)
+        {
+            if (windowSize <= 1) return 0;
+            int local = (int)Math.Round(value * (windowSize - 1) / 999.0);
+            if (local < 0) return 0;
+            if (local >= windowSize) return windowSize - 1;
+            return local;
+        }
+
+        private static string OwnerOf(Dictionary<string, object> parameters)
+        {
+            string owner = Arg.OptString(parameters, "owner", DefaultOwner);
+            if (string.IsNullOrEmpty(owner)) return DefaultOwner;
+            if (owner.Length > 128)
+                throw new NativeFailure("INVALID_ARGUMENT", "owner is too long");
+            return owner;
+        }
+
+        private static List<object> HeldJson(string owner)
+        {
+            var names = new List<object>();
+            foreach (string name in HeldInputStore.List(owner)) names.Add(name);
+            return names;
+        }
+
+        private static ResolvedKey ResolveKeyEvent(string key)
+        {
+            if (string.IsNullOrEmpty(key) || key.Trim().Length == 0)
+                throw new NativeFailure("INVALID_ARGUMENT", "key is required");
+            string raw = key.Trim();
+            if (raw.Length == 1 && char.IsUpper(raw[0]))
+                throw new NativeFailure("INVALID_ARGUMENT", "Send shift as its own key event and use the lowercase key name");
+            string token = raw.ToLowerInvariant();
+            ushort modifier;
+            if (KeyChord.TryModifier(token, out modifier))
+                return new ResolvedKey { Vk = modifier, Extended = modifier == KeyChord.VkLWin };
+            ResolvedKey resolved = KeyChord.ResolveKey(token);
+            if (resolved.NeedsShift || resolved.NeedsControl || resolved.NeedsAlt)
+                throw new NativeFailure(
+                    "INVALID_ARGUMENT",
+                    "Send the modifiers as their own key events instead of a shifted key");
+            return resolved;
+        }
+
+        // Background restore without activating: the plugin exposes this as
+        // cua_show (level 3), between background input and explicit activation.
+        public static Dictionary<string, object> ShowWindow(
+            WindowRegistry registry,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            context.Check();
+            IntPtr before = NativeMethods.GetForegroundWindow();
+            if (!NativeMethods.ShowWindowAsync(window.Hwnd, NativeMethods.SW_SHOWNOACTIVATE))
+                throw new NativeFailure(
+                    "UNSUPPORTED",
+                    "Windows refused background restoration; activate the window instead if needed");
+            IntPtr after = NativeMethods.GetForegroundWindow();
+            return Json.Map(
+                "shown", true,
+                "windowId", WindowIds.Format(window.Entry.Id),
+                "foregroundChanged", before != IntPtr.Zero && after != IntPtr.Zero && before != after);
+        }
+
+        public static Dictionary<string, object> MouseMove(
+            OverlayService overlays,
+            WindowRegistry registry,
+            SnapshotStore snapshots,
+            CaptureStore captures,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            Dictionary<string, object> target = Arg.Object(parameters, "target");
+            NativeMethods.POINT point = TargetResolver.Resolve(snapshots, captures, window, target);
+            ValidateScreenPoint(point);
+            EnsureForeground(window, context);
+            RequireStillForeground(window);
+            context.Check();
+            Send(new NativeMethods.INPUT[] { MoveEvent(point.X, point.Y) });
+            Thread.Sleep(15);
+            Feedback(overlays, parameters, point, window);
+            string owner = OwnerOf(parameters);
+            return Json.Map("moved", true, "x", point.X, "y", point.Y, "held", HeldJson(owner));
+        }
+
+        public static Dictionary<string, object> ToggleMouse(
+            OverlayService overlays,
+            WindowRegistry registry,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            string button = Arg.String(parameters, "button").ToLowerInvariant();
+            uint downFlag;
+            uint upFlag;
+            ButtonFlags(button, out downFlag, out upFlag);
+            string state = Arg.String(parameters, "state").ToLowerInvariant();
+            if (state != "down" && state != "up")
+                throw new NativeFailure("INVALID_ARGUMENT", "state must be down or up");
+            string owner = OwnerOf(parameters);
+            if (state == "down")
+            {
+                HeldInputStore.RequireButtonAvailable(owner, button);
+                EnsureForeground(window, context);
+                RequireStillForeground(window);
+                context.Check();
+                Send(new NativeMethods.INPUT[] { MouseEvent(downFlag, 0) });
+                HeldInputStore.AddButton(owner, button);
+                NativeMethods.POINT point;
+                if (NativeMethods.GetCursorPos(out point)) Feedback(overlays, parameters, point, window);
+            }
+            else
+            {
+                if (!HeldInputStore.RemoveButton(owner, button))
+                    throw new NativeFailure("INPUT_NOT_HELD", "This mouse button is not held by this session");
+                context.Check();
+                TrySend(MouseEvent(upFlag, 0));
+            }
+            return Json.Map("toggled", true, "button", button, "state", state, "held", HeldJson(owner));
+        }
+
+        public static Dictionary<string, object> SendKeyEvent(
+            OverlayService overlays,
+            WindowRegistry registry,
+            Dictionary<string, object> parameters,
+            RequestContext context)
+        {
+            string requestedId = Arg.String(parameters, "windowId");
+            ResolvedWindow window = registry.Resolve(requestedId);
+            RequireInputAllowed(window);
+            string keyText = Arg.String(parameters, "key");
+            ResolvedKey key = ResolveKeyEvent(keyText);
+            string state = Arg.String(parameters, "state").ToLowerInvariant();
+            if (state != "down" && state != "up")
+                throw new NativeFailure("INVALID_ARGUMENT", "state must be down or up");
+            string owner = OwnerOf(parameters);
+            string token = keyText.Trim().ToLowerInvariant();
+            if (state == "down")
+            {
+                HeldInputStore.RequireKeyAvailable(owner, key.Vk);
+                EnsureForeground(window, context);
+                RequireStillForeground(window);
+                context.Check();
+                Send(new NativeMethods.INPUT[] { KeyEvent(key.Vk, key.Extended, false) });
+                HeldInputStore.AddKey(owner, key.Vk, key.Extended, token);
+                Feedback(overlays, parameters, null, window);
+            }
+            else
+            {
+                if (!HeldInputStore.RemoveKey(owner, key.Vk))
+                    throw new NativeFailure("INPUT_NOT_HELD", "This key is not held by this session");
+                context.Check();
+                TrySend(KeyEvent(key.Vk, key.Extended, true));
+            }
+            return Json.Map("sent", true, "key", token, "state", state, "held", HeldJson(owner));
+        }
+
+        public static Dictionary<string, object> ReleaseHeld(Dictionary<string, object> parameters)
+        {
+            string owner = OwnerOf(parameters);
+            List<HeldInputRecord> entries = HeldInputStore.Take(owner);
+            var released = new List<object>();
+            foreach (HeldInputRecord entry in entries)
+            {
+                ReleaseEntry(entry);
+                released.Add(entry.Kind == "button" ? entry.Name + " button" : entry.Name);
+            }
+            return Json.Map("released", released, "held", HeldJson(owner));
+        }
+
+        public static void ReleaseAllHeld()
+        {
+            foreach (HeldInputRecord entry in HeldInputStore.TakeAll()) ReleaseEntry(entry);
+        }
+
+        private static void ReleaseEntry(HeldInputRecord entry)
+        {
+            try
+            {
+                if (entry.Kind == "button")
+                {
+                    uint downFlag;
+                    uint upFlag;
+                    ButtonFlags(entry.Name, out downFlag, out upFlag);
+                    TrySend(MouseEvent(upFlag, 0));
+                }
+                else
+                {
+                    TrySend(KeyEvent(entry.Vk, entry.Extended, true));
+                }
+            }
+            catch (Exception)
+            {
+            }
         }
 
         public static Dictionary<string, object> LaunchApp(Dictionary<string, object> parameters, RequestContext context)
@@ -193,9 +555,15 @@ namespace Crw.Cua
             int count = Arg.OptInt(parameters, "count", 1);
             if (count < 1 || count > 3)
                 throw new NativeFailure("INVALID_ARGUMENT", "count must be between 1 and 3");
+            int holdMs = Arg.OptInt(parameters, "holdMs", 0);
+            if (holdMs < 0 || holdMs > 5000)
+                throw new NativeFailure("INVALID_ARGUMENT", "holdMs must be between 0 and 5000");
             List<ushort> modifiers = KeyChord.ParseModifiers(Arg.OptStringList(parameters, "modifiers"));
             NativeMethods.POINT point = TargetResolver.Resolve(snapshots, captures, window, target);
             ValidateScreenPoint(point);
+            string owner = OwnerOf(parameters);
+            HeldInputStore.RequireButtonAvailable(owner, button);
+            foreach (ushort modifier in modifiers) HeldInputStore.RequireKeyAvailable(owner, modifier);
             EnsureForeground(window, context);
 
             bool buttonDown = false;
@@ -216,7 +584,7 @@ namespace Crw.Cua
                     RequireStillForeground(window);
                     Send(new NativeMethods.INPUT[] { MouseEvent(downFlag, 0) });
                     buttonDown = true;
-                    Thread.Sleep(20);
+                    Thread.Sleep(holdMs > 0 ? holdMs : 20);
                     Send(new NativeMethods.INPUT[] { MouseEvent(upFlag, 0) });
                     buttonDown = false;
                     if (i + 1 < count) Thread.Sleep(60);
@@ -233,7 +601,11 @@ namespace Crw.Cua
                 for (int i = pressed.Count - 1; i >= 0; i--) TrySend(KeyEvent(pressed[i], false, true));
             }
             Feedback(overlays, parameters, point, window);
-            return Json.Map("clicked", true, "button", button, "count", count, "x", point.X, "y", point.Y);
+            var result = Json.Map(
+                "clicked", true, "button", button, "count", count, "x", point.X, "y", point.Y,
+                "held", HeldJson(owner));
+            if (holdMs > 0) result["holdMs"] = holdMs;
+            return result;
         }
 
         public static Dictionary<string, object> Drag(
@@ -260,6 +632,8 @@ namespace Crw.Cua
             NativeMethods.POINT to = TargetResolver.Resolve(snapshots, captures, window, toTarget);
             ValidateScreenPoint(from);
             ValidateScreenPoint(to);
+            string owner = OwnerOf(parameters);
+            HeldInputStore.RequireButtonAvailable(owner, button);
             EnsureForeground(window, context);
 
             int steps = Math.Max(2, Math.Min(60, (int)Math.Round(durationMs / 16.0)));
@@ -290,7 +664,9 @@ namespace Crw.Cua
                 if (buttonDown) TrySend(MouseEvent(upFlag, 0));
             }
             Feedback(overlays, parameters, to, window);
-            return Json.Map("dragged", true, "button", button, "fromX", from.X, "fromY", from.Y, "toX", to.X, "toY", to.Y);
+            return Json.Map(
+                "dragged", true, "button", button, "fromX", from.X, "fromY", from.Y, "toX", to.X, "toY", to.Y,
+                "held", HeldJson(owner));
         }
 
         public static Dictionary<string, object> Scroll(
@@ -345,7 +721,9 @@ namespace Crw.Cua
                 Thread.Sleep(10);
             }
             Feedback(overlays, parameters, point, window);
-            return Json.Map("scrolled", true, "dx", dx, "dy", dy, "x", point.X, "y", point.Y);
+            return Json.Map(
+                "scrolled", true, "dx", dx, "dy", dy, "x", point.X, "y", point.Y,
+                "held", HeldJson(OwnerOf(parameters)));
         }
 
         public static Dictionary<string, object> TypeText(
@@ -409,7 +787,9 @@ namespace Crw.Cua
                 imeLikely = false;
             }
             Feedback(overlays, parameters, null, window);
-            return BuildTypeTextResult(text.Length, keyboardLayout, imeOpen, imeLikely);
+            Dictionary<string, object> typed = BuildTypeTextResult(text.Length, keyboardLayout, imeOpen, imeLikely);
+            typed["held"] = HeldJson(OwnerOf(parameters));
+            return typed;
         }
 
         // Splits text into UTF-16 chunks of at most maxUnits code units without
@@ -531,6 +911,9 @@ namespace Crw.Cua
             RequireInputAllowed(window);
             string chordText = Arg.String(parameters, "chord");
             KeyChord chord = KeyChord.Parse(chordText);
+            string owner = OwnerOf(parameters);
+            HeldInputStore.RequireKeyAvailable(owner, chord.KeyVk);
+            foreach (ushort modifier in chord.ModifierVks) HeldInputStore.RequireKeyAvailable(owner, modifier);
             EnsureForeground(window, context);
             RequireStillForeground(window);
 
@@ -571,7 +954,7 @@ namespace Crw.Cua
                     TrySend(KeyEvent(pressedModifiers[i], false, true));
             }
             Feedback(overlays, parameters, null, window);
-            return Json.Map("pressed", chordText);
+            return Json.Map("pressed", chordText, "held", HeldJson(owner));
         }
 
         // Transient agent feedback overlay (pointer pulse / target window

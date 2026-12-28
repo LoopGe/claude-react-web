@@ -195,6 +195,8 @@ export interface PanelStatus {
   stream: ScreenStreamView | null
   /** Active screen annotations for this session (additive). */
   overlay?: PanelOverlayView
+  /** Keys/buttons this session currently holds down (additive, helper 0.7.0). */
+  heldInputs?: string[]
 }
 
 /** Panel stream state: same status shape without preview bytes. */

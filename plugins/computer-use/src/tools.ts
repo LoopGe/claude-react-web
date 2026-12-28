@@ -32,6 +32,7 @@ interface ObserveToolArgs {
   query?: unknown
   fields?: string[]
   detail?: 'minimal' | 'default' | 'full'
+  show_diff?: boolean
 }
 
 interface ScreenshotToolArgs {
@@ -47,6 +48,8 @@ interface ClickToolArgs {
   button?: MouseButton
   count?: number
   modifiers?: ModifierName[]
+  hold_ms?: number
+  relative?: boolean
 }
 
 interface DragToolArgs {
@@ -60,6 +63,7 @@ interface DragToolArgs {
   to_capture_id?: string
   button?: MouseButton
   duration_ms?: number
+  relative?: boolean
 }
 
 interface ScrollToolArgs {
@@ -69,6 +73,47 @@ interface ScrollToolArgs {
   at_x?: number
   at_y?: number
   at_capture_id?: string
+  relative?: boolean
+}
+
+interface MoveToolArgs {
+  element_id?: string
+  x?: number
+  y?: number
+  capture_id?: string
+  relative?: boolean
+}
+
+interface ToggleMouseToolArgs {
+  button?: MouseButton
+  state: 'down' | 'up'
+}
+
+interface KeyEventToolArgs {
+  key: string
+  state: 'down' | 'up'
+}
+
+interface ShowToolArgs {
+  window_id?: string
+}
+
+interface ListActionsToolArgs {
+  element_id: string
+}
+
+interface PerformActionToolArgs {
+  element_id: string
+  action: string
+  argument?: Record<string, unknown>
+}
+
+interface SelectTextToolArgs {
+  element_id: string
+  text: string
+  prefix?: string
+  suffix?: string
+  selection_type?: 'text' | 'cursor_before' | 'cursor_after'
 }
 
 interface TypeToolArgs {
@@ -210,7 +255,54 @@ export function formatWindows(result: WindowsResult): string {
   return lines.join('\n')
 }
 
-export function formatObservation(result: RawObserve): string {
+interface ObserveDiffUpdated {
+  elementId: string
+  changes: Record<string, { from?: unknown; to?: unknown }>
+}
+
+interface ObserveDiff {
+  full?: boolean
+  reason?: string
+  baselineSnapshotId?: string
+  added?: string[]
+  updated?: ObserveDiffUpdated[]
+  removed?: string[]
+  moved?: Array<{ elementId: string; fromParentId?: string | null; toParentId?: string | null }>
+  unchangedCount?: number
+}
+
+function asObserveDiff(value: unknown): ObserveDiff | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  return value as ObserveDiff
+}
+
+function elementParts(element: RawObserve['elements'][number]): string[] {
+  const parts: string[] = [element.elementId, element.role]
+  if (element.name) parts.push(JSON.stringify(element.name))
+  if (!element.password && element.value !== undefined && element.value !== null) {
+    parts.push(`value=${JSON.stringify(element.value)}`)
+  }
+  if (element.password) parts.push('password')
+  if (element.enabled === false) parts.push('disabled')
+  if (element.focused) parts.push('focused')
+  if (element.offscreen) parts.push('offscreen')
+  if (element.patterns && element.patterns.length > 0) parts.push(`[${element.patterns.join(',')}]`)
+  if (element.bounds) {
+    parts.push(`@${element.bounds.x},${element.bounds.y} ${element.bounds.width}x${element.bounds.height}`)
+  }
+  return parts
+}
+
+function formatDiffValue(value: unknown): string {
+  if (value === undefined || value === null) return 'none'
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+function formatFullObservation(result: RawObserve, showDiffRequested: boolean, diffNote?: string): string {
   const size = result.width && result.height ? ` · ${result.width}x${result.height}` : ''
   const truncated = result.truncated ? ' · truncated' : ''
   const header = `snapshot ${result.snapshotId} · window ${result.windowId} ${JSON.stringify(result.title ?? '')}${size} · ${result.nodeCount ?? result.elements.length} nodes${result.matchedCount !== undefined ? ` · ${result.matchedCount} matched` : ''}${truncated}`
@@ -226,21 +318,62 @@ export function formatObservation(result: RawObserve): string {
       parentId = byId.get(parentId)?.parentId
       if (depth > 32) break
     }
-    const parts: string[] = [element.elementId, element.role]
-    if (element.name) parts.push(JSON.stringify(element.name))
-    if (!element.password && element.value !== undefined && element.value !== null) {
-      parts.push(`value=${JSON.stringify(element.value)}`)
-    }
-    if (element.password) parts.push('password')
-    if (element.enabled === false) parts.push('disabled')
-    if (element.focused) parts.push('focused')
-    if (element.offscreen) parts.push('offscreen')
-    if (element.patterns && element.patterns.length > 0) parts.push(`[${element.patterns.join(',')}]`)
-    if (element.bounds) {
-      parts.push(`@${element.bounds.x},${element.bounds.y} ${element.bounds.width}x${element.bounds.height}`)
-    }
-    lines.push(`${'  '.repeat(depth)}${parts.join(' ')}`)
+    lines.push(`${'  '.repeat(depth)}${elementParts(element).join(' ')}`)
   }
+  if (showDiffRequested) {
+    lines.push(diffNote ?? '(diff unavailable: this helper does not support show_diff; full tree returned)')
+  }
+  if (result.hasUnreadableElements) lines.push('(some elements could not be read)')
+  if (result.truncated) lines.push('(truncated: increase max_nodes or max_depth for more)')
+  return lines.join('\n')
+}
+
+export function formatObservation(result: RawObserve, options: { showDiffRequested?: boolean } = {}): string {
+  const showDiffRequested = options.showDiffRequested === true
+  const diff = asObserveDiff(result.diff)
+  if (!diff) return formatFullObservation(result, showDiffRequested)
+  if (diff.full === true) {
+    const reason = typeof diff.reason === 'string' && diff.reason.length > 0 ? diff.reason : 'unavailable'
+    return formatFullObservation(result, true, `(diff unavailable: ${reason}; full tree returned)`)
+  }
+  const added = new Set(Array.isArray(diff.added) ? diff.added : [])
+  const updated = new Map<string, Record<string, { from?: unknown; to?: unknown }>>()
+  if (Array.isArray(diff.updated)) {
+    for (const entry of diff.updated) {
+      if (entry && typeof entry.elementId === 'string' && entry.changes && typeof entry.changes === 'object') {
+        updated.set(entry.elementId, entry.changes)
+      }
+    }
+  }
+  const removed = Array.isArray(diff.removed) ? diff.removed : []
+  const moved = Array.isArray(diff.moved) ? diff.moved : []
+  const size = result.width && result.height ? ` · ${result.width}x${result.height}` : ''
+  const truncated = result.truncated ? ' · truncated' : ''
+  const baseline = typeof diff.baselineSnapshotId === 'string' ? diff.baselineSnapshotId : 'previous'
+  const counts = `+${added.size} ~${updated.size} -${removed.length}${moved.length > 0 ? ` >${moved.length}` : ''}`
+  const header = `snapshot ${result.snapshotId} · window ${result.windowId} ${JSON.stringify(result.title ?? '')}${size} · ${result.nodeCount ?? result.elements.length} nodes · diff ${baseline}→${result.snapshotId} (${counts}, ${diff.unchangedCount ?? 0} unchanged)${truncated}`
+  const lines = [header]
+  for (const element of result.elements) {
+    const isAdded = added.has(element.elementId)
+    const changes = updated.get(element.elementId)
+    const parts = elementParts(element)
+    if (changes) {
+      const described = Object.entries(changes).map(([field, change]) => {
+        const from = formatDiffValue(change?.from)
+        const to = formatDiffValue(change?.to)
+        return `${field}: ${from} → ${to}`
+      })
+      parts.push(`changes: { ${described.join('; ')} }`)
+    }
+    if (isAdded && element.parentId) parts.push(`parent=${element.parentId}`)
+    lines.push(`${isAdded ? '+' : '~'}${parts.join(' ')}`)
+  }
+  for (const move of moved) {
+    const from = move.fromParentId ?? 'root'
+    const to = move.toParentId ?? 'root'
+    lines.push(`>${move.elementId} parent ${from} → ${to}`)
+  }
+  for (const id of removed) lines.push(`-${id}`)
   if (result.hasUnreadableElements) lines.push('(some elements could not be read)')
   if (result.truncated) lines.push('(truncated: increase max_nodes or max_depth for more)')
   return lines.join('\n')
@@ -298,12 +431,18 @@ export function buildComputerUseTools(
 
   // Input tool result: optional post-action frame when the actionFrame config
   // is enabled (best effort, never fails the action).
+  function heldSuffix(call: CuaCall): string {
+    const held = service.heldInputs(call.sessionId)
+    return held.length > 0 ? `\nHeld down: ${held.join(', ')}.` : ''
+  }
+
   async function inputResult(call: CuaCall, text: string): Promise<CallToolResult> {
     const frame = await service.actionFrame(call)
-    const content: CallToolResult['content'] = [{
-      type: 'text',
-      text: frame ? `${text}\nPost-action frame ${frame.width}x${frame.height} attached.` : text,
-    }]
+    const lines = [text]
+    if (frame) lines.push(`Post-action frame ${frame.width}x${frame.height} attached.`)
+    const held = heldSuffix(call)
+    if (held.length > 0) lines.push(held.slice(1))
+    const content: CallToolResult['content'] = [{ type: 'text', text: lines.join('\n') }]
     if (frame) content.push({ type: 'image', data: frame.data, mimeType: frame.mimeType })
     return { content }
   }
@@ -382,7 +521,7 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_observe',
       description:
-        `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. Results include display metadata (dpi, monitor); if the window's DPI or monitor changes, actions fail with DISPLAY_CHANGED and require a fresh observation. ${APPROVAL_NOTE}`,
+        `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. Set show_diff: true after an earlier observation of the same window to return only what changed since it (added, updated fields, moved and removed ids); the diff series keeps matched element ids stable, while a full observation (show_diff omitted or false) renumbers from e1. Diff falls back to a full tree when there is no comparable baseline (first read, window/display change, different limits, truncated or unreadable tree). Results include display metadata (dpi, monitor); if the window's DPI or monitor changes, actions fail with DISPLAY_CHANGED and require a fresh observation. ${APPROVAL_NOTE}`,
       input: {
         window_id: windowIdParam,
         max_nodes: z.number().describe('Maximum elements to traverse (1-2000, default 500).').optional(),
@@ -390,13 +529,14 @@ export function buildComputerUseTools(
         query: selectorSchema.describe(selectorDescription).optional(),
         fields: z.array(z.string()).describe('Optional element fields to project (elementId is always included).').optional(),
         detail: z.enum(['minimal', 'default', 'full']).describe('Projection preset; minimal returns elementId, parentId, role, name, password.').optional(),
+        show_diff: z.boolean().describe('Return only changes since the previous observation of this window (added/updated/moved/removed) when comparable; falls back to the full tree otherwise.').optional(),
       },
       annotations: readOnly,
       handler: async (args: ObserveToolArgs, ctx) =>
         run(
           ctx,
           'cua_observe',
-          `window=${args.window_id}${args.max_nodes !== undefined ? ` max_nodes=${args.max_nodes}` : ''}${args.max_depth !== undefined ? ` max_depth=${args.max_depth}` : ''}${args.query ? ' query' : ''}${args.fields?.length ? ` fields=${args.fields.length}` : ''}${args.detail ? ` detail=${args.detail}` : ''}`,
+          `window=${args.window_id}${args.max_nodes !== undefined ? ` max_nodes=${args.max_nodes}` : ''}${args.max_depth !== undefined ? ` max_depth=${args.max_depth}` : ''}${args.query ? ' query' : ''}${args.fields?.length ? ` fields=${args.fields.length}` : ''}${args.detail ? ` detail=${args.detail}` : ''}${args.show_diff ? ' show_diff' : ''}`,
           async (call) => {
             const observed = await service.observe(call, {
               windowId: args.window_id,
@@ -405,10 +545,13 @@ export function buildComputerUseTools(
               query: args.query,
               fields: args.fields,
               detail: args.detail,
+              showDiff: args.show_diff === true,
             })
             return {
-              result: { content: [{ type: 'text', text: formatObservation(observed) }] },
-              summary: `${observed.matchedCount ?? observed.elements.length}/${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? ' truncated' : ''}`,
+              result: { content: [{ type: 'text', text: formatObservation(observed, { showDiffRequested: args.show_diff === true }) }] },
+              summary: observed.diff && (observed.diff as { full?: boolean }).full !== true
+                ? 'diff'
+                : `${observed.matchedCount ?? observed.elements.length}/${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? ' truncated' : ''}`,
             }
           },
         ),
@@ -442,21 +585,23 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_click',
       description:
-        `Click in the active window with foreground pointer input, which brings the window to front and moves the pointer. ${APPROVAL_NOTE}`,
+        `Click in the active window with foreground pointer input, which brings the window to front and moves the pointer. hold_ms holds each press down for that many milliseconds (click and hold); relative: true treats x/y as integers 0-999 across the window's width/height. ${APPROVAL_NOTE}`,
       input: {
         element_id: z.string().describe('Element id from the latest cua_observe; mutually exclusive with x/y.').optional(),
-        x: z.number().describe('Horizontal point in the screenshot pixel coordinates; requires y.').optional(),
-        y: z.number().describe('Vertical point in the screenshot pixel coordinates; requires x.').optional(),
+        x: z.number().describe('Horizontal point in the screenshot pixel coordinates (or 0-999 when relative is true); requires y.').optional(),
+        y: z.number().describe('Vertical point in the screenshot pixel coordinates (or 0-999 when relative is true); requires x.').optional(),
         capture_id: z.string().describe('Optional capture id from a previous cua_screenshot (must belong to the active window); defaults to the latest screenshot.').optional(),
         button: buttonParam.optional(),
         count: z.number().describe('Number of clicks (1-3, default 1).').optional(),
         modifiers: z.array(z.enum(['ctrl', 'shift', 'alt', 'win'])).describe('Modifier keys held during the click.').optional(),
+        hold_ms: z.number().describe('Hold each press down for this many milliseconds (0-5000, default 0).').optional(),
+        relative: z.boolean().describe('Treat x/y as integers 0-999 thousandths of the window size (requires a screenshot of the window; cannot be used with element_id).').optional(),
       },
       handler: async (args: ClickToolArgs, ctx) =>
         run(
           ctx,
           'cua_click',
-          `target=${targetSummary(args.element_id, args.x, args.y)} button=${args.button ?? 'left'} count=${args.count ?? 1}${args.modifiers?.length ? ` modifiers=${args.modifiers.join('+')}` : ''}`,
+          `target=${targetSummary(args.element_id, args.x, args.y)} button=${args.button ?? 'left'} count=${args.count ?? 1}${args.modifiers?.length ? ` modifiers=${args.modifiers.join('+')}` : ''}${args.hold_ms !== undefined ? ` hold_ms=${args.hold_ms}` : ''}${args.relative ? ' relative' : ''}`,
           async (call) => {
             await service.click(call, {
               elementId: args.element_id,
@@ -466,8 +611,12 @@ export function buildComputerUseTools(
               button: args.button,
               count: args.count,
               modifiers: args.modifiers,
+              holdMs: args.hold_ms,
+              relative: args.relative,
             })
-            const where = args.element_id ? `element ${args.element_id}` : `(${args.x},${args.y})`
+            const where = args.element_id
+              ? `element ${args.element_id}`
+              : `(${args.x},${args.y}${args.relative ? ' relative' : ''})`
             const result = await inputResult(call, `Clicked ${args.button ?? 'left'} on ${where}.`)
             return { result, summary: 'clicked' }
           },
@@ -488,12 +637,13 @@ export function buildComputerUseTools(
         to_capture_id: z.string().describe('Optional capture id for the drag end point; defaults to the latest screenshot.').optional(),
         button: buttonParam.optional(),
         duration_ms: z.number().describe('Drag duration in milliseconds (50-5000, default 400).').optional(),
+        relative: z.boolean().describe('Treat point coordinates as integers 0-999 thousandths of the window size (cannot be used with element targets).').optional(),
       },
       handler: async (args: DragToolArgs, ctx) =>
         run(
           ctx,
           'cua_drag',
-          `from=${targetSummary(args.from_element_id, args.from_x, args.from_y)} to=${targetSummary(args.to_element_id, args.to_x, args.to_y)} button=${args.button ?? 'left'}`,
+          `from=${targetSummary(args.from_element_id, args.from_x, args.from_y)} to=${targetSummary(args.to_element_id, args.to_x, args.to_y)} button=${args.button ?? 'left'}${args.relative ? ' relative' : ''}`,
           async (call) => {
             await service.drag(call, {
               fromElementId: args.from_element_id,
@@ -506,6 +656,7 @@ export function buildComputerUseTools(
               toCaptureId: args.to_capture_id,
               button: args.button,
               durationMs: args.duration_ms,
+              relative: args.relative,
             })
             const result = await inputResult(
               call,
@@ -526,12 +677,13 @@ export function buildComputerUseTools(
         at_x: z.number().describe('X in the screenshot pixel coordinates; requires at_y.').optional(),
         at_y: z.number().describe('Y in the screenshot pixel coordinates; requires at_x.').optional(),
         at_capture_id: z.string().describe('Optional capture id for the scroll point; defaults to the latest screenshot.').optional(),
+        relative: z.boolean().describe('Treat at_x/at_y as integers 0-999 thousandths of the window size (cannot be used with at_element_id).').optional(),
       },
       handler: async (args: ScrollToolArgs, ctx) =>
         run(
           ctx,
           'cua_scroll',
-          `dx=${args.dx ?? 0} dy=${args.dy ?? 0}${args.at_element_id || args.at_x !== undefined || args.at_y !== undefined ? ` at=${targetSummary(args.at_element_id, args.at_x, args.at_y)}` : ''}`,
+          `dx=${args.dx ?? 0} dy=${args.dy ?? 0}${args.at_element_id || args.at_x !== undefined || args.at_y !== undefined ? ` at=${targetSummary(args.at_element_id, args.at_x, args.at_y)}` : ''}${args.relative ? ' relative' : ''}`,
           async (call) => {
             const result = await service.scroll(call, {
               dx: args.dx,
@@ -540,6 +692,7 @@ export function buildComputerUseTools(
               atX: args.at_x,
               atY: args.at_y,
               atCaptureId: args.at_capture_id,
+              relative: args.relative,
             })
             const toolResult = await inputResult(
               call,
@@ -600,7 +753,7 @@ export function buildComputerUseTools(
     defineTool({
       name: 'cua_set_value',
       description:
-        `Set an element's value through UI Automation in the active window; only writable value controls are supported. ${APPROVAL_NOTE}`,
+        `Set an element's value through UI Automation in the active window. Writable value controls are set through ValuePattern; range controls (sliders, spinners) accept a finite numeric value within their range via RangeValuePattern. ${APPROVAL_NOTE}`,
       input: {
         element_id: elementIdParam,
         value: z.union([z.string(), z.number()]).describe('Replacement value (string up to 10000 characters, or finite number).'),
@@ -757,6 +910,201 @@ export function buildComputerUseTools(
               result: { content },
               summary: `${result.target} ${result.frames.length} frame(s)`,
             }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_move',
+      description:
+        `Move the pointer to an element or point in the active window without clicking. Foreground pointer input: brings the active window to front. Coordinates use the latest screenshot (or 0-999 thousandths with relative: true). ${APPROVAL_NOTE}`,
+      input: {
+        element_id: z.string().describe('Element id from the latest cua_observe; mutually exclusive with x/y.').optional(),
+        x: z.number().describe('Horizontal point in the screenshot pixel coordinates (or 0-999 when relative is true); requires y.').optional(),
+        y: z.number().describe('Vertical point in the screenshot pixel coordinates (or 0-999 when relative is true); requires x.').optional(),
+        capture_id: z.string().describe('Optional capture id from a previous cua_screenshot (must belong to the active window); defaults to the latest screenshot.').optional(),
+        relative: z.boolean().describe('Treat x/y as integers 0-999 thousandths of the window size (requires a screenshot of the window).').optional(),
+      },
+      handler: async (args: MoveToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_move',
+          `target=${targetSummary(args.element_id, args.x, args.y)}${args.relative ? ' relative' : ''}`,
+          async (call) => {
+            const result = await service.move(call, {
+              elementId: args.element_id,
+              x: args.x,
+              y: args.y,
+              captureId: args.capture_id,
+              relative: args.relative,
+            })
+            const x = typeof result.x === 'number' ? result.x : '?'
+            const y = typeof result.y === 'number' ? result.y : '?'
+            return {
+              result: { content: [{ type: 'text', text: `Moved pointer to (${x},${y}).${heldSuffix(call)}` }] },
+              summary: 'moved',
+            }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_toggle_mouse',
+      description:
+        `Press or release one mouse button at the current pointer position without moving it. A down is held across calls until the matching up; another action that needs the held button fails with INPUT_BUSY, and the plugin releases held buttons on session revocation, eviction, or dispose. ${APPROVAL_NOTE}`,
+      input: {
+        button: buttonParam.optional(),
+        state: z.enum(['down', 'up']).describe('Press (down) or release (up) the button.'),
+      },
+      handler: async (args: ToggleMouseToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_toggle_mouse',
+          `button=${args.button ?? 'left'} state=${args.state}`,
+          async (call) => {
+            await service.toggleMouse(call, { button: args.button ?? 'left', state: args.state })
+            return {
+              result: {
+                content: [{
+                  type: 'text',
+                  text: `Mouse button ${args.button ?? 'left'} ${args.state}.${heldSuffix(call)}`,
+                }],
+              },
+              summary: `mouse ${args.state}`,
+            }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_key_event',
+      description:
+        `Send one key-down or key-up event for a single key (including modifier keys such as shift, ctrl, alt, or win) to the active window. Held keys stay down across calls until the matching up and are reported; release them explicitly (the plugin also releases them on session cleanup). For complete keystrokes prefer cua_key. ${APPROVAL_NOTE}`,
+      input: {
+        key: z.string().describe('Single key name such as "shift", "ctrl", "enter" or "a" (modifiers are their own key events).'),
+        state: z.enum(['down', 'up']).describe('Press (down) or release (up) the key.'),
+      },
+      handler: async (args: KeyEventToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_key_event',
+          `key=${args.key} state=${args.state}`,
+          async (call) => {
+            await service.keyEvent(call, { key: args.key, state: args.state })
+            return {
+              result: {
+                content: [{
+                  type: 'text',
+                  text: `Key ${args.key.trim().toLowerCase()} ${args.state}.${heldSuffix(call)}`,
+                }],
+              },
+              summary: `key ${args.state}`,
+            }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_show',
+      description:
+        `Restore or show a window in the background without activating it or taking focus (ShowWindowAsync SW_SHOWNOACTIVATE). Use it to bring back a minimized window before a screenshot or an action; use cua_activate when foreground input is needed. ${APPROVAL_NOTE}`,
+      input: {
+        window_id: z.string().describe('Window id from cua_list_windows; defaults to the active window.').optional(),
+      },
+      handler: async (args: ShowToolArgs, ctx) =>
+        run(ctx, 'cua_show', `window=${args.window_id ?? 'active'}`, async (call) => {
+          const result = await service.show(call, args.window_id)
+          const shownId = typeof result.windowId === 'string' ? result.windowId : (args.window_id ?? 'active')
+          const changed = result.foregroundChanged === true ? ' (foreground changed)' : ''
+          return {
+            result: {
+              content: [{ type: 'text', text: `Showed window ${shownId} without activating it${changed}.` }],
+            },
+            summary: 'shown',
+          }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_list_actions',
+      description:
+        `List the named UI Automation actions an element supports (Invoke.Invoke, Toggle.Toggle, SelectionItem.*, ExpandCollapse.*, ScrollItem.ScrollIntoView, Value.SetValue, RangeValue.SetValue, Scroll.SetScrollPercent, Scroll.Scroll), each with its argument schema when it takes one. Read-only; use cua_perform_action to run an action. ${APPROVAL_NOTE}`,
+      input: { element_id: elementIdParam },
+      annotations: readOnly,
+      handler: async (args: ListActionsToolArgs, ctx) =>
+        run(ctx, 'cua_list_actions', `element=${args.element_id}`, async (call) => {
+          const result = await service.listActions(call, { elementId: args.element_id })
+          const rawActions = Array.isArray(result.actions) ? result.actions : []
+          const lines: string[] = []
+          for (const item of rawActions) {
+            if (!item || typeof item !== 'object') continue
+            const record = item as { name?: unknown; schema?: unknown }
+            if (typeof record.name !== 'string') continue
+            lines.push(record.schema !== undefined ? `- ${record.name} ${JSON.stringify(record.schema)}` : `- ${record.name}`)
+          }
+          const text = lines.length > 0
+            ? `Actions for ${args.element_id}:\n${lines.join('\n')}`
+            : `No named actions for ${args.element_id} (it may still support cua_invoke or cua_set_value).`
+          return {
+            result: { content: [{ type: 'text', text }] },
+            summary: `${lines.length} action(s)`,
+          }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_perform_action',
+      description:
+        `Perform a named UI Automation action on an element from the latest observation. Use cua_list_actions for action names and argument schemas; actions with required fields take an argument object matching the schema (for example Value.SetValue {"value":"hello"}). Validates the element, action and argument before dispatch and never falls back to pointer input. ${APPROVAL_NOTE}`,
+      input: {
+        element_id: elementIdParam,
+        action: z.string().describe('Action name from cua_list_actions, for example "ExpandCollapse.Expand" or "Scroll.SetScrollPercent".'),
+        argument: z.record(z.string(), z.unknown()).describe('Optional argument object matching the action schema.').optional(),
+      },
+      handler: async (args: PerformActionToolArgs, ctx) =>
+        run(ctx, 'cua_perform_action', `element=${args.element_id} action=${args.action}`, async (call) => {
+          const result = await service.performAction(call, {
+            elementId: args.element_id,
+            action: args.action,
+            argument: args.argument,
+          })
+          const performed = typeof result.performed === 'string' ? result.performed : args.action
+          return {
+            result: { content: [{ type: 'text', text: `Performed ${performed} on ${args.element_id}.` }] },
+            summary: performed,
+          }
+        }),
+    }),
+
+    defineTool({
+      name: 'cua_select_text',
+      description:
+        `Select a literal occurrence of text in an element that supports the UI Automation TextPattern, or place the cursor before/after it (selection_type). When the text occurs more than once, pass prefix and/or suffix to pick the occurrence; the control must retain the requested selection (SELECTION_CHANGED otherwise). ${APPROVAL_NOTE}`,
+      input: {
+        element_id: elementIdParam,
+        text: z.string().describe('Literal text to find and select (1-2000 characters).'),
+        prefix: z.string().describe('Optional text immediately before the occurrence to disambiguate repeated matches (up to 500 characters).').optional(),
+        suffix: z.string().describe('Optional text immediately after the occurrence to disambiguate repeated matches (up to 500 characters).').optional(),
+        selection_type: z.enum(['text', 'cursor_before', 'cursor_after']).describe('Select the text (default) or place the cursor before/after it.').optional(),
+      },
+      handler: async (args: SelectTextToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_select_text',
+          `element=${args.element_id} text(${args.text.length} chars)${args.selection_type ? ` ${args.selection_type}` : ''}`,
+          async (call) => {
+            await service.selectText(call, {
+              elementId: args.element_id,
+              text: args.text,
+              prefix: args.prefix,
+              suffix: args.suffix,
+              selectionType: args.selection_type,
+            })
+            const mode = args.selection_type ?? 'text'
+            const text = mode === 'text'
+              ? `Selected ${JSON.stringify(args.text)} in ${args.element_id}.`
+              : `Placed the cursor ${mode === 'cursor_before' ? 'before' : 'after'} ${JSON.stringify(args.text)} in ${args.element_id}.`
+            return { result: { content: [{ type: 'text', text }] }, summary: mode }
           },
         ),
     }),

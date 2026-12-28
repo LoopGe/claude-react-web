@@ -196,12 +196,21 @@ describe('Computer Use tools', () => {
       'cua_launch',
       'cua_annotate',
       'cua_watch',
+      'cua_move',
+      'cua_toggle_mouse',
+      'cua_key_event',
+      'cua_show',
+      'cua_list_actions',
+      'cua_perform_action',
+      'cua_select_text',
     ])
     expect(tools.get('cua_list_windows')?.annotations?.readOnlyHint).toBe(true)
     expect(tools.get('cua_observe')?.annotations?.readOnlyHint).toBe(true)
     expect(tools.get('cua_screenshot')?.annotations?.readOnlyHint).toBe(true)
     expect(tools.get('cua_watch')?.annotations?.readOnlyHint).toBe(true)
+    expect(tools.get('cua_list_actions')?.annotations?.readOnlyHint).toBe(true)
     expect(tools.get('cua_click')?.annotations).toBeUndefined()
+    expect(tools.get('cua_move')?.annotations).toBeUndefined()
   })
 
   it('lists windows, formats flags, and retries read-only helper calls', async () => {
@@ -308,6 +317,7 @@ describe('Computer Use tools', () => {
     expect(helper.last('click').params).toEqual({
       windowId: 'w1',
       target: { snapshotId: 's1', elementId: 'e2' },
+      owner: 'sess-1',
       button: 'right',
       count: 2,
       modifiers: ['ctrl'],
@@ -340,6 +350,7 @@ describe('Computer Use tools', () => {
     expect(helper.last('click').params).toEqual({
       windowId: 'w1',
       target: { captureId: 'c1', x: 10, y: 20 },
+      owner: 'sess-1',
     })
 
     const mixed = await call('cua_click', { element_id: 'e2', x: 1, y: 2 })
@@ -399,6 +410,7 @@ describe('Computer Use tools', () => {
       windowId: 'w1',
       from: { snapshotId: 's2', elementId: 'e2' },
       to: { captureId: 'c9', x: 100, y: 120 },
+      owner: 'sess-1',
       button: 'left',
       durationMs: 250,
     })
@@ -407,6 +419,7 @@ describe('Computer Use tools', () => {
     expect(scrolled.isError).toBeFalsy()
     expect(helper.last('scroll').params).toEqual({
       windowId: 'w1',
+      owner: 'sess-1',
       dx: undefined,
       dy: 2,
       at: { captureId: 'c9', x: 50, y: 60 },
@@ -414,11 +427,11 @@ describe('Computer Use tools', () => {
 
     const typed = await call('cua_type', { text: 'hello world' })
     expect(typed.isError).toBeFalsy()
-    expect(helper.last('typeText').params).toEqual({ windowId: 'w1', text: 'hello world' })
+    expect(helper.last('typeText').params).toEqual({ windowId: 'w1', text: 'hello world', owner: 'sess-1' })
 
     const key = await call('cua_key', { chord: 'ctrl+a' })
     expect(key.isError).toBeFalsy()
-    expect(helper.last('pressKey').params).toEqual({ windowId: 'w1', chord: 'ctrl+a' })
+    expect(helper.last('pressKey').params).toEqual({ windowId: 'w1', chord: 'ctrl+a', owner: 'sess-1' })
 
     const invoked = await call('cua_invoke', { element_id: 'e2' })
     expect(invoked.isError).toBeFalsy()

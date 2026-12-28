@@ -52,6 +52,14 @@ var DEFAULT_HELPER_TIMEOUTS = {
   pressKey: 5e3,
   invokeElement: 1e4,
   setValue: 1e4,
+  showWindow: 3e3,
+  mouseMove: 3e3,
+  toggleMouse: 2e3,
+  sendKeyEvent: 2e3,
+  releaseHeld: 2e3,
+  listActions: 3e3,
+  performAction: 1e4,
+  selectText: 1e4,
   streamStart: 5e3,
   streamFrame: 3e3,
   streamStop: 2e3,
@@ -140,6 +148,26 @@ function parseOverlayCapabilities(value) {
     maxTtlMs: finiteNonNegative(record.maxTtlMs),
     captureExcluded: record.captureExcluded === true
   };
+}
+function parseInputExtras(value) {
+  const record = asRecord(value);
+  if (!record) return void 0;
+  const keys = ["mouseMove", "toggleMouse", "keyEvent", "holdMs", "relative", "show"];
+  if (!keys.some((key) => typeof record[key] === "boolean")) return void 0;
+  return {
+    mouseMove: record.mouseMove === true,
+    toggleMouse: record.toggleMouse === true,
+    keyEvent: record.keyEvent === true,
+    holdMs: record.holdMs === true,
+    relative: record.relative === true,
+    show: record.show === true
+  };
+}
+function parseUiaExtras(value) {
+  const record = asRecord(value);
+  if (!record) return void 0;
+  if (typeof record.diff !== "boolean" && typeof record.actions !== "boolean") return void 0;
+  return { diff: record.diff === true, actions: record.actions === true };
 }
 function parseMonitorInfo(value) {
   const record = asRecord(value);
@@ -504,6 +532,8 @@ var CuaHelperClient = class {
     const metadata = asRecord(capabilities.metadata);
     const stream = parseStreamCapabilities(capabilities.stream);
     const overlay = parseOverlayCapabilities(capabilities.overlay);
+    const inputExtras = parseInputExtras(capabilities.inputExtras);
+    const uiaExtras = parseUiaExtras(capabilities.uiaExtras);
     const environment = asRecord(hello.environment);
     const displays = environment && Array.isArray(environment.displays) ? environment.displays.map((item) => parseMonitorInfo(item)).filter((item) => item !== null) : void 0;
     return {
@@ -537,7 +567,9 @@ var CuaHelperClient = class {
         ...typeof capabilities.dpiAwareness === "string" && capabilities.dpiAwareness.length > 0 ? { dpiAwareness: capabilities.dpiAwareness } : {},
         ...Array.isArray(capabilities.inputModes) ? { inputModes: capabilities.inputModes.filter((item) => typeof item === "string") } : {},
         ...stream ? { stream } : {},
-        ...overlay ? { overlay } : {}
+        ...overlay ? { overlay } : {},
+        ...inputExtras ? { inputExtras } : {},
+        ...uiaExtras ? { uiaExtras } : {}
       },
       ...environment ? {
         environment: {
@@ -2054,6 +2086,20 @@ function delay(ms, signal) {
   });
 }
 var MOUSE_BUTTONS = /* @__PURE__ */ new Set(["left", "right", "middle"]);
+var PATTERN_ACTIONS = /* @__PURE__ */ new Set([
+  "Invoke.Invoke",
+  "Toggle.Toggle",
+  "SelectionItem.Select",
+  "SelectionItem.AddToSelection",
+  "SelectionItem.RemoveFromSelection",
+  "ExpandCollapse.Expand",
+  "ExpandCollapse.Collapse",
+  "ScrollItem.ScrollIntoView",
+  "Value.SetValue",
+  "RangeValue.SetValue",
+  "Scroll.SetScrollPercent",
+  "Scroll.Scroll"
+]);
 var CHORD_MODIFIERS = /* @__PURE__ */ new Set(["ctrl", "control", "shift", "alt", "win", "windows", "meta"]);
 var CHORD_NAMED_KEYS = /* @__PURE__ */ new Set([
   "enter",
@@ -2302,6 +2348,7 @@ var ComputerUseService = class {
         if (state.app?.id !== event.appId) continue;
         if (event.sessionId !== void 0 && event.sessionId !== sessionId) continue;
         this.stopAllRules(state, "revoked");
+        this.releaseHeldInputs(sessionId);
         this.resetTarget(state);
         this.schedulePanelState(sessionId);
       }
@@ -2346,6 +2393,9 @@ var ComputerUseService = class {
     for (const timer of this.overlayExpiryTimers.values()) clearTimeout(timer);
     this.overlayExpiryTimers.clear();
     this.panelDirty.clear();
+    for (const sessionId of this.sessions.keys()) {
+      this.releaseHeldInputs(sessionId);
+    }
     for (const state of this.sessions.values()) this.stopAllRules(state, "disposed", true);
     this.sessions.clear();
     this.windowApps.clear();
@@ -2384,6 +2434,10 @@ var ComputerUseService = class {
       if (selector) params.query = selector;
       if (projection.fields) params.fields = projection.fields;
       if (projection.detail) params.detail = projection.detail;
+      if (args.showDiff === true) {
+        params.showDiff = true;
+        if (state.snapshotId) params.baselineSnapshotId = state.snapshotId;
+      }
       const result = await this.dispatchForState(
         state,
         call.sessionId,
@@ -2746,7 +2800,15 @@ var ComputerUseService = class {
     this.requireClient();
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
-    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId);
+    if (args.holdMs !== void 0) {
+      requireInteger(args.holdMs, "holdMs");
+      if (args.holdMs < 0 || args.holdMs > 5e3) {
+        throw new CuaHelperError("INVALID_ARGUMENT", "holdMs must be between 0 and 5000");
+      }
+    }
+    if (args.relative === true) await this.ensureInputExtras(call, "relative");
+    if (args.holdMs !== void 0 && args.holdMs > 0) await this.ensureInputExtras(call, "holdMs");
+    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId, args.relative === true);
     if (!target) throw new CuaHelperError("INVALID_ARGUMENT", "Provide element_id or x and y for the click point.");
     validateMouseButton(args.button);
     validateModifiers(args.modifiers);
@@ -2756,20 +2818,47 @@ var ComputerUseService = class {
         throw new CuaHelperError("INVALID_ARGUMENT", "count must be between 1 and 3");
       }
     }
-    const params = { windowId, target };
+    const params = { windowId, target, owner: call.sessionId };
     if (args.button !== void 0) params.button = args.button;
     if (args.count !== void 0) params.count = args.count;
     if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers;
+    if (args.holdMs !== void 0) params.holdMs = args.holdMs;
     if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
-    return this.dispatchForState(state, call.sessionId, lease, call.signal, "click", params);
+    const holdBudget = 5e3 + (args.holdMs ?? 0) * (args.count ?? 1) + 2e3;
+    const result = await this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "click",
+      params,
+      { timeoutMs: holdBudget }
+    );
+    this.trackHeld(state, result);
+    return result;
   }
   async drag(call, args) {
     this.requireClient();
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
-    const from = this.targetFrom(state, args.fromElementId, args.fromX, args.fromY, args.fromCaptureId);
-    const to = this.targetFrom(state, args.toElementId, args.toX, args.toY, args.toCaptureId);
+    if (args.relative === true) await this.ensureInputExtras(call, "relative");
+    const from = this.targetFrom(
+      state,
+      args.fromElementId,
+      args.fromX,
+      args.fromY,
+      args.fromCaptureId,
+      args.relative === true
+    );
+    const to = this.targetFrom(
+      state,
+      args.toElementId,
+      args.toX,
+      args.toY,
+      args.toCaptureId,
+      args.relative === true
+    );
     if (!from || !to) {
       throw new CuaHelperError(
         "INVALID_ARGUMENT",
@@ -2778,12 +2867,21 @@ var ComputerUseService = class {
     }
     validateMouseButton(args.button);
     if (args.durationMs !== void 0) requireInteger(args.durationMs, "durationMs");
-    const params = { windowId, from, to };
+    const params = { windowId, from, to, owner: call.sessionId };
     if (args.button !== void 0) params.button = args.button;
     if (args.durationMs !== void 0) params.durationMs = args.durationMs;
     if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
-    return this.dispatchForState(state, call.sessionId, lease, call.signal, "drag", params);
+    const result = await this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "drag",
+      params
+    );
+    this.trackHeld(state, result);
+    return result;
   }
   async scroll(call, args) {
     this.requireClient();
@@ -2792,7 +2890,8 @@ var ComputerUseService = class {
     const hasAt = args.atElementId !== void 0 || args.atX !== void 0 || args.atY !== void 0;
     let at;
     if (hasAt) {
-      at = this.targetFrom(state, args.atElementId, args.atX, args.atY, args.atCaptureId);
+      if (args.relative === true) await this.ensureInputExtras(call, "relative");
+      at = this.targetFrom(state, args.atElementId, args.atX, args.atY, args.atCaptureId, args.relative === true);
       if (!at) throw new CuaHelperError("INVALID_ARGUMENT", "Provide at_element_id or at_x and at_y for the scroll point.");
     }
     if (args.dx !== void 0) requireInteger(args.dx, "dx");
@@ -2805,13 +2904,22 @@ var ComputerUseService = class {
     if (dx === 0 && dy === 0) {
       throw new CuaHelperError("INVALID_ARGUMENT", "dx or dy must be non-zero");
     }
-    const params = { windowId };
+    const params = { windowId, owner: call.sessionId };
     if (args.dx !== void 0) params.dx = args.dx;
     if (args.dy !== void 0) params.dy = args.dy;
     if (at) params.at = at;
     if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
-    return this.dispatchForState(state, call.sessionId, lease, call.signal, "scroll", params);
+    const result = await this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "scroll",
+      params
+    );
+    this.trackHeld(state, result);
+    return result;
   }
   async typeText(call, text) {
     this.requireClient();
@@ -2824,7 +2932,7 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     const lease = await this.authorizeActive(call, app, state);
-    const params = { windowId, text };
+    const params = { windowId, text, owner: call.sessionId };
     if (this.overlayFeedbackEnabled()) params.feedback = true;
     const result = await this.dispatchForState(
       state,
@@ -2835,6 +2943,7 @@ var ComputerUseService = class {
       params
     );
     this.updateImeState(state, result);
+    this.trackHeld(state, result);
     return result;
   }
   async pressKey(call, chord) {
@@ -2843,9 +2952,9 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     const lease = await this.authorizeActive(call, app, state);
-    const params = { windowId, chord };
+    const params = { windowId, chord, owner: call.sessionId };
     if (this.overlayFeedbackEnabled()) params.feedback = true;
-    return this.dispatchForState(
+    const result = await this.dispatchForState(
       state,
       call.sessionId,
       lease,
@@ -2853,6 +2962,242 @@ var ComputerUseService = class {
       "pressKey",
       params
     );
+    this.trackHeld(state, result);
+    return result;
+  }
+  async move(call, args) {
+    this.requireClient();
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
+    if (args.relative === true) await this.ensureInputExtras(call, "relative");
+    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId, args.relative === true);
+    if (!target) throw new CuaHelperError("INVALID_ARGUMENT", "Provide element_id or x and y for the move point.");
+    await this.ensureInputExtras(call, "mouseMove");
+    const params = { windowId, target, owner: call.sessionId };
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
+    const lease = await this.authorizeActive(call, app, state);
+    const result = await this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "mouseMove",
+      params
+    );
+    this.trackHeld(state, result);
+    return result;
+  }
+  async toggleMouse(call, args) {
+    this.requireClient();
+    validateMouseButton(args.button);
+    if (args.state !== "down" && args.state !== "up") {
+      throw new CuaHelperError("INVALID_ARGUMENT", 'state must be "down" or "up"');
+    }
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
+    await this.ensureInputExtras(call, "toggleMouse");
+    const params = {
+      windowId,
+      button: args.button,
+      state: args.state,
+      owner: call.sessionId
+    };
+    if (args.state === "down" && this.overlayFeedbackEnabled()) params.feedback = true;
+    const lease = await this.authorizeActive(call, app, state);
+    const result = await this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "toggleMouse",
+      params
+    );
+    this.trackHeld(state, result);
+    return result;
+  }
+  async keyEvent(call, args) {
+    this.requireClient();
+    if (typeof args.key !== "string" || args.key.trim().length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "key must be a non-empty key name");
+    }
+    if (args.state !== "down" && args.state !== "up") {
+      throw new CuaHelperError("INVALID_ARGUMENT", 'state must be "down" or "up"');
+    }
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
+    await this.ensureInputExtras(call, "keyEvent");
+    const params = {
+      windowId,
+      key: args.key.trim(),
+      state: args.state,
+      owner: call.sessionId
+    };
+    if (args.state === "down" && this.overlayFeedbackEnabled()) params.feedback = true;
+    const lease = await this.authorizeActive(call, app, state);
+    const result = await this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "sendKeyEvent",
+      params
+    );
+    this.trackHeld(state, result);
+    return result;
+  }
+  async show(call, windowId) {
+    this.requireClient();
+    if (windowId !== void 0 && (typeof windowId !== "string" || windowId.trim().length === 0)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "windowId must be a non-empty string");
+    }
+    const state = this.state(call.sessionId);
+    const target = windowId !== void 0 ? windowId.trim() : this.requireActiveWindow(state);
+    await this.ensureInputExtras(call, "show");
+    const app = state.windowId === target && state.app ? state.app : await this.resolveWindowIdentity(target, call.signal);
+    const lease = await this.authorizeWindowApp(call, target, app, "operate", state);
+    return this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "showWindow",
+      { windowId: target }
+    );
+  }
+  async listActions(call, args) {
+    this.requireClient();
+    if (typeof args.elementId !== "string" || args.elementId.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "element_id is required");
+    }
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
+    await this.ensureUiaActions(call);
+    const snapshotId = this.requireSnapshot(state);
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "listActions",
+      { windowId, snapshotId, elementId: args.elementId }
+    );
+  }
+  async performAction(call, args) {
+    this.requireClient();
+    if (typeof args.elementId !== "string" || args.elementId.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "element_id is required");
+    }
+    if (typeof args.action !== "string" || args.action.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "action is required");
+    }
+    if (!PATTERN_ACTIONS.has(args.action)) {
+      throw new CuaHelperError(
+        "INVALID_ARGUMENT",
+        `Unknown action "${args.action}"; call cua_list_actions for the supported action names`
+      );
+    }
+    if (args.argument !== void 0 && (args.argument === null || typeof args.argument !== "object" || Array.isArray(args.argument))) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "argument must be an object");
+    }
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
+    await this.ensureUiaActions(call);
+    const snapshotId = this.requireSnapshot(state);
+    const params = {
+      windowId,
+      snapshotId,
+      elementId: args.elementId,
+      action: args.action
+    };
+    if (args.argument !== void 0) params.argument = args.argument;
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "performAction",
+      params
+    );
+  }
+  async selectText(call, args) {
+    this.requireClient();
+    if (typeof args.elementId !== "string" || args.elementId.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "element_id is required");
+    }
+    if (typeof args.text !== "string" || args.text.length === 0) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "text must not be empty");
+    }
+    if (args.text.length > 2e3) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "text exceeds 2000 characters");
+    }
+    if (args.prefix !== void 0 && (typeof args.prefix !== "string" || args.prefix.length > 500)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "prefix must be a string of at most 500 characters");
+    }
+    if (args.suffix !== void 0 && (typeof args.suffix !== "string" || args.suffix.length > 500)) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "suffix must be a string of at most 500 characters");
+    }
+    if (args.selectionType !== void 0 && args.selectionType !== "text" && args.selectionType !== "cursor_before" && args.selectionType !== "cursor_after") {
+      throw new CuaHelperError("INVALID_ARGUMENT", "selection_type must be text, cursor_before or cursor_after");
+    }
+    const state = this.state(call.sessionId);
+    const { windowId, app } = this.requireActiveTarget(state);
+    await this.ensureUiaActions(call);
+    const snapshotId = this.requireSnapshot(state);
+    const params = {
+      windowId,
+      snapshotId,
+      elementId: args.elementId,
+      text: args.text
+    };
+    if (args.prefix !== void 0) params.prefix = args.prefix;
+    if (args.suffix !== void 0) params.suffix = args.suffix;
+    if (args.selectionType !== void 0) params.selectionType = args.selectionType;
+    const lease = await this.authorizeActive(call, app, state);
+    return this.dispatchForState(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      "selectText",
+      params
+    );
+  }
+  heldInputs(sessionId) {
+    return this.sessions.get(sessionId)?.heldInputs.slice() ?? [];
+  }
+  /** Release keys/buttons this session still holds (revocation, eviction, dispose). */
+  releaseHeldInputs(sessionId) {
+    const state = this.sessions.get(sessionId);
+    if (state) state.heldInputs = [];
+    const client = this.client;
+    if (!client) return;
+    void client.call("releaseHeld", { owner: sessionId }).catch(() => void 0);
+  }
+  trackHeld(state, result) {
+    if (!result || typeof result !== "object") return;
+    const held = result.held;
+    if (!Array.isArray(held)) return;
+    state.heldInputs = held.filter((item) => typeof item === "string");
+  }
+  async ensureInputExtras(call, feature) {
+    const client = this.requireClient();
+    if (client.info === null) {
+      await client.call("ping", {}, { signal: call.signal });
+    }
+    if (client.info?.capabilities.inputExtras?.[feature] !== true) {
+      throw new CuaHelperError("UNSUPPORTED", `This helper does not support ${feature}; update the helper`);
+    }
+  }
+  async ensureUiaActions(call) {
+    const client = this.requireClient();
+    if (client.info === null) {
+      await client.call("ping", {}, { signal: call.signal });
+    }
+    if (client.info?.capabilities.uiaExtras?.actions !== true) {
+      throw new CuaHelperError("UNSUPPORTED", "This helper does not support UIA actions; update the helper");
+    }
   }
   overlaySupported() {
     return this.client?.info?.capabilities.overlay?.supported === true;
@@ -3202,7 +3547,8 @@ var ComputerUseService = class {
       windowDisplay: state.windowDisplay,
       ime: state.ime,
       stream: state.stream ? screenStreamView(state.stream) : null,
-      overlay: this.overlayView(state)
+      overlay: this.overlayView(state),
+      heldInputs: state.heldInputs.slice()
     };
   }
   /** Current preview bytes for a session (optionally pinned to a captureId). */
@@ -3721,6 +4067,7 @@ var ComputerUseService = class {
             this.stopAllRules(evicted, "evicted", true);
             this.stopStreamOnEvict(evicted);
             this.clearOverlayOnEvict(oldest, evicted);
+            this.releaseHeldInputs(oldest);
           }
           this.sessions.delete(oldest);
         }
@@ -3739,7 +4086,8 @@ var ComputerUseService = class {
         ime: null,
         windowDisplay: null,
         stream: null,
-        overlay: null
+        overlay: null,
+        heldInputs: []
       };
       this.sessions.set(sessionId, state);
       return state;
@@ -3910,7 +4258,8 @@ var ComputerUseService = class {
       signal,
       (leaseSignal) => client.call(method, params, {
         signal: leaseSignal,
-        ...options.retryOnExit ? { retryOnExit: true } : {}
+        ...options.retryOnExit ? { retryOnExit: true } : {},
+        ...options.timeoutMs !== void 0 ? { timeoutMs: options.timeoutMs } : {}
       })
     );
   }
@@ -3985,11 +4334,14 @@ var ComputerUseService = class {
     }
     return state.snapshotId;
   }
-  targetFrom(state, elementId, x, y, captureId) {
+  targetFrom(state, elementId, x, y, captureId, relative = false) {
     const hasElement = typeof elementId === "string" && elementId.length > 0;
     const hasX = typeof x === "number";
     const hasY = typeof y === "number";
     const hasCapture = typeof captureId === "string" && captureId.length > 0;
+    if (hasElement && relative) {
+      throw new CuaHelperError("INVALID_ARGUMENT", "relative is only valid for point targets, not element_id.");
+    }
     if (hasElement && (hasX || hasY || hasCapture)) {
       throw new CuaHelperError("INVALID_ARGUMENT", "Use either element_id or x/y, not both.");
     }
@@ -3998,7 +4350,11 @@ var ComputerUseService = class {
     }
     if (hasX || hasY || hasCapture) {
       if (!hasX || !hasY) throw new CuaHelperError("INVALID_ARGUMENT", "Both x and y are required for a point target.");
-      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      if (relative) {
+        if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 999 || y > 999) {
+          throw new CuaHelperError("INVALID_ARGUMENT", "relative x and y must be integers from 0 to 999.");
+        }
+      } else if (!Number.isFinite(x) || !Number.isFinite(y)) {
         throw new CuaHelperError("INVALID_ARGUMENT", "x and y must be finite numbers.");
       }
       this.pruneCaptures(state);
@@ -4016,7 +4372,7 @@ var ComputerUseService = class {
           "The capture is unknown, expired, or belongs to another window; take a new screenshot."
         );
       }
-      return { captureId: capture.id, x, y };
+      return { captureId: capture.id, x, y, ...relative ? { relative: true } : {} };
     }
     return void 0;
   }
@@ -4238,7 +4594,35 @@ function formatWindows(result) {
   if (result.truncated) lines.push("(window list truncated)");
   return lines.join("\n");
 }
-function formatObservation(result) {
+function asObserveDiff(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value;
+}
+function elementParts(element) {
+  const parts = [element.elementId, element.role];
+  if (element.name) parts.push(JSON.stringify(element.name));
+  if (!element.password && element.value !== void 0 && element.value !== null) {
+    parts.push(`value=${JSON.stringify(element.value)}`);
+  }
+  if (element.password) parts.push("password");
+  if (element.enabled === false) parts.push("disabled");
+  if (element.focused) parts.push("focused");
+  if (element.offscreen) parts.push("offscreen");
+  if (element.patterns && element.patterns.length > 0) parts.push(`[${element.patterns.join(",")}]`);
+  if (element.bounds) {
+    parts.push(`@${element.bounds.x},${element.bounds.y} ${element.bounds.width}x${element.bounds.height}`);
+  }
+  return parts;
+}
+function formatDiffValue(value) {
+  if (value === void 0 || value === null) return "none";
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+function formatFullObservation(result, showDiffRequested, diffNote) {
   const size = result.width && result.height ? ` \xB7 ${result.width}x${result.height}` : "";
   const truncated = result.truncated ? " \xB7 truncated" : "";
   const header = `snapshot ${result.snapshotId} \xB7 window ${result.windowId} ${JSON.stringify(result.title ?? "")}${size} \xB7 ${result.nodeCount ?? result.elements.length} nodes${result.matchedCount !== void 0 ? ` \xB7 ${result.matchedCount} matched` : ""}${truncated}`;
@@ -4254,21 +4638,61 @@ function formatObservation(result) {
       parentId = byId.get(parentId)?.parentId;
       if (depth > 32) break;
     }
-    const parts = [element.elementId, element.role];
-    if (element.name) parts.push(JSON.stringify(element.name));
-    if (!element.password && element.value !== void 0 && element.value !== null) {
-      parts.push(`value=${JSON.stringify(element.value)}`);
-    }
-    if (element.password) parts.push("password");
-    if (element.enabled === false) parts.push("disabled");
-    if (element.focused) parts.push("focused");
-    if (element.offscreen) parts.push("offscreen");
-    if (element.patterns && element.patterns.length > 0) parts.push(`[${element.patterns.join(",")}]`);
-    if (element.bounds) {
-      parts.push(`@${element.bounds.x},${element.bounds.y} ${element.bounds.width}x${element.bounds.height}`);
-    }
-    lines.push(`${"  ".repeat(depth)}${parts.join(" ")}`);
+    lines.push(`${"  ".repeat(depth)}${elementParts(element).join(" ")}`);
   }
+  if (showDiffRequested) {
+    lines.push(diffNote ?? "(diff unavailable: this helper does not support show_diff; full tree returned)");
+  }
+  if (result.hasUnreadableElements) lines.push("(some elements could not be read)");
+  if (result.truncated) lines.push("(truncated: increase max_nodes or max_depth for more)");
+  return lines.join("\n");
+}
+function formatObservation(result, options = {}) {
+  const showDiffRequested = options.showDiffRequested === true;
+  const diff = asObserveDiff(result.diff);
+  if (!diff) return formatFullObservation(result, showDiffRequested);
+  if (diff.full === true) {
+    const reason = typeof diff.reason === "string" && diff.reason.length > 0 ? diff.reason : "unavailable";
+    return formatFullObservation(result, true, `(diff unavailable: ${reason}; full tree returned)`);
+  }
+  const added = new Set(Array.isArray(diff.added) ? diff.added : []);
+  const updated = /* @__PURE__ */ new Map();
+  if (Array.isArray(diff.updated)) {
+    for (const entry of diff.updated) {
+      if (entry && typeof entry.elementId === "string" && entry.changes && typeof entry.changes === "object") {
+        updated.set(entry.elementId, entry.changes);
+      }
+    }
+  }
+  const removed = Array.isArray(diff.removed) ? diff.removed : [];
+  const moved = Array.isArray(diff.moved) ? diff.moved : [];
+  const size = result.width && result.height ? ` \xB7 ${result.width}x${result.height}` : "";
+  const truncated = result.truncated ? " \xB7 truncated" : "";
+  const baseline = typeof diff.baselineSnapshotId === "string" ? diff.baselineSnapshotId : "previous";
+  const counts = `+${added.size} ~${updated.size} -${removed.length}${moved.length > 0 ? ` >${moved.length}` : ""}`;
+  const header = `snapshot ${result.snapshotId} \xB7 window ${result.windowId} ${JSON.stringify(result.title ?? "")}${size} \xB7 ${result.nodeCount ?? result.elements.length} nodes \xB7 diff ${baseline}\u2192${result.snapshotId} (${counts}, ${diff.unchangedCount ?? 0} unchanged)${truncated}`;
+  const lines = [header];
+  for (const element of result.elements) {
+    const isAdded = added.has(element.elementId);
+    const changes = updated.get(element.elementId);
+    const parts = elementParts(element);
+    if (changes) {
+      const described = Object.entries(changes).map(([field, change]) => {
+        const from = formatDiffValue(change?.from);
+        const to = formatDiffValue(change?.to);
+        return `${field}: ${from} \u2192 ${to}`;
+      });
+      parts.push(`changes: { ${described.join("; ")} }`);
+    }
+    if (isAdded && element.parentId) parts.push(`parent=${element.parentId}`);
+    lines.push(`${isAdded ? "+" : "~"}${parts.join(" ")}`);
+  }
+  for (const move of moved) {
+    const from = move.fromParentId ?? "root";
+    const to = move.toParentId ?? "root";
+    lines.push(`>${move.elementId} parent ${from} \u2192 ${to}`);
+  }
+  for (const id of removed) lines.push(`-${id}`);
   if (result.hasUnreadableElements) lines.push("(some elements could not be read)");
   if (result.truncated) lines.push("(truncated: increase max_nodes or max_depth for more)");
   return lines.join("\n");
@@ -4311,13 +4735,18 @@ function buildComputerUseTools(z, defineTool, service) {
       return { isError: true, content: [{ type: "text", text: message }] };
     }
   }
+  function heldSuffix(call) {
+    const held = service.heldInputs(call.sessionId);
+    return held.length > 0 ? `
+Held down: ${held.join(", ")}.` : "";
+  }
   async function inputResult(call, text) {
     const frame = await service.actionFrame(call);
-    const content = [{
-      type: "text",
-      text: frame ? `${text}
-Post-action frame ${frame.width}x${frame.height} attached.` : text
-    }];
+    const lines = [text];
+    if (frame) lines.push(`Post-action frame ${frame.width}x${frame.height} attached.`);
+    const held = heldSuffix(call);
+    if (held.length > 0) lines.push(held.slice(1));
+    const content = [{ type: "text", text: lines.join("\n") }];
     if (frame) content.push({ type: "image", data: frame.data, mimeType: frame.mimeType });
     return { content };
   }
@@ -4385,20 +4814,21 @@ Post-action frame ${frame.width}x${frame.height} attached.` : text
     }),
     defineTool({
       name: "cua_observe",
-      description: `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. Results include display metadata (dpi, monitor); if the window's DPI or monitor changes, actions fail with DISPLAY_CHANGED and require a fresh observation. ${APPROVAL_NOTE}`,
+      description: `Read UI Automation elements of a window and make it the active window. Optional query filters/sorts/projects elements server-side before returning them; element ids stay tied to the full snapshot so filtered elements remain operable. Element ids come from the latest observation. Set show_diff: true after an earlier observation of the same window to return only what changed since it (added, updated fields, moved and removed ids); the diff series keeps matched element ids stable, while a full observation (show_diff omitted or false) renumbers from e1. Diff falls back to a full tree when there is no comparable baseline (first read, window/display change, different limits, truncated or unreadable tree). Results include display metadata (dpi, monitor); if the window's DPI or monitor changes, actions fail with DISPLAY_CHANGED and require a fresh observation. ${APPROVAL_NOTE}`,
       input: {
         window_id: windowIdParam,
         max_nodes: z.number().describe("Maximum elements to traverse (1-2000, default 500).").optional(),
         max_depth: z.number().describe("Maximum tree depth (1-32, default 12).").optional(),
         query: selectorSchema.describe(selectorDescription).optional(),
         fields: z.array(z.string()).describe("Optional element fields to project (elementId is always included).").optional(),
-        detail: z.enum(["minimal", "default", "full"]).describe("Projection preset; minimal returns elementId, parentId, role, name, password.").optional()
+        detail: z.enum(["minimal", "default", "full"]).describe("Projection preset; minimal returns elementId, parentId, role, name, password.").optional(),
+        show_diff: z.boolean().describe("Return only changes since the previous observation of this window (added/updated/moved/removed) when comparable; falls back to the full tree otherwise.").optional()
       },
       annotations: readOnly,
       handler: async (args, ctx) => run(
         ctx,
         "cua_observe",
-        `window=${args.window_id}${args.max_nodes !== void 0 ? ` max_nodes=${args.max_nodes}` : ""}${args.max_depth !== void 0 ? ` max_depth=${args.max_depth}` : ""}${args.query ? " query" : ""}${args.fields?.length ? ` fields=${args.fields.length}` : ""}${args.detail ? ` detail=${args.detail}` : ""}`,
+        `window=${args.window_id}${args.max_nodes !== void 0 ? ` max_nodes=${args.max_nodes}` : ""}${args.max_depth !== void 0 ? ` max_depth=${args.max_depth}` : ""}${args.query ? " query" : ""}${args.fields?.length ? ` fields=${args.fields.length}` : ""}${args.detail ? ` detail=${args.detail}` : ""}${args.show_diff ? " show_diff" : ""}`,
         async (call) => {
           const observed = await service.observe(call, {
             windowId: args.window_id,
@@ -4406,11 +4836,12 @@ Post-action frame ${frame.width}x${frame.height} attached.` : text
             maxDepth: args.max_depth,
             query: args.query,
             fields: args.fields,
-            detail: args.detail
+            detail: args.detail,
+            showDiff: args.show_diff === true
           });
           return {
-            result: { content: [{ type: "text", text: formatObservation(observed) }] },
-            summary: `${observed.matchedCount ?? observed.elements.length}/${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? " truncated" : ""}`
+            result: { content: [{ type: "text", text: formatObservation(observed, { showDiffRequested: args.show_diff === true }) }] },
+            summary: observed.diff && observed.diff.full !== true ? "diff" : `${observed.matchedCount ?? observed.elements.length}/${observed.nodeCount ?? observed.elements.length} nodes${observed.truncated ? " truncated" : ""}`
           };
         }
       )
@@ -4439,20 +4870,22 @@ Post-action frame ${frame.width}x${frame.height} attached.` : text
     }),
     defineTool({
       name: "cua_click",
-      description: `Click in the active window with foreground pointer input, which brings the window to front and moves the pointer. ${APPROVAL_NOTE}`,
+      description: `Click in the active window with foreground pointer input, which brings the window to front and moves the pointer. hold_ms holds each press down for that many milliseconds (click and hold); relative: true treats x/y as integers 0-999 across the window's width/height. ${APPROVAL_NOTE}`,
       input: {
         element_id: z.string().describe("Element id from the latest cua_observe; mutually exclusive with x/y.").optional(),
-        x: z.number().describe("Horizontal point in the screenshot pixel coordinates; requires y.").optional(),
-        y: z.number().describe("Vertical point in the screenshot pixel coordinates; requires x.").optional(),
+        x: z.number().describe("Horizontal point in the screenshot pixel coordinates (or 0-999 when relative is true); requires y.").optional(),
+        y: z.number().describe("Vertical point in the screenshot pixel coordinates (or 0-999 when relative is true); requires x.").optional(),
         capture_id: z.string().describe("Optional capture id from a previous cua_screenshot (must belong to the active window); defaults to the latest screenshot.").optional(),
         button: buttonParam.optional(),
         count: z.number().describe("Number of clicks (1-3, default 1).").optional(),
-        modifiers: z.array(z.enum(["ctrl", "shift", "alt", "win"])).describe("Modifier keys held during the click.").optional()
+        modifiers: z.array(z.enum(["ctrl", "shift", "alt", "win"])).describe("Modifier keys held during the click.").optional(),
+        hold_ms: z.number().describe("Hold each press down for this many milliseconds (0-5000, default 0).").optional(),
+        relative: z.boolean().describe("Treat x/y as integers 0-999 thousandths of the window size (requires a screenshot of the window; cannot be used with element_id).").optional()
       },
       handler: async (args, ctx) => run(
         ctx,
         "cua_click",
-        `target=${targetSummary(args.element_id, args.x, args.y)} button=${args.button ?? "left"} count=${args.count ?? 1}${args.modifiers?.length ? ` modifiers=${args.modifiers.join("+")}` : ""}`,
+        `target=${targetSummary(args.element_id, args.x, args.y)} button=${args.button ?? "left"} count=${args.count ?? 1}${args.modifiers?.length ? ` modifiers=${args.modifiers.join("+")}` : ""}${args.hold_ms !== void 0 ? ` hold_ms=${args.hold_ms}` : ""}${args.relative ? " relative" : ""}`,
         async (call) => {
           await service.click(call, {
             elementId: args.element_id,
@@ -4461,9 +4894,11 @@ Post-action frame ${frame.width}x${frame.height} attached.` : text
             captureId: args.capture_id,
             button: args.button,
             count: args.count,
-            modifiers: args.modifiers
+            modifiers: args.modifiers,
+            holdMs: args.hold_ms,
+            relative: args.relative
           });
-          const where = args.element_id ? `element ${args.element_id}` : `(${args.x},${args.y})`;
+          const where = args.element_id ? `element ${args.element_id}` : `(${args.x},${args.y}${args.relative ? " relative" : ""})`;
           const result = await inputResult(call, `Clicked ${args.button ?? "left"} on ${where}.`);
           return { result, summary: "clicked" };
         }
@@ -4482,12 +4917,13 @@ Post-action frame ${frame.width}x${frame.height} attached.` : text
         to_y: z.number().describe("End y in the screenshot pixel coordinates; requires to_x.").optional(),
         to_capture_id: z.string().describe("Optional capture id for the drag end point; defaults to the latest screenshot.").optional(),
         button: buttonParam.optional(),
-        duration_ms: z.number().describe("Drag duration in milliseconds (50-5000, default 400).").optional()
+        duration_ms: z.number().describe("Drag duration in milliseconds (50-5000, default 400).").optional(),
+        relative: z.boolean().describe("Treat point coordinates as integers 0-999 thousandths of the window size (cannot be used with element targets).").optional()
       },
       handler: async (args, ctx) => run(
         ctx,
         "cua_drag",
-        `from=${targetSummary(args.from_element_id, args.from_x, args.from_y)} to=${targetSummary(args.to_element_id, args.to_x, args.to_y)} button=${args.button ?? "left"}`,
+        `from=${targetSummary(args.from_element_id, args.from_x, args.from_y)} to=${targetSummary(args.to_element_id, args.to_x, args.to_y)} button=${args.button ?? "left"}${args.relative ? " relative" : ""}`,
         async (call) => {
           await service.drag(call, {
             fromElementId: args.from_element_id,
@@ -4499,7 +4935,8 @@ Post-action frame ${frame.width}x${frame.height} attached.` : text
             toY: args.to_y,
             toCaptureId: args.to_capture_id,
             button: args.button,
-            durationMs: args.duration_ms
+            durationMs: args.duration_ms,
+            relative: args.relative
           });
           const result = await inputResult(
             call,
@@ -4518,12 +4955,13 @@ Post-action frame ${frame.width}x${frame.height} attached.` : text
         at_element_id: z.string().describe("Element id from the latest cua_observe to scroll over.").optional(),
         at_x: z.number().describe("X in the screenshot pixel coordinates; requires at_y.").optional(),
         at_y: z.number().describe("Y in the screenshot pixel coordinates; requires at_x.").optional(),
-        at_capture_id: z.string().describe("Optional capture id for the scroll point; defaults to the latest screenshot.").optional()
+        at_capture_id: z.string().describe("Optional capture id for the scroll point; defaults to the latest screenshot.").optional(),
+        relative: z.boolean().describe("Treat at_x/at_y as integers 0-999 thousandths of the window size (cannot be used with at_element_id).").optional()
       },
       handler: async (args, ctx) => run(
         ctx,
         "cua_scroll",
-        `dx=${args.dx ?? 0} dy=${args.dy ?? 0}${args.at_element_id || args.at_x !== void 0 || args.at_y !== void 0 ? ` at=${targetSummary(args.at_element_id, args.at_x, args.at_y)}` : ""}`,
+        `dx=${args.dx ?? 0} dy=${args.dy ?? 0}${args.at_element_id || args.at_x !== void 0 || args.at_y !== void 0 ? ` at=${targetSummary(args.at_element_id, args.at_x, args.at_y)}` : ""}${args.relative ? " relative" : ""}`,
         async (call) => {
           const result = await service.scroll(call, {
             dx: args.dx,
@@ -4531,7 +4969,8 @@ Post-action frame ${frame.width}x${frame.height} attached.` : text
             atElementId: args.at_element_id,
             atX: args.at_x,
             atY: args.at_y,
-            atCaptureId: args.at_capture_id
+            atCaptureId: args.at_capture_id,
+            relative: args.relative
           });
           const toolResult = await inputResult(
             call,
@@ -4583,7 +5022,7 @@ ${hint}` : base);
     }),
     defineTool({
       name: "cua_set_value",
-      description: `Set an element's value through UI Automation in the active window; only writable value controls are supported. ${APPROVAL_NOTE}`,
+      description: `Set an element's value through UI Automation in the active window. Writable value controls are set through ValuePattern; range controls (sliders, spinners) accept a finite numeric value within their range via RangeValuePattern. ${APPROVAL_NOTE}`,
       input: {
         element_id: elementIdParam,
         value: z.union([z.string(), z.number()]).describe("Replacement value (string up to 10000 characters, or finite number).")
@@ -4727,6 +5166,177 @@ ${hint}` : base);
             result: { content },
             summary: `${result.target} ${result.frames.length} frame(s)`
           };
+        }
+      )
+    }),
+    defineTool({
+      name: "cua_move",
+      description: `Move the pointer to an element or point in the active window without clicking. Foreground pointer input: brings the active window to front. Coordinates use the latest screenshot (or 0-999 thousandths with relative: true). ${APPROVAL_NOTE}`,
+      input: {
+        element_id: z.string().describe("Element id from the latest cua_observe; mutually exclusive with x/y.").optional(),
+        x: z.number().describe("Horizontal point in the screenshot pixel coordinates (or 0-999 when relative is true); requires y.").optional(),
+        y: z.number().describe("Vertical point in the screenshot pixel coordinates (or 0-999 when relative is true); requires x.").optional(),
+        capture_id: z.string().describe("Optional capture id from a previous cua_screenshot (must belong to the active window); defaults to the latest screenshot.").optional(),
+        relative: z.boolean().describe("Treat x/y as integers 0-999 thousandths of the window size (requires a screenshot of the window).").optional()
+      },
+      handler: async (args, ctx) => run(
+        ctx,
+        "cua_move",
+        `target=${targetSummary(args.element_id, args.x, args.y)}${args.relative ? " relative" : ""}`,
+        async (call) => {
+          const result = await service.move(call, {
+            elementId: args.element_id,
+            x: args.x,
+            y: args.y,
+            captureId: args.capture_id,
+            relative: args.relative
+          });
+          const x = typeof result.x === "number" ? result.x : "?";
+          const y = typeof result.y === "number" ? result.y : "?";
+          return {
+            result: { content: [{ type: "text", text: `Moved pointer to (${x},${y}).${heldSuffix(call)}` }] },
+            summary: "moved"
+          };
+        }
+      )
+    }),
+    defineTool({
+      name: "cua_toggle_mouse",
+      description: `Press or release one mouse button at the current pointer position without moving it. A down is held across calls until the matching up; another action that needs the held button fails with INPUT_BUSY, and the plugin releases held buttons on session revocation, eviction, or dispose. ${APPROVAL_NOTE}`,
+      input: {
+        button: buttonParam.optional(),
+        state: z.enum(["down", "up"]).describe("Press (down) or release (up) the button.")
+      },
+      handler: async (args, ctx) => run(
+        ctx,
+        "cua_toggle_mouse",
+        `button=${args.button ?? "left"} state=${args.state}`,
+        async (call) => {
+          await service.toggleMouse(call, { button: args.button ?? "left", state: args.state });
+          return {
+            result: {
+              content: [{
+                type: "text",
+                text: `Mouse button ${args.button ?? "left"} ${args.state}.${heldSuffix(call)}`
+              }]
+            },
+            summary: `mouse ${args.state}`
+          };
+        }
+      )
+    }),
+    defineTool({
+      name: "cua_key_event",
+      description: `Send one key-down or key-up event for a single key (including modifier keys such as shift, ctrl, alt, or win) to the active window. Held keys stay down across calls until the matching up and are reported; release them explicitly (the plugin also releases them on session cleanup). For complete keystrokes prefer cua_key. ${APPROVAL_NOTE}`,
+      input: {
+        key: z.string().describe('Single key name such as "shift", "ctrl", "enter" or "a" (modifiers are their own key events).'),
+        state: z.enum(["down", "up"]).describe("Press (down) or release (up) the key.")
+      },
+      handler: async (args, ctx) => run(
+        ctx,
+        "cua_key_event",
+        `key=${args.key} state=${args.state}`,
+        async (call) => {
+          await service.keyEvent(call, { key: args.key, state: args.state });
+          return {
+            result: {
+              content: [{
+                type: "text",
+                text: `Key ${args.key.trim().toLowerCase()} ${args.state}.${heldSuffix(call)}`
+              }]
+            },
+            summary: `key ${args.state}`
+          };
+        }
+      )
+    }),
+    defineTool({
+      name: "cua_show",
+      description: `Restore or show a window in the background without activating it or taking focus (ShowWindowAsync SW_SHOWNOACTIVATE). Use it to bring back a minimized window before a screenshot or an action; use cua_activate when foreground input is needed. ${APPROVAL_NOTE}`,
+      input: {
+        window_id: z.string().describe("Window id from cua_list_windows; defaults to the active window.").optional()
+      },
+      handler: async (args, ctx) => run(ctx, "cua_show", `window=${args.window_id ?? "active"}`, async (call) => {
+        const result = await service.show(call, args.window_id);
+        const shownId = typeof result.windowId === "string" ? result.windowId : args.window_id ?? "active";
+        const changed = result.foregroundChanged === true ? " (foreground changed)" : "";
+        return {
+          result: {
+            content: [{ type: "text", text: `Showed window ${shownId} without activating it${changed}.` }]
+          },
+          summary: "shown"
+        };
+      })
+    }),
+    defineTool({
+      name: "cua_list_actions",
+      description: `List the named UI Automation actions an element supports (Invoke.Invoke, Toggle.Toggle, SelectionItem.*, ExpandCollapse.*, ScrollItem.ScrollIntoView, Value.SetValue, RangeValue.SetValue, Scroll.SetScrollPercent, Scroll.Scroll), each with its argument schema when it takes one. Read-only; use cua_perform_action to run an action. ${APPROVAL_NOTE}`,
+      input: { element_id: elementIdParam },
+      annotations: readOnly,
+      handler: async (args, ctx) => run(ctx, "cua_list_actions", `element=${args.element_id}`, async (call) => {
+        const result = await service.listActions(call, { elementId: args.element_id });
+        const rawActions = Array.isArray(result.actions) ? result.actions : [];
+        const lines = [];
+        for (const item of rawActions) {
+          if (!item || typeof item !== "object") continue;
+          const record = item;
+          if (typeof record.name !== "string") continue;
+          lines.push(record.schema !== void 0 ? `- ${record.name} ${JSON.stringify(record.schema)}` : `- ${record.name}`);
+        }
+        const text = lines.length > 0 ? `Actions for ${args.element_id}:
+${lines.join("\n")}` : `No named actions for ${args.element_id} (it may still support cua_invoke or cua_set_value).`;
+        return {
+          result: { content: [{ type: "text", text }] },
+          summary: `${lines.length} action(s)`
+        };
+      })
+    }),
+    defineTool({
+      name: "cua_perform_action",
+      description: `Perform a named UI Automation action on an element from the latest observation. Use cua_list_actions for action names and argument schemas; actions with required fields take an argument object matching the schema (for example Value.SetValue {"value":"hello"}). Validates the element, action and argument before dispatch and never falls back to pointer input. ${APPROVAL_NOTE}`,
+      input: {
+        element_id: elementIdParam,
+        action: z.string().describe('Action name from cua_list_actions, for example "ExpandCollapse.Expand" or "Scroll.SetScrollPercent".'),
+        argument: z.record(z.string(), z.unknown()).describe("Optional argument object matching the action schema.").optional()
+      },
+      handler: async (args, ctx) => run(ctx, "cua_perform_action", `element=${args.element_id} action=${args.action}`, async (call) => {
+        const result = await service.performAction(call, {
+          elementId: args.element_id,
+          action: args.action,
+          argument: args.argument
+        });
+        const performed = typeof result.performed === "string" ? result.performed : args.action;
+        return {
+          result: { content: [{ type: "text", text: `Performed ${performed} on ${args.element_id}.` }] },
+          summary: performed
+        };
+      })
+    }),
+    defineTool({
+      name: "cua_select_text",
+      description: `Select a literal occurrence of text in an element that supports the UI Automation TextPattern, or place the cursor before/after it (selection_type). When the text occurs more than once, pass prefix and/or suffix to pick the occurrence; the control must retain the requested selection (SELECTION_CHANGED otherwise). ${APPROVAL_NOTE}`,
+      input: {
+        element_id: elementIdParam,
+        text: z.string().describe("Literal text to find and select (1-2000 characters)."),
+        prefix: z.string().describe("Optional text immediately before the occurrence to disambiguate repeated matches (up to 500 characters).").optional(),
+        suffix: z.string().describe("Optional text immediately after the occurrence to disambiguate repeated matches (up to 500 characters).").optional(),
+        selection_type: z.enum(["text", "cursor_before", "cursor_after"]).describe("Select the text (default) or place the cursor before/after it.").optional()
+      },
+      handler: async (args, ctx) => run(
+        ctx,
+        "cua_select_text",
+        `element=${args.element_id} text(${args.text.length} chars)${args.selection_type ? ` ${args.selection_type}` : ""}`,
+        async (call) => {
+          await service.selectText(call, {
+            elementId: args.element_id,
+            text: args.text,
+            prefix: args.prefix,
+            suffix: args.suffix,
+            selectionType: args.selection_type
+          });
+          const mode = args.selection_type ?? "text";
+          const text = mode === "text" ? `Selected ${JSON.stringify(args.text)} in ${args.element_id}.` : `Placed the cursor ${mode === "cursor_before" ? "before" : "after"} ${JSON.stringify(args.text)} in ${args.element_id}.`;
+          return { result: { content: [{ type: "text", text }] }, summary: mode };
         }
       )
     })

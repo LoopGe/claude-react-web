@@ -65,7 +65,15 @@ namespace Crw.Cua
                 "metadata", Json.Map("aumid", true, "packageFamily", true, "ownerWindow", true),
                 "dpiAwareness", "perMonitorV2",
                 "stream", StreamService.CapabilitiesJson(),
-                "overlay", OverlayService.CapabilitiesJson());
+                "overlay", OverlayService.CapabilitiesJson(),
+                "inputExtras", Json.Map(
+                    "mouseMove", true,
+                    "toggleMouse", true,
+                    "keyEvent", true,
+                    "holdMs", true,
+                    "relative", true,
+                    "show", true),
+                "uiaExtras", Json.Map("diff", true, "actions", true));
         }
 
         internal static Dictionary<string, object> BuildEnvironment()
@@ -117,6 +125,7 @@ namespace Crw.Cua
             try { _queue.CompleteAdding(); }
             catch (ObjectDisposedException) { }
             worker.Join(2000);
+            InputService.ReleaseAllHeld();
             return 0;
         }
 
@@ -269,7 +278,12 @@ namespace Crw.Cua
                 case "overlayShow": return _overlays.Show(request.Params, context);
                 case "overlayClear": return _overlays.Clear(request.Params, context);
                 case "activateWindow": return InputService.ActivateWindow(_windows, request.Params, context);
+                case "showWindow": return InputService.ShowWindow(_windows, request.Params, context);
                 case "launchApp": return InputService.LaunchApp(request.Params, context);
+                case "mouseMove": return InputService.MouseMove(_overlays, _windows, _snapshots, _captures, request.Params, context);
+                case "toggleMouse": return InputService.ToggleMouse(_overlays, _windows, request.Params, context);
+                case "sendKeyEvent": return InputService.SendKeyEvent(_overlays, _windows, request.Params, context);
+                case "releaseHeld": return InputService.ReleaseHeld(request.Params);
                 case "click": return InputService.Click(_overlays, _windows, _snapshots, _captures, request.Params, context);
                 case "drag": return InputService.Drag(_overlays, _windows, _snapshots, _captures, request.Params, context);
                 case "scroll": return InputService.Scroll(_overlays, _windows, _snapshots, _captures, request.Params, context);
@@ -277,6 +291,9 @@ namespace Crw.Cua
                 case "pressKey": return InputService.PressKey(_overlays, _windows, request.Params, context);
                 case "invokeElement": return AccessibilityActions.InvokeElement(_windows, _snapshots, request.Params, context);
                 case "setValue": return AccessibilityActions.SetValue(_windows, _snapshots, request.Params, context);
+                case "listActions": return AccessibilityActions.ListActions(_windows, _snapshots, request.Params, context);
+                case "performAction": return AccessibilityActions.PerformAction(_windows, _snapshots, request.Params, context);
+                case "selectText": return AccessibilityActions.SelectText(_windows, _snapshots, request.Params, context);
                 default: throw new NativeFailure("UNKNOWN_METHOD", "Unknown method: " + request.Method);
             }
         }

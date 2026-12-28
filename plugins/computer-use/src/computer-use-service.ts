@@ -7,6 +7,7 @@ import {
   type CuaHelperCallOptions,
   type CuaHelperClientOptions,
   type CuaHelperHelloResult,
+  type CuaHelperInputExtras,
 } from './helper-client.js'
 import {
   appIdentityFromPath,
@@ -109,6 +110,8 @@ export interface RawObserve {
   /** Monitor the window was on at observation time; additive helper field. */
   monitor?: MonitorInfo
   elements: RawElement[]
+  /** show_diff result from helper 0.7.0 (additive; absent on old helpers). */
+  diff?: unknown
 }
 
 export interface WindowsResult {
@@ -153,6 +156,7 @@ export interface ObserveArgs {
   query?: unknown
   fields?: unknown
   detail?: unknown
+  showDiff?: boolean
 }
 
 export interface ScreenshotArgs {
@@ -173,6 +177,8 @@ export interface ClickArgs {
   button?: MouseButton
   count?: number
   modifiers?: ModifierName[]
+  holdMs?: number
+  relative?: boolean
 }
 
 export interface DragArgs {
@@ -186,6 +192,7 @@ export interface DragArgs {
   toCaptureId?: string
   button?: MouseButton
   durationMs?: number
+  relative?: boolean
 }
 
 export interface ScrollArgs {
@@ -195,6 +202,43 @@ export interface ScrollArgs {
   atX?: number
   atY?: number
   atCaptureId?: string
+  relative?: boolean
+}
+
+export interface MoveArgs {
+  elementId?: string
+  x?: number
+  y?: number
+  captureId?: string
+  relative?: boolean
+}
+
+export interface ToggleMouseArgs {
+  button: MouseButton
+  state: 'down' | 'up'
+}
+
+export interface KeyEventArgs {
+  key: string
+  state: 'down' | 'up'
+}
+
+export interface ListActionsArgs {
+  elementId: string
+}
+
+export interface PerformActionArgs {
+  elementId: string
+  action: string
+  argument?: Record<string, unknown>
+}
+
+export interface SelectTextArgs {
+  elementId: string
+  text: string
+  prefix?: string
+  suffix?: string
+  selectionType?: 'text' | 'cursor_before' | 'cursor_after'
 }
 
 export interface LaunchArgs {
@@ -417,6 +461,8 @@ interface SessionState extends ObservationState {
   stream: SessionStreamInternal | null
   /** Screen annotations this session created: overlay element id -> expiry. */
   overlay: Map<string, number> | null
+  /** Keys/buttons this session currently holds down (helper `held` names). */
+  heldInputs: string[]
 }
 
 const MAX_SESSIONS = 100
@@ -584,6 +630,22 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 const MOUSE_BUTTONS: ReadonlySet<string> = new Set(['left', 'right', 'middle'])
+/** Named UIA pattern actions accepted by cua_perform_action (helper
+ *  PatternActions table); validated here before any approval prompt. */
+export const PATTERN_ACTIONS: ReadonlySet<string> = new Set([
+  'Invoke.Invoke',
+  'Toggle.Toggle',
+  'SelectionItem.Select',
+  'SelectionItem.AddToSelection',
+  'SelectionItem.RemoveFromSelection',
+  'ExpandCollapse.Expand',
+  'ExpandCollapse.Collapse',
+  'ScrollItem.ScrollIntoView',
+  'Value.SetValue',
+  'RangeValue.SetValue',
+  'Scroll.SetScrollPercent',
+  'Scroll.Scroll',
+])
 const CHORD_MODIFIERS: ReadonlySet<string> = new Set(['ctrl', 'control', 'shift', 'alt', 'win', 'windows', 'meta'])
 const CHORD_NAMED_KEYS: ReadonlySet<string> = new Set([
   'enter', 'return', 'tab', 'escape', 'esc', 'space', 'backspace', 'back', 'delete', 'del',
@@ -803,6 +865,7 @@ export class ComputerUseService {
         if (state.app?.id !== event.appId) continue
         if (event.sessionId !== undefined && event.sessionId !== sessionId) continue
         this.stopAllRules(state, 'revoked')
+        this.releaseHeldInputs(sessionId)
         this.resetTarget(state)
         this.schedulePanelState(sessionId)
       }
@@ -849,6 +912,9 @@ export class ComputerUseService {
     for (const timer of this.overlayExpiryTimers.values()) clearTimeout(timer)
     this.overlayExpiryTimers.clear()
     this.panelDirty.clear()
+    for (const sessionId of this.sessions.keys()) {
+      this.releaseHeldInputs(sessionId)
+    }
     for (const state of this.sessions.values()) this.stopAllRules(state, 'disposed', true)
     this.sessions.clear()
     this.windowApps.clear()
@@ -889,6 +955,10 @@ export class ComputerUseService {
       if (selector) params.query = selector
       if (projection.fields) params.fields = projection.fields
       if (projection.detail) params.detail = projection.detail
+      if (args.showDiff === true) {
+        params.showDiff = true
+        if (state.snapshotId) params.baselineSnapshotId = state.snapshotId
+      }
       const result = await this.dispatchForState<RawObserve>(
         state,
         call.sessionId,
@@ -1304,7 +1374,15 @@ export class ComputerUseService {
     this.requireClient()
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
-    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId)
+    if (args.holdMs !== undefined) {
+      requireInteger(args.holdMs, 'holdMs')
+      if (args.holdMs < 0 || args.holdMs > 5000) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'holdMs must be between 0 and 5000')
+      }
+    }
+    if (args.relative === true) await this.ensureInputExtras(call, 'relative')
+    if (args.holdMs !== undefined && args.holdMs > 0) await this.ensureInputExtras(call, 'holdMs')
+    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId, args.relative === true)
     if (!target) throw new CuaHelperError('INVALID_ARGUMENT', 'Provide element_id or x and y for the click point.')
     validateMouseButton(args.button)
     validateModifiers(args.modifiers)
@@ -1314,21 +1392,48 @@ export class ComputerUseService {
         throw new CuaHelperError('INVALID_ARGUMENT', 'count must be between 1 and 3')
       }
     }
-    const params: Record<string, unknown> = { windowId, target }
+    const params: Record<string, unknown> = { windowId, target, owner: call.sessionId }
     if (args.button !== undefined) params.button = args.button
     if (args.count !== undefined) params.count = args.count
     if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers
+    if (args.holdMs !== undefined) params.holdMs = args.holdMs
     if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'click', params)
+    const holdBudget = 5_000 + (args.holdMs ?? 0) * (args.count ?? 1) + 2_000
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'click',
+      params,
+      { timeoutMs: holdBudget },
+    )
+    this.trackHeld(state, result)
+    return result
   }
 
   async drag(call: CuaCall, args: DragArgs): Promise<Record<string, unknown>> {
     this.requireClient()
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
-    const from = this.targetFrom(state, args.fromElementId, args.fromX, args.fromY, args.fromCaptureId)
-    const to = this.targetFrom(state, args.toElementId, args.toX, args.toY, args.toCaptureId)
+    if (args.relative === true) await this.ensureInputExtras(call, 'relative')
+    const from = this.targetFrom(
+      state,
+      args.fromElementId,
+      args.fromX,
+      args.fromY,
+      args.fromCaptureId,
+      args.relative === true,
+    )
+    const to = this.targetFrom(
+      state,
+      args.toElementId,
+      args.toX,
+      args.toY,
+      args.toCaptureId,
+      args.relative === true,
+    )
     if (!from || !to) {
       throw new CuaHelperError(
         'INVALID_ARGUMENT',
@@ -1337,12 +1442,21 @@ export class ComputerUseService {
     }
     validateMouseButton(args.button)
     if (args.durationMs !== undefined) requireInteger(args.durationMs, 'durationMs')
-    const params: Record<string, unknown> = { windowId, from, to }
+    const params: Record<string, unknown> = { windowId, from, to, owner: call.sessionId }
     if (args.button !== undefined) params.button = args.button
     if (args.durationMs !== undefined) params.durationMs = args.durationMs
     if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'drag', params)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'drag',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
   }
 
   async scroll(call: CuaCall, args: ScrollArgs): Promise<Record<string, unknown>> {
@@ -1352,7 +1466,8 @@ export class ComputerUseService {
     const hasAt = args.atElementId !== undefined || args.atX !== undefined || args.atY !== undefined
     let at: Record<string, unknown> | undefined
     if (hasAt) {
-      at = this.targetFrom(state, args.atElementId, args.atX, args.atY, args.atCaptureId)
+      if (args.relative === true) await this.ensureInputExtras(call, 'relative')
+      at = this.targetFrom(state, args.atElementId, args.atX, args.atY, args.atCaptureId, args.relative === true)
       if (!at) throw new CuaHelperError('INVALID_ARGUMENT', 'Provide at_element_id or at_x and at_y for the scroll point.')
     }
     if (args.dx !== undefined) requireInteger(args.dx, 'dx')
@@ -1365,13 +1480,22 @@ export class ComputerUseService {
     if (dx === 0 && dy === 0) {
       throw new CuaHelperError('INVALID_ARGUMENT', 'dx or dy must be non-zero')
     }
-    const params: Record<string, unknown> = { windowId }
+    const params: Record<string, unknown> = { windowId, owner: call.sessionId }
     if (args.dx !== undefined) params.dx = args.dx
     if (args.dy !== undefined) params.dy = args.dy
     if (at) params.at = at
     if (this.overlayFeedbackEnabled()) params.feedback = true
     const lease = await this.authorizeActive(call, app, state)
-    return this.dispatchForState<Record<string, unknown>>(state, call.sessionId, lease, call.signal, 'scroll', params)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'scroll',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
   }
 
   async typeText(call: CuaCall, text: string): Promise<Record<string, unknown>> {
@@ -1385,7 +1509,7 @@ export class ComputerUseService {
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
     const lease = await this.authorizeActive(call, app, state)
-    const params: Record<string, unknown> = { windowId, text }
+    const params: Record<string, unknown> = { windowId, text, owner: call.sessionId }
     if (this.overlayFeedbackEnabled()) params.feedback = true
     const result = await this.dispatchForState<Record<string, unknown>>(
       state,
@@ -1396,6 +1520,7 @@ export class ComputerUseService {
       params,
     )
     this.updateImeState(state, result)
+    this.trackHeld(state, result)
     return result
   }
 
@@ -1405,9 +1530,9 @@ export class ComputerUseService {
     const state = this.state(call.sessionId)
     const { windowId, app } = this.requireActiveTarget(state)
     const lease = await this.authorizeActive(call, app, state)
-    const params: Record<string, unknown> = { windowId, chord }
+    const params: Record<string, unknown> = { windowId, chord, owner: call.sessionId }
     if (this.overlayFeedbackEnabled()) params.feedback = true
-    return this.dispatchForState<Record<string, unknown>>(
+    const result = await this.dispatchForState<Record<string, unknown>>(
       state,
       call.sessionId,
       lease,
@@ -1415,6 +1540,267 @@ export class ComputerUseService {
       'pressKey',
       params,
     )
+    this.trackHeld(state, result)
+    return result
+  }
+
+  async move(call: CuaCall, args: MoveArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    if (args.relative === true) await this.ensureInputExtras(call, 'relative')
+    const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId, args.relative === true)
+    if (!target) throw new CuaHelperError('INVALID_ARGUMENT', 'Provide element_id or x and y for the move point.')
+    await this.ensureInputExtras(call, 'mouseMove')
+    const params: Record<string, unknown> = { windowId, target, owner: call.sessionId }
+    if (this.overlayFeedbackEnabled()) params.feedback = true
+    const lease = await this.authorizeActive(call, app, state)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'mouseMove',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
+  }
+
+  async toggleMouse(call: CuaCall, args: ToggleMouseArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    validateMouseButton(args.button)
+    if (args.state !== 'down' && args.state !== 'up') {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'state must be "down" or "up"')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureInputExtras(call, 'toggleMouse')
+    const params: Record<string, unknown> = {
+      windowId,
+      button: args.button,
+      state: args.state,
+      owner: call.sessionId,
+    }
+    if (args.state === 'down' && this.overlayFeedbackEnabled()) params.feedback = true
+    const lease = await this.authorizeActive(call, app, state)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'toggleMouse',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
+  }
+
+  async keyEvent(call: CuaCall, args: KeyEventArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (typeof args.key !== 'string' || args.key.trim().length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'key must be a non-empty key name')
+    }
+    if (args.state !== 'down' && args.state !== 'up') {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'state must be "down" or "up"')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureInputExtras(call, 'keyEvent')
+    const params: Record<string, unknown> = {
+      windowId,
+      key: args.key.trim(),
+      state: args.state,
+      owner: call.sessionId,
+    }
+    if (args.state === 'down' && this.overlayFeedbackEnabled()) params.feedback = true
+    const lease = await this.authorizeActive(call, app, state)
+    const result = await this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'sendKeyEvent',
+      params,
+    )
+    this.trackHeld(state, result)
+    return result
+  }
+
+  async show(call: CuaCall, windowId?: string): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (windowId !== undefined && (typeof windowId !== 'string' || windowId.trim().length === 0)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'windowId must be a non-empty string')
+    }
+    const state = this.state(call.sessionId)
+    const target = windowId !== undefined ? windowId.trim() : this.requireActiveWindow(state)
+    await this.ensureInputExtras(call, 'show')
+    const app = state.windowId === target && state.app
+      ? state.app
+      : await this.resolveWindowIdentity(target, call.signal)
+    const lease = await this.authorizeWindowApp(call, target, app, 'operate', state)
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'showWindow',
+      { windowId: target },
+    )
+  }
+
+  async listActions(call: CuaCall, args: ListActionsArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (typeof args.elementId !== 'string' || args.elementId.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'element_id is required')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureUiaActions(call)
+    const snapshotId = this.requireSnapshot(state)
+    const lease = await this.authorizeActive(call, app, state)
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'listActions',
+      { windowId, snapshotId, elementId: args.elementId },
+    )
+  }
+
+  async performAction(call: CuaCall, args: PerformActionArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (typeof args.elementId !== 'string' || args.elementId.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'element_id is required')
+    }
+    if (typeof args.action !== 'string' || args.action.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'action is required')
+    }
+    if (!PATTERN_ACTIONS.has(args.action)) {
+      throw new CuaHelperError(
+        'INVALID_ARGUMENT',
+        `Unknown action "${args.action}"; call cua_list_actions for the supported action names`,
+      )
+    }
+    if (
+      args.argument !== undefined
+      && (args.argument === null || typeof args.argument !== 'object' || Array.isArray(args.argument))
+    ) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'argument must be an object')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureUiaActions(call)
+    const snapshotId = this.requireSnapshot(state)
+    const params: Record<string, unknown> = {
+      windowId,
+      snapshotId,
+      elementId: args.elementId,
+      action: args.action,
+    }
+    if (args.argument !== undefined) params.argument = args.argument
+    const lease = await this.authorizeActive(call, app, state)
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'performAction',
+      params,
+    )
+  }
+
+  async selectText(call: CuaCall, args: SelectTextArgs): Promise<Record<string, unknown>> {
+    this.requireClient()
+    if (typeof args.elementId !== 'string' || args.elementId.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'element_id is required')
+    }
+    if (typeof args.text !== 'string' || args.text.length === 0) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'text must not be empty')
+    }
+    if (args.text.length > 2000) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'text exceeds 2000 characters')
+    }
+    if (args.prefix !== undefined && (typeof args.prefix !== 'string' || args.prefix.length > 500)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'prefix must be a string of at most 500 characters')
+    }
+    if (args.suffix !== undefined && (typeof args.suffix !== 'string' || args.suffix.length > 500)) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'suffix must be a string of at most 500 characters')
+    }
+    if (
+      args.selectionType !== undefined
+      && args.selectionType !== 'text'
+      && args.selectionType !== 'cursor_before'
+      && args.selectionType !== 'cursor_after'
+    ) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'selection_type must be text, cursor_before or cursor_after')
+    }
+    const state = this.state(call.sessionId)
+    const { windowId, app } = this.requireActiveTarget(state)
+    await this.ensureUiaActions(call)
+    const snapshotId = this.requireSnapshot(state)
+    const params: Record<string, unknown> = {
+      windowId,
+      snapshotId,
+      elementId: args.elementId,
+      text: args.text,
+    }
+    if (args.prefix !== undefined) params.prefix = args.prefix
+    if (args.suffix !== undefined) params.suffix = args.suffix
+    if (args.selectionType !== undefined) params.selectionType = args.selectionType
+    const lease = await this.authorizeActive(call, app, state)
+    return this.dispatchForState<Record<string, unknown>>(
+      state,
+      call.sessionId,
+      lease,
+      call.signal,
+      'selectText',
+      params,
+    )
+  }
+
+  heldInputs(sessionId: string): string[] {
+    return this.sessions.get(sessionId)?.heldInputs.slice() ?? []
+  }
+
+  /** Release keys/buttons this session still holds (revocation, eviction, dispose). */
+  releaseHeldInputs(sessionId: string): void {
+    const state = this.sessions.get(sessionId)
+    if (state) state.heldInputs = []
+    const client = this.client
+    if (!client) return
+    void client.call('releaseHeld', { owner: sessionId }).catch(() => undefined)
+  }
+
+  private trackHeld(state: SessionState, result: unknown): void {
+    if (!result || typeof result !== 'object') return
+    const held = (result as { held?: unknown }).held
+    if (!Array.isArray(held)) return
+    state.heldInputs = held.filter((item): item is string => typeof item === 'string')
+  }
+
+  private async ensureInputExtras(
+    call: CuaCall,
+    feature: keyof CuaHelperInputExtras,
+  ): Promise<void> {
+    const client = this.requireClient()
+    if (client.info === null) {
+      await client.call('ping', {}, { signal: call.signal })
+    }
+    if (client.info?.capabilities.inputExtras?.[feature] !== true) {
+      throw new CuaHelperError('UNSUPPORTED', `This helper does not support ${feature}; update the helper`)
+    }
+  }
+
+  private async ensureUiaActions(call: CuaCall): Promise<void> {
+    const client = this.requireClient()
+    if (client.info === null) {
+      await client.call('ping', {}, { signal: call.signal })
+    }
+    if (client.info?.capabilities.uiaExtras?.actions !== true) {
+      throw new CuaHelperError('UNSUPPORTED', 'This helper does not support UIA actions; update the helper')
+    }
   }
 
   overlaySupported(): boolean {
@@ -1816,6 +2202,7 @@ export class ComputerUseService {
       ime: state.ime,
       stream: state.stream ? screenStreamView(state.stream) : null,
       overlay: this.overlayView(state),
+      heldInputs: state.heldInputs.slice(),
     }
   }
 
@@ -2414,6 +2801,7 @@ export class ComputerUseService {
             this.stopAllRules(evicted, 'evicted', true)
             this.stopStreamOnEvict(evicted)
             this.clearOverlayOnEvict(oldest, evicted)
+            this.releaseHeldInputs(oldest)
           }
           this.sessions.delete(oldest)
         }
@@ -2433,6 +2821,7 @@ export class ComputerUseService {
         windowDisplay: null,
         stream: null,
         overlay: null,
+        heldInputs: [],
       }
       this.sessions.set(sessionId, state)
       return state
@@ -2634,13 +3023,14 @@ export class ComputerUseService {
     signal: AbortSignal,
     method: string,
     params: Record<string, unknown>,
-    options: { retryOnExit?: boolean } = {},
+    options: { retryOnExit?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     const client = this.requireClient()
     return this.permissions.runLease(lease, signal, (leaseSignal) =>
       client.call<T>(method, params, {
         signal: leaseSignal,
         ...(options.retryOnExit ? { retryOnExit: true } : {}),
+        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       }),
     )
   }
@@ -2656,7 +3046,7 @@ export class ComputerUseService {
     signal: AbortSignal,
     method: string,
     params: Record<string, unknown>,
-    options: { retryOnExit?: boolean } = {},
+    options: { retryOnExit?: boolean; timeoutMs?: number } = {},
   ): Promise<T> {
     try {
       return await this.callHelper<T>(lease, signal, method, params, options)
@@ -2745,11 +3135,15 @@ export class ComputerUseService {
     x: number | undefined,
     y: number | undefined,
     captureId?: string,
+    relative = false,
   ): Record<string, unknown> | undefined {
     const hasElement = typeof elementId === 'string' && elementId.length > 0
     const hasX = typeof x === 'number'
     const hasY = typeof y === 'number'
     const hasCapture = typeof captureId === 'string' && captureId.length > 0
+    if (hasElement && relative) {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'relative is only valid for point targets, not element_id.')
+    }
     if (hasElement && (hasX || hasY || hasCapture)) {
       throw new CuaHelperError('INVALID_ARGUMENT', 'Use either element_id or x/y, not both.')
     }
@@ -2758,7 +3152,11 @@ export class ComputerUseService {
     }
     if (hasX || hasY || hasCapture) {
       if (!hasX || !hasY) throw new CuaHelperError('INVALID_ARGUMENT', 'Both x and y are required for a point target.')
-      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      if (relative) {
+        if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 999 || y > 999) {
+          throw new CuaHelperError('INVALID_ARGUMENT', 'relative x and y must be integers from 0 to 999.')
+        }
+      } else if (!Number.isFinite(x) || !Number.isFinite(y)) {
         throw new CuaHelperError('INVALID_ARGUMENT', 'x and y must be finite numbers.')
       }
       this.pruneCaptures(state)
@@ -2776,7 +3174,7 @@ export class ComputerUseService {
           'The capture is unknown, expired, or belongs to another window; take a new screenshot.',
         )
       }
-      return { captureId: capture.id, x, y }
+      return { captureId: capture.id, x, y, ...(relative ? { relative: true } : {}) }
     }
     return undefined
   }

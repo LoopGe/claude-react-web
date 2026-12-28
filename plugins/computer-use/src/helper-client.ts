@@ -30,6 +30,14 @@ export const DEFAULT_HELPER_TIMEOUTS: Readonly<Record<string, number>> = {
   pressKey: 5_000,
   invokeElement: 10_000,
   setValue: 10_000,
+  showWindow: 3_000,
+  mouseMove: 3_000,
+  toggleMouse: 2_000,
+  sendKeyEvent: 2_000,
+  releaseHeld: 2_000,
+  listActions: 3_000,
+  performAction: 10_000,
+  selectText: 10_000,
   streamStart: 5_000,
   streamFrame: 3_000,
   streamStop: 2_000,
@@ -50,6 +58,20 @@ export class CuaHelperError extends Error {
   }
 }
 
+export interface CuaHelperInputExtras {
+  mouseMove: boolean
+  toggleMouse: boolean
+  keyEvent: boolean
+  holdMs: boolean
+  relative: boolean
+  show: boolean
+}
+
+export interface CuaHelperUiaExtras {
+  diff: boolean
+  actions: boolean
+}
+
 export interface CuaHelperCapabilities {
   interactiveDesktop: boolean
   uia: boolean
@@ -68,6 +90,10 @@ export interface CuaHelperCapabilities {
   stream?: PanelStreamCapabilities
   /** Screen-overlay capability when the helper supports it (additive). */
   overlay?: PanelOverlayCapabilities
+  /** Input primitives added in helper 0.7.0 (additive). */
+  inputExtras?: CuaHelperInputExtras
+  /** UIA depth added in helper 0.7.0 (additive). */
+  uiaExtras?: CuaHelperUiaExtras
 }
 
 export interface CuaHelperEnvironment {
@@ -217,6 +243,30 @@ function parseOverlayCapabilities(value: unknown): PanelOverlayCapabilities | un
     maxTtlMs: finiteNonNegative(record.maxTtlMs),
     captureExcluded: record.captureExcluded === true,
   }
+}
+
+/** Parse the additive input-extras capability (helper 0.7.0). */
+function parseInputExtras(value: unknown): CuaHelperInputExtras | undefined {
+  const record = asRecord(value)
+  if (!record) return undefined
+  const keys = ['mouseMove', 'toggleMouse', 'keyEvent', 'holdMs', 'relative', 'show'] as const
+  if (!keys.some((key) => typeof record[key] === 'boolean')) return undefined
+  return {
+    mouseMove: record.mouseMove === true,
+    toggleMouse: record.toggleMouse === true,
+    keyEvent: record.keyEvent === true,
+    holdMs: record.holdMs === true,
+    relative: record.relative === true,
+    show: record.show === true,
+  }
+}
+
+/** Parse the additive UIA-extras capability (helper 0.7.0). */
+function parseUiaExtras(value: unknown): CuaHelperUiaExtras | undefined {
+  const record = asRecord(value)
+  if (!record) return undefined
+  if (typeof record.diff !== 'boolean' && typeof record.actions !== 'boolean') return undefined
+  return { diff: record.diff === true, actions: record.actions === true }
 }
 
 function parseMonitorInfo(value: unknown): MonitorInfo | null {
@@ -606,6 +656,8 @@ export class CuaHelperClient {
     const metadata = asRecord(capabilities.metadata)
     const stream = parseStreamCapabilities(capabilities.stream)
     const overlay = parseOverlayCapabilities(capabilities.overlay)
+    const inputExtras = parseInputExtras(capabilities.inputExtras)
+    const uiaExtras = parseUiaExtras(capabilities.uiaExtras)
     const environment = asRecord(hello.environment)
     const displays = environment && Array.isArray(environment.displays)
       ? environment.displays
@@ -658,6 +710,8 @@ export class CuaHelperClient {
           : {}),
         ...(stream ? { stream } : {}),
         ...(overlay ? { overlay } : {}),
+        ...(inputExtras ? { inputExtras } : {}),
+        ...(uiaExtras ? { uiaExtras } : {}),
       },
       ...(environment
         ? {
