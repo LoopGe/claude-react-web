@@ -322,6 +322,26 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   the lifecycle helpers and is re-exported from `session-manager.ts` for
   existing imports. No wire, transient persistence, deletion or lifecycle
   semantics changed.
+- **Transcript rebuild and pending-input recovery live in `SessionRecoveryCoordinator`.**
+  The coordinator (`server/session-recovery.ts`) owns the quiesce/rebuild
+  executor (`quiesceAndRebuild`), live input drain-preserve
+  (`drainInputQueue`), replay of durable drained inputs (`replayDrained`),
+  crash-recovery pending-input dispatch (`recoverPendingInputs`), attachment
+  re-resolution for recovery (`recoveredProviderPayload`), pending-input upload
+  reference registration (`registerPendingInputReferences`), the
+  quiesce-eligibility/blocker predicates (`quiesceEligible`/`rebuildBlockersOf`)
+  and the app-plugin invocation probe state (`setPluginInvocationProbe`). It
+  receives explicit deps (`sessions`, store getter, upload store, history cap,
+  transcript, turn, exec, taskWork, subscriptionHub) and host callbacks
+  (`interrupt`, `unload`, `resume`, `transcriptHead`, `drainInputQueue`,
+  `recoveredProviderPayload`) so manager/transcript spies and public facades
+  keep intercepting. `SessionManager` keeps the public
+  `quiesceAndRebuild`/`quiesceEligible`/`setPluginInvocationProbe` facade plus
+  private wrapper seams (`drainInputQueue`, `replayDrained`,
+  `recoverPendingInputs`, `registerPendingInputReferences`,
+  `recoveredProviderPayload`, `rebuildBlockersOf`) and the lifecycle/transcript
+  host callbacks still route through those wrappers. No rebuild, drain/replay,
+  transcript or persistence semantics changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -523,6 +543,10 @@ also aligns the property name with the bucket it now lives in.
   pump-exit/auto-resume; `SessionManager` keeps the public lifecycle facade and
   supplies host callbacks (`buildPumpDeps` and the pump loop stay on the
   manager). `resolveConfiguredModel` is re-exported from the manager.
+- `server/session-recovery.ts`: `SessionRecoveryCoordinator` owning ordered
+  rebuild quiesce/execution, drain-preserve-replay, crash pending-input
+  recovery and quiesce eligibility/blockers; `SessionManager` keeps the facade
+  and wrapper seams (`buildPumpDeps` and the pump loop stay on the manager).
 
 ## Consequences
 
@@ -617,6 +641,10 @@ Given up / known edges:
   manager's synchronous spawn/respawn wrappers and host callback routing must
   stay intact so existing facade spies and promise-timing contracts keep
   working.
+- Rebuild/quiesce orchestration and crash pending-input recovery belong in
+  `SessionRecoveryCoordinator`; new rebuild/recovery features extend its
+  explicit deps/host callbacks rather than growing `SessionManager`. The
+  manager's wrapper seams remain the interception points for existing tests.
 
 ## Testing
 
@@ -642,7 +670,10 @@ Given up / known edges:
   (create/resume/clear/unload/respawn/adoption/auto-resume/deferred
   publication/shutdown and wrapper-spy timing cases) plus
   `server/session-manager-team.test.ts` and the coordinator boundaries guard
-  (`session-lifecycle.ts` must not import the manager or pump).
+  (`session-lifecycle.ts` must not import the manager or pump). Rebuild/quiesce
+  and pending-input recovery coverage stays in the `session-manager.test.ts`
+  rebuild/drain-preserve-replay/crash-recovery sections, with
+  `session-recovery.ts` included in the boundaries guard.
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the

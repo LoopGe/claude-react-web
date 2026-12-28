@@ -3,8 +3,9 @@
 // admission/scheduling extracted from SessionManager.
 //
 // The coordinator owns the transcript Maps/Sets and pure store mechanics;
-// SessionManager keeps lifecycle orchestration (quiesceAndRebuild, input
-// drain/replay) and injects its host callbacks through SessionTranscriptHost.
+// SessionRecoveryCoordinator owns lifecycle orchestration (quiesceAndRebuild,
+// input drain/replay) and SessionManager injects their host callbacks through
+// SessionTranscriptHost.
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
