@@ -65,7 +65,6 @@ import { SessionExecController } from './session-exec.js'
 import { SessionForkDiscardService, type ForkOpts } from './session-fork-discard.js'
 import { SessionLifecycleCoordinator, effectiveSkillPolicyFor } from './session-lifecycle.js'
 import { SessionRecoveryCoordinator } from './session-recovery.js'
-export { resolveConfiguredModel } from './session-lifecycle.js'
 import { SessionTerminalService, type TerminalChannelFrame } from './session-terminal.js'
 import { SessionTaskWorkService } from './session-task-work.js'
 import { SessionSpawnOptions } from './session-spawn-options.js'
@@ -124,24 +123,13 @@ import { APP_TOOLS_SERVER_NAME } from './sdk-tools/app-tools.js'
 import { PermissionBroker } from './permission-broker.js'
 import { SessionUsageCompactionCoordinator } from './session-usage-compaction.js'
 import {
-  isSteerableUserText,
-  projectFileBlocksForSdk,
-  projectImageBlocksForSdk,
   SessionTurnController,
-  userTextOf,
   type ResolvedFile,
   type SendLifecycleState,
   type SentUserMessage,
 } from './session-turn.js'
-export { isSteerableUserText, projectFileBlocksForSdk, projectImageBlocksForSdk, userTextOf }
 export type { ResolvedFile, SendLifecycleState, SentUserMessage }
-import {
-  backfillSubagentCompletions,
-  mergeResultFrames,
-  projectSeedImageRefs,
-  SessionTranscriptCoordinator,
-  sidecarImageContentByUuid,
-} from './session-transcript.js'
+import { SessionTranscriptCoordinator } from './session-transcript.js'
 import {
   normalizeApprovalRequest,
   type PluginApprovalResult,
@@ -214,16 +202,12 @@ export {
   type GlobalSessionEvent,
   type ResumableSession,
 } from './session-types.js'
-export { HttpError } from './errors.js'
-export { backfillSubagentCompletions, mergeResultFrames, projectSeedImageRefs, sidecarImageContentByUuid }
 
 /** Node's spawn reports ENOENT for a missing `cwd` as well as a missing
  *  executable — the old blanket "install the CLI" message sent users to
  *  reinstall a perfectly good binary when the project directory had been
  *  moved or deleted. Shared so the resume pre-check, the spawn-error
  *  classifier, and the PATCH /cwd route all speak with one voice. */
-import { workingDirMissingMsg, cwdMissing } from './working-dir.js'
-export { workingDirMissingMsg, cwdMissing }
 
 const log = createLogger('session')
 

@@ -115,7 +115,7 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   manager adapt without reaching into coordinator maps. The shared pure
   transcript helpers (`mergeResultFrames`, `backfillSubagentCompletions`,
   `sidecarImageContentByUuid`, `projectSeedImageRefs`) moved into the same
-  module and are re-exported from `session-manager.ts` for existing imports.
+  module; consumers import them directly from `session-transcript.ts`.
   `quiesceForUnload` returns a promise only when a drain/close actually awaits,
   preserving unload's synchronous fast path for idle/fire-and-forget callers.
   No wire frame, sidecar/reset-journal/fork-seed/prompt-uuid disk format, or
@@ -159,8 +159,8 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   and its host routes `schedulePendingRebuilds` through the manager method (so
   existing facade spies still observe internal re-arms). The former manager
   helpers `projectFileBlocksForSdk` / `projectImageBlocksForSdk` /
-  `isSteerableUserText` / `userTextOf` moved to this module and are re-exported
-  from `session-manager.ts` for compatibility. `quiesceEligible` and rebuild
+  `isSteerableUserText` / `userTextOf` moved to this module; consumers import
+  them directly from `session-turn.ts`. `quiesceEligible` and rebuild
   fences read `hasInFlightSend` instead of a manager-owned `sendStates` map; no
   runtime or persistence shape changed.
 - **Task-state folding lives in `session-task-events.ts`.** The pure task
@@ -199,7 +199,7 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   pin/restart and workspace relocation (`setCwd`/`setAdditionalDirectories`).
   Both take explicit host callbacks or narrow deps and never import
   `SessionManager` or the pump. `server/working-dir.ts` holds the shared
-  cwd-missing helpers (re-exported by the manager for existing route imports).
+  cwd-missing helpers (routes import them directly).
   No wire, persisted-meta or provider control-call semantics changed.
 - **Task persistence, reads/control and background watchers live in
   `SessionTaskWorkService`.** The service (`server/session-task-work.ts`) owns
@@ -326,8 +326,8 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   public lifecycle facade and synchronous/async wrapper shapes (wrapper
   delegation preserves the original promise-resolution timing for existing
   tests) plus `resetAutoResume`, `autoResume`/`resolveCliDebug` test hooks;
-  `resolveConfiguredModel` moved with the lifecycle helpers and is re-exported
-  from `session-manager.ts` for existing imports. No wire, transient
+  `resolveConfiguredModel` moved with the lifecycle helpers and is imported
+  directly from the lifecycle module. No wire, transient
   persistence, deletion or lifecycle semantics changed.
 - **Transcript rebuild and pending-input recovery live in `SessionRecoveryCoordinator`.**
   The coordinator (`server/session-recovery.ts`) owns the quiesce/rebuild
@@ -481,7 +481,7 @@ also aligns the property name with the bucket it now lives in.
   cover model/effort/thinking/permission modes, plugin settings, profile/
   restart buckets, live-in-place and dormant workspace updates.
 - `server/working-dir.ts`: shared `cwdMissing` / `workingDirMissingMsg`
-  helpers re-exported from `session-manager.ts` for route compatibility.
+  helpers imported directly by routes.
 - `server/session-task-work.ts` / `server/session-task-work.test.ts`:
   `SessionTaskWorkService` owning task-result/output stores, hydration/revive/
   fork/delete persistence, task read/control APIs, watcher orchestration,
@@ -550,7 +550,7 @@ also aligns the property name with the bucket it now lives in.
   (`session-lifecycle-teardown.ts`) and `SessionLifecycleSupport`
   (`session-lifecycle-shared.ts`); `SessionManager` keeps the public lifecycle
   facade and supplies host callbacks (`buildPumpDeps` and the pump loop stay on
-  the manager). `resolveConfiguredModel` is re-exported from the manager.
+  the manager). `resolveConfiguredModel` lives in the lifecycle shared module.
 - `server/session-recovery.ts`: `SessionRecoveryCoordinator` owning ordered
   rebuild quiesce/execution, drain-preserve-replay, crash pending-input
   recovery and quiesce eligibility/blockers; `SessionManager` keeps the facade

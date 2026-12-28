@@ -225,7 +225,9 @@ const waitFor = async (cond: () => boolean | Promise<boolean>, timeoutMs = 2_000
 }
 
 // Import AFTER vi.mock so the SessionManager picks up the mocked SDK.
-import { SessionManager, resolveConfiguredModel, backfillSubagentCompletions, mergeResultFrames, projectSeedImageRefs, sidecarImageContentByUuid } from './session-manager.js'
+import { SessionManager } from './session-manager.js'
+import { resolveConfiguredModel } from './session-lifecycle.js'
+import { backfillSubagentCompletions, mergeResultFrames, projectSeedImageRefs, sidecarImageContentByUuid } from './session-transcript.js'
 import { SessionCatalogService } from './session-catalog.js'
 import { FILE_REFERENCE_GUIDANCE } from './file-reference-guidance.js'
 import { ensureWorktreeForResume } from './session-worktree.js'
