@@ -1,6 +1,7 @@
 // Pure TeamPage helpers: labels, member state projections and task draft parsing.
 
 import type { TFunction } from '../i18n/useT'
+import { teamPermissionErrorText } from './team-permission-errors'
 import type {
   TeamReportOutcome,
   TeamShutdownRequest,
@@ -128,4 +129,75 @@ export function sameDepSet(a: readonly string[], b: readonly string[]): boolean 
 
 export function toggleDep(list: readonly string[], id: string): string[] {
   return list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
+}
+
+export function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
+  const permissionError = teamPermissionErrorText(t, err)
+  if (permissionError !== null) return permissionError
+  const code = (err as { code?: string }).code
+  const detail = err instanceof Error ? err.message : String(err)
+  switch (code) {
+    case 'TEAM_TASK_STALE_REVISION':
+      return t('team.error.staleRevision')
+    case 'TEAM_TASK_BLOCKED':
+      return t('team.error.taskBlocked')
+    case 'TEAM_TASK_HAS_DEPENDENTS':
+      return t('team.error.taskHasDependents')
+    case 'TEAM_TASK_DEPENDENCY_CYCLE':
+      return t('team.error.taskDependencyCycle')
+    case 'TEAM_TASK_UNAUTHORIZED':
+      return t('team.error.taskUnauthorized')
+    case 'TEAM_TASK_NOT_FOUND':
+      return t('team.error.taskNotFound')
+    case 'TEAM_TASK_INVALID':
+      return t('team.error.taskInvalid')
+    case 'TEAM_REPORT_INVALID':
+      return t('team.error.reportInvalid')
+    case 'TEAM_TASK_LIMIT':
+      return t('team.error.taskLimit')
+    case 'TEAM_LEAD_REQUIRED':
+      return t('team.error.taskUnauthorized')
+    case 'TEAM_MEMBER_NOT_FOUND':
+      return t('team.error.memberNotFound')
+    case 'TEAM_NAME_INVALID':
+      return t('team.error.nameInvalid')
+    case 'TEAM_NAME_TAKEN':
+      return t('team.error.nameTaken')
+    case 'TEAM_MESSAGE_EMPTY':
+      return t('team.error.messageEmpty')
+    case 'TEAM_MESSAGE_INVALID':
+      return t('team.error.messageInvalid')
+    case 'TEAM_MESSAGE_TOO_LONG':
+      return t('team.error.messageTooLong')
+    case 'TEAM_TARGET_UNAVAILABLE':
+      return t('team.error.targetUnavailable', { error: detail })
+    case 'TEAM_DISABLED':
+      return t('team.error.disabled')
+    case 'TEAM_STORE_CORRUPT':
+      return t('team.error.storeCorrupt')
+    case 'TEAM_STORE_BUSY':
+      return t('team.error.storeBusy')
+    case 'TEAM_ISOLATION_INVALID':
+      return t('team.error.isolationInvalid')
+    case 'TEAM_ISOLATION_FAILED':
+      return t('team.error.isolationFailed', { error: detail })
+    case 'TEAM_SETTINGS_INVALID':
+      return t('team.error.settingsInvalid')
+    case 'TEAM_MEMBER_CONFIG_INVALID':
+      return t('team.error.memberConfigInvalid', { error: detail })
+    case 'TEAM_MEMBER_CONFIG_APPLY_FAILED':
+      return t('team.error.memberConfigApplyFailed', { error: detail })
+    case 'TEAM_SHUTDOWN_INVALID':
+      return t('team.error.shutdownInvalid')
+    case 'TEAM_SHUTDOWN_NOT_FOUND':
+      return t('team.error.shutdownNotFound')
+    case 'TEAM_SHUTDOWN_UNAUTHORIZED':
+      return t('team.error.shutdownUnauthorized')
+    case 'TEAM_DISBAND_CONFIRM_REQUIRED':
+      return t('team.error.disbandConfirmRequired')
+    case 'TEAM_DISBAND_FAILED':
+      return t('team.error.disbandFailed', { error: detail })
+    default:
+      return t('team.error.generic', { error: detail })
+  }
 }

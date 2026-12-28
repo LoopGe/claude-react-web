@@ -7,7 +7,7 @@
 // per mutation) with a REST seed on mount. Members are NOT part of the
 // snapshot: they are derived from SessionInfo.team on the sessions prop.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { SessionInfo } from '../types'
 import {
   TEAM_LEAD_NAME,
@@ -27,7 +27,7 @@ import {
 } from '../../shared/team'
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
-import { useLocale, useT, type TFunction } from '../i18n/useT'
+import { useLocale, useT } from '../i18n/useT'
 import { formatFullTimestamp, formatRelativeFromMsLocalized } from '../utils/format'
 import { useToast } from '../hooks/useToast'
 import { shortenModel, statusLabel, teamMemberDotModifier } from '../utils/session-status'
@@ -45,7 +45,6 @@ import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { TeamWorktreesCard } from './TeamWorktreesCard'
-import { teamPermissionErrorText } from './team-permission-errors'
 import { useTeamStats } from './useTeamStats'
 import { aggregateTeamStats, formatMemberStats, formatTeamTotals } from './team-stats'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
@@ -72,8 +71,9 @@ import {
   parseCriteria,
   sameScopes,
   sameDepSet,
-  toggleDep,
+  writeErrorMessage,
 } from './team-page-helpers'
+import { TeamMessageBody, TaskDraftFields, EMPTY_TASK_DRAFT, type TaskDraft } from './team-page-parts'
 
 const MESSAGES_SHOWN = 50
 
@@ -120,250 +120,19 @@ function canonicalMemberMode(mode: SessionInfo['permissionMode']): TeamMemberPer
 
 
 type MessageFilter = 'all' | TeamMessage['kind'] | 'unread'
-
-
-
-/** Render `inline code` spans (backticks) as <code>; everything else stays
- *  plain text. Zero-dependency and injection-free (React escapes text). */
-function renderInlineCode(text: string): ReactNode[] {
-  return text.split(/(`[^`\n]+`)/g).map((part, index) => {
-    if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
-      return <code key={index} className="team-message-code">{part.slice(1, -1)}</code>
-    }
-    return part
-  })
-}
-
-/** Message body with the demo'd fold behavior: notices clamp to one line and
- *  ordinary messages to four lines; the toggle appears when the clamped body
- *  actually overflows (measured after layout, re-checked on resize) or when
- *  the text has more than four explicit lines. Notices always offer the
- *  toggle so a one-line preview is never a dead end. Expand state lives in
- *  TeamPage (local component state, not persisted). */
-function TeamMessageBody({
-  text,
-  notice,
-  expanded,
-  expandLabel,
-  collapseLabel,
-  onToggle,
-}: {
-  text: string
-  notice: boolean
-  expanded: boolean
-  expandLabel: string
-  collapseLabel: string
-  onToggle: () => void
-}) {
-  const ref = useRef<HTMLDivElement | null>(null)
-  const [overflowing, setOverflowing] = useState(false)
-  const multiline = text.split('\n').length > 4
-  const canToggle = notice || overflowing || multiline
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el || expanded) return
-    const measure = () => setOverflowing(el.scrollHeight > el.clientHeight + 1)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [expanded, text])
-  return (
-    <>
-      <div
-        ref={ref}
-        className={`team-message-text${notice ? ' notice' : ''}${expanded ? '' : ' is-clamped'}`}
-      >
-        {renderInlineCode(text)}
-      </div>
-      {canToggle && (
-        <button
-          type="button"
-          className="team-message-expand"
-          aria-expanded={expanded}
-          onClick={onToggle}
-        >
-          {expanded ? collapseLabel : expandLabel}
-        </button>
-      )}
-    </>
-  )
-}
-
-
-
-function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
-  const permissionError = teamPermissionErrorText(t, err)
-  if (permissionError !== null) return permissionError
-  const code = (err as { code?: string }).code
-  const detail = err instanceof Error ? err.message : String(err)
-  switch (code) {
-    case 'TEAM_TASK_STALE_REVISION':
-      return t('team.error.staleRevision')
-    case 'TEAM_TASK_BLOCKED':
-      return t('team.error.taskBlocked')
-    case 'TEAM_TASK_HAS_DEPENDENTS':
-      return t('team.error.taskHasDependents')
-    case 'TEAM_TASK_DEPENDENCY_CYCLE':
-      return t('team.error.taskDependencyCycle')
-    case 'TEAM_TASK_UNAUTHORIZED':
-      return t('team.error.taskUnauthorized')
-    case 'TEAM_TASK_NOT_FOUND':
-      return t('team.error.taskNotFound')
-    case 'TEAM_TASK_INVALID':
-      return t('team.error.taskInvalid')
-    case 'TEAM_REPORT_INVALID':
-      return t('team.error.reportInvalid')
-    case 'TEAM_TASK_LIMIT':
-      return t('team.error.taskLimit')
-    case 'TEAM_LEAD_REQUIRED':
-      return t('team.error.taskUnauthorized')
-    case 'TEAM_MEMBER_NOT_FOUND':
-      return t('team.error.memberNotFound')
-    case 'TEAM_NAME_INVALID':
-      return t('team.error.nameInvalid')
-    case 'TEAM_NAME_TAKEN':
-      return t('team.error.nameTaken')
-    case 'TEAM_MESSAGE_EMPTY':
-      return t('team.error.messageEmpty')
-    case 'TEAM_MESSAGE_INVALID':
-      return t('team.error.messageInvalid')
-    case 'TEAM_MESSAGE_TOO_LONG':
-      return t('team.error.messageTooLong')
-    case 'TEAM_TARGET_UNAVAILABLE':
-      return t('team.error.targetUnavailable', { error: detail })
-    case 'TEAM_DISABLED':
-      return t('team.error.disabled')
-    case 'TEAM_STORE_CORRUPT':
-      return t('team.error.storeCorrupt')
-    case 'TEAM_STORE_BUSY':
-      return t('team.error.storeBusy')
-    case 'TEAM_ISOLATION_INVALID':
-      return t('team.error.isolationInvalid')
-    case 'TEAM_ISOLATION_FAILED':
-      return t('team.error.isolationFailed', { error: detail })
-    case 'TEAM_SETTINGS_INVALID':
-      return t('team.error.settingsInvalid')
-    case 'TEAM_MEMBER_CONFIG_INVALID':
-      return t('team.error.memberConfigInvalid', { error: detail })
-    case 'TEAM_MEMBER_CONFIG_APPLY_FAILED':
-      return t('team.error.memberConfigApplyFailed', { error: detail })
-    case 'TEAM_SHUTDOWN_INVALID':
-      return t('team.error.shutdownInvalid')
-    case 'TEAM_SHUTDOWN_NOT_FOUND':
-      return t('team.error.shutdownNotFound')
-    case 'TEAM_SHUTDOWN_UNAUTHORIZED':
-      return t('team.error.shutdownUnauthorized')
-    case 'TEAM_DISBAND_CONFIRM_REQUIRED':
-      return t('team.error.disbandConfirmRequired')
-    case 'TEAM_DISBAND_FAILED':
-      return t('team.error.disbandFailed', { error: detail })
-    default:
-      return t('team.error.generic', { error: detail })
-  }
-}
-
-interface TaskDraft {
-  subject: string
-  description: string
-  blockedBy: string[]
-  writeScopes: string
-  acceptanceCriteria: string
-}
-
-const EMPTY_TASK_DRAFT = (): TaskDraft => ({
-  subject: '',
-  description: '',
-  blockedBy: [],
-  writeScopes: '',
-  acceptanceCriteria: '',
-})
-
 type TaskFilter = 'all' | TeamTaskStatus
 
-/** Shared create/edit task fields (subject, description, owner slot,
- *  write scopes, dependency checkboxes). */
-function TaskDraftFields({
-  t,
-  draft,
-  disabled,
-  onChange,
-  depCandidates,
-  ownerField,
-  writeScopesLabel,
-}: {
-  t: TFunction<'chat'>
-  draft: TaskDraft
-  disabled: boolean
-  onChange: (update: (prev: TaskDraft) => TaskDraft) => void
-  depCandidates: TeamTask[]
-  ownerField: ReactNode
-  writeScopesLabel: string
-}) {
-  return (
-    <>
-      <label className="team-field">
-        <span>{t('team.taskSubject')}</span>
-        <input
-          className="input"
-          value={draft.subject}
-          disabled={disabled}
-          onChange={(e) => onChange((prev) => ({ ...prev, subject: e.target.value }))}
-        />
-      </label>
-      <label className="team-field">
-        <span>{t('team.taskDescription')}</span>
-        <textarea
-          className="textarea"
-          rows={2}
-          value={draft.description}
-          disabled={disabled}
-          onChange={(e) => onChange((prev) => ({ ...prev, description: e.target.value }))}
-        />
-      </label>
-      {ownerField}
-      <label className="team-field">
-        <span>{writeScopesLabel}</span>
-        <textarea
-          className="textarea"
-          rows={2}
-          value={draft.writeScopes}
-          disabled={disabled}
-          onChange={(e) => onChange((prev) => ({ ...prev, writeScopes: e.target.value }))}
-        />
-      </label>
-      <label className="team-field">
-        <span>{t('team.acceptanceCriteria')}</span>
-        <textarea
-          className="textarea"
-          rows={2}
-          value={draft.acceptanceCriteria}
-          disabled={disabled}
-          placeholder={t('team.acceptanceCriteriaPlaceholder')}
-          onChange={(e) => onChange((prev) => ({ ...prev, acceptanceCriteria: e.target.value }))}
-        />
-      </label>
-      {depCandidates.length > 0 && (
-        <div className="team-field">
-          <span>{t('team.taskBlockedBy')}</span>
-          <div className="team-dep-list">
-            {depCandidates.map((other) => (
-              <label key={other.id} className="team-dep-item">
-                <Checkbox
-                  checked={draft.blockedBy.includes(other.id)}
-                  disabled={disabled}
-                  onChange={() => onChange((prev) => ({ ...prev, blockedBy: toggleDep(prev.blockedBy, other.id) }))}
-                />
-                <span>{other.id} · {other.subject}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
-  )
-}
+
+
+
+
+
+
+
+
+
+
+
 
 export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) {
   const t = useT('chat')
