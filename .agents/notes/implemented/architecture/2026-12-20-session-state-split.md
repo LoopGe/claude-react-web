@@ -559,6 +559,16 @@ also aligns the property name with the bucket it now lives in.
   owning native context-usage probe/pricing/breakdown/raw-index logic over the
   explicit `NativeContextUsageHost` getters; `NativeSession` keeps
   `turnSystemParts`, session-owned usage/sample fields and thin wrappers.
+- `server/frame-bridge-helpers.ts` / `server/frame-bridge.ts`:
+  `frame-bridge-helpers.ts` owns the `FrameSink` contract, panel-media key and
+  cap, `hookSnapshotEvent`, cached `messageFrameJson`, chunked
+  `sendTasksSnapshot` and `promptSuggestionFrameOf`; `frame-bridge.ts`
+  re-exports `FrameSink` and keeps connection/channel state and dispatch.
+- `server/routes/sessions-create-body.ts`, `server/routes/sessions-team.ts`,
+  `server/routes/sessions-workspace.ts`: create-body narrowing/validation,
+  Agent Team REST routes, and workspace/snapshot/file-search routes extracted
+  from `sessions.ts`; `buildSessionRouter` composes them in the same URL and
+  handler order.
 
 ## Consequences
 
@@ -690,7 +700,11 @@ Given up / known edges:
   usage extraction is covered by `native-session.test.ts`,
   `memory-loop.test.ts`, `native-session-read-file.test.ts` and
   `e2e-context-window.test.ts` (350 cases), plus `native/host-free.test.ts`
-  and `native/vocabulary/neutrality.test.ts` structural guards.
+  and `native/vocabulary/neutrality.test.ts` structural guards. Frame-bridge
+  helper extraction keeps `server/frame-bridge.test.ts` green (72 cases), and
+  the route split keeps the `server/routes` + `server/ws.test.ts` suites green
+  except the pre-existing environment-only daemon launcher failure (708 passed,
+  1 skipped in the route/ws run).
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the
