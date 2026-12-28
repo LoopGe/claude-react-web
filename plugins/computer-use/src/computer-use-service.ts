@@ -14,6 +14,7 @@ import {
   type AppIdentity,
 } from './app-identity.js'
 import {
+  SCREEN_CAPTURE_IDENTITY,
   AppPermissionService,
   type AccessLease,
   type AccessPurpose,
@@ -222,6 +223,81 @@ export interface AnnotateResult {
   expiresAt: number
 }
 
+export type WatchTarget = 'window' | 'desktop' | 'monitor'
+
+export interface WatchArgs {
+  target?: unknown
+  windowId?: unknown
+  monitorId?: unknown
+  fps?: unknown
+  durationMs?: unknown
+  maxFrames?: unknown
+  maxSide?: unknown
+}
+
+/** One sampled frame of a `cua_watch` burst (base64 image data). */
+export interface WatchFrame {
+  index: number
+  /** Milliseconds since the watch started when the frame was received. */
+  tMs: number
+  width: number
+  height: number
+  capturedAt: number
+  mimeType: string
+  data: string
+  /** Identical consecutive samples skipped before this frame. */
+  skipped: number
+}
+
+export type WatchStopReason = 'max_frames' | 'duration' | 'stream_stopped' | 'sample_limit'
+
+export interface WatchResult {
+  target: WatchTarget
+  windowId?: string
+  monitorId?: string
+  fps: number
+  durationMs: number
+  frames: WatchFrame[]
+  /** Total identical consecutive samples skipped across the burst. */
+  skipped: number
+  reason: WatchStopReason
+}
+
+/** Timing/limit options shared by both watch paths. */
+interface WatchBurstOptions {
+  fps: number
+  durationMs: number
+  maxFrames: number
+  maxSide: number
+}
+
+/** Collects burst samples, collapsing identical consecutive image data. */
+class WatchFrameCollector {
+  readonly frames: WatchFrame[] = []
+  skipped = 0
+  private pendingSkipped = 0
+  private lastData: string | null = null
+
+  add(frame: Omit<WatchFrame, 'index' | 'skipped'>): void {
+    if (frame.data === this.lastData) {
+      this.pendingSkipped += 1
+      this.skipped += 1
+      return
+    }
+    this.frames.push({ index: this.frames.length, ...frame, skipped: this.pendingSkipped })
+    this.pendingSkipped = 0
+    this.lastData = frame.data
+  }
+}
+
+/** Best-effort post-action frame attached when `actionFrame` is enabled. */
+export interface ActionFrame {
+  data: string
+  mimeType: string
+  width: number
+  height: number
+}
+
 export interface ComputerUseServiceOptions {
   helperPath: string
   platform?: NodeJS.Platform
@@ -235,6 +311,8 @@ export interface ComputerUseServiceOptions {
   log?: { debug(message: string): void; warn?(message: string): void }
   /** Ask the helper to flash a pointer pulse / window border after inputs. */
   overlayFeedback?: boolean
+  /** Attach one post-action frame to input tool results (default false). */
+  actionFrame?: boolean
   publishPanelState?: (sessionId: string, state: PanelStreamState) => void
   /** Binary panel-media sink; absent on hosts without panel media. Returns
    *  true when the frame reached an active panel viewer. */
@@ -368,6 +446,24 @@ const STREAM_MAX_FPS = 8
 const STREAM_MAX_SIDE = 480
 const STREAM_QUALITY = 60
 const STREAM_MAX_FRAME_BYTES = 131_072
+export const WATCH_DEFAULT_FPS = 2
+const WATCH_MIN_FPS = 1
+const WATCH_MAX_FPS = 4
+export const WATCH_DEFAULT_DURATION_MS = 1500
+const WATCH_MIN_DURATION_MS = 500
+const WATCH_MAX_DURATION_MS = 5000
+export const WATCH_DEFAULT_MAX_FRAMES = 4
+const WATCH_MAX_FRAMES = 8
+const WATCH_DEFAULT_MAX_SIDE = 480
+const WATCH_MAX_SIDE_MIN = 160
+const WATCH_MAX_SIDE_MAX = 960
+/** Extra wait for the first stream frame (WGC startup) beyond durationMs. */
+const WATCH_FIRST_FRAME_GRACE_MS = 1500
+/** Window watch samples are real screenshots and each creates a helper capture
+ *  record (the helper keeps the latest 32 globally); cap the samples so a long
+ *  static burst cannot churn the helper capture store. */
+const WATCH_MAX_WINDOW_SAMPLES = 12
+const ACTION_FRAME_MAX_SIDE = 480
 const STREAM_RESTART_ERROR_CODES: ReadonlySet<string> = new Set([
   'HELPER_EXITED',
   'HELPER_DISPOSED',
@@ -458,6 +554,33 @@ function requireInteger(value: number, field: string): number {
     throw new CuaHelperError('INVALID_ARGUMENT', `${field} is out of range`)
   }
   return value
+}
+
+function watchInteger(value: unknown, field: string, min: number, max: number, fallback: number): number {
+  return optionalIntegerInRange(value, field, min, max) ?? fallback
+}
+
+function abortError(signal: AbortSignal): Error {
+  const reason = signal.reason
+  if (reason instanceof Error) return reason
+  return new CuaHelperError('CANCELLED', 'Request cancelled')
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortError(signal))
+  if (ms <= 0) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(abortError(signal))
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    ;(timer as unknown as { unref?: () => void }).unref?.()
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 const MOUSE_BUTTONS: ReadonlySet<string> = new Set(['left', 'right', 'middle'])
@@ -637,6 +760,7 @@ export class ComputerUseService {
   private readonly exists: (path: string) => boolean
   private readonly isDirectory: (path: string) => boolean
   private readonly overlayFeedback: boolean
+  private readonly actionFrameEnabled: boolean
   private readonly permissions: AppPermissionService
   private readonly sessions = new Map<string, SessionState>()
   private readonly windowApps = new Map<string, AppIdentity | null>()
@@ -658,6 +782,7 @@ export class ComputerUseService {
     const exists = options.exists ?? existsSync
     this.now = options.now ?? (() => Date.now())
     this.overlayFeedback = options.overlayFeedback !== false
+    this.actionFrameEnabled = options.actionFrame === true
     this.publishPanelState = options.publishPanelState
     this.publishPanelMedia = options.publishPanelMedia
     this.exists = exists
@@ -813,6 +938,319 @@ export class ComputerUseService {
     }
     this.schedulePanelState(call.sessionId)
     return result
+  }
+
+  /** Sample a bounded burst of frames for the model (`cua_watch`). Window
+   *  targets reuse the per-application grant; desktop/monitor targets need the
+   *  synthetic screen-capture grant. All arguments are validated before any
+   *  approval prompt, and nothing here touches the panel stream, the active
+   *  target, or the capture LRU. */
+  async watch(call: CuaCall, args: WatchArgs = {}): Promise<WatchResult> {
+    const targetValue = args.target === undefined ? 'window' : args.target
+    if (targetValue !== 'window' && targetValue !== 'desktop' && targetValue !== 'monitor') {
+      throw new CuaHelperError('INVALID_ARGUMENT', 'target must be "window", "desktop", or "monitor"')
+    }
+    const target: WatchTarget = targetValue
+    let windowId: string | undefined
+    let monitorId: string | undefined
+    if (target === 'window') {
+      if (args.monitorId !== undefined) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'monitorId is only valid when target is "monitor"')
+      }
+      if (args.windowId !== undefined) {
+        if (typeof args.windowId !== 'string' || args.windowId.trim().length === 0) {
+          throw new CuaHelperError('INVALID_ARGUMENT', 'windowId must be a non-empty string')
+        }
+        windowId = args.windowId.trim()
+      }
+    } else if (target === 'monitor') {
+      if (args.windowId !== undefined) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'windowId is only valid when target is "window"')
+      }
+      if (typeof args.monitorId !== 'string' || args.monitorId.trim().length === 0) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'monitorId is required when target is "monitor"')
+      }
+      monitorId = args.monitorId.trim()
+    } else {
+      if (args.windowId !== undefined) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'windowId is only valid when target is "window"')
+      }
+      if (args.monitorId !== undefined) {
+        throw new CuaHelperError('INVALID_ARGUMENT', 'monitorId is only valid when target is "monitor"')
+      }
+    }
+    const fps = watchInteger(args.fps, 'fps', WATCH_MIN_FPS, WATCH_MAX_FPS, WATCH_DEFAULT_FPS)
+    const durationMs = watchInteger(
+      args.durationMs,
+      'durationMs',
+      WATCH_MIN_DURATION_MS,
+      WATCH_MAX_DURATION_MS,
+      WATCH_DEFAULT_DURATION_MS,
+    )
+    const maxFrames = watchInteger(args.maxFrames, 'maxFrames', 1, WATCH_MAX_FRAMES, WATCH_DEFAULT_MAX_FRAMES)
+    const maxSide = watchInteger(
+      args.maxSide,
+      'maxSide',
+      WATCH_MAX_SIDE_MIN,
+      WATCH_MAX_SIDE_MAX,
+      WATCH_DEFAULT_MAX_SIDE,
+    )
+    const burst: WatchBurstOptions = { fps, durationMs, maxFrames, maxSide }
+    if (target === 'window') {
+      return this.watchWindow(call, { windowId, ...burst })
+    }
+    return this.watchScreen(call, { target, monitorId, ...burst })
+  }
+
+  private async watchWindow(
+    call: CuaCall,
+    options: WatchBurstOptions & { windowId?: string },
+  ): Promise<WatchResult> {
+    this.requireClient()
+    const state = this.state(call.sessionId)
+    const windowId = options.windowId ?? this.requireActiveWindow(state)
+    const app = state.windowId === windowId && state.app
+      ? state.app
+      : await this.resolveWindowIdentity(windowId, call.signal)
+    const lease = await this.authorizeWindowApp(call, windowId, app, 'operate', state)
+    const started = this.now()
+    const deadline = started + options.durationMs
+    const interval = Math.max(1, Math.round(1000 / options.fps))
+    const collector = new WatchFrameCollector()
+    let nextAt = started
+    let samples = 0
+    while (collector.frames.length < options.maxFrames && samples < WATCH_MAX_WINDOW_SAMPLES) {
+      const now = this.now()
+      if (collector.frames.length > 0 && now >= deadline) break
+      if (now < nextAt) {
+        await delay(Math.min(nextAt, deadline) - now, call.signal)
+        if (collector.frames.length > 0 && this.now() >= deadline) break
+      }
+      const shot = await this.dispatchForState<RawScreenshot>(
+        state,
+        call.sessionId,
+        lease,
+        call.signal,
+        'screenshot',
+        { windowId, maxSide: options.maxSide },
+        { retryOnExit: true },
+      )
+      samples += 1
+      const t = this.now()
+      collector.add({
+        tMs: Math.max(0, t - started),
+        width: shot.pixelWidth,
+        height: shot.pixelHeight,
+        capturedAt: shot.capturedAt,
+        mimeType: shot.mimeType,
+        data: shot.data,
+      })
+      nextAt = t + interval
+    }
+    const reason: WatchStopReason = collector.frames.length >= options.maxFrames
+      ? 'max_frames'
+      : samples >= WATCH_MAX_WINDOW_SAMPLES ? 'sample_limit' : 'duration'
+    if (collector.frames.length === 0) {
+      throw new CuaHelperError(
+        'NO_FRAMES',
+        `No window frames were captured within ${options.durationMs} ms; retry with a longer duration_ms.`,
+      )
+    }
+    return {
+      target: 'window',
+      windowId,
+      fps: options.fps,
+      durationMs: options.durationMs,
+      frames: collector.frames,
+      skipped: collector.skipped,
+      reason,
+    }
+  }
+
+  private async watchScreen(
+    call: CuaCall,
+    options: WatchBurstOptions & { target: 'desktop' | 'monitor'; monitorId?: string },
+  ): Promise<WatchResult> {
+    const client = this.requireClient()
+    if (client.info === null) {
+      // Watch may be the first helper call of the session; start the helper
+      // (hello) so the stream capability check reads real capabilities.
+      await client.call('ping', {}, { signal: call.signal })
+    }
+    if (client.info?.capabilities.stream?.supported !== true) {
+      throw new CuaHelperError(
+        'STREAM_UNSUPPORTED',
+        'Screen capture streaming is not supported by this helper; update the helper.',
+      )
+    }
+    if (options.target === 'monitor' && options.monitorId) {
+      // Validate against the reported monitors before asking for screen access.
+      const displays = client.info.environment?.displays
+      if (
+        Array.isArray(displays)
+        && displays.length > 0
+        && !displays.some((display) => display.id === options.monitorId)
+      ) {
+        throw new CuaHelperError(
+          'INVALID_ARGUMENT',
+          `monitorId must be one of the reported monitor ids: ${displays.map((display) => display.id).join(', ')}`,
+        )
+      }
+    }
+    const lease = await this.authorizeApp(call, SCREEN_CAPTURE_IDENTITY, 'screen')
+    const params: Record<string, unknown> = {
+      target: options.target,
+      fps: options.fps,
+      maxSide: options.maxSide,
+      quality: STREAM_QUALITY,
+      maxFrameBytes: STREAM_MAX_FRAME_BYTES,
+    }
+    if (options.monitorId) params.monitorId = options.monitorId
+    return this.permissions.runLease(lease, call.signal, async (leaseSignal) => {
+      let streamId: string | null = null
+      try {
+        const started = this.now()
+        const startResult = await client.call<RawStreamStartResult>('streamStart', params, { signal: leaseSignal })
+        if (
+          !startResult
+          || typeof startResult !== 'object'
+          || typeof startResult.streamId !== 'string'
+          || startResult.streamId.length === 0
+        ) {
+          throw new CuaHelperError('PROTOCOL_ERROR', 'Helper streamStart did not return a stream id.')
+        }
+        streamId = startResult.streamId
+        const nominalWidth = typeof startResult.width === 'number' && Number.isFinite(startResult.width)
+          ? Math.trunc(startResult.width)
+          : 0
+        const nominalHeight = typeof startResult.height === 'number' && Number.isFinite(startResult.height)
+          ? Math.trunc(startResult.height)
+          : 0
+        const resultMonitorId = typeof startResult.monitorId === 'string' && startResult.monitorId.length > 0
+          ? startResult.monitorId
+          : options.monitorId
+        const deadline = started + options.durationMs
+        const firstDeadline = deadline + WATCH_FIRST_FRAME_GRACE_MS
+        const pollInterval = Math.max(50, Math.round(500 / options.fps))
+        const collector = new WatchFrameCollector()
+        let seq = 0
+        let nextPollAt = started
+        let reason: WatchStopReason = 'duration'
+        while (collector.frames.length < options.maxFrames) {
+          const endAt = collector.frames.length === 0 ? firstDeadline : deadline
+          const now = this.now()
+          if (now >= endAt) break
+          if (now < nextPollAt) {
+            await delay(Math.min(nextPollAt, endAt) - now, leaseSignal)
+            if (this.now() >= (collector.frames.length === 0 ? firstDeadline : deadline)) break
+          }
+          const result = await client.call<RawStreamFrameResult>(
+            'streamFrame',
+            { streamId, sinceSeq: seq },
+            { signal: leaseSignal },
+          )
+          const rawState = typeof result?.state === 'string' ? result.state : undefined
+          const resultError = parseStreamError(result?.error)
+          if (typeof result?.seq === 'number' && Number.isFinite(result.seq)) {
+            seq = Math.max(seq, Math.trunc(result.seq))
+          }
+          if (rawState === 'error' || resultError !== null) {
+            throw new CuaHelperError(
+              resultError?.code ?? 'STREAM_ERROR',
+              resultError?.message ?? 'Screen capture stream failed.',
+            )
+          }
+          if (rawState === 'stopped' || (result?.active === false && rawState !== 'starting' && rawState !== 'active')) {
+            // The helper reports desktop lock and monitor changes as a stopped
+            // stream with a reason (no error object); surface them as errors.
+            const stopReason = typeof result?.reason === 'string' ? result.reason : ''
+            if (stopReason === 'desktop_locked') {
+              throw new CuaHelperError('NO_INTERACTIVE_DESKTOP', 'The desktop is locked or not interactive.')
+            }
+            if (stopReason === 'monitor_changed') {
+              throw new CuaHelperError(
+                'DISPLAY_CHANGED',
+                'The display layout changed while watching; take a new screenshot.',
+              )
+            }
+            reason = 'stream_stopped'
+            break
+          }
+          const data = typeof result?.data === 'string' && result.data.length > 0 ? result.data : null
+          if (data !== null) {
+            const t = this.now()
+            collector.add({
+              tMs: Math.max(0, t - started),
+              width: typeof result?.width === 'number' && Number.isFinite(result.width)
+                ? Math.trunc(result.width)
+                : nominalWidth,
+              height: typeof result?.height === 'number' && Number.isFinite(result.height)
+                ? Math.trunc(result.height)
+                : nominalHeight,
+              capturedAt: typeof result?.capturedAt === 'number' && Number.isFinite(result.capturedAt)
+                ? result.capturedAt
+                : t,
+              mimeType: typeof result?.mimeType === 'string' && result.mimeType.length > 0
+                ? result.mimeType
+                : 'image/jpeg',
+              data,
+            })
+          }
+          nextPollAt = this.now() + pollInterval
+        }
+        if (collector.frames.length >= options.maxFrames) reason = 'max_frames'
+        if (collector.frames.length === 0) {
+          throw new CuaHelperError(
+            'NO_FRAMES',
+            `No screen frames were captured within ${options.durationMs} ms; retry with a longer duration_ms.`,
+          )
+        }
+        return {
+          target: options.target,
+          ...(resultMonitorId ? { monitorId: resultMonitorId } : {}),
+          fps: options.fps,
+          durationMs: options.durationMs,
+          frames: collector.frames,
+          skipped: collector.skipped,
+          reason,
+        }
+      } finally {
+        // Stop even when the lease was aborted (revocation / cancellation):
+        // no signal, short helper timeout, best effort.
+        if (streamId) await client.call('streamStop', { streamId }).catch(() => undefined)
+      }
+    })
+  }
+
+  /** One post-action frame for input tool results when `actionFrame` is on.
+   *  Best effort: returns null on any failure and never changes the target,
+   *  the capture LRU, the preview, or panel state (direct helper screenshot,
+   *  no preview bytes). */
+  async actionFrame(call: CuaCall): Promise<ActionFrame | null> {
+    if (!this.actionFrameEnabled) return null
+    try {
+      const state = this.state(call.sessionId)
+      if (!state.windowId || !state.app) return null
+      const windowId = state.windowId
+      const lease = await this.authorizeWindowApp(call, windowId, state.app, 'operate', state)
+      const shot = await this.dispatchForState<RawScreenshot>(
+        state,
+        call.sessionId,
+        lease,
+        call.signal,
+        'screenshot',
+        { windowId, maxSide: ACTION_FRAME_MAX_SIDE },
+        { retryOnExit: true },
+      )
+      return {
+        data: shot.data,
+        mimeType: shot.mimeType,
+        width: shot.pixelWidth,
+        height: shot.pixelHeight,
+      }
+    } catch {
+      return null
+    }
   }
 
   async activate(call: CuaCall, windowId?: string): Promise<Record<string, unknown>> {

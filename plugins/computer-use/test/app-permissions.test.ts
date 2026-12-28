@@ -4,6 +4,7 @@ import {
   AppPermissionService,
   buildApprovalRequest,
   PERMISSIONS_STORAGE_KEY,
+  SCREEN_CAPTURE_IDENTITY,
   type CuaCall,
   type PermissionDoc,
   type PermissionStorage,
@@ -873,5 +874,69 @@ describe('AppPermissionService', () => {
     const lease = await service.ensureAccess(callFor('s1', approve), pathApp, 'operate')
     expect(approve).not.toHaveBeenCalled()
     expect(lease.appId).toBe(APP.id)
+  })
+
+  it('stores the screen-capture grant under its synthetic identity and revokes it like an app', async () => {
+    const storage = memoryStorage()
+    const service = new AppPermissionService({ storage, now: () => 1000 })
+    const requests: PluginApprovalRequest[] = []
+    const call = callFor('s1', (request) => {
+      requests.push(request)
+      return { outcome: 'approved', remember: true }
+    })
+
+    const lease = await service.ensureAccess(call, SCREEN_CAPTURE_IDENTITY, 'screen')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({
+      title: { en: 'Allow computer use to view the screen?', zh: '允许电脑操作查看屏幕内容吗？' },
+      detail: {
+        en: 'Access covers everything visible on all monitors, not just one application.',
+        zh: '本次授权覆盖所有显示器上的全部可见内容，不只是单个应用。',
+      },
+      subject: { name: 'Screen capture (all monitors)' },
+      remember: true,
+    })
+    expect(requests[0].subject?.detail).toBeUndefined()
+    expect(lease).toMatchObject({ appId: 'screen-capture', appName: 'Screen capture (all monitors)' })
+
+    const doc = storage.doc()!
+    expect(Object.keys(doc.apps)).toEqual(['screen-capture'])
+    expect(doc.apps['screen-capture']).toMatchObject({
+      id: 'screen-capture',
+      name: 'Screen capture (all monitors)',
+      always: true,
+      alwaysDeny: false,
+      sessions: { s1: { revision: 1, decidedAt: 1000 } },
+    })
+    expect(doc.apps['screen-capture'].executablePath).toBeUndefined()
+    expect(doc.audit.at(-1)).toMatchObject({
+      action: 'allow-always',
+      appId: 'screen-capture',
+      appName: 'Screen capture (all monitors)',
+      sessionId: 's1',
+    })
+    expect((await service.state()).allowedApps).toEqual([
+      { id: 'screen-capture', name: 'Screen capture (all monitors)' },
+    ])
+    expect(await service.sessionState('s1')).toEqual([
+      { id: 'screen-capture', name: 'Screen capture (all monitors)', always: true, alwaysDeny: false },
+    ])
+
+    // Revoking the always grant leaves the active session grant alone.
+    expect(await service.revokeAlways('screen-capture')).toBe(true)
+    expect((await service.state()).allowedApps).toEqual([])
+    expect(await service.sessionState('s1')).toHaveLength(1)
+
+    // Revoking the session grant makes the next screen request prompt again.
+    expect(await service.revokeSession('s1', 'screen-capture')).toBe(true)
+    const again = callFor('s1', () => ({ outcome: 'denied', remember: false }))
+    await expect(service.ensureAccess(again, SCREEN_CAPTURE_IDENTITY, 'screen')).rejects.toMatchObject({
+      code: 'APP_ACCESS_DENIED',
+    })
+
+    // The synthetic identity never matches a real application record.
+    const other = await service.ensureAccess(callFor('s2', () => ({ outcome: 'approved', remember: false })), APP, 'operate')
+    expect(other.appId).toBe(APP.id)
+    expect(Object.keys(storage.doc()!.apps).sort()).toEqual([APP.id, 'screen-capture'].sort())
   })
 })

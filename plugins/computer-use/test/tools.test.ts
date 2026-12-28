@@ -116,6 +116,7 @@ function setup(options: {
   storage?: PermissionStorage
   now?: () => number
   overlayFeedback?: boolean
+  actionFrame?: boolean
   publishPanelState?: (sessionId: string, state: PanelStreamState) => void
 }) {
   const helper = options.helper ?? new FakeHelper()
@@ -138,6 +139,7 @@ function setup(options: {
     storage,
     now: options.now,
     overlayFeedback: options.overlayFeedback,
+    actionFrame: options.actionFrame,
     publishPanelState: options.publishPanelState,
     createClient: (config) => {
       capturedOptions = config
@@ -193,10 +195,12 @@ describe('Computer Use tools', () => {
       'cua_activate',
       'cua_launch',
       'cua_annotate',
+      'cua_watch',
     ])
     expect(tools.get('cua_list_windows')?.annotations?.readOnlyHint).toBe(true)
     expect(tools.get('cua_observe')?.annotations?.readOnlyHint).toBe(true)
     expect(tools.get('cua_screenshot')?.annotations?.readOnlyHint).toBe(true)
+    expect(tools.get('cua_watch')?.annotations?.readOnlyHint).toBe(true)
     expect(tools.get('cua_click')?.annotations).toBeUndefined()
   })
 

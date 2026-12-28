@@ -34,7 +34,7 @@ describe('computer-use manifest', () => {
         'computer-use.claude-react-web.clear-denied',
       ]),
     )
-    expect(manifest).toMatchObject({ version: '0.8.0' })
+    expect(manifest).toMatchObject({ version: '0.9.0' })
     const properties = (manifest as {
       contributes?: { configuration?: { properties?: Array<{ key: string; type: string; default?: unknown }> } }
     }).contributes?.configuration?.properties ?? []
@@ -43,6 +43,11 @@ describe('computer-use manifest', () => {
         key: 'computer-use.claude-react-web.overlayFeedback',
         type: 'boolean',
         default: true,
+      }),
+      expect.objectContaining({
+        key: 'computer-use.claude-react-web.actionFrame',
+        type: 'boolean',
+        default: false,
       }),
     ]))
   })

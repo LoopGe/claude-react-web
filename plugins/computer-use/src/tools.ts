@@ -5,13 +5,16 @@ import type {
 } from '@claude-react-web/plugin-api'
 import type { CuaCall } from './app-permissions.js'
 import { CuaHelperError } from './helper-client.js'
-import type {
-  AnnotateItem,
-  ComputerUseService,
-  ModifierName,
-  MouseButton,
-  RawObserve,
-  WindowsResult,
+import {
+  WATCH_DEFAULT_DURATION_MS,
+  WATCH_DEFAULT_FPS,
+  WATCH_DEFAULT_MAX_FRAMES,
+  type AnnotateItem,
+  type ComputerUseService,
+  type ModifierName,
+  type MouseButton,
+  type RawObserve,
+  type WindowsResult,
 } from './computer-use-service.js'
 
 type DefineTool = <Input extends Record<string, unknown>>(
@@ -99,6 +102,16 @@ interface AnnotateToolArgs {
   items: Array<Record<string, unknown>>
   ttl_ms?: number
   capture_id?: string
+}
+
+interface WatchToolArgs {
+  target?: 'window' | 'desktop' | 'monitor'
+  window_id?: string
+  monitor_id?: string
+  fps?: number
+  duration_ms?: number
+  max_frames?: number
+  max_side?: number
 }
 
 function toAnnotateItem(raw: Record<string, unknown>): AnnotateItem {
@@ -283,6 +296,18 @@ export function buildComputerUseTools(
     }
   }
 
+  // Input tool result: optional post-action frame when the actionFrame config
+  // is enabled (best effort, never fails the action).
+  async function inputResult(call: CuaCall, text: string): Promise<CallToolResult> {
+    const frame = await service.actionFrame(call)
+    const content: CallToolResult['content'] = [{
+      type: 'text',
+      text: frame ? `${text}\nPost-action frame ${frame.width}x${frame.height} attached.` : text,
+    }]
+    if (frame) content.push({ type: 'image', data: frame.data, mimeType: frame.mimeType })
+    return { content }
+  }
+
   const windowIdParam = z.string().describe('Window id from cua_list_windows (for example "w3").')
   const elementIdParam = z.string().describe('Element id from the latest cua_observe.')
   const buttonParam = z.enum(['left', 'right', 'middle']).describe('Mouse button (default left).')
@@ -443,7 +468,8 @@ export function buildComputerUseTools(
               modifiers: args.modifiers,
             })
             const where = args.element_id ? `element ${args.element_id}` : `(${args.x},${args.y})`
-            return { result: { content: [{ type: 'text', text: `Clicked ${args.button ?? 'left'} on ${where}.` }] }, summary: 'clicked' }
+            const result = await inputResult(call, `Clicked ${args.button ?? 'left'} on ${where}.`)
+            return { result, summary: 'clicked' }
           },
         ),
     }),
@@ -481,17 +507,11 @@ export function buildComputerUseTools(
               button: args.button,
               durationMs: args.duration_ms,
             })
-            return {
-              result: {
-                content: [
-                  {
-                    type: 'text',
-                    text: `Dragged ${args.button ?? 'left'} from ${targetSummary(args.from_element_id, args.from_x, args.from_y)} to ${targetSummary(args.to_element_id, args.to_x, args.to_y)}.`,
-                  },
-                ],
-              },
-              summary: 'dragged',
-            }
+            const result = await inputResult(
+              call,
+              `Dragged ${args.button ?? 'left'} from ${targetSummary(args.from_element_id, args.from_x, args.from_y)} to ${targetSummary(args.to_element_id, args.to_x, args.to_y)}.`,
+            )
+            return { result, summary: 'dragged' }
           },
         ),
     }),
@@ -521,12 +541,11 @@ export function buildComputerUseTools(
               atY: args.at_y,
               atCaptureId: args.at_capture_id,
             })
-            return {
-              result: {
-                content: [{ type: 'text', text: `Scrolled dx=${String(result.dx ?? args.dx ?? 0)} dy=${String(result.dy ?? args.dy ?? 0)}.` }],
-              },
-              summary: 'scrolled',
-            }
+            const toolResult = await inputResult(
+              call,
+              `Scrolled dx=${String(result.dx ?? args.dx ?? 0)} dy=${String(result.dy ?? args.dy ?? 0)}.`,
+            )
+            return { result: toolResult, summary: 'scrolled' }
           },
         ),
     }),
@@ -543,10 +562,8 @@ export function buildComputerUseTools(
           const result = await service.typeText(call, args.text)
           const base = `Typed ${String(result.typed ?? args.text.length)} characters.`
           const hint = typeof result.hint === 'string' && result.hint.trim().length > 0 ? result.hint : ''
-          return {
-            result: { content: [{ type: 'text', text: hint ? `${base}\n${hint}` : base }] },
-            summary: `${args.text.length} chars`,
-          }
+          const toolResult = await inputResult(call, hint ? `${base}\n${hint}` : base)
+          return { result: toolResult, summary: `${args.text.length} chars` }
         }),
     }),
 
@@ -559,7 +576,8 @@ export function buildComputerUseTools(
       handler: async (args: KeyToolArgs, ctx) =>
         run(ctx, 'cua_key', `chord=${args.chord}`, async (call) => {
           await service.pressKey(call, args.chord)
-          return { result: { content: [{ type: 'text', text: `Pressed ${args.chord}.` }] }, summary: `pressed ${args.chord}` }
+          const toolResult = await inputResult(call, `Pressed ${args.chord}.`)
+          return { result: toolResult, summary: `pressed ${args.chord}` }
         }),
     }),
 
@@ -675,6 +693,69 @@ export function buildComputerUseTools(
                 }],
               },
               summary: `${items.length} annotation(s)`,
+            }
+          },
+        ),
+    }),
+
+    defineTool({
+      name: 'cua_watch',
+      description:
+        'Sample a short, bounded burst of screen frames so you can see change over time (the model has no continuous screen input; this is the closest to live viewing). Returns a JSON summary text block followed by up to max_frames image blocks in time order (JPEG for desktop/monitor streams; the helper\'s PNG or JPEG for window screenshots). target "window" (default) samples the active window (or window_id) and uses that application\'s approval; target "desktop" samples all monitors and target "monitor" one monitor (monitor_id from cua_list_windows; must be a reported monitor id) — the first desktop/monitor call asks the user to approve screen viewing. fps 1-4 (default 2), duration_ms 500-5000 (default 1500), max_frames 1-8 distinct frames (default 4), max_side 160-960 (default 480). The call returns after roughly duration_ms and the frames appear in your next turn; identical consecutive samples are skipped (frames[].skipped and the summary skipped total). A window burst takes at most 12 screenshots; summary reason is max_frames, duration, stream_stopped, or sample_limit. Coordinates in each frame use that frame\'s width x height. Frames count toward the session image budget; call it again for a fresh burst rather than expecting a persistent stream.',
+      input: {
+        target: z.enum(['window', 'desktop', 'monitor']).describe('What to sample: "window" (default), "desktop" (all monitors), or "monitor" (one monitor).').optional(),
+        window_id: z.string().describe('Window id from cua_list_windows; defaults to the active window. Only for target "window".').optional(),
+        monitor_id: z.string().describe('Monitor id from cua_list_windows monitor metadata; required for target "monitor".').optional(),
+        fps: z.number().describe('Sampling rate in frames per second (1-4, default 2).').optional(),
+        duration_ms: z.number().describe('Sampling window in milliseconds (500-5000, default 1500).').optional(),
+        max_frames: z.number().describe('Maximum distinct frames to return (1-8, default 4).').optional(),
+        max_side: z.number().describe('Longest frame side in pixels (160-960, default 480).').optional(),
+      },
+      annotations: readOnly,
+      handler: async (args: WatchToolArgs, ctx) =>
+        run(
+          ctx,
+          'cua_watch',
+          `target=${args.target ?? 'window'}${args.window_id ? ` window=${args.window_id}` : ''}${args.monitor_id ? ` monitor=${args.monitor_id}` : ''} fps=${args.fps ?? WATCH_DEFAULT_FPS} duration_ms=${args.duration_ms ?? WATCH_DEFAULT_DURATION_MS} max_frames=${args.max_frames ?? WATCH_DEFAULT_MAX_FRAMES}`,
+          async (call) => {
+            const result = await service.watch(call, {
+              target: args.target,
+              windowId: args.window_id,
+              monitorId: args.monitor_id,
+              fps: args.fps,
+              durationMs: args.duration_ms,
+              maxFrames: args.max_frames,
+              maxSide: args.max_side,
+            })
+            const summary = {
+              target: result.target,
+              ...(result.windowId ? { windowId: result.windowId } : {}),
+              ...(result.monitorId ? { monitorId: result.monitorId } : {}),
+              fps: result.fps,
+              durationMs: result.durationMs,
+              skipped: result.skipped,
+              reason: result.reason,
+              frames: result.frames.map((frame) => ({
+                index: frame.index,
+                tMs: frame.tMs,
+                width: frame.width,
+                height: frame.height,
+                capturedAt: frame.capturedAt,
+                mimeType: frame.mimeType,
+                skipped: frame.skipped,
+              })),
+            }
+            const content: CallToolResult['content'] = [
+              { type: 'text', text: JSON.stringify(summary) },
+              ...result.frames.map((frame) => ({
+                type: 'image' as const,
+                data: frame.data,
+                mimeType: frame.mimeType,
+              })),
+            ]
+            return {
+              result: { content },
+              summary: `${result.target} ${result.frames.length} frame(s)`,
             }
           },
         ),

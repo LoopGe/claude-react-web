@@ -994,6 +994,10 @@ var PERMISSIONS_STORAGE_KEY = "permissions.v1";
 var MAX_AUDIT_ENTRIES = 100;
 var SESSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1e3;
 var MAX_SESSIONS_PER_APP = 200;
+var SCREEN_CAPTURE_IDENTITY = {
+  id: "screen-capture",
+  name: "Screen capture (all monitors)"
+};
 var AUDIT_ACTIONS = /* @__PURE__ */ new Set([
   "allow-session",
   "allow-always",
@@ -1213,6 +1217,24 @@ function grantView(record) {
   };
 }
 function buildApprovalRequest(app, purpose, remember) {
+  if (purpose === "screen") {
+    return {
+      title: {
+        en: "Allow computer use to view the screen?",
+        zh: "\u5141\u8BB8\u7535\u8111\u64CD\u4F5C\u67E5\u770B\u5C4F\u5E55\u5185\u5BB9\u5417\uFF1F"
+      },
+      detail: {
+        en: "Access covers everything visible on all monitors, not just one application.",
+        zh: "\u672C\u6B21\u6388\u6743\u8986\u76D6\u6240\u6709\u663E\u793A\u5668\u4E0A\u7684\u5168\u90E8\u53EF\u89C1\u5185\u5BB9\uFF0C\u4E0D\u53EA\u662F\u5355\u4E2A\u5E94\u7528\u3002"
+      },
+      warning: {
+        en: "The assistant can capture everything visible on screen, including other applications and notifications. Protected desktops (UAC, lock screen) are not captured.",
+        zh: "\u52A9\u624B\u53EF\u622A\u53D6\u5C4F\u5E55\u4E0A\u6240\u6709\u53EF\u89C1\u5185\u5BB9\uFF0C\u5305\u62EC\u5176\u4ED6\u5E94\u7528\u4E0E\u901A\u77E5\uFF1BUAC\u3001\u9501\u5C4F\u7B49\u53D7\u4FDD\u62A4\u684C\u9762\u4E0D\u4F1A\u88AB\u622A\u53D6\u3002"
+      },
+      subject: { name: app.name },
+      remember
+    };
+  }
   const launch = purpose === "launch";
   return {
     title: launch ? {
@@ -1892,6 +1914,22 @@ function applySelector(items, selector) {
 }
 
 // plugins/computer-use/src/computer-use-service.ts
+var WatchFrameCollector = class {
+  frames = [];
+  skipped = 0;
+  pendingSkipped = 0;
+  lastData = null;
+  add(frame) {
+    if (frame.data === this.lastData) {
+      this.pendingSkipped += 1;
+      this.skipped += 1;
+      return;
+    }
+    this.frames.push({ index: this.frames.length, ...frame, skipped: this.pendingSkipped });
+    this.pendingSkipped = 0;
+    this.lastData = frame.data;
+  }
+};
 function invalidateObservation(state) {
   state.snapshotId = null;
   state.captureId = null;
@@ -1920,6 +1958,20 @@ var STREAM_MAX_FPS = 8;
 var STREAM_MAX_SIDE = 480;
 var STREAM_QUALITY = 60;
 var STREAM_MAX_FRAME_BYTES = 131072;
+var WATCH_DEFAULT_FPS = 2;
+var WATCH_MIN_FPS = 1;
+var WATCH_MAX_FPS = 4;
+var WATCH_DEFAULT_DURATION_MS = 1500;
+var WATCH_MIN_DURATION_MS = 500;
+var WATCH_MAX_DURATION_MS = 5e3;
+var WATCH_DEFAULT_MAX_FRAMES = 4;
+var WATCH_MAX_FRAMES = 8;
+var WATCH_DEFAULT_MAX_SIDE = 480;
+var WATCH_MAX_SIDE_MIN = 160;
+var WATCH_MAX_SIDE_MAX = 960;
+var WATCH_FIRST_FRAME_GRACE_MS = 1500;
+var WATCH_MAX_WINDOW_SAMPLES = 12;
+var ACTION_FRAME_MAX_SIDE = 480;
 var STREAM_RESTART_ERROR_CODES = /* @__PURE__ */ new Set([
   "HELPER_EXITED",
   "HELPER_DISPOSED",
@@ -1976,6 +2028,30 @@ function requireInteger(value, field) {
     throw new CuaHelperError("INVALID_ARGUMENT", `${field} is out of range`);
   }
   return value;
+}
+function watchInteger(value, field, min, max, fallback) {
+  return optionalIntegerInRange(value, field, min, max) ?? fallback;
+}
+function abortError(signal) {
+  const reason = signal.reason;
+  if (reason instanceof Error) return reason;
+  return new CuaHelperError("CANCELLED", "Request cancelled");
+}
+function delay(ms, signal) {
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    timer.unref?.();
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 var MOUSE_BUTTONS = /* @__PURE__ */ new Set(["left", "right", "middle"]);
 var CHORD_MODIFIERS = /* @__PURE__ */ new Set(["ctrl", "control", "shift", "alt", "win", "windows", "meta"]);
@@ -2184,6 +2260,7 @@ var ComputerUseService = class {
   exists;
   isDirectory;
   overlayFeedback;
+  actionFrameEnabled;
   permissions;
   sessions = /* @__PURE__ */ new Map();
   windowApps = /* @__PURE__ */ new Map();
@@ -2204,6 +2281,7 @@ var ComputerUseService = class {
     const exists = options.exists ?? existsSync;
     this.now = options.now ?? (() => Date.now());
     this.overlayFeedback = options.overlayFeedback !== false;
+    this.actionFrameEnabled = options.actionFrame === true;
     this.publishPanelState = options.publishPanelState;
     this.publishPanelMedia = options.publishPanelMedia;
     this.exists = exists;
@@ -2351,6 +2429,275 @@ var ComputerUseService = class {
     }
     this.schedulePanelState(call.sessionId);
     return result;
+  }
+  /** Sample a bounded burst of frames for the model (`cua_watch`). Window
+   *  targets reuse the per-application grant; desktop/monitor targets need the
+   *  synthetic screen-capture grant. All arguments are validated before any
+   *  approval prompt, and nothing here touches the panel stream, the active
+   *  target, or the capture LRU. */
+  async watch(call, args = {}) {
+    const targetValue = args.target === void 0 ? "window" : args.target;
+    if (targetValue !== "window" && targetValue !== "desktop" && targetValue !== "monitor") {
+      throw new CuaHelperError("INVALID_ARGUMENT", 'target must be "window", "desktop", or "monitor"');
+    }
+    const target = targetValue;
+    let windowId;
+    let monitorId;
+    if (target === "window") {
+      if (args.monitorId !== void 0) {
+        throw new CuaHelperError("INVALID_ARGUMENT", 'monitorId is only valid when target is "monitor"');
+      }
+      if (args.windowId !== void 0) {
+        if (typeof args.windowId !== "string" || args.windowId.trim().length === 0) {
+          throw new CuaHelperError("INVALID_ARGUMENT", "windowId must be a non-empty string");
+        }
+        windowId = args.windowId.trim();
+      }
+    } else if (target === "monitor") {
+      if (args.windowId !== void 0) {
+        throw new CuaHelperError("INVALID_ARGUMENT", 'windowId is only valid when target is "window"');
+      }
+      if (typeof args.monitorId !== "string" || args.monitorId.trim().length === 0) {
+        throw new CuaHelperError("INVALID_ARGUMENT", 'monitorId is required when target is "monitor"');
+      }
+      monitorId = args.monitorId.trim();
+    } else {
+      if (args.windowId !== void 0) {
+        throw new CuaHelperError("INVALID_ARGUMENT", 'windowId is only valid when target is "window"');
+      }
+      if (args.monitorId !== void 0) {
+        throw new CuaHelperError("INVALID_ARGUMENT", 'monitorId is only valid when target is "monitor"');
+      }
+    }
+    const fps = watchInteger(args.fps, "fps", WATCH_MIN_FPS, WATCH_MAX_FPS, WATCH_DEFAULT_FPS);
+    const durationMs = watchInteger(
+      args.durationMs,
+      "durationMs",
+      WATCH_MIN_DURATION_MS,
+      WATCH_MAX_DURATION_MS,
+      WATCH_DEFAULT_DURATION_MS
+    );
+    const maxFrames = watchInteger(args.maxFrames, "maxFrames", 1, WATCH_MAX_FRAMES, WATCH_DEFAULT_MAX_FRAMES);
+    const maxSide = watchInteger(
+      args.maxSide,
+      "maxSide",
+      WATCH_MAX_SIDE_MIN,
+      WATCH_MAX_SIDE_MAX,
+      WATCH_DEFAULT_MAX_SIDE
+    );
+    const burst = { fps, durationMs, maxFrames, maxSide };
+    if (target === "window") {
+      return this.watchWindow(call, { windowId, ...burst });
+    }
+    return this.watchScreen(call, { target, monitorId, ...burst });
+  }
+  async watchWindow(call, options) {
+    this.requireClient();
+    const state = this.state(call.sessionId);
+    const windowId = options.windowId ?? this.requireActiveWindow(state);
+    const app = state.windowId === windowId && state.app ? state.app : await this.resolveWindowIdentity(windowId, call.signal);
+    const lease = await this.authorizeWindowApp(call, windowId, app, "operate", state);
+    const started = this.now();
+    const deadline = started + options.durationMs;
+    const interval = Math.max(1, Math.round(1e3 / options.fps));
+    const collector = new WatchFrameCollector();
+    let nextAt = started;
+    let samples = 0;
+    while (collector.frames.length < options.maxFrames && samples < WATCH_MAX_WINDOW_SAMPLES) {
+      const now = this.now();
+      if (collector.frames.length > 0 && now >= deadline) break;
+      if (now < nextAt) {
+        await delay(Math.min(nextAt, deadline) - now, call.signal);
+        if (collector.frames.length > 0 && this.now() >= deadline) break;
+      }
+      const shot = await this.dispatchForState(
+        state,
+        call.sessionId,
+        lease,
+        call.signal,
+        "screenshot",
+        { windowId, maxSide: options.maxSide },
+        { retryOnExit: true }
+      );
+      samples += 1;
+      const t = this.now();
+      collector.add({
+        tMs: Math.max(0, t - started),
+        width: shot.pixelWidth,
+        height: shot.pixelHeight,
+        capturedAt: shot.capturedAt,
+        mimeType: shot.mimeType,
+        data: shot.data
+      });
+      nextAt = t + interval;
+    }
+    const reason = collector.frames.length >= options.maxFrames ? "max_frames" : samples >= WATCH_MAX_WINDOW_SAMPLES ? "sample_limit" : "duration";
+    if (collector.frames.length === 0) {
+      throw new CuaHelperError(
+        "NO_FRAMES",
+        `No window frames were captured within ${options.durationMs} ms; retry with a longer duration_ms.`
+      );
+    }
+    return {
+      target: "window",
+      windowId,
+      fps: options.fps,
+      durationMs: options.durationMs,
+      frames: collector.frames,
+      skipped: collector.skipped,
+      reason
+    };
+  }
+  async watchScreen(call, options) {
+    const client = this.requireClient();
+    if (client.info === null) {
+      await client.call("ping", {}, { signal: call.signal });
+    }
+    if (client.info?.capabilities.stream?.supported !== true) {
+      throw new CuaHelperError(
+        "STREAM_UNSUPPORTED",
+        "Screen capture streaming is not supported by this helper; update the helper."
+      );
+    }
+    if (options.target === "monitor" && options.monitorId) {
+      const displays = client.info.environment?.displays;
+      if (Array.isArray(displays) && displays.length > 0 && !displays.some((display) => display.id === options.monitorId)) {
+        throw new CuaHelperError(
+          "INVALID_ARGUMENT",
+          `monitorId must be one of the reported monitor ids: ${displays.map((display) => display.id).join(", ")}`
+        );
+      }
+    }
+    const lease = await this.authorizeApp(call, SCREEN_CAPTURE_IDENTITY, "screen");
+    const params = {
+      target: options.target,
+      fps: options.fps,
+      maxSide: options.maxSide,
+      quality: STREAM_QUALITY,
+      maxFrameBytes: STREAM_MAX_FRAME_BYTES
+    };
+    if (options.monitorId) params.monitorId = options.monitorId;
+    return this.permissions.runLease(lease, call.signal, async (leaseSignal) => {
+      let streamId = null;
+      try {
+        const started = this.now();
+        const startResult = await client.call("streamStart", params, { signal: leaseSignal });
+        if (!startResult || typeof startResult !== "object" || typeof startResult.streamId !== "string" || startResult.streamId.length === 0) {
+          throw new CuaHelperError("PROTOCOL_ERROR", "Helper streamStart did not return a stream id.");
+        }
+        streamId = startResult.streamId;
+        const nominalWidth = typeof startResult.width === "number" && Number.isFinite(startResult.width) ? Math.trunc(startResult.width) : 0;
+        const nominalHeight = typeof startResult.height === "number" && Number.isFinite(startResult.height) ? Math.trunc(startResult.height) : 0;
+        const resultMonitorId = typeof startResult.monitorId === "string" && startResult.monitorId.length > 0 ? startResult.monitorId : options.monitorId;
+        const deadline = started + options.durationMs;
+        const firstDeadline = deadline + WATCH_FIRST_FRAME_GRACE_MS;
+        const pollInterval = Math.max(50, Math.round(500 / options.fps));
+        const collector = new WatchFrameCollector();
+        let seq = 0;
+        let nextPollAt = started;
+        let reason = "duration";
+        while (collector.frames.length < options.maxFrames) {
+          const endAt = collector.frames.length === 0 ? firstDeadline : deadline;
+          const now = this.now();
+          if (now >= endAt) break;
+          if (now < nextPollAt) {
+            await delay(Math.min(nextPollAt, endAt) - now, leaseSignal);
+            if (this.now() >= (collector.frames.length === 0 ? firstDeadline : deadline)) break;
+          }
+          const result = await client.call(
+            "streamFrame",
+            { streamId, sinceSeq: seq },
+            { signal: leaseSignal }
+          );
+          const rawState = typeof result?.state === "string" ? result.state : void 0;
+          const resultError = parseStreamError(result?.error);
+          if (typeof result?.seq === "number" && Number.isFinite(result.seq)) {
+            seq = Math.max(seq, Math.trunc(result.seq));
+          }
+          if (rawState === "error" || resultError !== null) {
+            throw new CuaHelperError(
+              resultError?.code ?? "STREAM_ERROR",
+              resultError?.message ?? "Screen capture stream failed."
+            );
+          }
+          if (rawState === "stopped" || result?.active === false && rawState !== "starting" && rawState !== "active") {
+            const stopReason = typeof result?.reason === "string" ? result.reason : "";
+            if (stopReason === "desktop_locked") {
+              throw new CuaHelperError("NO_INTERACTIVE_DESKTOP", "The desktop is locked or not interactive.");
+            }
+            if (stopReason === "monitor_changed") {
+              throw new CuaHelperError(
+                "DISPLAY_CHANGED",
+                "The display layout changed while watching; take a new screenshot."
+              );
+            }
+            reason = "stream_stopped";
+            break;
+          }
+          const data = typeof result?.data === "string" && result.data.length > 0 ? result.data : null;
+          if (data !== null) {
+            const t = this.now();
+            collector.add({
+              tMs: Math.max(0, t - started),
+              width: typeof result?.width === "number" && Number.isFinite(result.width) ? Math.trunc(result.width) : nominalWidth,
+              height: typeof result?.height === "number" && Number.isFinite(result.height) ? Math.trunc(result.height) : nominalHeight,
+              capturedAt: typeof result?.capturedAt === "number" && Number.isFinite(result.capturedAt) ? result.capturedAt : t,
+              mimeType: typeof result?.mimeType === "string" && result.mimeType.length > 0 ? result.mimeType : "image/jpeg",
+              data
+            });
+          }
+          nextPollAt = this.now() + pollInterval;
+        }
+        if (collector.frames.length >= options.maxFrames) reason = "max_frames";
+        if (collector.frames.length === 0) {
+          throw new CuaHelperError(
+            "NO_FRAMES",
+            `No screen frames were captured within ${options.durationMs} ms; retry with a longer duration_ms.`
+          );
+        }
+        return {
+          target: options.target,
+          ...resultMonitorId ? { monitorId: resultMonitorId } : {},
+          fps: options.fps,
+          durationMs: options.durationMs,
+          frames: collector.frames,
+          skipped: collector.skipped,
+          reason
+        };
+      } finally {
+        if (streamId) await client.call("streamStop", { streamId }).catch(() => void 0);
+      }
+    });
+  }
+  /** One post-action frame for input tool results when `actionFrame` is on.
+   *  Best effort: returns null on any failure and never changes the target,
+   *  the capture LRU, the preview, or panel state (direct helper screenshot,
+   *  no preview bytes). */
+  async actionFrame(call) {
+    if (!this.actionFrameEnabled) return null;
+    try {
+      const state = this.state(call.sessionId);
+      if (!state.windowId || !state.app) return null;
+      const windowId = state.windowId;
+      const lease = await this.authorizeWindowApp(call, windowId, state.app, "operate", state);
+      const shot = await this.dispatchForState(
+        state,
+        call.sessionId,
+        lease,
+        call.signal,
+        "screenshot",
+        { windowId, maxSide: ACTION_FRAME_MAX_SIDE },
+        { retryOnExit: true }
+      );
+      return {
+        data: shot.data,
+        mimeType: shot.mimeType,
+        width: shot.pixelWidth,
+        height: shot.pixelHeight
+      };
+    } catch {
+      return null;
+    }
   }
   async activate(call, windowId) {
     this.requireClient();
@@ -3066,11 +3413,11 @@ var ComputerUseService = class {
   scheduleStreamPull(sessionId, stream, immediate = false) {
     if (!this.isStreamActive(stream)) return;
     this.clearStreamTimer(stream);
-    const delay = immediate ? 0 : Math.max(STREAM_PULL_MIN_MS, Math.round(1e3 / stream.fps));
+    const delay2 = immediate ? 0 : Math.max(STREAM_PULL_MIN_MS, Math.round(1e3 / stream.fps));
     const timer = setTimeout(() => {
       stream.timer = void 0;
       void this.pullStreamFrame(sessionId, stream.streamId);
-    }, delay);
+    }, delay2);
     timer.unref?.();
     stream.timer = timer;
   }
@@ -3964,6 +4311,16 @@ function buildComputerUseTools(z, defineTool, service) {
       return { isError: true, content: [{ type: "text", text: message }] };
     }
   }
+  async function inputResult(call, text) {
+    const frame = await service.actionFrame(call);
+    const content = [{
+      type: "text",
+      text: frame ? `${text}
+Post-action frame ${frame.width}x${frame.height} attached.` : text
+    }];
+    if (frame) content.push({ type: "image", data: frame.data, mimeType: frame.mimeType });
+    return { content };
+  }
   const windowIdParam = z.string().describe('Window id from cua_list_windows (for example "w3").');
   const elementIdParam = z.string().describe("Element id from the latest cua_observe.");
   const buttonParam = z.enum(["left", "right", "middle"]).describe("Mouse button (default left).");
@@ -4107,7 +4464,8 @@ function buildComputerUseTools(z, defineTool, service) {
             modifiers: args.modifiers
           });
           const where = args.element_id ? `element ${args.element_id}` : `(${args.x},${args.y})`;
-          return { result: { content: [{ type: "text", text: `Clicked ${args.button ?? "left"} on ${where}.` }] }, summary: "clicked" };
+          const result = await inputResult(call, `Clicked ${args.button ?? "left"} on ${where}.`);
+          return { result, summary: "clicked" };
         }
       )
     }),
@@ -4143,17 +4501,11 @@ function buildComputerUseTools(z, defineTool, service) {
             button: args.button,
             durationMs: args.duration_ms
           });
-          return {
-            result: {
-              content: [
-                {
-                  type: "text",
-                  text: `Dragged ${args.button ?? "left"} from ${targetSummary(args.from_element_id, args.from_x, args.from_y)} to ${targetSummary(args.to_element_id, args.to_x, args.to_y)}.`
-                }
-              ]
-            },
-            summary: "dragged"
-          };
+          const result = await inputResult(
+            call,
+            `Dragged ${args.button ?? "left"} from ${targetSummary(args.from_element_id, args.from_x, args.from_y)} to ${targetSummary(args.to_element_id, args.to_x, args.to_y)}.`
+          );
+          return { result, summary: "dragged" };
         }
       )
     }),
@@ -4181,12 +4533,11 @@ function buildComputerUseTools(z, defineTool, service) {
             atY: args.at_y,
             atCaptureId: args.at_capture_id
           });
-          return {
-            result: {
-              content: [{ type: "text", text: `Scrolled dx=${String(result.dx ?? args.dx ?? 0)} dy=${String(result.dy ?? args.dy ?? 0)}.` }]
-            },
-            summary: "scrolled"
-          };
+          const toolResult = await inputResult(
+            call,
+            `Scrolled dx=${String(result.dx ?? args.dx ?? 0)} dy=${String(result.dy ?? args.dy ?? 0)}.`
+          );
+          return { result: toolResult, summary: "scrolled" };
         }
       )
     }),
@@ -4200,11 +4551,9 @@ function buildComputerUseTools(z, defineTool, service) {
         const result = await service.typeText(call, args.text);
         const base = `Typed ${String(result.typed ?? args.text.length)} characters.`;
         const hint = typeof result.hint === "string" && result.hint.trim().length > 0 ? result.hint : "";
-        return {
-          result: { content: [{ type: "text", text: hint ? `${base}
-${hint}` : base }] },
-          summary: `${args.text.length} chars`
-        };
+        const toolResult = await inputResult(call, hint ? `${base}
+${hint}` : base);
+        return { result: toolResult, summary: `${args.text.length} chars` };
       })
     }),
     defineTool({
@@ -4215,7 +4564,8 @@ ${hint}` : base }] },
       },
       handler: async (args, ctx) => run(ctx, "cua_key", `chord=${args.chord}`, async (call) => {
         await service.pressKey(call, args.chord);
-        return { result: { content: [{ type: "text", text: `Pressed ${args.chord}.` }] }, summary: `pressed ${args.chord}` };
+        const toolResult = await inputResult(call, `Pressed ${args.chord}.`);
+        return { result: toolResult, summary: `pressed ${args.chord}` };
       })
     }),
     defineTool({
@@ -4319,6 +4669,66 @@ ${hint}` : base }] },
           };
         }
       )
+    }),
+    defineTool({
+      name: "cua_watch",
+      description: `Sample a short, bounded burst of screen frames so you can see change over time (the model has no continuous screen input; this is the closest to live viewing). Returns a JSON summary text block followed by up to max_frames image blocks in time order (JPEG for desktop/monitor streams; the helper's PNG or JPEG for window screenshots). target "window" (default) samples the active window (or window_id) and uses that application's approval; target "desktop" samples all monitors and target "monitor" one monitor (monitor_id from cua_list_windows; must be a reported monitor id) \u2014 the first desktop/monitor call asks the user to approve screen viewing. fps 1-4 (default 2), duration_ms 500-5000 (default 1500), max_frames 1-8 distinct frames (default 4), max_side 160-960 (default 480). The call returns after roughly duration_ms and the frames appear in your next turn; identical consecutive samples are skipped (frames[].skipped and the summary skipped total). A window burst takes at most 12 screenshots; summary reason is max_frames, duration, stream_stopped, or sample_limit. Coordinates in each frame use that frame's width x height. Frames count toward the session image budget; call it again for a fresh burst rather than expecting a persistent stream.`,
+      input: {
+        target: z.enum(["window", "desktop", "monitor"]).describe('What to sample: "window" (default), "desktop" (all monitors), or "monitor" (one monitor).').optional(),
+        window_id: z.string().describe('Window id from cua_list_windows; defaults to the active window. Only for target "window".').optional(),
+        monitor_id: z.string().describe('Monitor id from cua_list_windows monitor metadata; required for target "monitor".').optional(),
+        fps: z.number().describe("Sampling rate in frames per second (1-4, default 2).").optional(),
+        duration_ms: z.number().describe("Sampling window in milliseconds (500-5000, default 1500).").optional(),
+        max_frames: z.number().describe("Maximum distinct frames to return (1-8, default 4).").optional(),
+        max_side: z.number().describe("Longest frame side in pixels (160-960, default 480).").optional()
+      },
+      annotations: readOnly,
+      handler: async (args, ctx) => run(
+        ctx,
+        "cua_watch",
+        `target=${args.target ?? "window"}${args.window_id ? ` window=${args.window_id}` : ""}${args.monitor_id ? ` monitor=${args.monitor_id}` : ""} fps=${args.fps ?? WATCH_DEFAULT_FPS} duration_ms=${args.duration_ms ?? WATCH_DEFAULT_DURATION_MS} max_frames=${args.max_frames ?? WATCH_DEFAULT_MAX_FRAMES}`,
+        async (call) => {
+          const result = await service.watch(call, {
+            target: args.target,
+            windowId: args.window_id,
+            monitorId: args.monitor_id,
+            fps: args.fps,
+            durationMs: args.duration_ms,
+            maxFrames: args.max_frames,
+            maxSide: args.max_side
+          });
+          const summary = {
+            target: result.target,
+            ...result.windowId ? { windowId: result.windowId } : {},
+            ...result.monitorId ? { monitorId: result.monitorId } : {},
+            fps: result.fps,
+            durationMs: result.durationMs,
+            skipped: result.skipped,
+            reason: result.reason,
+            frames: result.frames.map((frame) => ({
+              index: frame.index,
+              tMs: frame.tMs,
+              width: frame.width,
+              height: frame.height,
+              capturedAt: frame.capturedAt,
+              mimeType: frame.mimeType,
+              skipped: frame.skipped
+            }))
+          };
+          const content = [
+            { type: "text", text: JSON.stringify(summary) },
+            ...result.frames.map((frame) => ({
+              type: "image",
+              data: frame.data,
+              mimeType: frame.mimeType
+            }))
+          ];
+          return {
+            result: { content },
+            summary: `${result.target} ${result.frames.length} frame(s)`
+          };
+        }
+      )
     })
   ];
 }
@@ -4360,6 +4770,7 @@ var service_default = definePlugin({
       maxImageSide: clampConfig(config[`${PLUGIN_ID}.maxImageSide`], 64, 8e3, 2e3),
       maxScreenshotBytes: clampConfig(config[`${PLUGIN_ID}.maxScreenshotBytes`], 64 * 1024, 5 * 1024 * 1024, 4718592),
       overlayFeedback: config[`${PLUGIN_ID}.overlayFeedback`] !== false,
+      actionFrame: config[`${PLUGIN_ID}.actionFrame`] === true,
       storage: ctx.storage,
       log: ctx.log,
       publishPanelState: (sessionId, state) => {

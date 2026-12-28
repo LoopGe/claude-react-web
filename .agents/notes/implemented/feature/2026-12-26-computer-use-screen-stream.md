@@ -231,5 +231,7 @@ an older host still loads the plugin and simply hides the feature.
 - [Windows CUA helper process](../architecture/2026-12-16-windows-cua-helper.md)
 - [Computer Use compatibility (multi-monitor/DPI, owned dialogs, IME)](2026-12-26-computer-use-compatibility.md)
 - [Computer Use selectors, captures, preview rules, and diagnostics](2026-12-26-computer-use-selectors-captures-diagnostics.md)
+- [Computer Use model-visible screen watch (`cua_watch`)](2026-12-28-computer-use-model-visible-watch.md)
+  — separate model-facing bounded burst that reuses the same helper stream protocol
 - Plugin API 2.11 panel media: `docs/plugin-api/README.md`,
   `docs/plugin-api/client-ui.md`, `docs/plugin-api/manifest.md`
