@@ -115,7 +115,7 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   manager adapt without reaching into coordinator maps. The shared pure
   transcript helpers (`mergeResultFrames`, `backfillSubagentCompletions`,
   `sidecarImageContentByUuid`, `projectSeedImageRefs`) moved into the same
-  module and are re-exported from `session-manager.ts` for existing imports.
+  module; consumers import them directly from `session-transcript.ts`.
   `quiesceForUnload` returns a promise only when a drain/close actually awaits,
   preserving unload's synchronous fast path for idle/fire-and-forget callers.
   No wire frame, sidecar/reset-journal/fork-seed/prompt-uuid disk format, or
@@ -159,8 +159,8 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   and its host routes `schedulePendingRebuilds` through the manager method (so
   existing facade spies still observe internal re-arms). The former manager
   helpers `projectFileBlocksForSdk` / `projectImageBlocksForSdk` /
-  `isSteerableUserText` / `userTextOf` moved to this module and are re-exported
-  from `session-manager.ts` for compatibility. `quiesceEligible` and rebuild
+  `isSteerableUserText` / `userTextOf` moved to this module; consumers import
+  them directly from `session-turn.ts`. `quiesceEligible` and rebuild
   fences read `hasInFlightSend` instead of a manager-owned `sendStates` map; no
   runtime or persistence shape changed.
 - **Task-state folding lives in `session-task-events.ts`.** The pure task
@@ -199,7 +199,7 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   pin/restart and workspace relocation (`setCwd`/`setAdditionalDirectories`).
   Both take explicit host callbacks or narrow deps and never import
   `SessionManager` or the pump. `server/working-dir.ts` holds the shared
-  cwd-missing helpers (re-exported by the manager for existing route imports).
+  cwd-missing helpers (routes import them directly).
   No wire, persisted-meta or provider control-call semantics changed.
 - **Task persistence, reads/control and background watchers live in
   `SessionTaskWorkService`.** The service (`server/session-task-work.ts`) owns
@@ -298,30 +298,57 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   private `info`/`infoFromMeta`; `catalog.readProviderHistoryPage` remains the
   provider implementation behind that wrapper. No wire, sidecar or persistence
   format changed.
-- **Lifecycle orchestration lives in `SessionLifecycleCoordinator`.** The
-  coordinator (`server/session-lifecycle.ts`) owns the session-pool lifecycle
-  state machines: incremental resume coalescing (`resumeInFlight`), per-session
-  auto-resume caps (`autoResumeCounts`), `create`/`spawn`, `resume`/`doResume`,
-  same-id `respawnFresh`/`respawnInPlace`, disk adoption and optional native
-  adoption (`adoptDiskSession`/`adoptToNativeIfPossible`), `clear`/`doClear`,
-  `unload`/`shutdown`, deferred publication and discard of unpublished
-  sessions, snapshot capture / active-worktree application / CLI-debug
-  resolution, and pump-exit handling (`autoResume`, `handlePumpExit`,
-  `closePumpExit`, `abandonPumpExit`). It holds no `SessionManager` reference:
-  domain services/stores enter through `SessionLifecycleDeps` and manager-resident
-  helpers enter through the explicit `deps.host` callback seam (`spawn`,
-  `respawnFresh`, `respawnInPlace`, `destroyProviderHandle`,
-  `adoptDiskSession`, `adoptToNativeIfPossible`, `readProviderHistoryPage`,
-  metadata persist/patch/broadcast/info, transcript/rebuild/task/hook helpers,
-  pump and pending-notification hooks). Internal calls to the respawn/destroy/
-  adopt/spawn seams route through `deps.host.*` so manager wrapper spies still
-  observe them. `SessionManager` keeps the public lifecycle facade and
-  synchronous/async wrapper shapes (wrapper delegation preserves the original
-  promise-resolution timing for existing tests) plus `resetAutoResume`,
-  `autoResume`/`resolveCliDebug` test hooks; `resolveConfiguredModel` moved with
-  the lifecycle helpers and is re-exported from `session-manager.ts` for
-  existing imports. No wire, transient persistence, deletion or lifecycle
-  semantics changed.
+- **Lifecycle orchestration is split into three phase services behind
+  `SessionLifecycleCoordinator`.** `server/session-lifecycle.ts` is the stable
+  facade and constructor; `server/session-lifecycle-shared.ts` holds the
+  explicit `SessionLifecycleDeps`/host contract, shared helpers
+  (`resolveConfiguredModel`/`effectiveSkillPolicyFor`/skill-policy application)
+  and `SessionLifecycleSupport` (git-head capture, snapshot capture wrapper,
+  CLI-debug resolution, active-worktree application, provider-handle destroy).
+  `server/session-lifecycle-spawn.ts` (`SessionSpawnService`) owns
+  `create`/`spawn`, `clear`/`doClear`, deferred publication and unpublished
+  discard; `server/session-lifecycle-resume.ts` (`SessionResumeService`) owns
+  incremental resume coalescing (`resumeInFlight`), `resume`/`doResume`,
+  same-id `respawnFresh`/`respawnInPlace`, and disk/native adoption
+  (`adoptDiskSession`/`adoptToNativeIfPossible`); `server/session-lifecycle-teardown.ts`
+  (`SessionTeardownService`) owns `unload`, `shutdown`, per-session auto-resume
+  caps (`autoResumeCounts`) and pump-exit handling (`autoResume`,
+  `handlePumpExit`, `closePumpExit`, `abandonPumpExit`). None holds a
+  `SessionManager` reference: domain services/stores enter through
+  `SessionLifecycleDeps` and manager-resident helpers enter through the explicit
+  `deps.host` callback seam (`spawn`, `respawnFresh`, `respawnInPlace`,
+  `destroyProviderHandle`, `adoptDiskSession`, `adoptToNativeIfPossible`,
+  `readProviderHistoryPage`, metadata persist/patch/broadcast/info,
+  transcript/rebuild/task/hook helpers, pump and pending-notification hooks).
+  Internal calls to the respawn/destroy/adopt/spawn seams route through
+  `deps.host.*` so manager wrapper spies still observe them; spawn/resume call
+  teardown's `unload` through the coordinator wiring. `SessionManager` keeps the
+  public lifecycle facade and synchronous/async wrapper shapes (wrapper
+  delegation preserves the original promise-resolution timing for existing
+  tests) plus `resetAutoResume`, `autoResume`/`resolveCliDebug` test hooks;
+  `resolveConfiguredModel` moved with the lifecycle helpers and is imported
+  directly from the lifecycle module. No wire, transient
+  persistence, deletion or lifecycle semantics changed.
+- **Transcript rebuild and pending-input recovery live in `SessionRecoveryCoordinator`.**
+  The coordinator (`server/session-recovery.ts`) owns the quiesce/rebuild
+  executor (`quiesceAndRebuild`), live input drain-preserve
+  (`drainInputQueue`), replay of durable drained inputs (`replayDrained`),
+  crash-recovery pending-input dispatch (`recoverPendingInputs`), attachment
+  re-resolution for recovery (`recoveredProviderPayload`), pending-input upload
+  reference registration (`registerPendingInputReferences`), the
+  quiesce-eligibility/blocker predicates (`quiesceEligible`/`rebuildBlockersOf`)
+  and the app-plugin invocation probe state (`setPluginInvocationProbe`). It
+  receives explicit deps (`sessions`, store getter, upload store, history cap,
+  transcript, turn, exec, taskWork, subscriptionHub) and host callbacks
+  (`interrupt`, `unload`, `resume`, `transcriptHead`, `drainInputQueue`,
+  `recoveredProviderPayload`) so manager/transcript spies and public facades
+  keep intercepting. `SessionManager` keeps the public
+  `quiesceAndRebuild`/`quiesceEligible`/`setPluginInvocationProbe` facade plus
+  private wrapper seams (`drainInputQueue`, `replayDrained`,
+  `recoverPendingInputs`, `registerPendingInputReferences`,
+  `recoveredProviderPayload`, `rebuildBlockersOf`) and the lifecycle/transcript
+  host callbacks still route through those wrappers. No rebuild, drain/replay,
+  transcript or persistence semantics changed.
 - **Persisted writes go through one gateway.** `patchSessionMeta` /
   `touchSessionMeta` / `checkpointSessionMeta` in `session-meta.ts` are the
   only direct meta mutators; `SessionMetaPatch` excludes immutable identity
@@ -454,7 +481,7 @@ also aligns the property name with the bucket it now lives in.
   cover model/effort/thinking/permission modes, plugin settings, profile/
   restart buckets, live-in-place and dormant workspace updates.
 - `server/working-dir.ts`: shared `cwdMissing` / `workingDirMissingMsg`
-  helpers re-exported from `session-manager.ts` for route compatibility.
+  helpers imported directly by routes.
 - `server/session-task-work.ts` / `server/session-task-work.test.ts`:
   `SessionTaskWorkService` owning task-result/output stores, hydration/revive/
   fork/delete persistence, task read/control APIs, watcher orchestration,
@@ -517,12 +544,31 @@ also aligns the property name with the bucket it now lives in.
   transcript-import listing/import, history/search, subagent transcript
   reads, debug snapshots and tasklist projections plus
   `mergedSessionHistory`.
-- `server/session-lifecycle.ts`: `SessionLifecycleCoordinator` owning
-  create/spawn, resume coalescing/adoption, same-id respawn, clear, unload,
-  shutdown, deferred publication, snapshot/worktree/debug capture and
-  pump-exit/auto-resume; `SessionManager` keeps the public lifecycle facade and
-  supplies host callbacks (`buildPumpDeps` and the pump loop stay on the
-  manager). `resolveConfiguredModel` is re-exported from the manager.
+- `server/session-lifecycle.ts`: `SessionLifecycleCoordinator` facade wiring
+  `SessionSpawnService` (`session-lifecycle-spawn.ts`), `SessionResumeService`
+  (`session-lifecycle-resume.ts`), `SessionTeardownService`
+  (`session-lifecycle-teardown.ts`) and `SessionLifecycleSupport`
+  (`session-lifecycle-shared.ts`); `SessionManager` keeps the public lifecycle
+  facade and supplies host callbacks (`buildPumpDeps` and the pump loop stay on
+  the manager). `resolveConfiguredModel` lives in the lifecycle shared module.
+- `server/session-recovery.ts`: `SessionRecoveryCoordinator` owning ordered
+  rebuild quiesce/execution, drain-preserve-replay, crash pending-input
+  recovery and quiesce eligibility/blockers; `SessionManager` keeps the facade
+  and wrapper seams (`buildPumpDeps` and the pump loop stay on the manager).
+- `server/providers/native/session-context-usage.ts`: `NativeContextUsageService`
+  owning native context-usage probe/pricing/breakdown/raw-index logic over the
+  explicit `NativeContextUsageHost` getters; `NativeSession` keeps
+  `turnSystemParts`, session-owned usage/sample fields and thin wrappers.
+- `server/frame-bridge-helpers.ts` / `server/frame-bridge.ts`:
+  `frame-bridge-helpers.ts` owns the `FrameSink` contract, panel-media key and
+  cap, `hookSnapshotEvent`, cached `messageFrameJson`, chunked
+  `sendTasksSnapshot` and `promptSuggestionFrameOf`; `frame-bridge.ts`
+  re-exports `FrameSink` and keeps connection/channel state and dispatch.
+- `server/routes/sessions-create-body.ts`, `server/routes/sessions-team.ts`,
+  `server/routes/sessions-workspace.ts`: create-body narrowing/validation,
+  Agent Team REST routes, and workspace/snapshot/file-search routes extracted
+  from `sessions.ts`; `buildSessionRouter` composes them in the same URL and
+  handler order.
 
 ## Consequences
 
@@ -610,13 +656,18 @@ Given up / known edges:
   `SessionCatalogService` with explicit deps; routes keep their existing
   `SessionManager` facade calls (a future `SessionCatalogPort` can narrow them
   without moving code again).
-- Lifecycle state (`resumeInFlight`, `autoResumeCounts`, deferred publication)
-  and lifecycle orchestration belong in `SessionLifecycleCoordinator`; new
-  lifecycle features extend its explicit deps/host callbacks rather than
-  growing `SessionManager` fields or importing the manager/pump back. The
-  manager's synchronous spawn/respawn wrappers and host callback routing must
-  stay intact so existing facade spies and promise-timing contracts keep
-  working.
+- Lifecycle phase logic belongs in `SessionSpawnService`, `SessionResumeService`
+  or `SessionTeardownService` (sharing `SessionLifecycleDeps`/`SessionLifecycleSupport`);
+  `SessionLifecycleCoordinator` remains the thin facade/wiring point and
+  `SessionManager` the public facade. New lifecycle features extend the phase
+  service's explicit deps/host callbacks rather than growing `SessionManager`
+  fields or importing the manager/pump back. The manager's synchronous
+  spawn/respawn wrappers and host callback routing must stay intact so existing
+  facade spies and promise-timing contracts keep working.
+- Rebuild/quiesce orchestration and crash pending-input recovery belong in
+  `SessionRecoveryCoordinator`; new rebuild/recovery features extend its
+  explicit deps/host callbacks rather than growing `SessionManager`. The
+  manager's wrapper seams remain the interception points for existing tests.
 
 ## Testing
 
@@ -642,11 +693,24 @@ Given up / known edges:
   (create/resume/clear/unload/respawn/adoption/auto-resume/deferred
   publication/shutdown and wrapper-spy timing cases) plus
   `server/session-manager-team.test.ts` and the coordinator boundaries guard
-  (`session-lifecycle.ts` must not import the manager or pump).
+  (`session-lifecycle.ts` must not import the manager or pump). Rebuild/quiesce
+  and pending-input recovery coverage stays in the `session-manager.test.ts`
+  rebuild/drain-preserve-replay/crash-recovery sections, with
+  `session-recovery.ts` included in the boundaries guard. Native context
+  usage extraction is covered by `native-session.test.ts`,
+  `memory-loop.test.ts`, `native-session-read-file.test.ts` and
+  `e2e-context-window.test.ts` (350 cases), plus `native/host-free.test.ts`
+  and `native/vocabulary/neutrality.test.ts` structural guards. Frame-bridge
+  helper extraction keeps `server/frame-bridge.test.ts` green (72 cases), and
+  the route split keeps the `server/routes` + `server/ws.test.ts` suites green
+  except the pre-existing environment-only daemon launcher failure (708 passed,
+  1 skipped in the route/ws run).
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the
   extracted transcript coordinator and `server/session-manager.test.ts` /
+  `server/session-manager-helpers.test.ts` (pure backfill/merge/seed-projection/
+  model-resolution cases split out of the manager suite) /
   `compact-hooks.test.ts` / `session-outline.test.ts` use the shared coordinator
   test views for private access. `npm run typecheck`, `npm run lint`,
   `npm run verify:agent-notes` and `npm run build` pass, and the affected server

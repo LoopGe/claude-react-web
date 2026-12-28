@@ -83,10 +83,24 @@ describe('session coordinator module boundaries', () => {
     expect(catalog).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
 
-  it('keeps the lifecycle coordinator independent of the manager and pump loop', () => {
-    const lifecycle = sourceOf('session-lifecycle.ts')
-    expect(lifecycle).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
-    expect(lifecycle).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  it('keeps the lifecycle coordinator and phase services independent of the manager and pump loop', () => {
+    for (const file of [
+      'session-lifecycle.ts',
+      'session-lifecycle-shared.ts',
+      'session-lifecycle-spawn.ts',
+      'session-lifecycle-resume.ts',
+      'session-lifecycle-teardown.ts',
+    ]) {
+      const source = sourceOf(file)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+      expect(source, file).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+    }
+  })
+
+  it('keeps the recovery coordinator independent of the manager and pump loop', () => {
+    const recovery = sourceOf('session-recovery.ts')
+    expect(recovery).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(recovery).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
   })
 
   it('keeps team collaborators and the host adapter independent of the manager and pump loop', () => {

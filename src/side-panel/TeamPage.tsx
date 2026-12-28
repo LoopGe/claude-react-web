@@ -7,7 +7,7 @@
 // per mutation) with a REST seed on mount. Members are NOT part of the
 // snapshot: they are derived from SessionInfo.team on the sessions prop.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { SessionInfo } from '../types'
 import {
   TEAM_LEAD_NAME,
@@ -17,23 +17,20 @@ import {
   type TeamMemberConfigPatch,
   type TeamMemberPermissionMode,
   type TeamMessage,
-  type TeamReportOutcome,
   type TeamSettingsPatch,
   type TeamShutdownRequest,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
-  type TeamTaskStaleReason,
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
-  type TeamTaskVerificationDecision,
 } from '../../shared/team'
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
-import { useLocale, useT, type TFunction } from '../i18n/useT'
+import { useLocale, useT } from '../i18n/useT'
 import { formatFullTimestamp, formatRelativeFromMsLocalized } from '../utils/format'
 import { useToast } from '../hooks/useToast'
-import { shortenModel, statusLabel, teamMemberDotModifier, type SessionDotStatus } from '../utils/session-status'
+import { shortenModel, statusLabel, teamMemberDotModifier } from '../utils/session-status'
 import { permissionModeLabel } from '../components/permission-mode-display'
 import {
   reasoningEffortName,
@@ -48,7 +45,6 @@ import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { TeamWorktreesCard } from './TeamWorktreesCard'
-import { teamPermissionErrorText } from './team-permission-errors'
 import { useTeamStats } from './useTeamStats'
 import { aggregateTeamStats, formatMemberStats, formatTeamTotals } from './team-stats'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
@@ -62,6 +58,23 @@ import {
 } from '../team/team-attention'
 import { Checkbox } from '../components/ui/FormControls'
 
+import {
+  taskStatusLabel,
+  reportOutcomeLabel,
+  verificationDecisionLabel,
+  staleReasonLabel,
+  activeShutdownByMember,
+  TeamMessageKindLabel,
+  teamTaskDotModifier,
+  formatTeamMessageTime,
+  parseScopes,
+  parseCriteria,
+  sameScopes,
+  sameDepSet,
+  writeErrorMessage,
+} from './team-page-helpers'
+import { TeamMessageBody, TaskDraftFields, EMPTY_TASK_DRAFT, type TaskDraft } from './team-page-parts'
+
 const MESSAGES_SHOWN = 50
 
 export interface TeamPageProps {
@@ -71,40 +84,7 @@ export interface TeamPageProps {
   onSelectSession?: (id: string) => void
 }
 
-function taskStatusLabel(t: TFunction<'chat'>, status: TeamTaskStatus): string {
-  switch (status) {
-    case 'pending':
-      return t('team.taskStatus.pending')
-    case 'in_progress':
-      return t('team.taskStatus.inProgress')
-    case 'pending_review':
-      return t('team.taskStatus.pendingReview')
-    case 'completed':
-      return t('team.taskStatus.completed')
-    case 'cancelled':
-      return t('team.taskStatus.cancelled')
-  }
-}
 
-function reportOutcomeLabel(t: TFunction<'chat'>, outcome: TeamReportOutcome): string {
-  switch (outcome) {
-    case 'done':
-      return t('team.reportOutcome.done')
-    case 'blocked':
-      return t('team.reportOutcome.blocked')
-    case 'question':
-      return t('team.reportOutcome.question')
-  }
-}
-
-function verificationDecisionLabel(t: TFunction<'chat'>, decision: TeamTaskVerificationDecision): string {
-  return decision === 'accepted'
-    ? t('team.verificationAccepted')
-    : t('team.verificationChangesRequested')
-}
-
-/** The single inline member panel open at a time (one per page, under that
- *  member's row). */
 type MemberPanelKind = 'rename' | 'config' | 'permission' | 'shutdown' | 'remove'
 
 interface MemberPanel {
@@ -138,330 +118,21 @@ function canonicalMemberMode(mode: SessionInfo['permissionMode']): TeamMemberPer
   return isTeamMemberPermissionMode(canonical) ? canonical : 'default'
 }
 
-function staleReasonLabel(t: TFunction<'chat'>, reason: TeamTaskStaleReason): string {
-  switch (reason) {
-    case 'unclaimed':
-      return t('team.stale.unclaimed')
-    case 'not_started':
-      return t('team.stale.notStarted')
-    case 'no_progress':
-      return t('team.stale.noProgress')
-    case 'awaiting_review':
-      return t('team.stale.awaitingReview')
-  }
-}
-
-/** Latest active (pending/approved) shutdown request per member id: rejected
- *  requests are ignored for badges, and a newer request replaces an older one. */
-function activeShutdownByMember(snapshot: TeamSnapshot | null): Map<string, TeamShutdownRequest> {
-  const map = new Map<string, TeamShutdownRequest>()
-  for (const request of snapshot?.shutdownRequests ?? []) {
-    if (request.state === 'rejected') continue
-    const prev = map.get(request.memberId)
-    if (!prev || request.requestedAt >= prev.requestedAt) map.set(request.memberId, request)
-  }
-  return map
-}
-
-function TeamMessageKindLabel(t: TFunction<'chat'>, kind: TeamSnapshot['messages'][number]['kind']): string {
-  switch (kind) {
-    case 'message':
-      return t('team.messageKind.message')
-    case 'notice':
-      return t('team.messageKind.notice')
-  }
-}
 
 type MessageFilter = 'all' | TeamMessage['kind'] | 'unread'
-
-/** Task status → the shared `.session-status-dot` modifier: pending is the
- *  hollow dormant ring, in_progress the accent working spinner, pending_review
- *  the amber waiting dot (awaiting the lead's verdict), completed the ok live
- *  dot, cancelled the muted ended dot. */
-function teamTaskDotModifier(status: TeamTaskStatus): SessionDotStatus {
-  switch (status) {
-    case 'pending':
-      return 'dormant'
-    case 'in_progress':
-      return 'working'
-    case 'pending_review':
-      return 'waiting'
-    case 'completed':
-      return 'live'
-    case 'cancelled':
-      return 'ended'
-  }
-}
-
-function formatTeamMessageTime(createdAt: number): string {
-  const date = new Date(createdAt)
-  const hours = String(date.getHours()).padStart(2, '0')
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  return `${hours}:${minutes}`
-}
-
-/** Render `inline code` spans (backticks) as <code>; everything else stays
- *  plain text. Zero-dependency and injection-free (React escapes text). */
-function renderInlineCode(text: string): ReactNode[] {
-  return text.split(/(`[^`\n]+`)/g).map((part, index) => {
-    if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
-      return <code key={index} className="team-message-code">{part.slice(1, -1)}</code>
-    }
-    return part
-  })
-}
-
-/** Message body with the demo'd fold behavior: notices clamp to one line and
- *  ordinary messages to four lines; the toggle appears when the clamped body
- *  actually overflows (measured after layout, re-checked on resize) or when
- *  the text has more than four explicit lines. Notices always offer the
- *  toggle so a one-line preview is never a dead end. Expand state lives in
- *  TeamPage (local component state, not persisted). */
-function TeamMessageBody({
-  text,
-  notice,
-  expanded,
-  expandLabel,
-  collapseLabel,
-  onToggle,
-}: {
-  text: string
-  notice: boolean
-  expanded: boolean
-  expandLabel: string
-  collapseLabel: string
-  onToggle: () => void
-}) {
-  const ref = useRef<HTMLDivElement | null>(null)
-  const [overflowing, setOverflowing] = useState(false)
-  const multiline = text.split('\n').length > 4
-  const canToggle = notice || overflowing || multiline
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el || expanded) return
-    const measure = () => setOverflowing(el.scrollHeight > el.clientHeight + 1)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [expanded, text])
-  return (
-    <>
-      <div
-        ref={ref}
-        className={`team-message-text${notice ? ' notice' : ''}${expanded ? '' : ' is-clamped'}`}
-      >
-        {renderInlineCode(text)}
-      </div>
-      {canToggle && (
-        <button
-          type="button"
-          className="team-message-expand"
-          aria-expanded={expanded}
-          onClick={onToggle}
-        >
-          {expanded ? collapseLabel : expandLabel}
-        </button>
-      )}
-    </>
-  )
-}
-
-function parseScopes(raw: string): string[] {
-  return raw.split(/[,\n]/).map((scope) => scope.trim()).filter((scope) => scope !== '')
-}
-
-/** Acceptance criteria are one per line (commas are meaningful prose). */
-function parseCriteria(raw: string): string[] {
-  return raw.split(/\r?\n/).map((item) => item.trim()).filter((item) => item !== '')
-}
-
-function sameScopes(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index])
-}
-
-function sameDepSet(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false
-  const set = new Set(a)
-  return b.every((id) => set.has(id))
-}
-
-function toggleDep(list: readonly string[], id: string): string[] {
-  return list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
-}
-
-function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
-  const permissionError = teamPermissionErrorText(t, err)
-  if (permissionError !== null) return permissionError
-  const code = (err as { code?: string }).code
-  const detail = err instanceof Error ? err.message : String(err)
-  switch (code) {
-    case 'TEAM_TASK_STALE_REVISION':
-      return t('team.error.staleRevision')
-    case 'TEAM_TASK_BLOCKED':
-      return t('team.error.taskBlocked')
-    case 'TEAM_TASK_HAS_DEPENDENTS':
-      return t('team.error.taskHasDependents')
-    case 'TEAM_TASK_DEPENDENCY_CYCLE':
-      return t('team.error.taskDependencyCycle')
-    case 'TEAM_TASK_UNAUTHORIZED':
-      return t('team.error.taskUnauthorized')
-    case 'TEAM_TASK_NOT_FOUND':
-      return t('team.error.taskNotFound')
-    case 'TEAM_TASK_INVALID':
-      return t('team.error.taskInvalid')
-    case 'TEAM_REPORT_INVALID':
-      return t('team.error.reportInvalid')
-    case 'TEAM_TASK_LIMIT':
-      return t('team.error.taskLimit')
-    case 'TEAM_LEAD_REQUIRED':
-      return t('team.error.taskUnauthorized')
-    case 'TEAM_MEMBER_NOT_FOUND':
-      return t('team.error.memberNotFound')
-    case 'TEAM_NAME_INVALID':
-      return t('team.error.nameInvalid')
-    case 'TEAM_NAME_TAKEN':
-      return t('team.error.nameTaken')
-    case 'TEAM_MESSAGE_EMPTY':
-      return t('team.error.messageEmpty')
-    case 'TEAM_MESSAGE_INVALID':
-      return t('team.error.messageInvalid')
-    case 'TEAM_MESSAGE_TOO_LONG':
-      return t('team.error.messageTooLong')
-    case 'TEAM_TARGET_UNAVAILABLE':
-      return t('team.error.targetUnavailable', { error: detail })
-    case 'TEAM_DISABLED':
-      return t('team.error.disabled')
-    case 'TEAM_STORE_CORRUPT':
-      return t('team.error.storeCorrupt')
-    case 'TEAM_STORE_BUSY':
-      return t('team.error.storeBusy')
-    case 'TEAM_ISOLATION_INVALID':
-      return t('team.error.isolationInvalid')
-    case 'TEAM_ISOLATION_FAILED':
-      return t('team.error.isolationFailed', { error: detail })
-    case 'TEAM_SETTINGS_INVALID':
-      return t('team.error.settingsInvalid')
-    case 'TEAM_MEMBER_CONFIG_INVALID':
-      return t('team.error.memberConfigInvalid', { error: detail })
-    case 'TEAM_MEMBER_CONFIG_APPLY_FAILED':
-      return t('team.error.memberConfigApplyFailed', { error: detail })
-    case 'TEAM_SHUTDOWN_INVALID':
-      return t('team.error.shutdownInvalid')
-    case 'TEAM_SHUTDOWN_NOT_FOUND':
-      return t('team.error.shutdownNotFound')
-    case 'TEAM_SHUTDOWN_UNAUTHORIZED':
-      return t('team.error.shutdownUnauthorized')
-    case 'TEAM_DISBAND_CONFIRM_REQUIRED':
-      return t('team.error.disbandConfirmRequired')
-    case 'TEAM_DISBAND_FAILED':
-      return t('team.error.disbandFailed', { error: detail })
-    default:
-      return t('team.error.generic', { error: detail })
-  }
-}
-
-interface TaskDraft {
-  subject: string
-  description: string
-  blockedBy: string[]
-  writeScopes: string
-  acceptanceCriteria: string
-}
-
-const EMPTY_TASK_DRAFT = (): TaskDraft => ({
-  subject: '',
-  description: '',
-  blockedBy: [],
-  writeScopes: '',
-  acceptanceCriteria: '',
-})
-
 type TaskFilter = 'all' | TeamTaskStatus
 
-/** Shared create/edit task fields (subject, description, owner slot,
- *  write scopes, dependency checkboxes). */
-function TaskDraftFields({
-  t,
-  draft,
-  disabled,
-  onChange,
-  depCandidates,
-  ownerField,
-  writeScopesLabel,
-}: {
-  t: TFunction<'chat'>
-  draft: TaskDraft
-  disabled: boolean
-  onChange: (update: (prev: TaskDraft) => TaskDraft) => void
-  depCandidates: TeamTask[]
-  ownerField: ReactNode
-  writeScopesLabel: string
-}) {
-  return (
-    <>
-      <label className="team-field">
-        <span>{t('team.taskSubject')}</span>
-        <input
-          className="input"
-          value={draft.subject}
-          disabled={disabled}
-          onChange={(e) => onChange((prev) => ({ ...prev, subject: e.target.value }))}
-        />
-      </label>
-      <label className="team-field">
-        <span>{t('team.taskDescription')}</span>
-        <textarea
-          className="textarea"
-          rows={2}
-          value={draft.description}
-          disabled={disabled}
-          onChange={(e) => onChange((prev) => ({ ...prev, description: e.target.value }))}
-        />
-      </label>
-      {ownerField}
-      <label className="team-field">
-        <span>{writeScopesLabel}</span>
-        <textarea
-          className="textarea"
-          rows={2}
-          value={draft.writeScopes}
-          disabled={disabled}
-          onChange={(e) => onChange((prev) => ({ ...prev, writeScopes: e.target.value }))}
-        />
-      </label>
-      <label className="team-field">
-        <span>{t('team.acceptanceCriteria')}</span>
-        <textarea
-          className="textarea"
-          rows={2}
-          value={draft.acceptanceCriteria}
-          disabled={disabled}
-          placeholder={t('team.acceptanceCriteriaPlaceholder')}
-          onChange={(e) => onChange((prev) => ({ ...prev, acceptanceCriteria: e.target.value }))}
-        />
-      </label>
-      {depCandidates.length > 0 && (
-        <div className="team-field">
-          <span>{t('team.taskBlockedBy')}</span>
-          <div className="team-dep-list">
-            {depCandidates.map((other) => (
-              <label key={other.id} className="team-dep-item">
-                <Checkbox
-                  checked={draft.blockedBy.includes(other.id)}
-                  disabled={disabled}
-                  onChange={() => onChange((prev) => ({ ...prev, blockedBy: toggleDep(prev.blockedBy, other.id) }))}
-                />
-                <span>{other.id} · {other.subject}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
-  )
-}
+
+
+
+
+
+
+
+
+
+
+
 
 export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) {
   const t = useT('chat')

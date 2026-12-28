@@ -28,6 +28,7 @@ import type { PastedImage, SlashCommand, SessionInfo } from '../types'
 import { CommandPicker } from './CommandPicker'
 import { atWordBefore } from './richPromptCaret'
 import { formatFileMention } from '../../shared/file-mention'
+import { openDrillMention, formatScheduledRelative, formatScheduledExact } from './composer-helpers'
 import { formatSessionMention } from '../../shared/session-mention'
 import { URL_MENTION_PREFIX, isUrlMentionWord } from '../../shared/url-mention'
 import { formatActionMention } from '../../shared/mention-actions'
@@ -69,13 +70,7 @@ const NO_SUGGESTIONS: readonly string[] = []
 // The @file/@folder menu is a lazy chunk so the startup bundle never carries it.
 const FilePicker = lazy(() => import('./FilePicker'))
 
-/** The editable open-quote drill string for a folder: `@dir/`, or `@"dir/` when
- *  the path needs quoting (the closing quote is left off so the word stays a
- *  forming trigger the picker keeps consuming). Settling adds the quote back. */
-function openDrillMention(path: string): string {
-  const settled = formatFileMention(path, true)
-  return settled.startsWith('@"') ? settled.slice(0, -1) : settled
-}
+
 
 interface Props {
   input: string
@@ -1847,16 +1842,4 @@ export const Composer = memo(function Composer({
   )
 })
 
-function formatScheduledRelative(fireAt: number, now: number): string {
-  const remain = fireAt - now
-  if (remain < 0) return 'now'
-  const mins = Math.round(remain / 60_000)
-  if (mins < 1) return 'in a few seconds'
-  if (mins < 60) return `in ${mins}m`
-  const d = new Date(fireAt)
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
 
-function formatScheduledExact(fireAt: number): string {
-  return new Date(fireAt).toLocaleString()
-}
