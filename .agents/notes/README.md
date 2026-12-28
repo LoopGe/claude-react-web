@@ -2,7 +2,7 @@
 
 One kind of design doc lives here. An **Agent Note** records a decision or proposal that affects this codebase — the _why_ and _what we gave up_, the parts code and docs can't carry. This file defines where notes live, when to write one, and the in-file format.
 
-> Claude Code does not discover this directory on its own. `CLAUDE.md` is the entry point; these are ordinary committed Markdown files.
+> Agents do not discover this directory on their own. Repository-wide instructions start at [`AGENTS.md`](../../AGENTS.md), and directory-specific rules live in [`AGENTS.md`](AGENTS.md); these are ordinary committed Markdown files.
 
 ## Layout and naming
 
