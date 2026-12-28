@@ -1,5 +1,6 @@
 // Pure GitPanel helpers: change totals and sibling-worktree path helpers.
 
+import type { ReactNode } from 'react'
 import type { GitFileEntry } from '../../shared/git-types'
 
 /** Aggregate insertion/deletion counts across a set of file entries. */
@@ -38,4 +39,13 @@ export function baseNameOf(path: string): string {
 export function joinPath(dir: string, name: string): string {
   const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'
   return `${dir.replace(/[\\/]+$/, '')}${sep}${name}`
+}
+
+/** Confirmation dialog state shared by GitPanel and its sections. */
+export interface ConfirmState {
+  title: string
+  message: ReactNode
+  confirmLabel: string
+  destructive?: boolean
+  onConfirm: () => Promise<void>
 }
