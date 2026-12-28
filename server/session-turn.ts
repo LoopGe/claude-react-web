@@ -21,7 +21,7 @@ import { isImageRefBlock, type ImageRefBlock } from '../shared/image-attachment.
 import { imagePayloadOfContent } from '../shared/user-frames.js'
 import { fileHandleText } from '../shared/upload-handle.js'
 import { imageHandleText } from '../shared/image-handle.js'
-import { isSlashInvocation } from '../shared/skills.js'
+import { isSlashInvocation, slashInvocationName } from '../shared/skills.js'
 import { retainPromptUuidEntries } from './prompt-uuid-store.js'
 import type { PromptUuidStore } from './prompt-uuid-store.js'
 import type { ClientOperationStore } from './client-operation-store.js'
@@ -82,6 +82,23 @@ export interface SessionTurnHost {
   onTeamTurnSettled(id: string, summary: string | undefined, stopSuppressed: boolean): void
   onTeamNonSettleIdle(id: string, stopSuppressed: boolean): void
   onTeamIdle(id: string): void
+  /** Notified for a user turn whose first text block is a slash invocation,
+   *  before dispatch. Commands may use this to enable a lazily-loaded
+   *  first-party tool server for the session (e.g. `/automation` →
+   *  automation-tools, `/create-plugin` → plugin-dev-tools). The command name
+   *  is lowercased. */
+  onSlashInvocation?(s: Session, commandName: string): Promise<void> | void
+}
+
+/** The first text block of a user message — the same block the native
+ *  provider's command expansion reads. */
+function firstTextBlockOf(content: readonly unknown[]): string | undefined {
+  for (const candidate of content) {
+    if (typeof candidate !== 'object' || candidate === null) continue
+    const block = candidate as { type?: unknown; text?: unknown }
+    if (block.type === 'text' && typeof block.text === 'string') return block.text
+  }
+  return undefined
 }
 
 export interface SessionTurnDeps {
@@ -213,6 +230,19 @@ export class SessionTurnController {
   private get snapshots(): SnapshotService { return this.deps.snapshots }
   private get historyCap(): number { return this.deps.historyCap }
 
+  /** Let the host prepare per-command state before the prompt is dispatched
+   *  (lazy tool-server activation). A hook failure never blocks the send. */
+  private async notifySlashInvocation(s: Session, text: string | undefined): Promise<void> {
+    if (text === undefined) return
+    const name = slashInvocationName(text)
+    if (name === null) return
+    try {
+      await this.host.onSlashInvocation?.(s, name.toLowerCase())
+    } catch (err) {
+      log.warn(`[session ${s.meta.id}] slash invocation hook failed for /${name}: ${(err as Error).message}`)
+    }
+  }
+
   /** True while a send lifecycle is active (quiesce/fences read this). */
   hasInFlightSend(s: Session): boolean {
     return this.sendState(s).controller !== undefined
@@ -243,6 +273,8 @@ export class SessionTurnController {
           await this.usageCompaction.autoCompactBeforeSend(s, lifecycle)
           this.assertSendCurrent(s, lifecycle)
         }
+        await this.notifySlashInvocation(s, text)
+        this.assertSendCurrent(s, lifecycle)
         // Note: the `/clear` slash command is intercepted client-side by
         // src/local-commands.ts, which POSTs /sessions/:id/clear instead of
         // routing through this method (the headless `claude` binary refuses
@@ -361,6 +393,8 @@ export class SessionTurnController {
           await this.usageCompaction.autoCompactBeforeSend(s, lifecycle)
           this.assertSendCurrent(s, lifecycle)
         }
+        await this.notifySlashInvocation(s, firstTextBlockOf(content))
+        this.assertSendCurrent(s, lifecycle)
         leaseIds = this.acquireAttachmentLeases(content)
         // Two verification steps, each passing the other's blocks through:
         // file registry resolution (streamed hash), then image ref resolution

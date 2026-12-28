@@ -118,7 +118,15 @@ const SLASH_INVOCATION = new RegExp('^/(' + CANONICAL_SKILL_NAME_SOURCE + ')(?:\
  *  the grammar-matching forms (the CLI's supplement injection is context, not
  *  a prompt, so slash text never expands there either). */
 export function isSlashInvocation(text: string): boolean {
-  return SLASH_INVOCATION.test(text)
+  return slashInvocationName(text) !== null
+}
+
+/** The authored command/skill name of a slash invocation, or null when the
+ *  text is not a slash invocation. Keeps the original case; callers that
+ *  resolve catalogs lowercase it themselves. */
+export function slashInvocationName(text: string): string | null {
+  const match = SLASH_INVOCATION.exec(text)
+  return match ? (match[1] ?? null) : null
 }
 
 export interface ParsedSkillFrontmatter {

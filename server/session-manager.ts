@@ -121,6 +121,16 @@ import { type RewindFilesResult } from '../shared/rewind.js'
 import { coerceStructuredOutput, type StructuredRunRequest, type StructuredRunResult } from '../shared/structured.js'
 import { coerceReadFileOutput, type FileReadResult } from '../shared/read-file.js'
 import { APP_TOOLS_SERVER_NAME } from './sdk-tools/app-tools.js'
+import { AUTOMATION_TOOLS_SERVER_NAME } from './sdk-tools/automation-tools.js'
+import { PLUGIN_DEV_TOOLS_SERVER_NAME } from './sdk-tools/plugin-dev-tools.js'
+
+/** Builtin slash commands that lazily enable a first-party MCP tool server
+ *  for the invoking session. The server stays uninjected in every other
+ *  session, so its tool schemas cost no context until the command is sent. */
+const SLASH_COMMAND_TOOL_SERVERS: Readonly<Record<string, readonly string[]>> = {
+  automation: [AUTOMATION_TOOLS_SERVER_NAME],
+  'create-plugin': [PLUGIN_DEV_TOOLS_SERVER_NAME],
+}
 import { PermissionBroker } from './permission-broker.js'
 import { SessionUsageCompactionCoordinator } from './session-usage-compaction.js'
 import {
@@ -803,6 +813,7 @@ export class SessionManager {
         onTeamNonSettleIdle: (id, stopSuppressed) =>
           this.teamHost.handleNonSettleIdle(id, stopSuppressed),
         onTeamIdle: (id) => this.teamHost.notifyTeamSessionIdle(id),
+        onSlashInvocation: (s, commandName) => this.enableSlashCommandTools(s, commandName),
       },
     })
 
@@ -2478,6 +2489,25 @@ export class SessionManager {
    *  SessionMcpManager.setFirstPartyTool. */
   async setFirstPartyTool(id: string, name: string, enabled: boolean | null): Promise<SessionInfo> {
     return this.opLock.run(id, () => this.mcp.setFirstPartyTool(id, name, enabled))
+  }
+
+  /** Lazily enable the tool server(s) bound to a builtin slash command for
+   *  the invoking session. Runs inside the send op lock, so it calls the MCP
+   *  manager directly and leaves the session's MCP membership pin untouched
+   *  (`stampNames: false`). Failures never block the user's send. */
+  private async enableSlashCommandTools(s: Session, commandName: string): Promise<void> {
+    const servers = SLASH_COMMAND_TOOL_SERVERS[commandName]
+    if (!servers) return
+    for (const server of servers) {
+      if (this.mcp.firstPartyEnabled(s, server)) continue
+      try {
+        await this.mcp.setFirstPartyTool(s.meta.id, server, true, { stampNames: false })
+      } catch (err) {
+        log.warn(
+          `[session ${s.meta.id}] could not enable tool server '${server}' for /${commandName}: ${(err as Error).message}`,
+        )
+      }
+    }
   }
 
   /** Merge global MCP configs with session-specific overrides. See

@@ -273,7 +273,9 @@ export function createPluginDevTools(host: PluginDevToolsHost): HostBuiltinToolS
   return {
     name: PLUGIN_DEV_TOOLS_SERVER_NAME,
     description: 'Author, validate and install Claude React Web App Plugins for this workspace',
-    defaultEnabled: true,
+    // Lazily enabled for a session when it sends /create-plugin (or explicitly
+    // via the tool-server settings / global firstPartyTools config).
+    defaultEnabled: false,
     requiresCwd: false,
     tools: buildPluginDevTools(host),
   }

@@ -122,6 +122,7 @@ function setup() {
     onTeamTurnSettled: vi.fn(),
     onTeamNonSettleIdle: vi.fn(),
     onTeamIdle: vi.fn(),
+    onSlashInvocation: vi.fn(async () => {}),
   }
 
   const controller = new SessionTurnController({
@@ -185,6 +186,45 @@ describe('SessionTurnController', () => {
       receivedAt: (first as { receivedAt: number }).receivedAt,
     })
     expect(enqueue).toHaveBeenCalledTimes(1)
+  })
+
+  it('notifies the host of a slash invocation before dispatch, once per idempotent send', async () => {
+    const { controller, session, handle, host } = setup()
+    handle.enqueueUserMessage = vi.fn()
+
+    await controller.send('s1', 'plain text', 'op-plain')
+    expect(host.onSlashInvocation).not.toHaveBeenCalled()
+
+    await controller.send('s1', '/Create-Plugin make a demo', 'op-slash')
+    expect(host.onSlashInvocation).toHaveBeenCalledTimes(1)
+    expect(host.onSlashInvocation).toHaveBeenCalledWith(session, 'create-plugin')
+
+    // Retry with the same operation id returns the stored ack without re-running the hook.
+    await controller.send('s1', '/Create-Plugin make a demo', 'op-slash')
+    expect(host.onSlashInvocation).toHaveBeenCalledTimes(1)
+  })
+
+  it('notifies the host of a slash invocation in sendContent using the first text block', async () => {
+    const { controller, session, handle, host } = setup()
+    handle.enqueueUserMessage = vi.fn()
+
+    await controller.sendContent('s1', [{ type: 'text', text: '/automation list' }])
+    expect(host.onSlashInvocation).toHaveBeenCalledWith(session, 'automation')
+
+    await controller.sendContent('s1', [{ type: 'text', text: 'just text' }])
+    expect(host.onSlashInvocation).toHaveBeenCalledTimes(1)
+  })
+
+  it('still sends when the slash invocation hook fails', async () => {
+    const { controller, session, handle, host } = setup()
+    const enqueue = vi.fn()
+    handle.enqueueUserMessage = enqueue
+    ;(host.onSlashInvocation as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('hook failed'))
+
+    const sent = await controller.send('s1', '/create-plugin demo')
+    expect(sent.uuid).toBeTruthy()
+    expect(enqueue).toHaveBeenCalledTimes(1)
+    expect(session.runtime.transcript.history).toHaveLength(1)
   })
 
   it('mid-turn send queues through the durable writer without publishing a seq/ring row', async () => {

@@ -414,7 +414,7 @@ Extensions → `Discover`: paste a public https git repository (e.g. `https://gi
 
 ![App plugins](screenshots/manual/ch8-app-plugins.png)
 
-Extensions → `Installed` (use `Add plugin` in the page header). `Create plugin` in the same header opens a new session prefilled with `/create-plugin`; describe what the plugin should do and the agent reads the bundled authoring docs, writes a manifest-v2 plugin under `.crw-plugins/` in the workspace, validates it, and — after an approval dialog listing the declared permissions — installs it as a dev-linked plugin. If the session's `plugin-dev-tools` MCP server is disabled, install it manually from a local directory. Two install paths:
+Extensions → `Installed` (use `Add plugin` in the page header). `Create plugin` in the same header opens a new session prefilled with `/create-plugin`; describe what the plugin should do and the agent reads the bundled authoring docs, writes a manifest-v2 plugin under `.crw-plugins/` in the workspace, validates it, and — after an approval dialog listing the declared permissions — installs it as a dev-linked plugin. The `plugin-dev-tools` MCP server is enabled for that session automatically when `/create-plugin` is sent; other sessions do not load it unless you turn it on in the tool-server settings. If it is disabled in the session, install the plugin manually from a local directory. Two install paths:
 
 - **Marketplace**: enter a GitHub repo URL (+ optional subdirectory) → `Add` → expand the marketplace row → `Install` per plugin;
 - **Local directory**: paste a path into `Local plugin directory path…` → `Install` (or `Browse` to pick a folder).

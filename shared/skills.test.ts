@@ -3,6 +3,7 @@ import {
   CANONICAL_SKILL_NAME,
   isProjectSkillScope,
   isSlashInvocation,
+  slashInvocationName,
   isUserSkillScope,
   isWritableSkillScope,
   matchSearchHit,
@@ -290,6 +291,21 @@ describe('isSlashInvocation', () => {
     '',
   ])('does not recognize %s', (text) => {
     expect(isSlashInvocation(text)).toBe(false)
+  })
+})
+
+describe('slashInvocationName', () => {
+  it('extracts the authored name and keeps its case', () => {
+    expect(slashInvocationName('/create-plugin make a demo')).toBe('create-plugin')
+    expect(slashInvocationName('/Create-Plugin')).toBe('Create-Plugin')
+    expect(slashInvocationName('/plugin:sub args')).toBe('plugin:sub')
+    expect(slashInvocationName('/compact\nmore')).toBe('compact')
+  })
+
+  it('returns null for non-invocations', () => {
+    expect(slashInvocationName('plain text')).toBeNull()
+    expect(slashInvocationName(' /create-plugin')).toBeNull()
+    expect(slashInvocationName('/')).toBeNull()
   })
 })
 

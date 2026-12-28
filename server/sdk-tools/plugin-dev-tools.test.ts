@@ -68,7 +68,7 @@ function handler(host: PluginDevToolsHost, name: string) {
 }
 
 describe('plugin-dev-tools definitions', () => {
-  it('exposes the four tools, marks only docs/validate/status read-only and is a default-enabled built-in', () => {
+  it('exposes the four tools, marks only docs/validate/status read-only and is an opt-in built-in', () => {
     const host = makeHost()
     const tools = buildPluginDevTools(host)
     expect(tools.map((t) => t.name)).toEqual([
@@ -85,7 +85,7 @@ describe('plugin-dev-tools definitions', () => {
 
     const server = createPluginDevTools(host)
     expect(server.name).toBe(PLUGIN_DEV_TOOLS_SERVER_NAME)
-    expect(server.defaultEnabled).toBe(true)
+    expect(server.defaultEnabled).toBe(false)
     expect(server.requiresCwd).toBe(false)
   })
 

@@ -377,7 +377,12 @@ export class SessionMcpManager {
    *  fails, the override is reverted and the error rethrown (never leave the
    *  UI showing a state the session isn't actually in). Dormant sessions just
    *  persist the override — it applies at the next spawn. */
-  async setFirstPartyTool(id: string, name: string, enabled: boolean | null): Promise<SessionInfo> {
+  async setFirstPartyTool(
+    id: string,
+    name: string,
+    enabled: boolean | null,
+    opts?: { stampNames?: boolean },
+  ): Promise<SessionInfo> {
     const s = this.deps.require(id)
     const handle = s.services.handle
     // Normalize the pre-rename server name so a stale caller cannot store a
@@ -401,7 +406,9 @@ export class SessionMcpManager {
 
     if (s.runtime.turn.running) {
       try {
-        await this.setMcpServers(id, s.runtime.misc.dynamicMcpServers ?? {})
+        await this.setMcpServers(id, s.runtime.misc.dynamicMcpServers ?? {}, {
+          stampNames: opts?.stampNames ?? true,
+        })
       } catch (err) {
         // Revert only while the failed request still owns the live handle;
         // a respawn may already have applied the new override successfully.

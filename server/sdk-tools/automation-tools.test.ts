@@ -61,7 +61,7 @@ describe('automation-tools', () => {
     }
     const server = createAutomationTools(host)
     expect(server.name).toBe(AUTOMATION_TOOLS_SERVER_NAME)
-    expect(server.defaultEnabled).toBe(true)
+    expect(server.defaultEnabled).toBe(false)
     expect(server.requiresCwd).toBe(false)
   })
 

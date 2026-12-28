@@ -356,7 +356,9 @@ export function createAutomationTools(host: AutomationToolsHost): HostBuiltinToo
   return {
     name: AUTOMATION_TOOLS_SERVER_NAME,
     description: 'Create and manage persistent automations (scheduled prompts) for this workspace',
-    defaultEnabled: true,
+    // Lazily enabled for a session when it sends /automation (or explicitly
+    // via the tool-server settings / global firstPartyTools config).
+    defaultEnabled: false,
     requiresCwd: false,
     tools: buildAutomationTools(host) as HostBuiltinToolServer['tools'],
   }

@@ -386,6 +386,90 @@ function toolNames(request: StreamRequest): string[] {
 }
 
 describe('native MCP end to end through SessionManager', () => {
+  it('lazily enables automation-tools and plugin-dev-tools only when their slash commands are sent', async () => {
+    const { cwd, stateDir } = await makeEnv()
+    const fx = await makeFixture(stateDir)
+    const fakeCtx = (sessionId: string, signal: AbortSignal, toolCallId: string) => ({
+      pluginId: 'claude-react-web',
+      sessionId,
+      cwd: '/repo',
+      toolCallId,
+      signal,
+      log: { info() {}, warn() {}, error() {}, debug() {} },
+      git: {} as never,
+      ai: { request: async () => ({ text: '' }) } as never,
+      storage: {} as never,
+      secrets: {} as never,
+      config: { get: async () => ({}) } as never,
+      workspace: {} as never,
+      session: {} as never,
+      network: { fetch } as never,
+      dialogs: { approve: async () => ({ outcome: 'unavailable' as const, reason: 'test' }) },
+    })
+    const registerLazyServer = (serverId: string): PluginToolServerLease => toolServerRegistry.register({
+      serverId,
+      pluginId: 'claude-react-web',
+      source: 'bundled',
+      title: serverId,
+      description: serverId,
+      defaultEnabled: false,
+      requiresCwd: false,
+      tools: [
+        defineTool({
+          name: 'ping',
+          description: 'Ping',
+          input: {},
+          annotations: { readOnlyHint: true },
+          handler: async () => ({ content: [{ type: 'text', text: 'pong' }] }),
+        }),
+      ],
+      createContext: ({ sessionId, signal, toolCallId }) => fakeCtx(sessionId, signal, toolCallId) as never,
+    })
+    const devLease = registerLazyServer('plugin-dev-tools')
+    const automationLease = registerLazyServer('automation-tools')
+    let idA: string | undefined
+    let idB: string | undefined
+    try {
+      fx.scripts.push(
+        textTurn('hello reply'),
+        textTurn('plugin reply'),
+        textTurn('still enabled'),
+        textTurn('automation reply'),
+      )
+      idA = await createSession(fx, cwd, { canUseTool: allowingCanUseTool([]) })
+      const a = collectFrames(fx.sm, idA)
+      await sendAndWait(fx, idA, a.frames, 'hello', 1)
+      expect(toolNames(fx.requests[0])).toContain(GIT_STATUS_FQN)
+      expect(toolNames(fx.requests[0])).not.toContain('mcp__plugin-dev-tools__ping')
+      expect(toolNames(fx.requests[0])).not.toContain('mcp__automation-tools__ping')
+
+      await sendAndWait(fx, idA, a.frames, '/create-plugin make a demo', 2)
+      expect(toolNames(fx.requests[1])).toContain('mcp__plugin-dev-tools__ping')
+      expect(toolNames(fx.requests[1])).not.toContain('mcp__automation-tools__ping')
+      expect(fx.sm.toolServerStatus(idA).find((s) => s.name === 'plugin-dev-tools')?.enabled).toBe(true)
+      expect(fx.sm.toolServerStatus(idA).find((s) => s.name === 'automation-tools')?.enabled).toBe(false)
+
+      await sendAndWait(fx, idA, a.frames, 'next turn', 3)
+      expect(toolNames(fx.requests[2])).toContain('mcp__plugin-dev-tools__ping')
+
+      idB = await createSession(fx, cwd, { canUseTool: allowingCanUseTool([]) })
+      const b = collectFrames(fx.sm, idB)
+      await sendAndWait(fx, idB, b.frames, '/automation daily report', 1)
+      // One shared global request counter: B's first turn is request index 3.
+      expect(toolNames(fx.requests[3])).toContain('mcp__automation-tools__ping')
+      expect(toolNames(fx.requests[3])).not.toContain('mcp__plugin-dev-tools__ping')
+      expect(fx.sm.toolServerStatus(idB).find((s) => s.name === 'automation-tools')?.enabled).toBe(true)
+      expect(fx.sm.toolServerStatus(idB).find((s) => s.name === 'plugin-dev-tools')?.enabled).toBe(false)
+      a.unsubscribe()
+      b.unsubscribe()
+    } finally {
+      if (idA) await fx.sm.delete(idA).catch(() => {})
+      if (idB) await fx.sm.delete(idB).catch(() => {})
+      devLease.dispose()
+      automationLease.dispose()
+    }
+  })
+
   it('exposes the first-party git-tools server and routes its call', async () => {
     const { cwd, stateDir } = await makeEnv()
     const fx = await makeFixture(stateDir)
