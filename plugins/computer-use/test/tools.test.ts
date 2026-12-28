@@ -14,6 +14,7 @@ import type {
 } from '../src/app-permissions.js'
 import {
   ComputerUseService,
+  RULE_RUN_TIMEOUT_MS,
   type HelperClient,
 } from '../src/computer-use-service.js'
 import {
@@ -1384,6 +1385,104 @@ describe('Computer Use tools', () => {
     await service.revokeSession('sess-1', appId!)
     await vi.waitFor(() => expect(service.listRules('sess-1').find((item) => item.id === rule.id)?.state).toBe('stopped'))
     expect(service.listRules('sess-1').find((item) => item.id === rule.id)?.reason).toBe('revoked')
+  })
+
+  it('reports a stalled preview rule run as RULE_TIMEOUT and keeps capturing on later ticks', async () => {
+    vi.useFakeTimers()
+    try {
+      const approve = vi.fn(async (_request: PluginApprovalRequest): Promise<PluginApprovalResult> => ({
+        outcome: 'approved',
+        remember: false,
+      }))
+      const { helper, call, service } = setup({ approve })
+      helper.responses.observe = () => ({
+        snapshotId: 's1',
+        windowId: 'w1',
+        title: 'Editor',
+        elements: [{ elementId: 'e1', role: 'Window' }],
+        nodeCount: 1,
+        truncated: false,
+      })
+      let stall = true
+      let shots = 0
+      const releaseStalled: Array<() => void> = []
+      helper.responses.screenshot = (params) => {
+        shots += 1
+        const result = {
+          captureId: `c-rule-${shots}`,
+          windowId: params.windowId,
+          mimeType: 'image/png',
+          data: 'aGVsbG8=',
+          pixelWidth: 100,
+          pixelHeight: 100,
+          windowWidth: 200,
+          windowHeight: 200,
+          scale: 0.5,
+          capturedAt: 1,
+          preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 100, height: 100 },
+        }
+        if (stall) {
+          return new Promise<typeof result>((resolve) => {
+            releaseStalled.push(() => resolve(result))
+          })
+        }
+        return result
+      }
+      await call('cua_observe', { window_id: 'w1' })
+      const rule = service.setRule('sess-1', {
+        selector: { where: [{ field: 'windowId', op: 'eq', value: 'w1' }] },
+        intervalMs: 1000,
+        ttlMs: 60_000,
+      })
+      const view = () => service.listRules('sess-1').find((item) => item.id === rule.id)
+
+      // The first run starts immediately and stalls inside the capture.
+      await vi.advanceTimersByTimeAsync(10)
+      expect(shots).toBe(1)
+      expect(view()?.lastCaptureAt).toBeUndefined()
+
+      // Ticks while the run is pending must not start another capture.
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(shots).toBe(1)
+      expect(view()?.lastError).toBeUndefined()
+
+      // A tick past the deadline reports the stall, disowns the pending run
+      // and starts a fresh one (which stalls again while the stall persists).
+      await vi.advanceTimersByTimeAsync(RULE_RUN_TIMEOUT_MS - 5_010)
+      expect(view()?.state).toBe('active')
+      expect(view()?.lastError).toBe('RULE_TIMEOUT')
+      expect(shots).toBe(2)
+
+      // The retry is disowned the same way and a further tick captures again
+      // once the stall clears; the next success clears the error.
+      stall = false
+      await vi.advanceTimersByTimeAsync(RULE_RUN_TIMEOUT_MS)
+      expect(view()?.lastCaptureAt).toBeTypeOf('number')
+      expect(view()?.lastError).toBeUndefined()
+      expect(shots).toBe(3)
+
+      // The first stalled run settling late must not rewrite the rule state
+      // it no longer owns (it returns without touching lastCaptureAt/lastError).
+      const settled = view()
+      releaseStalled[0]?.()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(view()).toEqual(settled)
+
+      // A rule stopped by the user keeps its stopped state when a normal
+      // in-flight run resumes afterwards: the late result is ignored.
+      stall = true
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(shots).toBe(4)
+      service.deleteRule('sess-1', rule.id)
+      const stopped = view()
+      expect(stopped?.state).toBe('stopped')
+      expect(stopped?.reason).toBe('user')
+      releaseStalled[2]?.()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(view()).toEqual(stopped)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('tracks window display, IME state, and additive helper status fields', async () => {

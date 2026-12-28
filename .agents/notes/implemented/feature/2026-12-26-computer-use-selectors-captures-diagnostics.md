@@ -40,7 +40,13 @@ which capability was degraded. The panel also polled the service every 3 s
   Each session holds at most 3 active rules / 12 records; rules stop on
   manual stop, TTL expiry, session revocation, helper restart, and app
   revocation observed by the permission service. Rule results flow through
-  the panel state stream; no model-facing tool was added.
+  the panel state stream; no model-facing tool was added. A tick that finds
+  the previous run still in flight past `RULE_RUN_TIMEOUT_MS` (25 s) records
+  `lastError: RULE_TIMEOUT`, disowns that run (bumps its ownership token) and
+  starts a fresh run. A run writes rule state only while it still owns the
+  rule (same token, rule still active in the session map), so a late settle
+  can neither clear a newer run nor rewrite a stopped/expired rule. The
+  stalled await keeps its own helper timeouts; it is not aborted.
 - **Capability diagnostics**: helper `hello` adds capability/environment
   details (see [helper contract](../architecture/2026-12-16-windows-cua-helper.md));
   the service computes `CapabilityDiagnostic[]` entries (`helper`, `desktop`,
@@ -85,6 +91,10 @@ case.
   coordinates cannot silently hit a new layout.
 - Preview rules depend on the existing session/always grant and stop when it
   is revoked; they never create a prompt or persist across plugin restarts.
+  A live desktop run showed a rule capturing for only ~40 s of a 60 s TTL
+  with no `lastError`; the stalled await was not reproduced headlessly, so the
+  stall check now surfaces that condition as `RULE_TIMEOUT` and retries on the
+  next tick instead of stalling silently.
 - Diagnostics are a plugin-state snapshot (no history beyond `lastError`);
   the clipboard capability reports `unavailable` until a separate consent
   surface exists.

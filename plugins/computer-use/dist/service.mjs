@@ -1894,6 +1894,7 @@ var PANEL_STATE_DEBOUNCE_MS = 150;
 var RULE_MIN_INTERVAL_MS = 250;
 var RULE_MAX_INTERVAL_MS = 6e4;
 var RULE_MAX_TTL_MS = 60 * 6e4;
+var RULE_RUN_TIMEOUT_MS = 25e3;
 var STREAM_IDLE_STOP_MS = 1e4;
 var STREAM_MAX_TTL_MS = 30 * 6e4;
 var STREAM_PULL_MIN_MS = 100;
@@ -2599,7 +2600,9 @@ var ComputerUseService = class {
       intervalMs: interval,
       createdAt: now,
       expiresAt: now + ttl,
-      state: "active"
+      state: "active",
+      runStartedAt: 0,
+      runToken: 0
     };
     rule.timer = setInterval(() => void this.runRule(sessionId, id), interval);
     rule.timer.unref?.();
@@ -2950,39 +2953,49 @@ var ComputerUseService = class {
   async runRule(sessionId, ruleId) {
     const state = this.sessions.get(sessionId);
     const rule = state?.rules.get(ruleId);
-    if (!state || !rule || rule.state !== "active" || rule.running) return;
+    if (!state || !rule || rule.state !== "active") return;
+    if (rule.running) {
+      if (this.now() - rule.runStartedAt < RULE_RUN_TIMEOUT_MS) return;
+      rule.lastError = "RULE_TIMEOUT";
+      rule.running = false;
+      this.schedulePanelState(sessionId);
+    }
     if (this.now() >= rule.expiresAt) {
       this.stopRule(rule, "expired");
       this.schedulePanelState(sessionId);
       return;
     }
     rule.running = true;
+    rule.runStartedAt = this.now();
+    const token = rule.runToken + 1;
+    rule.runToken = token;
+    const signal = new AbortController().signal;
+    const ownsRun = () => rule.runToken === token && rule.state === "active" && this.sessions.get(sessionId)?.rules.get(ruleId) === rule;
     try {
       if (!this.client) return;
-      const controller = new AbortController();
-      const listed = await this.listWindows(controller.signal);
-      const afterList = this.sessions.get(sessionId)?.rules.get(ruleId);
-      if (!afterList || afterList.state !== "active") return;
+      const listed = await this.listWindows(signal);
+      if (!ownsRun()) return;
       if (this.now() >= rule.expiresAt) {
-        this.stopRule(afterList, "expired");
+        this.stopRule(rule, "expired");
         return;
       }
       const matched = applySelector(listed.windows, rule.selector);
       const call = {
         sessionId,
-        signal: controller.signal,
+        signal,
         approve: async () => ({ outcome: "unavailable", reason: "Preview rules require an existing app authorization." })
       };
       for (const window of matched.slice(0, 5)) {
         if (window.minimized) continue;
-        const beforeCapture = this.sessions.get(sessionId)?.rules.get(ruleId);
-        if (!beforeCapture || beforeCapture.state !== "active" || this.now() >= beforeCapture.expiresAt) return;
+        if (!ownsRun() || this.now() >= rule.expiresAt) return;
         try {
           await this.screenshot(call, { windowId: window.windowId, background: true });
+          if (!ownsRun()) return;
           rule.lastCaptureAt = this.now();
           rule.lastError = void 0;
           break;
         } catch (error) {
+          if (!ownsRun()) return;
           if (isAccessLost(error)) {
             this.stopRule(rule, "stopped", "revoked");
             break;
@@ -2990,12 +3003,14 @@ var ComputerUseService = class {
           rule.lastError = error instanceof CuaHelperError ? error.code : "ERROR";
         }
       }
-      if (this.now() >= rule.expiresAt) this.stopRule(rule, "expired");
+      if (ownsRun() && this.now() >= rule.expiresAt) this.stopRule(rule, "expired");
     } catch (error) {
-      rule.lastError = error instanceof CuaHelperError ? error.code : "ERROR";
-      if (isAccessLost(error)) this.stopRule(rule, "stopped", "revoked");
+      if (ownsRun()) {
+        rule.lastError = error instanceof CuaHelperError ? error.code : "ERROR";
+        if (isAccessLost(error)) this.stopRule(rule, "stopped", "revoked");
+      }
     } finally {
-      rule.running = false;
+      if (rule.runToken === token) rule.running = false;
       this.schedulePanelState(sessionId);
     }
   }

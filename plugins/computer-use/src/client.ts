@@ -309,6 +309,10 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   let stateEpoch = 0
   let currentStream: ScreenStreamView | null = null
   let streamStarting = false
+  // A hidden side-panel slot keeps the panel mounted (display:none), so
+  // `document.hidden` stays false; the root's intersection is the only signal
+  // that the panel is not actually visible. Assume visible until told otherwise.
+  let panelIntersecting = true
   let mediaDisposer: (() => void) | null = null
   let streamImageUrl: string | null = null
   let streamPreviousUrl: string | null = null
@@ -500,9 +504,13 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     streamViewBox.hidden = true
   }
 
+  function isPanelHidden(): boolean {
+    return document.hidden || !panelIntersecting
+  }
+
   function handleStreamFrame(frame: PanelMediaFrameMessage): void {
     if (closed) return
-    if (streamSection.hidden || document.hidden) return
+    if (streamSection.hidden || isPanelHidden()) return
     // The first frame can arrive before the streamStart RPC response sets
     // currentStream; accept it while the start request is in flight.
     if (currentStream?.active !== true && !streamStarting) return
@@ -530,7 +538,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   }
 
   function attachPanelMedia(): void {
-    if (closed || mediaDisposer || typeof watchMedia !== 'function' || document.hidden) return
+    if (closed || mediaDisposer || typeof watchMedia !== 'function' || isPanelHidden()) return
     mediaDisposer = watchMedia(ctx.pluginId, ctx.panelId, handleStreamFrame)
   }
 
@@ -643,7 +651,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       streamConfirm.hidden = true
       currentStream = view && typeof view === 'object' ? view : null
       streamStarting = false
-      if (document.hidden) {
+      if (isPanelHidden()) {
         await stopScreenStream()
         return
       }
@@ -693,11 +701,12 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     }
   }
 
-  function onVisibilityChange(): void {
+  function syncPanelVisibility(): void {
     if (closed) return
-    if (document.hidden) {
-      // Drop the media subscription while hidden so a hidden tab never counts
-      // as a viewer keeping a stream alive, then stop any stream it owns.
+    if (isPanelHidden()) {
+      // Drop the media subscription while hidden so a hidden panel (tab or
+      // side-panel slot) never counts as a viewer keeping a stream alive, then
+      // stop any stream it owns.
       detachPanelMedia()
       if (currentStream?.active === true || streamStarting) {
         void stopScreenStream()
@@ -707,6 +716,12 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
       return
     }
     attachPanelMedia()
+  }
+
+  function setPanelIntersecting(intersecting: boolean): void {
+    if (closed || panelIntersecting === intersecting) return
+    panelIntersecting = intersecting
+    syncPanelVisibility()
   }
 
   function renderDeviceInfo(status: PanelStatus | PanelStreamStatus): void {
@@ -901,8 +916,19 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     }
   })
   const stopVisibility = host.effect(() => {
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+    document.addEventListener('visibilitychange', syncPanelVisibility)
+    return () => document.removeEventListener('visibilitychange', syncPanelVisibility)
+  })
+  // A hidden keep-alive side-panel slot (or a collapsed host surface) never
+  // fires `visibilitychange`; the root stops intersecting instead, which must
+  // end the live stream the same way.
+  const stopIntersection = host.effect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => setPanelIntersecting(entries[entries.length - 1].isIntersecting),
+      { threshold: 0 },
+    )
+    observer.observe(root)
+    return () => observer.disconnect()
   })
 
   async function revokeSession(app: SessionAppView): Promise<void> {
@@ -941,6 +967,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     stopPanelState()
     stopMedia()
     stopVisibility()
+    stopIntersection()
     stopPolling()
     root.remove()
   }

@@ -252,6 +252,13 @@ interface WatchRuleInternal {
   timer?: ReturnType<typeof setInterval>
   expiryTimer?: ReturnType<typeof setTimeout>
   running?: boolean
+  /** Start time of the in-flight run; a tick that finds `running` past
+   *  `RULE_RUN_TIMEOUT_MS` treats the run as stalled and disowns it. */
+  runStartedAt: number
+  /** Monotonic id of the current run; the next run bumps it, disowning the
+   *  previous run so its late result can neither write rule state nor clear a
+   *  newer run. */
+  runToken: number
 }
 
 /** Observation-derived state that display changes invalidate while keeping the target. */
@@ -319,6 +326,14 @@ const PANEL_STATE_DEBOUNCE_MS = 150
 const RULE_MIN_INTERVAL_MS = 250
 const RULE_MAX_INTERVAL_MS = 60_000
 const RULE_MAX_TTL_MS = 60 * 60_000
+/** A tick that finds the previous run still in flight after this long treats
+ *  it as stalled: the stall is reported as `RULE_TIMEOUT` and a fresh run
+ *  starts instead of the rule going silent for the rest of its TTL. A
+ *  panel-created rule matches one window (`limit: 1`), so a normal run is one
+ *  listWindows + one screenshot, each bounded by its helper timeout (10 s,
+ *  plus the 1 s cancel grace); a broader selector can legitimately take
+ *  longer and is simply retried on the next tick. */
+export const RULE_RUN_TIMEOUT_MS = 25_000
 export const STREAM_IDLE_STOP_MS = 10_000
 export const STREAM_MAX_TTL_MS = 30 * 60_000
 export const STREAM_PULL_MIN_MS = 100
@@ -1090,6 +1105,8 @@ export class ComputerUseService {
       createdAt: now,
       expiresAt: now + ttl,
       state: 'active',
+      runStartedAt: 0,
+      runToken: 0,
     }
     rule.timer = setInterval(() => void this.runRule(sessionId, id), interval)
     ;(rule.timer as unknown as { unref?: () => void }).unref?.()
@@ -1502,39 +1519,57 @@ export class ComputerUseService {
   private async runRule(sessionId: string, ruleId: string): Promise<void> {
     const state = this.sessions.get(sessionId)
     const rule = state?.rules.get(ruleId)
-    if (!state || !rule || rule.state !== 'active' || rule.running) return
+    if (!state || !rule || rule.state !== 'active') return
+    if (rule.running) {
+      if (this.now() - rule.runStartedAt < RULE_RUN_TIMEOUT_MS) return
+      // The previous run outlived the deadline. Surface the stall now (the
+      // retry below then clears it on success); the new run token disowns the
+      // stalled run, so its late result is ignored.
+      rule.lastError = 'RULE_TIMEOUT'
+      rule.running = false
+      this.schedulePanelState(sessionId)
+    }
     if (this.now() >= rule.expiresAt) {
       this.stopRule(rule, 'expired')
       this.schedulePanelState(sessionId)
       return
     }
     rule.running = true
+    rule.runStartedAt = this.now()
+    const token = rule.runToken + 1
+    rule.runToken = token
+    const signal = new AbortController().signal
+    // A run owns the rule only while it is the current token, the rule is
+    // still active in this session's map, and it has not been disowned.
+    const ownsRun = (): boolean =>
+      rule.runToken === token
+      && rule.state === 'active'
+      && this.sessions.get(sessionId)?.rules.get(ruleId) === rule
     try {
       if (!this.client) return
-      const controller = new AbortController()
-      const listed = await this.listWindows(controller.signal)
-      const afterList = this.sessions.get(sessionId)?.rules.get(ruleId)
-      if (!afterList || afterList.state !== 'active') return
+      const listed = await this.listWindows(signal)
+      if (!ownsRun()) return
       if (this.now() >= rule.expiresAt) {
-        this.stopRule(afterList, 'expired')
+        this.stopRule(rule, 'expired')
         return
       }
       const matched = applySelector(listed.windows as unknown as Array<Record<string, unknown>>, rule.selector) as unknown as RawWindow[]
       const call: CuaCall = {
         sessionId,
-        signal: controller.signal,
+        signal,
         approve: async () => ({ outcome: 'unavailable', reason: 'Preview rules require an existing app authorization.' }),
       }
       for (const window of matched.slice(0, 5)) {
         if (window.minimized) continue
-        const beforeCapture = this.sessions.get(sessionId)?.rules.get(ruleId)
-        if (!beforeCapture || beforeCapture.state !== 'active' || this.now() >= beforeCapture.expiresAt) return
+        if (!ownsRun() || this.now() >= rule.expiresAt) return
         try {
           await this.screenshot(call, { windowId: window.windowId, background: true })
+          if (!ownsRun()) return
           rule.lastCaptureAt = this.now()
           rule.lastError = undefined
           break
         } catch (error) {
+          if (!ownsRun()) return
           if (isAccessLost(error)) {
             this.stopRule(rule, 'stopped', 'revoked')
             break
@@ -1542,12 +1577,14 @@ export class ComputerUseService {
           rule.lastError = error instanceof CuaHelperError ? error.code : 'ERROR'
         }
       }
-      if (this.now() >= rule.expiresAt) this.stopRule(rule, 'expired')
+      if (ownsRun() && this.now() >= rule.expiresAt) this.stopRule(rule, 'expired')
     } catch (error) {
-      rule.lastError = error instanceof CuaHelperError ? error.code : 'ERROR'
-      if (isAccessLost(error)) this.stopRule(rule, 'stopped', 'revoked')
+      if (ownsRun()) {
+        rule.lastError = error instanceof CuaHelperError ? error.code : 'ERROR'
+        if (isAccessLost(error)) this.stopRule(rule, 'stopped', 'revoked')
+      }
     } finally {
-      rule.running = false
+      if (rule.runToken === token) rule.running = false
       this.schedulePanelState(sessionId)
     }
   }

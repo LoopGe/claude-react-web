@@ -247,6 +247,7 @@ function mountPanel(host, container, ctx) {
   let stateEpoch = 0;
   let currentStream = null;
   let streamStarting = false;
+  let panelIntersecting = true;
   let mediaDisposer = null;
   let streamImageUrl = null;
   let streamPreviousUrl = null;
@@ -414,9 +415,12 @@ function mountPanel(host, container, ctx) {
     streamCaption.textContent = "";
     streamViewBox.hidden = true;
   }
+  function isPanelHidden() {
+    return document.hidden || !panelIntersecting;
+  }
   function handleStreamFrame(frame) {
     if (closed) return;
-    if (streamSection.hidden || document.hidden) return;
+    if (streamSection.hidden || isPanelHidden()) return;
     if (currentStream?.active !== true && !streamStarting) return;
     const fpsValue = currentStream?.fps || Number(streamFps.value) || 4;
     streamCaption.textContent = t(
@@ -441,7 +445,7 @@ function mountPanel(host, container, ctx) {
     streamViewBox.hidden = false;
   }
   function attachPanelMedia() {
-    if (closed || mediaDisposer || typeof watchMedia !== "function" || document.hidden) return;
+    if (closed || mediaDisposer || typeof watchMedia !== "function" || isPanelHidden()) return;
     mediaDisposer = watchMedia(ctx.pluginId, ctx.panelId, handleStreamFrame);
   }
   function detachPanelMedia() {
@@ -544,7 +548,7 @@ function mountPanel(host, container, ctx) {
       streamConfirm.hidden = true;
       currentStream = view && typeof view === "object" ? view : null;
       streamStarting = false;
-      if (document.hidden) {
+      if (isPanelHidden()) {
         await stopScreenStream();
         return;
       }
@@ -589,9 +593,9 @@ function mountPanel(host, container, ctx) {
       );
     }
   }
-  function onVisibilityChange() {
+  function syncPanelVisibility() {
     if (closed) return;
-    if (document.hidden) {
+    if (isPanelHidden()) {
       detachPanelMedia();
       if (currentStream?.active === true || streamStarting) {
         void stopScreenStream();
@@ -601,6 +605,11 @@ function mountPanel(host, container, ctx) {
       return;
     }
     attachPanelMedia();
+  }
+  function setPanelIntersecting(intersecting) {
+    if (closed || panelIntersecting === intersecting) return;
+    panelIntersecting = intersecting;
+    syncPanelVisibility();
   }
   function renderDeviceInfo(status) {
     const displayPieces = [];
@@ -773,8 +782,16 @@ function mountPanel(host, container, ctx) {
     }
   });
   const stopVisibility = host.effect(() => {
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("visibilitychange", syncPanelVisibility);
+    return () => document.removeEventListener("visibilitychange", syncPanelVisibility);
+  });
+  const stopIntersection = host.effect(() => {
+    const observer = new IntersectionObserver(
+      (entries) => setPanelIntersecting(entries[entries.length - 1].isIntersecting),
+      { threshold: 0 }
+    );
+    observer.observe(root);
+    return () => observer.disconnect();
   });
   async function revokeSession(app) {
     if (closed) return;
@@ -808,6 +825,7 @@ function mountPanel(host, container, ctx) {
     stopPanelState();
     stopMedia();
     stopVisibility();
+    stopIntersection();
     stopPolling();
     root.remove();
   };
