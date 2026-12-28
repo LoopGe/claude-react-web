@@ -2,14 +2,16 @@
 // Chat panels side-by-side. Session Settings now renders as a per-panel
 // overlay (inside ChatPanel) rather than a right drawer — see below.
 
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ModelCapabilityDeclaration } from '../shared/model-capability'
 import { flushSync } from 'react-dom'
 import { SessionList } from './components/SessionList'
+import { MainGridDropZone, StripGroupMenu } from './app/AppSupport'
+import { DOCKED_OVERLAY_PAGES, dndNoop, sessionMetaEqual, withoutId } from './app/app-helpers'
+import { CommandPalette, ResumeSessionDialog, ShortcutHelp, GlobalSettingsModal, PluginCenterPage, UpdateDialog, SetupPage, SnippetsManagerDialog, PromptDialog, UploadsManagerDialog, AutomationsPage, StructuredPanel } from './app/lazy-components'
 import { SessionNavStrip, SessionNavTabGhost, SessionNavChipGhost } from './components/SessionNavStrip'
 import { SessionContextMenu } from './components/session-list/SessionContextMenu'
-import { buildGroupContextMenuItems, type GroupDeleteHandler, type GroupMenuDialogs } from './components/session-list/groupMenuItems'
-import { ContextMenu } from './components/ContextMenu'
+import type { GroupDeleteHandler } from './components/session-list/groupMenuItems'
 import type { SessionDeleteHandler, SessionDeleteOptions } from './components/session-delete-menu'
 import { closeAllContextMenus } from './hooks/floating-surface-registry'
 import { DialogHosts } from './components/DialogHosts'
@@ -33,11 +35,11 @@ import {
   setAppMotionOff,
   useOsPrefersReducedMotion,
 } from './utils/reduced-motion'
-import { DndContext, pointerWithin, rectIntersection, useDroppable, type Collision, type CollisionDetection, type DragEndEvent, type DragMoveEvent, type DragOverEvent, type DragStartEvent, type UniqueIdentifier } from '@dnd-kit/core'
+import { DndContext, pointerWithin, rectIntersection, type Collision, type CollisionDetection, type DragEndEvent, type DragMoveEvent, type DragOverEvent, type DragStartEvent, type UniqueIdentifier } from '@dnd-kit/core'
 import { TeamAttentionProvider } from './team/team-attention'
 import { useAppDndSensors } from './dnd/sensors'
 import type { ActiveDragInfo, DragPayload, PanelGhostSnapshot } from './dnd/payload'
-import { collisionDataOf, collisionPayloadOf, dndData, dndExtraOf, dndPayloadOf } from './dnd/payload'
+import { collisionDataOf, collisionPayloadOf, dndExtraOf, dndPayloadOf } from './dnd/payload'
 import { DragGhost } from './dnd/DragGhost'
 import { DragOverlayPortal } from './dnd/DragOverlayPortal'
 import { ActiveDragContext } from './dnd/active-drag'
@@ -111,16 +113,8 @@ import { forwardGuestShortcuts } from './app/guest-shortcut-forwarding'
 import { desktopBrowserSurface } from './host-capabilities'
 import { SidePanelDockContext, SidePanelToggleContext, type SidePanelToggleValue } from './side-panel/dock-context'
 import { useSidePanelLayout } from './side-panel/useSidePanelLayout'
-import { pageResource, parsePageResource, type SidePanelPage } from '../shared/resource-address'
+import { pageResource, parsePageResource } from '../shared/resource-address'
 
-/** Panel overlays that become side-panel pages on wide viewports. Worktree
- *  stays an overlay (its docked entry is the Git page's Worktree segment). */
-const DOCKED_OVERLAY_PAGES: Partial<Record<PanelOverlayKind, SidePanelPage>> = {
-  settings: 'settings',
-  tasks: 'tasks',
-  search: 'search',
-  terminal: 'terminal',
-}
 import { navStripMounted } from './utils/nav-strip-mount'
 import { navSurfaceEls } from './utils/nav-surfaces'
 
@@ -136,18 +130,6 @@ const SWAP_EXIT_MS = 160
 //
 // SetupPage is also lazy: only first-time / unconfigured users hit it,
 // and it pulls in ~1150 lines of UI that returning users never see.
-const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })))
-const ResumeSessionDialog = lazy(() => import('./components/session-list/ResumeSessionDialog').then((m) => ({ default: m.ResumeSessionDialog })))
-const ShortcutHelp = lazy(() => import('./components/ShortcutHelp').then((m) => ({ default: m.ShortcutHelp })))
-const GlobalSettingsModal = lazy(() => import('./components/GlobalSettingsModal').then((m) => ({ default: m.GlobalSettingsModal })))
-const PluginCenterPage = lazy(() => import('./components/PluginCenter/PluginCenterPage').then((m) => ({ default: m.PluginCenterPage })))
-const UpdateDialog = lazy(() => import('./components/UpdateDialog').then((m) => ({ default: m.UpdateDialog })))
-const SetupPage = lazy(() => import('./components/SetupPage').then((m) => ({ default: m.SetupPage })))
-const SnippetsManagerDialog = lazy(() => import('./components/SnippetsManagerDialog').then((m) => ({ default: m.SnippetsManagerDialog })))
-const PromptDialog = lazy(() => import('./components/PromptDialog').then((m) => ({ default: m.PromptDialog })))
-const UploadsManagerDialog = lazy(() => import('./components/UploadsManagerDialog').then((m) => ({ default: m.UploadsManagerDialog })))
-const AutomationsPage = lazy(() => import('./components/AutomationsPage').then((m) => ({ default: m.AutomationsPage })))
-const StructuredPanel = lazy(() => import('./components/StructuredPanel').then((m) => ({ default: m.StructuredPanel })))
 
 import {
   SIDEBAR_COLLAPSED_KEY,
@@ -204,112 +186,6 @@ import { createDisplayPrefSaver } from './utils/display-pref-save'
  * The server constructs a fresh array only when the underlying value changes,
  * so a shared reference means the value is unchanged; when it does change the
  * new reference correctly triggers an update. */
-function sessionMetaEqual(a: SessionInfo, b: SessionInfo): boolean {
-  if (a === b) return true
-  const aKeys = Object.keys(a)
-  const bKeys = Object.keys(b)
-  if (aKeys.length !== bKeys.length) return false
-  for (const k of aKeys) {
-    if (a[k as keyof SessionInfo] !== b[k as keyof SessionInfo]) return false
-  }
-  return true
-}
-
-/** Shared no-op for the drag ghost's inert SessionCard — the handlers are
- *  required props, but the ghost never receives pointer events. Module-level
- *  so the card's React.memo keeps holding across ghost re-renders. */
-function dndNoop(): void {}
-
-/** Idempotent Set-remove updater for the reset-flows' state mirrors
- *  (clearingIds / handoffingIds in App). Returns the SAME Set when the id is
- *  absent so the setState call bails out without a re-render. */
-function withoutId(prev: Set<string>, id: string): Set<string> {
-  if (!prev.has(id)) return prev
-  const next = new Set(prev)
-  next.delete(id)
-  return next
-}
-
-/** The main panel grid as a dnd-kit drop zone (dropping a sidebar card on
- *  empty grid space opens the session). Must render INSIDE the App-level
- *  <DndContext> — useDroppable called outside a DndContext is a no-op
- *  dispatch and never registers the droppable. Merges App's bodyRef (panel
- *  column resize / scroll snapshotting read the element directly). */
-function MainGridDropZone({ bodyRef, className, style, panelCount, dropHintArmed, children }: {
-  bodyRef: React.MutableRefObject<HTMLDivElement | null>
-  className: string
-  style?: React.CSSProperties
-  panelCount: number
-  /** True while a sidebar-card drag is airborne over an EMPTY grid — the
-   *  zone then lights its drop ring + outcome pill on collision win. Gated to
-   *  the empty grid: with panels open, main-body only wins collisions in the
-   *  few-px gaps between them, where a full-area ring would strobe on every
-   *  crossing (and a gap drop merely opens/focuses — the lightest outcome). */
-  dropHintArmed: boolean
-  children: React.ReactNode
-}) {
-  const t = useT('nav')
-  const { setNodeRef, isOver } = useDroppable({ id: 'main-grid', data: dndData({ kind: 'main-grid' }) })
-  // Stable merged ref — an inline arrow would detach/re-register the
-  // droppable on every App render (and App re-renders on every WS frame).
-  const mergedRef = useCallback((el: HTMLDivElement | null) => {
-    bodyRef.current = el
-    setNodeRef(el)
-  }, [setNodeRef, bodyRef])
-  const showHint = isOver && dropHintArmed
-  return (
-    <div
-      ref={mergedRef}
-      className={showHint ? `${className} drop-target` : className}
-      data-panel-count={panelCount}
-      style={style}
-    >
-      {showHint && <div className="dnd-drop-pill" aria-hidden>{t('shell.dropOpen')}</div>}
-      {children}
-    </div>
-  )
-}
-
-/** Group context menu behind the header nav strip's group chips.
- *  Its own component (not inline JSX in App) so the ref-reading App handlers
- *  (move/delete group) arrive as opaque JSX props — passing them straight
- *  into a render-time buildGroupContextMenuItems call trips react-hooks/refs
- *  ("may read its value during render"); JSX props don't (same reason
- *  SessionList's identical menu is clean). */
-function StripGroupMenu({ anchor, group, groups, maxGroupSize, onMove, onNewSession, onRename, onDelete, dialogs, onClose }: {
-  anchor: { x: number; y: number }
-  group: SessionGroup
-  groups: SessionGroup[]
-  maxGroupSize: number
-  onMove: (groupId: string, direction: 'up' | 'down') => void
-  onNewSession: (groupId: string) => void
-  onRename: (groupId: string, name: string) => void
-  onDelete: GroupDeleteHandler
-  dialogs: GroupMenuDialogs
-  onClose: () => void
-}) {
-  const t = useT('nav')
-  const idx = groups.findIndex((grp) => grp.id === group.id)
-  return (
-    <ContextMenu
-      x={anchor.x}
-      y={anchor.y}
-      onClose={onClose}
-      items={buildGroupContextMenuItems({
-        group,
-        canMoveUp: idx > 0,
-        canMoveDown: idx >= 0 && idx < groups.length - 1,
-        maxGroupSize,
-        onMove,
-        onNewSession,
-        onRename,
-        onDelete,
-        dialogs,
-        t,
-      })}
-    />
-  )
-}
 
 export function App() {
   const [isConfigured, setIsConfigured] = useState<boolean | null>(null)

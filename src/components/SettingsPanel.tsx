@@ -1442,22 +1442,7 @@ function LoadedSkillsRows({ rows, cwd }: { rows: SkillFrontmatter[]; cwd?: strin
 // sessions side-by-side with different skill policies without having to
 // remember to clear them.
 
-type SessionSkillKind = 'inherit' | 'default' | 'all' | 'allowlist' | 'disabled'
-
-const SESSION_SKILL_OPTION_KINDS: SessionSkillKind[] = ['inherit', 'default', 'all', 'allowlist', 'disabled']
-
-function overrideToKind(override: SessionSkillOverride | undefined): SessionSkillKind {
-  if (!override || override.kind === 'inherit') return 'inherit'
-  if (override.kind === 'disabled') return 'disabled'
-  return override.mode
-}
-
-function kindToOverride(kind: SessionSkillKind, allowlist: string[]): SessionSkillOverride {
-  if (kind === 'inherit') return { kind: 'inherit' }
-  if (kind === 'disabled') return { kind: 'disabled' }
-  if (kind === 'allowlist') return { kind: 'mode', mode: 'allowlist', allowlist }
-  return { kind: 'mode', mode: kind }
-}
+import { SESSION_SKILL_OPTION_KINDS, overrideToKind, kindToOverride, type SessionSkillKind } from './settings/session-skill-helpers'
 
 function SessionSkillPolicyCard({
   session,

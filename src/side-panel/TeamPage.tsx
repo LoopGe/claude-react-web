@@ -17,23 +17,20 @@ import {
   type TeamMemberConfigPatch,
   type TeamMemberPermissionMode,
   type TeamMessage,
-  type TeamReportOutcome,
   type TeamSettingsPatch,
   type TeamShutdownRequest,
   type TeamSnapshot,
   type TeamTask,
   type TeamTaskCreateInput,
-  type TeamTaskStaleReason,
   type TeamTaskStatus,
   type TeamTaskUpdateInput,
-  type TeamTaskVerificationDecision,
 } from '../../shared/team'
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
 import { useLocale, useT, type TFunction } from '../i18n/useT'
 import { formatFullTimestamp, formatRelativeFromMsLocalized } from '../utils/format'
 import { useToast } from '../hooks/useToast'
-import { shortenModel, statusLabel, teamMemberDotModifier, type SessionDotStatus } from '../utils/session-status'
+import { shortenModel, statusLabel, teamMemberDotModifier } from '../utils/session-status'
 import { permissionModeLabel } from '../components/permission-mode-display'
 import {
   reasoningEffortName,
@@ -62,6 +59,22 @@ import {
 } from '../team/team-attention'
 import { Checkbox } from '../components/ui/FormControls'
 
+import {
+  taskStatusLabel,
+  reportOutcomeLabel,
+  verificationDecisionLabel,
+  staleReasonLabel,
+  activeShutdownByMember,
+  TeamMessageKindLabel,
+  teamTaskDotModifier,
+  formatTeamMessageTime,
+  parseScopes,
+  parseCriteria,
+  sameScopes,
+  sameDepSet,
+  toggleDep,
+} from './team-page-helpers'
+
 const MESSAGES_SHOWN = 50
 
 export interface TeamPageProps {
@@ -71,40 +84,7 @@ export interface TeamPageProps {
   onSelectSession?: (id: string) => void
 }
 
-function taskStatusLabel(t: TFunction<'chat'>, status: TeamTaskStatus): string {
-  switch (status) {
-    case 'pending':
-      return t('team.taskStatus.pending')
-    case 'in_progress':
-      return t('team.taskStatus.inProgress')
-    case 'pending_review':
-      return t('team.taskStatus.pendingReview')
-    case 'completed':
-      return t('team.taskStatus.completed')
-    case 'cancelled':
-      return t('team.taskStatus.cancelled')
-  }
-}
 
-function reportOutcomeLabel(t: TFunction<'chat'>, outcome: TeamReportOutcome): string {
-  switch (outcome) {
-    case 'done':
-      return t('team.reportOutcome.done')
-    case 'blocked':
-      return t('team.reportOutcome.blocked')
-    case 'question':
-      return t('team.reportOutcome.question')
-  }
-}
-
-function verificationDecisionLabel(t: TFunction<'chat'>, decision: TeamTaskVerificationDecision): string {
-  return decision === 'accepted'
-    ? t('team.verificationAccepted')
-    : t('team.verificationChangesRequested')
-}
-
-/** The single inline member panel open at a time (one per page, under that
- *  member's row). */
 type MemberPanelKind = 'rename' | 'config' | 'permission' | 'shutdown' | 'remove'
 
 interface MemberPanel {
@@ -138,67 +118,10 @@ function canonicalMemberMode(mode: SessionInfo['permissionMode']): TeamMemberPer
   return isTeamMemberPermissionMode(canonical) ? canonical : 'default'
 }
 
-function staleReasonLabel(t: TFunction<'chat'>, reason: TeamTaskStaleReason): string {
-  switch (reason) {
-    case 'unclaimed':
-      return t('team.stale.unclaimed')
-    case 'not_started':
-      return t('team.stale.notStarted')
-    case 'no_progress':
-      return t('team.stale.noProgress')
-    case 'awaiting_review':
-      return t('team.stale.awaitingReview')
-  }
-}
-
-/** Latest active (pending/approved) shutdown request per member id: rejected
- *  requests are ignored for badges, and a newer request replaces an older one. */
-function activeShutdownByMember(snapshot: TeamSnapshot | null): Map<string, TeamShutdownRequest> {
-  const map = new Map<string, TeamShutdownRequest>()
-  for (const request of snapshot?.shutdownRequests ?? []) {
-    if (request.state === 'rejected') continue
-    const prev = map.get(request.memberId)
-    if (!prev || request.requestedAt >= prev.requestedAt) map.set(request.memberId, request)
-  }
-  return map
-}
-
-function TeamMessageKindLabel(t: TFunction<'chat'>, kind: TeamSnapshot['messages'][number]['kind']): string {
-  switch (kind) {
-    case 'message':
-      return t('team.messageKind.message')
-    case 'notice':
-      return t('team.messageKind.notice')
-  }
-}
 
 type MessageFilter = 'all' | TeamMessage['kind'] | 'unread'
 
-/** Task status → the shared `.session-status-dot` modifier: pending is the
- *  hollow dormant ring, in_progress the accent working spinner, pending_review
- *  the amber waiting dot (awaiting the lead's verdict), completed the ok live
- *  dot, cancelled the muted ended dot. */
-function teamTaskDotModifier(status: TeamTaskStatus): SessionDotStatus {
-  switch (status) {
-    case 'pending':
-      return 'dormant'
-    case 'in_progress':
-      return 'working'
-    case 'pending_review':
-      return 'waiting'
-    case 'completed':
-      return 'live'
-    case 'cancelled':
-      return 'ended'
-  }
-}
 
-function formatTeamMessageTime(createdAt: number): string {
-  const date = new Date(createdAt)
-  const hours = String(date.getHours()).padStart(2, '0')
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  return `${hours}:${minutes}`
-}
 
 /** Render `inline code` spans (backticks) as <code>; everything else stays
  *  plain text. Zero-dependency and injection-free (React escapes text). */
@@ -268,28 +191,7 @@ function TeamMessageBody({
   )
 }
 
-function parseScopes(raw: string): string[] {
-  return raw.split(/[,\n]/).map((scope) => scope.trim()).filter((scope) => scope !== '')
-}
 
-/** Acceptance criteria are one per line (commas are meaningful prose). */
-function parseCriteria(raw: string): string[] {
-  return raw.split(/\r?\n/).map((item) => item.trim()).filter((item) => item !== '')
-}
-
-function sameScopes(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index])
-}
-
-function sameDepSet(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false
-  const set = new Set(a)
-  return b.every((id) => set.has(id))
-}
-
-function toggleDep(list: readonly string[], id: string): string[] {
-  return list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
-}
 
 function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
   const permissionError = teamPermissionErrorText(t, err)

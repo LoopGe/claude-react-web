@@ -120,7 +120,7 @@ import { computeWaiting, computeTurnActive, autoTitleDescription, autoTitleImage
 import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction } from '../utils/task-actions'
 import { composeOutgoing } from '../utils/outgoing-text'
 import { planSubmission } from '../utils/submission'
-import { parseQuoteReferences, parseReferences, type PastedTextMap } from '../utils/pastedText'
+import type { PastedTextMap } from '../utils/pastedText'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { permanentDeleteMenuItem, type SessionDeleteHandler } from './session-delete-menu'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -142,122 +142,18 @@ import { useSessionCatalog } from '../hooks/useSessionCatalog'
 import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
 import { AnimatePresence } from 'motion/react'
 import { BottomCardMotion } from './BottomCardMotion'
-import type { PastedImage, PermissionRequest, RewindFilesResult, SessionInfo, SlashCommand, SdkMessage } from '../types'
+import type { RewindFilesResult, SessionInfo, SlashCommand, SdkMessage } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
-import type { ScheduledSendBody } from '../../shared/scheduled-send'
 import { buildOutgoingBody } from '../utils/message-body'
 import { intakeComposerFiles } from '../utils/image-intake'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import { LOCAL_COMMANDS, matchLocalCommand } from '../local-commands'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
-import { DRAFT_KEY_PREFIX, DRAFT_BODIES_KEY_PREFIX, DRAFT_WRITE_DEBOUNCE_MS } from '../constants/storageKeys'
+import { DRAFT_WRITE_DEBOUNCE_MS } from '../constants/storageKeys'
 import { clearComposerDraftSeed, peekComposerDraftSeed } from '../utils/composer-drafts'
 
-// Module-level predicates for the three minimize/reopen sets (questions,
-// plan-permissions, non-plan permissions). Stable identity so useMinimizedSet
-// can take them as deps without re-binding callbacks/memos on every render.
-const isQuestion = (p: PermissionRequest): boolean => p.kind === 'question'
-const isPlanPermission = (p: PermissionRequest): boolean =>
-  p.kind === 'plan-review'
-const isNonPlanPermission = (p: PermissionRequest): boolean =>
-  p.kind === 'permission'
-
-/**
- * In-memory mirror of every draft, kept in step synchronously.
- *
- * sessionStorage writes are debounced, but a keyed `<Chat>` remount renders
- * the NEW component (running `readDraft`) before the old one's cleanup flushes
- * — so switching away from a panel and straight back would otherwise restore a
- * draft that is missing the last few keystrokes. This map is what makes the
- * read see the live text.
- */
-const pendingDrafts = new Map<string, string>()
-
-/**
- * Read a session's draft: the composer text — which keeps its
- * `[Pasted text #N]` / `[Quote #N]` references, so the collapse and the quote
- * chips survive a reload or a panel switch — plus the bodies those references
- * resolve against.
- *
- * A reference whose body did not survive (over quota, storage cleared) is
- * dropped from the text rather than restored. Restoring it would leave a
- * reference that expands to nothing, and the literal placeholder is what would
- * reach the model.
- */
-function readDraft(sessionId: string): { text: string; texts: PastedTextMap } {
-  let text = pendingDrafts.get(sessionId)
-  if (text === undefined) {
-    try {
-      text = window.sessionStorage.getItem(DRAFT_KEY_PREFIX + sessionId) ?? ''
-    } catch {
-      text = ''
-    }
-  }
-
-  let texts: PastedTextMap = {}
-  try {
-    const raw = window.sessionStorage.getItem(DRAFT_BODIES_KEY_PREFIX + sessionId)
-    if (raw) texts = JSON.parse(raw) as PastedTextMap
-  } catch {
-    texts = {}
-  }
-
-  const refs = parseReferences(text)
-  for (let i = refs.length - 1; i >= 0; i--) {
-    const ref = refs[i]!
-    const entry = texts[ref.id]
-    if (entry && (entry.kind ?? 'paste') === 'paste') continue
-    text = text.slice(0, ref.index) + text.slice(ref.index + ref.match.length)
-  }
-  const quoteRefs = parseQuoteReferences(text)
-  for (let i = quoteRefs.length - 1; i >= 0; i--) {
-    const ref = quoteRefs[i]!
-    if (texts[ref.id]?.kind === 'quote') continue
-    text = text.slice(0, ref.index) + text.slice(ref.index + ref.match.length)
-  }
-
-  return { text, texts }
-}
-
-/** Persist (or clear) a session's draft text, in memory and in sessionStorage. */
-function writeDraft(sessionId: string, draft: string): void {
-  if (draft) pendingDrafts.set(sessionId, draft)
-  else pendingDrafts.delete(sessionId)
-  try {
-    if (draft) window.sessionStorage.setItem(DRAFT_KEY_PREFIX + sessionId, draft)
-    else window.sessionStorage.removeItem(DRAFT_KEY_PREFIX + sessionId)
-  } catch {
-    /* quota or SecurityError ?drafts are best-effort */
-  }
-}
-
-/** Persist the bodies a draft's references resolve against (pastes + quotes). */
-function writeDraftBodies(sessionId: string, texts: PastedTextMap): void {
-  try {
-    if (Object.keys(texts).length === 0) {
-      window.sessionStorage.removeItem(DRAFT_BODIES_KEY_PREFIX + sessionId)
-    } else {
-      window.sessionStorage.setItem(DRAFT_BODIES_KEY_PREFIX + sessionId, JSON.stringify(texts))
-    }
-  } catch {
-    /* quota — readDraft drops references it cannot resolve */
-  }
-}
-
-/** Build the exact POST /messages body for the current composer state.
- *  Shares composeOutgoing with send() so scheduling ships the same
- *  text-preamble + expanded pastes an immediate send would.
- *  Returns null when there is nothing to send. */
-function buildScheduledBody(
-  input: string,
-  pastedImages: PastedImage[],
-  expand: (text: string) => string,
-): ScheduledSendBody | null {
-  const { full } = composeOutgoing(input, expand)
-  if (!full.trim() && pastedImages.length === 0) return null
-  return buildOutgoingBody(full, pastedImages)
-}
+import { pendingDrafts, isQuestion, isPlanPermission, isNonPlanPermission, readDraft, writeDraft, writeDraftBodies, buildScheduledBody } from './chat-drafts'
 
 interface Props {
   session: SessionInfo
