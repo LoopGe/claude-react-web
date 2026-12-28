@@ -8,7 +8,7 @@
 // flow; each detail section saves itself, with no page-level save footer.
 // Dialog flows (install, remove) remain overlays.
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { IconPlus, IconRefresh } from '../icons/ToolIcons'
+import { IconPlus, IconRefresh, IconSparkles } from '../icons/ToolIcons'
 import { AppPluginMarketplaceSection } from '../AppPluginMarketplaceSection'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { useLocalizedText } from '../../i18n/localizedText'
@@ -69,7 +69,7 @@ const PANE_LABEL: Record<
   toolServers: 'page.toolServers',
 }
 
-export function PluginCenterPage({ onConfigChanged, paneRequest }: {
+export function PluginCenterPage({ onConfigChanged, paneRequest, onCreatePlugin }: {
   /** Called after a global-default write so host-level caches (App's
    *  `globalPrefs`, read by the new-session dialog) refetch `/config`. */
   onConfigChanged?: () => void
@@ -77,6 +77,8 @@ export function PluginCenterPage({ onConfigChanged, paneRequest }: {
    *  state opens Extensions → Agents). The nonce distinguishes repeated
    *  requests for the same pane. */
   paneRequest?: { pane: PluginCenterPane; nonce: number } | null
+  /** Opens a fresh session prefilled with `/create-plugin` (Extensions header). */
+  onCreatePlugin?: () => void
 }) {
   const t = useT('pluginCenter')
   const { plugins, refresh } = usePluginRegistry()
@@ -335,6 +337,16 @@ export function PluginCenterPage({ onConfigChanged, paneRequest }: {
           >
             <IconRefresh size={14} /> {refreshing ? t('page.refreshing') : t('page.refresh')}
           </button>
+          {onCreatePlugin && (
+            <button
+              type="button"
+              className="btn"
+              onClick={onCreatePlugin}
+              aria-label={t('page.createAria')}
+            >
+              <IconSparkles size={14} /> {t('page.create')}
+            </button>
+          )}
           <button
             className="btn"
             onClick={() => setAddOpen(true)}

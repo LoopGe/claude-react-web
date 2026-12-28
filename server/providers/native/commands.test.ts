@@ -12,6 +12,7 @@ import {
   pluginCommandRows,
 } from './commands.js'
 import type { ContributionCommand, ComposedCommand } from '../../../shared/session-contributions/types.js'
+import { HOST_PLUGIN_API_VERSION } from '../../../shared/app-plugins/manifest.js'
 import { disableLogRing, enableLogRing, readLogRing } from '../../log.js'
 
 // Creating a file symlink needs no privileges on POSIX but does on Windows
@@ -61,11 +62,12 @@ function frontmatterCommand(description: string, body: string, extra: string[] =
 }
 
 describe('builtin catalog', () => {
-  it('includes /init, /review and /automation as builtin with non-empty bodies', () => {
+  it('includes /init, /review, /automation and /create-plugin as builtin with non-empty bodies', () => {
     const names = BUILTIN_COMMANDS.map((c) => c.name)
     expect(names).toContain('init')
     expect(names).toContain('review')
     expect(names).toContain('automation')
+    expect(names).toContain('create-plugin')
     for (const c of BUILTIN_COMMANDS) {
       expect(c.builtin).toBe(true)
       expect(c.description.length).toBeGreaterThan(0)
@@ -94,6 +96,34 @@ describe('builtin catalog', () => {
     expect(empty).toContain('Request: \n')
     expect(empty).not.toContain('$ARGUMENTS')
     expect(empty).not.toContain('ARGUMENTS:')
+  })
+
+  it('includes /create-plugin as a prompt template carrying the plugin authoring contract', () => {
+    const createPlugin = BUILTIN_COMMANDS.find((c) => c.name === 'create-plugin')
+    expect(createPlugin).toBeTruthy()
+    expect(createPlugin!.argumentHint).toBe('[request]')
+    expect(createPlugin!.body).toContain('$ARGUMENTS')
+    for (const needle of [
+      'crw-plugin.json',
+      'dist/service.mjs',
+      '.crw-plugins/',
+      'activate(ctx)',
+      'ctx.tools.register',
+      'ctx.tools.z',
+      `"pluginApi": "^${HOST_PLUGIN_API_VERSION}"`,
+      'Add plugin',
+    ]) {
+      expect(createPlugin!.body).toContain(needle)
+    }
+
+    const request = '把选中的消息翻译成英文'
+    const expanded = expandCommandBody(createPlugin!, request)
+    expect(expanded).toContain(`Request: ${request}`)
+    expect(expanded).not.toContain('$ARGUMENTS')
+
+    const empty = expandCommandBody(createPlugin!, '')
+    expect(empty).toContain('Request: \n')
+    expect(empty).not.toContain('$ARGUMENTS')
   })
 
   it('includes /compact as a bodyless builtin control row', () => {

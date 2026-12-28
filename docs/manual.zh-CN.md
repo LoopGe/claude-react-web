@@ -414,7 +414,7 @@ Tasks 面板分两组：正在跑的（带 `Stop <描述>` 停止按钮）和 `F
 
 ![App 插件](screenshots/manual/ch8-app-plugins.png)
 
-扩展 → `已安装`（通过页头的 `添加插件`）。安装有两条路：
+扩展 → `已安装`（通过页头的 `添加插件`）。页头的 `创建插件` 会打开一个预填 `/create-plugin` 的新会话；描述你想要的插件，agent 会把 manifest-v2 插件写到工作区的 `.crw-plugins/` 下，随后可从本地目录安装。安装有两条路：
 
 - **市场**：填 GitHub 仓库地址（+ 可选子目录）→ `Add` → 展开市场行 → 逐插件 `Install`；
 - **本地目录**：直接把路径粘到 `Local plugin directory path…` → `Install`（或 `Browse` 选目录）。

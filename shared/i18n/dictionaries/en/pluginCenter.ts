@@ -50,6 +50,9 @@ export const en = {
   'page.refresh': 'Refresh',
   'page.addAria': 'Add plugin',
   'page.add': 'Add plugin',
+  'page.createAria': 'Create plugin',
+  'page.create': 'Create plugin',
+  'create.placeholder': 'Translate the selected message into English',
   'page.sectionsAria': 'Extension sections',
   'page.removeTitle': 'Remove plugin?',
   'page.removeMessage':

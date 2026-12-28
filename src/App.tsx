@@ -528,6 +528,7 @@ export function App() {
   const tNav = useT('nav')
   const tRuntime = useT('runtime')
   const tAutomations = useT('automations')
+  const tPluginCenter = useT('pluginCenter')
   // Theme + accent. Lives in its own hook so App.tsx isn't on the hook for
   // the OS-theme subscription and the accent CSS-var sync.
   const {
@@ -2188,6 +2189,17 @@ export function App() {
       draft: { text, selection: { start: prefix.length, end: text.length } },
     })
   }, [handleCreateDefaultSession, tAutomations])
+
+  /** The Extensions page's Create plugin entry: open a fresh session in the
+   *  default project with `/create-plugin <example>` prefilled and the example
+   *  selected, mirroring the automations entry. */
+  const handleNewPluginDraft = useCallback(() => {
+    const prefix = '/create-plugin '
+    const text = `${prefix}${tPluginCenter('create.placeholder')}`
+    void handleCreateDefaultSession({
+      draft: { text, selection: { start: prefix.length, end: text.length } },
+    })
+  }, [handleCreateDefaultSession, tPluginCenter])
 
   const handleFork = useCallback(
     async (id: string, resumeSessionAt?: string) => {
@@ -5710,6 +5722,7 @@ export function App() {
                 })
               }}
               paneRequest={pluginCenterPaneRequest}
+              onCreatePlugin={handleNewPluginDraft}
             />
           </Suspense>
         )}

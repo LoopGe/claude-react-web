@@ -68,6 +68,17 @@ describe('PluginCenterPage', () => {
     ;(api.get as ReturnType<typeof vi.fn>).mockResolvedValue({})
   })
 
+  it('renders the Create plugin header action only when a handler is supplied', () => {
+    const onCreatePlugin = vi.fn()
+    const { rerender } = render(<PluginCenterPage onCreatePlugin={onCreatePlugin} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create plugin' }))
+    expect(onCreatePlugin).toHaveBeenCalledTimes(1)
+
+    rerender(<PluginCenterPage />)
+    expect(screen.queryByRole('button', { name: 'Create plugin' })).toBeNull()
+  })
+
   it('opens on Installed and switches to Discover', () => {
     render(<PluginCenterPage />)
 

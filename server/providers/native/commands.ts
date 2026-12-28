@@ -14,6 +14,8 @@
 
 import { promises as fs } from 'node:fs'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
+import pkg from '../../../package.json' with { type: 'json' }
+import { HOST_PLUGIN_API_VERSION } from '../../../shared/app-plugins/manifest.js'
 import {
   CANONICAL_SKILL_NAME,
   CANONICAL_SKILL_NAME_FLAGS,
@@ -131,7 +133,52 @@ const AUTOMATION_COMMAND_BODY = [
   'Reply in one line: what changed and when it runs.',
 ].join('\n')
 
-/** The builtin slash commands. `/init`, `/review` and `/automation` are
+/** `/create-plugin` prompt template: the Extensions page's Create plugin
+ *  entry seeds this command into a fresh session. The model writes a
+ *  dependency-free manifest-v2 tool-provider plugin under
+ *  `.crw-plugins/<plugin-id>/`; installing stays a user action in Extensions. */
+const CREATE_PLUGIN_COMMAND_BODY = [
+  'Create a Claude React Web App Plugin for the request below.',
+  '',
+  'Request: $ARGUMENTS',
+  '',
+  'If the request is empty, ask what the plugin should do before writing any files.',
+  '',
+  'Write the plugin under `.crw-plugins/<plugin-id>/` in the session working directory:',
+  '- `crw-plugin.json` — manifest v2;',
+  '- `dist/service.mjs` — pre-built plain ESM (the host never runs npm install or a build for a plugin);',
+  '- `README.md` — short usage and install notes.',
+  '',
+  'Manifest shape (ids are lowercase; plugin `id` is reverse-DNS, tool-server ids are global):',
+  '{',
+  '  "manifestVersion": 2,',
+  '  "id": "com.example.my-plugin",',
+  '  "name": "My Plugin",',
+  '  "description": "One line describing what the plugin does.",',
+  '  "version": "0.1.0",',
+  `  "engines": { "claudeReactWeb": "^${pkg.version}", "pluginApi": "^${HOST_PLUGIN_API_VERSION}", "node": ">=20" },`,
+  '  "runtime": { "service": "dist/service.mjs" },',
+  '  "permissions": [],',
+  '  "contributes": {',
+  '    "toolServers": [',
+  '      { "id": "my-plugin-tools", "title": "My Plugin", "defaultEnabled": true, "requiresCwd": true }',
+  '    ]',
+  '  }',
+  '}',
+  '',
+  'Runtime contract:',
+  '- `dist/service.mjs` is plain ESM with `export default { activate(ctx) { ... } }` (or `export function activate(ctx)`).',
+  '- `@claude-react-web/plugin-api` is not published to npm: do not import it and do not add node_modules. Use the host-provided `ctx.tools.z` (zod) and `ctx.tools.defineTool`.',
+  '- Register tools with `ctx.tools.register("<serverId>", { tools: [...] })`; the server id must be declared in `contributes.toolServers`. Each tool is `{ name, description, input: { field: ctx.tools.z.string() }, annotations, handler }`.',
+  '- A handler receives `(args, call)` and returns `{ content: [{ type: "text", text: "..." }] }`. `call` exposes `sessionId`, `cwd`, `storage`, `config`, `secrets`, `network.fetch`, `ai.request`, `session.send`, `log` and more; `ctx` exposes the same host services plus `ctx.commands.register` and `ctx.effect`.',
+  '- Declare only the permissions the code uses in `permissions` (for example `"storage"`, `"ai.request"`, `"messages.selectedText"`, or `{ "permission": "network.fetch", "params": { "hosts": ["api.example.com"] } }`).',
+  '- Plugin code runs in-process with host trust: keep it small, dependency-free, and avoid reading files outside the workspace except through host APIs.',
+  '',
+  'Validate `crw-plugin.json` parses as JSON and `node --check dist/service.mjs` passes. Do not install or enable the plugin yourself: at the end, print the plugin directory path and tell the user to open Extensions → Add plugin → Local directory, select that folder, then enable its tool server. If the request needs a client panel or connector beyond a server-side tool provider, build the simplest server-side part and say what the follow-up would need.',
+].join('\n')
+
+/** The builtin slash commands. `/init`, `/review`, `/automation` and
+ *  `/create-plugin` are
  *  prompt commands: `/init` and `/review` carry no `$ARGUMENTS` placeholder,
  *  so user arguments ride the shared substitution contract's
  *  `\n\nARGUMENTS: <args>` fallback; `/automation` places the request inline
@@ -180,6 +227,13 @@ export const BUILTIN_COMMANDS: NativeCommand[] = [
     argumentHint: '[request]',
     builtin: true,
     body: AUTOMATION_COMMAND_BODY,
+  },
+  {
+    name: 'create-plugin',
+    description: 'Create a Claude React Web App plugin',
+    argumentHint: '[request]',
+    builtin: true,
+    body: CREATE_PLUGIN_COMMAND_BODY,
   },
   {
     name: 'compact',

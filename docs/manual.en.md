@@ -414,7 +414,7 @@ Extensions → `Discover`: paste a public https git repository (e.g. `https://gi
 
 ![App plugins](screenshots/manual/ch8-app-plugins.png)
 
-Extensions → `Installed` (use `Add plugin` in the page header). Two install paths:
+Extensions → `Installed` (use `Add plugin` in the page header). `Create plugin` in the same header opens a new session prefilled with `/create-plugin`; describe what the plugin should do and the agent writes a manifest-v2 plugin under `.crw-plugins/` in the workspace, ready to install from a local directory. Two install paths:
 
 - **Marketplace**: enter a GitHub repo URL (+ optional subdirectory) → `Add` → expand the marketplace row → `Install` per plugin;
 - **Local directory**: paste a path into `Local plugin directory path…` → `Install` (or `Browse` to pick a folder).
