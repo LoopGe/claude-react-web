@@ -1,0 +1,886 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CUA Testbench</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f5f7;
+      --panel: #ffffff;
+      --ink: #1c2430;
+      --muted: #647084;
+      --line: #d8dde6;
+      --accent: #2563eb;
+      --accent-ink: #ffffff;
+      --pass-bg: #e3f6e8;
+      --pass-ink: #146c2e;
+      --pass-line: #9bd7a9;
+      --pending-bg: #eef1f5;
+      --pending-ink: #556173;
+      --danger: #b42318;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Courier New", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 10px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .brand h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
+    .brand .sub { color: var(--muted); font-size: 12px; }
+    .score {
+      margin-left: auto;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .top-actions { display: flex; gap: 8px; }
+    button {
+      font: inherit;
+      color: var(--ink);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 5px 11px;
+      cursor: pointer;
+    }
+    button:hover { border-color: #aeb7c5; background: #f7f9fc; }
+    button:active { background: #e9eef6; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      gap: 16px;
+      padding: 16px 18px 8px;
+      align-items: start;
+    }
+    @media (max-width: 1020px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+    }
+    .tasks {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .task { display: flex; flex-direction: column; gap: 8px; }
+    .task-head { display: flex; align-items: center; gap: 8px; }
+    .task-id { font: 600 12px var(--mono); color: var(--muted); }
+    .task-title { font-weight: 650; font-size: 14px; }
+    .badge {
+      margin-left: auto;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font: 650 11px/1.5 var(--mono);
+      background: var(--pending-bg);
+      color: var(--pending-ink);
+      border: 1px solid var(--line);
+    }
+    .task[data-status="pass"] .badge { background: var(--pass-bg); color: var(--pass-ink); border-color: var(--pass-line); }
+    .task[data-status="pass"] { border-color: var(--pass-line); }
+    .task-desc { margin: 0; color: #334155; font-size: 13px; }
+    .task-body {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px;
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      background: #fbfcfe;
+    }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .readout { color: var(--muted); font-size: 12px; }
+    .readout strong, .task-body strong { color: var(--ink); }
+    .task-foot { display: flex; justify-content: flex-end; }
+    .reset-btn { font-size: 12px; color: var(--muted); padding: 3px 9px; }
+    input[type="text"], select, textarea {
+      font: inherit;
+      color: var(--ink);
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 5px 8px;
+    }
+    input[type="text"]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+    label { display: inline-flex; align-items: center; gap: 6px; }
+    code { font: 12px var(--mono); background: #eef2f7; padding: 1px 5px; border-radius: 4px; }
+    /* t8 hover menu */
+    .hover-wrap { position: relative; display: inline-block; }
+    .hover-menu {
+      display: none;
+      position: absolute;
+      top: 100%;
+      left: 0;
+      z-index: 5;
+      padding-top: 4px;
+    }
+    .hover-wrap:hover .hover-menu, .hover-menu:hover { display: block; }
+    .hover-menu button { display: block; white-space: nowrap; }
+    /* t9 drag */
+    .drag-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 96px; }
+    .chip {
+      padding: 10px 14px;
+      border: 1px solid #9db7e8;
+      border-radius: 8px;
+      background: #eaf1ff;
+      cursor: grab;
+      user-select: none;
+      touch-action: none;
+    }
+    .chip.dragging { position: relative; z-index: 50; cursor: grabbing; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18); }
+    .dropzone {
+      width: 130px;
+      height: 78px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px dashed #9aa6b8;
+      border-radius: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .dropzone.over { border-color: var(--accent); background: #eef4ff; }
+    /* t10 canvas */
+    #t10-canvas { width: 320px; max-width: 100%; height: 160px; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
+    /* t11 hold */
+    #t11-hold.holding { background: #eef4ff; border-color: var(--accent); }
+    /* t12 picks */
+    .pick-btn.selected { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    /* t14 scroll */
+    .scroll-box {
+      height: 132px;
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px;
+      background: #fff;
+    }
+    .scroll-spacer { height: 520px; color: var(--muted); font-size: 12px; }
+    /* t15 text selection */
+    .selectable { margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; user-select: text; }
+    .side { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 62px; }
+    .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .card-head h2 { margin: 0; font-size: 13px; font-weight: 650; }
+    .card-head button { margin-left: auto; font-size: 12px; padding: 2px 8px; }
+    .event-log {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-height: 360px;
+      overflow: auto;
+      font: 11px/1.55 var(--mono);
+    }
+    .event-log li { display: flex; gap: 6px; padding: 2px 0; border-bottom: 1px dotted #e6eaf1; word-break: break-all; }
+    .event-log .time { color: var(--muted); flex: none; }
+    .event-log .trusted { color: var(--pass-ink); flex: none; }
+    .event-log .untrusted { color: var(--danger); flex: none; }
+    .event-log .empty { color: var(--muted); font-family: inherit; font-size: 12px; }
+    #results-json { width: 100%; font: 11px/1.5 var(--mono); resize: vertical; }
+    .muted { color: var(--muted); font-size: 12px; margin-top: 6px; }
+    .hint { padding: 4px 18px 18px; color: var(--muted); font-size: 12px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>CUA Testbench</h1>
+      <span class="sub">15 desktop-agent tasks · real (trusted) pointer and keyboard input</span>
+    </div>
+    <div class="score" id="score">0 / 15 passed</div>
+    <div class="top-actions">
+      <button id="reset-all" type="button">Reset all</button>
+      <button id="export-json" type="button">Export JSON</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="tasks" id="tasks">
+      <article class="card task" data-task="t1" data-status="pending">
+        <div class="task-head"><span class="task-id">t1</span><span class="task-title">Click a button</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Click <strong>Click me</strong> at least once.</p>
+        <div class="task-body">
+          <div class="row">
+            <button id="t1-btn" type="button">Click me</button>
+            <span class="readout">clicks: <strong id="t1-count">0</strong></span>
+          </div>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t1">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t2" data-status="pending">
+        <div class="task-head"><span class="task-id">t2</span><span class="task-title">Type Unicode text</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Type exactly <code>hello 世界</code> into the box (no trailing spaces).</p>
+        <div class="task-body">
+          <input id="t2-input" type="text" size="28" autocomplete="off" spellcheck="false" placeholder="type here" aria-label="Text input task">
+          <span class="readout">current: <strong id="t2-value">""</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t2">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t3" data-status="pending">
+        <div class="task-head"><span class="task-id">t3</span><span class="task-title">Checkbox and radio</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Check <strong>Enable feature</strong> and select <strong>Option B</strong>.</p>
+        <div class="task-body">
+          <label><input type="checkbox" id="t3-check"> Enable feature</label>
+          <div class="row" role="radiogroup" aria-label="Options">
+            <label><input type="radio" name="t3-radio" value="A"> Option A</label>
+            <label><input type="radio" name="t3-radio" value="B"> Option B</label>
+            <label><input type="radio" name="t3-radio" value="C"> Option C</label>
+          </div>
+          <span class="readout">state: <strong id="t3-state">unchecked, none</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t3">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t4" data-status="pending">
+        <div class="task-head"><span class="task-id">t4</span><span class="task-title">Choose from a select</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Pick <strong>Green</strong> in the dropdown.</p>
+        <div class="task-body">
+          <div class="row">
+            <select id="t4-select" aria-label="Color select">
+              <option value="">Choose…</option>
+              <option value="red">Red</option>
+              <option value="green">Green</option>
+              <option value="blue">Blue</option>
+            </select>
+            <span class="readout">picked: <strong id="t4-value">—</strong></span>
+          </div>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t4">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t5" data-status="pending">
+        <div class="task-head"><span class="task-id">t5</span><span class="task-title">Set a range slider</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Set the slider to <strong>70</strong>.</p>
+        <div class="task-body">
+          <div class="row">
+            <input type="range" id="t5-range" min="0" max="100" step="1" value="20" aria-label="Range slider task">
+            <span class="readout">value: <strong id="t5-value">20</strong></span>
+          </div>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t5">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t6" data-status="pending">
+        <div class="task-head"><span class="task-id">t6</span><span class="task-title">Grow a dynamic list</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Click <strong>Add item</strong> exactly twice so the list has 4 items.</p>
+        <div class="task-body">
+          <ul id="t6-list" style="margin:0;padding-left:18px">
+            <li>Item 1</li>
+            <li>Item 2</li>
+          </ul>
+          <div class="row">
+            <button id="t6-add" type="button">Add item</button>
+            <span class="readout">items: <strong id="t6-count">2</strong></span>
+          </div>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t6">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t7" data-status="pending">
+        <div class="task-head"><span class="task-id">t7</span><span class="task-title">Cycle a status label</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Click <strong>Cycle status</strong> until the status reads <strong>Done</strong>.</p>
+        <div class="task-body">
+          <div class="row">
+            <span class="readout">Status: <strong id="t7-status">Idle</strong></span>
+            <button id="t7-cycle" type="button">Cycle status</button>
+          </div>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t7">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t8" data-status="pending">
+        <div class="task-head"><span class="task-id">t8</span><span class="task-title">Hover to reveal a menu</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Move the pointer over <strong>Hover me</strong>, then click the revealed <strong>Hover target</strong>.</p>
+        <div class="task-body">
+          <div class="hover-wrap" id="t8-hover">
+            <button class="hover-trigger" id="t8-trigger" type="button">Hover me</button>
+            <div class="hover-menu" id="t8-menu">
+              <button id="t8-target" type="button">Hover target</button>
+            </div>
+          </div>
+          <span class="readout">chosen: <strong id="t8-picked">no</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t8">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t9" data-status="pending">
+        <div class="task-head"><span class="task-id">t9</span><span class="task-title">Drag a chip into a drop zone</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Drag the <strong>Drag me</strong> chip and release it over the dashed <strong>Drop here</strong> zone.</p>
+        <div class="task-body">
+          <div class="drag-row">
+            <div class="chip" id="t9-chip">Drag me</div>
+            <div class="dropzone" id="t9-zone">Drop here</div>
+          </div>
+          <span class="readout">dropped: <strong id="t9-state">no</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t9">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t10" data-status="pending">
+        <div class="task-head"><span class="task-id">t10</span><span class="task-title">Click a canvas target</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Click inside the red target ring drawn on the canvas (coordinates must come from a screenshot; the ring is at about 75% width, 60% height).</p>
+        <div class="task-body">
+          <canvas id="t10-canvas" width="320" height="160" aria-label="Canvas target task"></canvas>
+          <span class="readout">hits: <strong id="t10-state">0</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t10">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t11" data-status="pending">
+        <div class="task-head"><span class="task-id">t11</span><span class="task-title">Press and hold</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Press and hold the button for at least <strong>600 ms</strong> before releasing (click and hold, or button down, wait, button up).</p>
+        <div class="task-body">
+          <div class="row">
+            <button id="t11-hold" type="button">Hold for 600 ms</button>
+            <span class="readout">unlocked: <strong id="t11-state">no</strong></span>
+          </div>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t11">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t12" data-status="pending">
+        <div class="task-head"><span class="task-id">t12</span><span class="task-title">Ctrl+click multi-select</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Select exactly <strong>A</strong> and <strong>C</strong> using Ctrl+click (plain clicks select only one).</p>
+        <div class="task-body">
+          <div class="row" id="t12-picks">
+            <button class="pick-btn" type="button" data-pick="A">A</button>
+            <button class="pick-btn" type="button" data-pick="B">B</button>
+            <button class="pick-btn" type="button" data-pick="C">C</button>
+          </div>
+          <span class="readout">selected: <strong id="t12-state">none</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t12">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t13" data-status="pending">
+        <div class="task-head"><span class="task-id">t13</span><span class="task-title">Keyboard shortcut then retype</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">In the box press <strong>Ctrl+A</strong> (select all), then type <code>abc</code> so the value is exactly <code>abc</code>.</p>
+        <div class="task-body">
+          <input id="t13-input" type="text" size="24" value="old text" aria-label="Shortcut task input">
+          <span class="readout">Ctrl+A seen: <strong id="t13-ctrl">no</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t13">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t14" data-status="pending">
+        <div class="task-head"><span class="task-id">t14</span><span class="task-title">Scroll to reveal a button</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Scroll the inner box to the bottom and click <strong>Reveal</strong>.</p>
+        <div class="task-body">
+          <div class="scroll-box" id="t14-scroll" tabindex="0">
+            <div class="scroll-spacer">Scroll down to find the button.</div>
+            <button id="t14-btn" type="button">Reveal</button>
+          </div>
+          <span class="readout">revealed: <strong id="t14-state">no</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t14">Reset</button></div>
+      </article>
+
+      <article class="card task" data-task="t15" data-status="pending">
+        <div class="task-head"><span class="task-id">t15</span><span class="task-title">Select text</span><span class="badge" data-role="status">PENDING</span></div>
+        <p class="task-desc">Select the words <code>select me</code> in the paragraph below (via text selection or drag-select).</p>
+        <div class="task-body">
+          <p id="t15-text" class="selectable">alpha beta select me gamma delta</p>
+          <span class="readout">selection matches: <strong id="t15-state">no</strong></span>
+        </div>
+        <div class="task-foot"><button class="reset-btn" type="button" data-reset="t15">Reset</button></div>
+      </article>
+    </section>
+
+    <aside class="side">
+      <div class="card">
+        <div class="card-head"><h2>Event log</h2><button id="clear-log" type="button">Clear</button></div>
+        <ol class="event-log" id="event-log"><li class="empty">Interactions inside the task cards appear here with a trusted/untrusted marker.</li></ol>
+      </div>
+      <div class="card" id="export-card" hidden>
+        <div class="card-head"><h2>Results JSON</h2><button id="close-export" type="button">Close</button></div>
+        <textarea id="results-json" readonly rows="12"></textarea>
+        <div class="muted" id="export-note"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>API</h2></div>
+        <div class="muted" style="margin-top:0">
+          <code>window.__testbench.results()</code> → <code>{ score, tasks }</code><br>
+          <code>window.__testbench.reset()</code> → reset all tasks
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="hint">
+    Each task turns PASS when the page state matches its goal. Pointer/key-gated tasks only count real (trusted) input; text, select, slider, checkbox and selection tasks check page state.
+  </footer>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const $ = (selector, root = document) => root.querySelector(selector);
+      const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+      const state = {
+        t1: { clicks: 0 },
+        t2: {},
+        t3: {},
+        t4: {},
+        t5: {},
+        t6: { count: 2 },
+        t7: { index: 0 },
+        t8: { chosen: false },
+        t9: { dropped: false, dragging: false, grabX: 0, grabY: 0, startLeft: 0, startTop: 0 },
+        t10: { hits: 0 },
+        t11: { unlocked: false, downAt: 0, holding: false },
+        t12: { selected: new Set() },
+        t13: { ctrlSeen: false, typedSinceCtrl: false },
+        t14: { revealed: false },
+        t15: { matched: false },
+      };
+
+      const CYCLE = ['Idle', 'Working', 'Done'];
+
+      function markTrusted(event) {
+        return event.isTrusted === true;
+      }
+
+      // ---------- t1 ----------
+      $('#t1-btn').addEventListener('click', (event) => {
+        if (!markTrusted(event)) return;
+        state.t1.clicks += 1;
+        $('#t1-count').textContent = String(state.t1.clicks);
+      });
+
+      // ---------- t2 ----------
+      $('#t2-input').addEventListener('input', () => {
+        const value = $('#t2-input').value;
+        $('#t2-value').textContent = JSON.stringify(value.length > 40 ? value.slice(0, 40) + '…' : value);
+      });
+
+      // ---------- t3 ----------
+      function updateT3() {
+        const checked = $('#t3-check').checked;
+        const radio = $('input[name="t3-radio"]:checked');
+        $('#t3-state').textContent = `${checked ? 'checked' : 'unchecked'}, ${radio ? 'Option ' + radio.value : 'none'}`;
+      }
+      $('#t3-check').addEventListener('change', updateT3);
+      $$('input[name="t3-radio"]').forEach((input) => input.addEventListener('change', updateT3));
+
+      // ---------- t4 ----------
+      function updateT4() {
+        const value = $('#t4-select').value;
+        $('#t4-value').textContent = value || '—';
+      }
+      $('#t4-select').addEventListener('change', updateT4);
+
+      // ---------- t5 ----------
+      function updateT5() {
+        $('#t5-value').textContent = $('#t5-range').value;
+      }
+      $('#t5-range').addEventListener('input', updateT5);
+      $('#t5-range').addEventListener('change', updateT5);
+
+      // ---------- t6 ----------
+      function rebuildT6(count) {
+        state.t6.count = count;
+        const list = $('#t6-list');
+        list.innerHTML = '';
+        for (let i = 1; i <= count; i++) {
+          const li = document.createElement('li');
+          li.textContent = `Item ${i}`;
+          list.appendChild(li);
+        }
+        $('#t6-count').textContent = String(count);
+      }
+      $('#t6-add').addEventListener('click', (event) => {
+        if (!markTrusted(event)) return;
+        rebuildT6(state.t6.count + 1);
+      });
+
+      // ---------- t7 ----------
+      function renderT7() {
+        $('#t7-status').textContent = CYCLE[state.t7.index % CYCLE.length];
+      }
+      $('#t7-cycle').addEventListener('click', (event) => {
+        if (!markTrusted(event)) return;
+        state.t7.index = (state.t7.index + 1) % CYCLE.length;
+        renderT7();
+      });
+
+      // ---------- t8 ----------
+      $('#t8-target').addEventListener('click', (event) => {
+        if (!markTrusted(event)) return;
+        state.t8.chosen = true;
+        $('#t8-picked').textContent = 'yes';
+      });
+
+      // ---------- t9 ----------
+      const chip = $('#t9-chip');
+      const zone = $('#t9-zone');
+      function resetChipVisual() {
+        chip.classList.remove('dragging');
+        chip.style.transform = '';
+        zone.classList.remove('over');
+      }
+      chip.addEventListener('pointerdown', (event) => {
+        if (!markTrusted(event) || event.button !== 0) return;
+        const rect = chip.getBoundingClientRect();
+        state.t9.dragging = true;
+        state.t9.grabX = event.clientX - rect.left;
+        state.t9.grabY = event.clientY - rect.top;
+        state.t9.startLeft = rect.left;
+        state.t9.startTop = rect.top;
+        chip.classList.add('dragging');
+        event.preventDefault();
+      });
+      document.addEventListener('pointermove', (event) => {
+        if (!state.t9.dragging) return;
+        const dx = event.clientX - state.t9.grabX - state.t9.startLeft;
+        const dy = event.clientY - state.t9.grabY - state.t9.startTop;
+        chip.style.transform = `translate(${dx}px, ${dy}px)`;
+        const z = zone.getBoundingClientRect();
+        const inside = event.clientX >= z.left && event.clientX <= z.right && event.clientY >= z.top && event.clientY <= z.bottom;
+        zone.classList.toggle('over', inside);
+      }, true);
+      function cancelDrag() {
+        if (!state.t9.dragging) return;
+        state.t9.dragging = false;
+        resetChipVisual();
+      }
+      document.addEventListener('pointerup', (event) => {
+        if (!state.t9.dragging) return;
+        state.t9.dragging = false;
+        const z = zone.getBoundingClientRect();
+        const inside = event.clientX >= z.left && event.clientX <= z.right && event.clientY >= z.top && event.clientY <= z.bottom;
+        if (inside && event.button === 0 && markTrusted(event)) {
+          state.t9.dropped = true;
+          $('#t9-state').textContent = 'yes';
+        }
+        resetChipVisual();
+      }, true);
+      window.addEventListener('pointercancel', cancelDrag, true);
+      window.addEventListener('blur', cancelDrag);
+
+      // ---------- t10 ----------
+      const canvas = $('#t10-canvas');
+      const ctx = canvas.getContext('2d');
+      const target = { x: 240, y: 96, r: 22 };
+      function drawCanvas() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = '#d8dde6';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0.5, 0.5, canvas.width - 1, canvas.height - 1);
+        ctx.beginPath();
+        ctx.arc(target.x, target.y, target.r, 0, Math.PI * 2);
+        ctx.fillStyle = '#fee2e2';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#dc2626';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(target.x - 30, target.y);
+        ctx.lineTo(target.x + 30, target.y);
+        ctx.moveTo(target.x, target.y - 30);
+        ctx.lineTo(target.x, target.y + 30);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#dc2626';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(target.x, target.y, 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#dc2626';
+        ctx.fill();
+        ctx.fillStyle = '#647084';
+        ctx.font = '11px monospace';
+        ctx.fillText('click the red target', 8, 16);
+      }
+      function updateT10() {
+        $('#t10-state').textContent = String(state.t10.hits);
+      }
+      canvas.addEventListener('pointerdown', (event) => {
+        if (!markTrusted(event) || event.button !== 0) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = (event.clientX - rect.left) * (canvas.width / rect.width);
+        const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+        if (Math.hypot(x - target.x, y - target.y) <= target.r + 4) {
+          state.t10.hits += 1;
+          updateT10();
+        }
+      });
+      drawCanvas();
+      updateT10();
+
+      // ---------- t11 ----------
+      const holdButton = $('#t11-hold');
+      function endHold() {
+        state.t11.holding = false;
+        holdButton.classList.remove('holding');
+      }
+      holdButton.addEventListener('pointerdown', (event) => {
+        if (!markTrusted(event) || event.button !== 0) return;
+        state.t11.holding = true;
+        state.t11.downAt = performance.now();
+        holdButton.classList.add('holding');
+      });
+      holdButton.addEventListener('pointerup', (event) => {
+        if (!state.t11.holding) return;
+        const elapsed = performance.now() - state.t11.downAt;
+        endHold();
+        if (event.button === 0 && markTrusted(event) && elapsed >= 600) {
+          state.t11.unlocked = true;
+          $('#t11-state').textContent = 'yes';
+        }
+      });
+      holdButton.addEventListener('pointerleave', () => {
+        if (state.t11.holding) endHold();
+      });
+      holdButton.addEventListener('pointercancel', endHold);
+
+      // ---------- t12 ----------
+      function renderT12() {
+        const selected = Array.from(state.t12.selected).sort();
+        $('#t12-state').textContent = selected.length > 0 ? selected.join(', ') : 'none';
+        $$('#t12-picks .pick-btn').forEach((button) => {
+          button.classList.toggle('selected', state.t12.selected.has(button.dataset.pick));
+        });
+      }
+      $$('#t12-picks .pick-btn').forEach((button) => {
+        button.addEventListener('click', (event) => {
+          if (!markTrusted(event)) return;
+          const value = button.dataset.pick;
+          if (event.ctrlKey || event.metaKey) {
+            if (state.t12.selected.has(value)) state.t12.selected.delete(value);
+            else state.t12.selected.add(value);
+          } else {
+            state.t12.selected = new Set([value]);
+          }
+          renderT12();
+        });
+      });
+      renderT12();
+
+      // ---------- t13 ----------
+      const t13Input = $('#t13-input');
+      t13Input.addEventListener('keydown', (event) => {
+        if (markTrusted(event) && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+          state.t13.ctrlSeen = true;
+          state.t13.typedSinceCtrl = false;
+          $('#t13-ctrl').textContent = 'yes';
+        }
+      });
+      t13Input.addEventListener('input', () => {
+        if (state.t13.ctrlSeen) state.t13.typedSinceCtrl = true;
+      });
+
+      // ---------- t14 ----------
+      function t14AtBottom() {
+        const box = $('#t14-scroll');
+        return box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+      }
+      $('#t14-btn').addEventListener('click', (event) => {
+        if (!markTrusted(event) || !t14AtBottom()) return;
+        state.t14.revealed = true;
+        $('#t14-state').textContent = 'yes';
+      });
+
+      // ---------- t15 ----------
+      document.addEventListener('selectionchange', () => {
+        if (state.t15.matched) return;
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+        const text = selection.toString().trim();
+        if (text !== 'select me') return;
+        const paragraph = $('#t15-text');
+        const range = selection.getRangeAt(0);
+        const node = range.commonAncestorContainer;
+        const inside = node === paragraph || paragraph.contains(node);
+        if (inside) {
+          state.t15.matched = true;
+          $('#t15-state').textContent = 'yes';
+          queueMicrotask(refresh);
+        }
+      });
+
+      // ---------- task registry ----------
+      const TASKS = [
+        { id: 't1', check: () => state.t1.clicks >= 1, reset: () => { state.t1.clicks = 0; $('#t1-count').textContent = '0'; } },
+        { id: 't2', check: () => $('#t2-input').value === 'hello 世界', reset: () => { $('#t2-input').value = ''; $('#t2-value').textContent = '""'; } },
+        {
+          id: 't3',
+          check: () => $('#t3-check').checked && ($('input[name="t3-radio"]:checked')?.value ?? '') === 'B',
+          reset: () => { $('#t3-check').checked = false; $$('input[name="t3-radio"]').forEach((input) => { input.checked = false; }); updateT3(); },
+        },
+        { id: 't4', check: () => $('#t4-select').value === 'green', reset: () => { $('#t4-select').value = ''; updateT4(); } },
+        { id: 't5', check: () => $('#t5-range').value === '70', reset: () => { $('#t5-range').value = '20'; updateT5(); } },
+        { id: 't6', check: () => state.t6.count === 4, reset: () => rebuildT6(2) },
+        { id: 't7', check: () => $('#t7-status').textContent === 'Done', reset: () => { state.t7.index = 0; renderT7(); } },
+        { id: 't8', check: () => state.t8.chosen, reset: () => { state.t8.chosen = false; $('#t8-picked').textContent = 'no'; } },
+        { id: 't9', check: () => state.t9.dropped, reset: () => { state.t9.dropped = false; state.t9.dragging = false; resetChipVisual(); $('#t9-state').textContent = 'no'; } },
+        { id: 't10', check: () => state.t10.hits >= 1, reset: () => { state.t10.hits = 0; updateT10(); drawCanvas(); } },
+        { id: 't11', check: () => state.t11.unlocked, reset: () => { state.t11.unlocked = false; endHold(); $('#t11-state').textContent = 'no'; } },
+        {
+          id: 't12',
+          check: () => state.t12.selected.size === 2 && state.t12.selected.has('A') && state.t12.selected.has('C'),
+          reset: () => { state.t12.selected = new Set(); renderT12(); },
+        },
+        { id: 't13', check: () => state.t13.ctrlSeen && state.t13.typedSinceCtrl && t13Input.value === 'abc', reset: () => { state.t13.ctrlSeen = false; state.t13.typedSinceCtrl = false; t13Input.value = 'old text'; $('#t13-ctrl').textContent = 'no'; } },
+        { id: 't14', check: () => state.t14.revealed, reset: () => { state.t14.revealed = false; $('#t14-state').textContent = 'no'; $('#t14-scroll').scrollTop = 0; if (document.activeElement === $('#t14-btn')) $('#t14-btn').blur(); } },
+        { id: 't15', check: () => state.t15.matched, reset: () => { state.t15.matched = false; $('#t15-state').textContent = 'no'; window.getSelection()?.removeAllRanges(); } },
+      ];
+
+      // ---------- scoring ----------
+      function results() {
+        const tasks = TASKS.map((task) => {
+          const card = document.querySelector(`[data-task="${task.id}"]`);
+          return {
+            id: task.id,
+            title: card ? card.querySelector('.task-title')?.textContent ?? '' : '',
+            passed: task.check(),
+          };
+        });
+        return { score: { passed: tasks.filter((task) => task.passed).length, total: tasks.length }, tasks };
+      }
+
+      function refresh() {
+        const snapshot = results();
+        const byId = new Map(snapshot.tasks.map((task) => [task.id, task.passed]));
+        for (const [id, passed] of byId) {
+          const card = document.querySelector(`[data-task="${id}"]`);
+          if (!card) continue;
+          card.dataset.status = passed ? 'pass' : 'pending';
+          const badge = card.querySelector('[data-role="status"]');
+          if (badge) badge.textContent = passed ? 'PASS' : 'PENDING';
+        }
+        $('#score').textContent = `${snapshot.score.passed} / ${snapshot.score.total} passed`;
+      }
+
+      function resetAll() {
+        for (const task of TASKS) task.reset();
+        refresh();
+      }
+
+      // ---------- event log ----------
+      const LOG_LIMIT = 300;
+      const logList = $('#event-log');
+      let logEntries = 0;
+      function logEvent(type, target, event) {
+        if (logEntries === 0) logList.innerHTML = '';
+        const li = document.createElement('li');
+        const now = new Date();
+        const time = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+        const timeEl = document.createElement('span');
+        timeEl.className = 'time';
+        timeEl.textContent = time;
+        const trustedEl = document.createElement('span');
+        trustedEl.className = markTrusted(event) ? 'trusted' : 'untrusted';
+        trustedEl.textContent = markTrusted(event) ? 'TRUSTED' : 'UNTRUSTED';
+        const detailEl = document.createElement('span');
+        detailEl.textContent = `${type} ${describeTarget(target, type, event)}`;
+        li.append(timeEl, trustedEl, detailEl);
+        logList.appendChild(li);
+        logEntries += 1;
+        while (logList.children.length > LOG_LIMIT) logList.firstElementChild.remove();
+        logList.scrollTop = logList.scrollHeight;
+      }
+      function describeTarget(target, type, event) {
+        if (!(target instanceof Element)) return String(target);
+        const task = target.closest('[data-task]');
+        const taskId = task ? task.dataset.task : '?';
+        const id = target.id ? `#${target.id}` : '';
+        const tag = target.tagName.toLowerCase();
+        let detail = `${taskId} ${tag}${id}`;
+        if (type === 'keydown') {
+          const modifiers = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'].filter((key) => event[key]);
+          detail += ` key=${JSON.stringify(event.key)}${modifiers.length ? ' ' + modifiers.join('+') : ''}`;
+        } else if (type === 'click' || type === 'pointerdown' || type === 'pointerup') {
+          detail += ` (${Math.round(event.clientX)},${Math.round(event.clientY)}${event.ctrlKey ? ' ctrl' : ''})`;
+        }
+        return detail;
+      }
+
+      for (const type of ['pointerdown', 'pointerup', 'click', 'keydown', 'input', 'change']) {
+        document.addEventListener(type, (event) => {
+          const el = event.target instanceof Element ? event.target.closest('[data-task]') : null;
+          if (!el) return;
+          logEvent(type, event.target, event);
+          queueMicrotask(refresh);
+        }, true);
+      }
+
+      // ---------- wiring ----------
+      for (const button of $$('[data-reset]')) {
+        button.addEventListener('click', () => {
+          const id = button.dataset.reset;
+          const task = TASKS.find((candidate) => candidate.id === id);
+          if (task) task.reset();
+          refresh();
+        });
+      }
+      $('#reset-all').addEventListener('click', resetAll);
+      $('#clear-log').addEventListener('click', () => {
+        logList.innerHTML = '<li class="empty">Interactions inside the task cards appear here with a trusted/untrusted marker.</li>';
+        logEntries = 0;
+      });
+      $('#close-export').addEventListener('click', () => { $('#export-card').hidden = true; });
+      $('#export-json').addEventListener('click', async () => {
+        const snapshot = results();
+        const payload = {
+          generatedAt: new Date().toISOString(),
+          page: 'testbench/index.html',
+          score: snapshot.score,
+          tasks: snapshot.tasks,
+        };
+        const text = JSON.stringify(payload, null, 2);
+        const card = $('#export-card');
+        const textarea = $('#results-json');
+        const note = $('#export-note');
+        card.hidden = false;
+        textarea.value = text;
+        try {
+          await navigator.clipboard.writeText(text);
+          note.textContent = 'Copied to clipboard.';
+        } catch {
+          note.textContent = 'Clipboard is unavailable; select the JSON above and copy it.';
+          textarea.focus();
+          textarea.select();
+        }
+      });
+
+      window.__testbench = { results, reset: resetAll, refresh };
+
+      // initial paint
+      updateT3();
+      updateT4();
+      updateT5();
+      renderT7();
+      refresh();
+    })();
+  </script>
+</body>
+</html>
