@@ -46,12 +46,8 @@ export type AutomationSessionOption = SessionInfo
 interface Props {
   sessions: AutomationSessionOption[]
   /** Opencode-style entry: opens a fresh default-project session with
-   *  `/automation ` prefilled in its composer (the page's create form is only
-   *  reached from the per-session context menu). */
+   *  `/automation ` prefilled in its composer. */
   onNewAutomation: () => void
-  /** Prefills the target session and opens the create form directly when the
-   *  page is opened from a session context menu. */
-  initialSessionId?: string | null
   /** Opens a recorded run's session (and optionally jumps to its message). */
   onOpenSession?: (sessionId: string, messageUuid?: string) => void
 }
@@ -150,17 +146,12 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, onOpenSession }: Props) {
+export function AutomationsPage({ sessions, onNewAutomation, onOpenSession }: Props) {
   const t = useT('automations')
   const tCommon = useT('common')
   const api = useAutomations(true)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [creating, setCreating] = useState(() => initialSessionId != null)
-  const [form, setForm] = useState<FormState>(() =>
-    initialSessionId
-      ? { ...EMPTY_FORM, targetSessionId: initialSessionId, newSessionSourceId: initialSessionId }
-      : EMPTY_FORM,
-  )
+  const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -292,7 +283,6 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
     (record: AutomationView) => {
       setForm(formFromRecord(record))
       setEditingId(record.id)
-      setCreating(false)
       setFormError(null)
       api.clearError()
     },
@@ -300,7 +290,6 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
   )
 
   const closeForm = useCallback(() => {
-    setCreating(false)
     setEditingId(null)
     setFormError(null)
   }, [])
@@ -350,6 +339,7 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (!editingRecord) return
     setFormError(null)
     const target = targetFromForm()
     if (!target) return
@@ -359,46 +349,26 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
     const maxRunsText = form.maxRuns.trim()
     setSaving(true)
     try {
-      if (editingRecord) {
-        const targetUnchanged = automationPromptTargetEqual(target, editingRecord.action.target)
-        const update: AutomationUpdateInput = {
-          name: trimmedName,
-          trigger,
-          action: {
-            type: 'prompt',
-            prompt,
-            ...(targetUnchanged ? {} : { target }),
-          },
-        }
-        if (form.expires.trim()) update.expires = form.expires.trim()
-        else if (form.clearExpires) update.expires = false
-        if (maxRunsText) {
-          const n = Number(maxRunsText)
-          if (!Number.isInteger(n) || n < 1) throw new Error('maxRuns must be a positive integer')
-          update.maxRuns = n
-        } else if (editingRecord.maxRuns !== undefined) {
-          update.maxRuns = false
-        }
-        await api.update(editingRecord.id, update)
-      } else if (target.kind === 'new-session') {
-        await api.create({
-          name: trimmedName,
-          trigger,
-          action: { type: 'prompt', prompt, target },
-          cwd: target.composition.cwd,
-          ...(form.expires.trim() ? { expires: form.expires.trim() } : {}),
-          ...(maxRunsText ? { maxRuns: Number(maxRunsText) } : {}),
-        })
-      } else {
-        await api.create({
-          name: trimmedName,
-          trigger,
-          action: { type: 'prompt', prompt },
-          creatorSessionId: target.sessionId,
-          ...(form.expires.trim() ? { expires: form.expires.trim() } : {}),
-          ...(maxRunsText ? { maxRuns: Number(maxRunsText) } : {}),
-        })
+      const targetUnchanged = automationPromptTargetEqual(target, editingRecord.action.target)
+      const update: AutomationUpdateInput = {
+        name: trimmedName,
+        trigger,
+        action: {
+          type: 'prompt',
+          prompt,
+          ...(targetUnchanged ? {} : { target }),
+        },
       }
+      if (form.expires.trim()) update.expires = form.expires.trim()
+      else if (form.clearExpires) update.expires = false
+      if (maxRunsText) {
+        const n = Number(maxRunsText)
+        if (!Number.isInteger(n) || n < 1) throw new Error('maxRuns must be a positive integer')
+        update.maxRuns = n
+      } else if (editingRecord.maxRuns !== undefined) {
+        update.maxRuns = false
+      }
+      await api.update(editingRecord.id, update)
       closeForm()
     } catch (err) {
       setFormError(t('form.error', { error: errorMessage(err) }))
@@ -725,7 +695,7 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
           <IconChevronLeft size={14} /> {t('header.title')}
         </button>
         <span aria-hidden="true">/</span>
-        <span>{editingRecord ? t('form.title.edit') : t('form.title.create')}</span>
+        <span>{t('form.title.edit')}</span>
       </nav>
       <section className="settings-group">
         <div className="settings-group-head">
@@ -992,7 +962,7 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
           {t('action.cancel')}
         </button>
         <button type="submit" className="btn btn-primary" disabled={saving} aria-label={saving ? t('list.loading') : undefined}>
-          {editingRecord ? t('action.save') : t('action.create')}
+          {t('action.save')}
         </button>
       </div>
     </form>
@@ -1226,7 +1196,7 @@ export function AutomationsPage({ sessions, onNewAutomation, initialSessionId, o
         </div>
       </div>
       <div className="automations-page-body" ref={bodyRefMerged}>
-        {creating || editingRecord ? renderForm() : renderList()}
+        {editingRecord ? renderForm() : renderList()}
       </div>
     </section>
   )

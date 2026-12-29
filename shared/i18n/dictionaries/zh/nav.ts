@@ -59,7 +59,6 @@ export const zh = {
   'menu.unpin': '取消置顶',
   'menu.fork': '从此处派生',
   'menu.newLikeThis': '以相同设置新建会话',
-  'menu.automate': '为此会话创建自动任务…',
   'menu.groupFull.title': '分组已满',
   'menu.groupFull.message': '分组“{name}”已满（{count} 个会话）。新会话将不加入任何分组。是否继续？',
   'menu.groupFull.confirm': '不分组创建',

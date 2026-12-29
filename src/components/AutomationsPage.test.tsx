@@ -88,50 +88,6 @@ describe('AutomationsPage new-session target', () => {
     expect(screen.queryByRole('button', { name: 'Create' })).toBeNull()
   })
 
-  it('creates a new-session automation from the selected session setup (session context-menu entry)', async () => {
-    render(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} initialSessionId="ses_1" />)
-
-    fireEvent.click(screen.getByRole('tab', { name: 'New session each run' }))
-
-    const workspace = screen.getByLabelText('Workspace directory') as HTMLInputElement
-    expect(workspace.value).toBe('/repo')
-    expect(screen.getByText(/Model: claude-test/)).toBeTruthy()
-
-    const name = screen.getByLabelText('Name') as HTMLInputElement
-    fireEvent.change(name, { target: { value: 'Nightly fresh' } })
-    const title = screen.getByLabelText('New session title (optional)') as HTMLInputElement
-    fireEvent.change(title, { target: { value: 'Fresh check' } })
-    const prompt = screen.getByLabelText('Prompt') as HTMLTextAreaElement
-    fireEvent.change(prompt, { target: { value: 'Run a check' } })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-
-    await waitFor(() => expect(mockApi.create).toHaveBeenCalledTimes(1))
-    expect(mockApi.create.mock.calls[0][0]).toMatchObject({
-      name: 'Nightly fresh',
-      cwd: '/repo',
-      trigger: { type: 'every', every: '10 minutes' },
-      action: {
-        type: 'prompt',
-        prompt: 'Run a check',
-        target: {
-          kind: 'new-session',
-          title: 'Fresh check',
-          composition: {
-            cwd: '/repo',
-            model: 'claude-test',
-            agent: 'reviewer',
-            preset: 'reviewer',
-            permissionMode: 'bypassPermissions',
-            mcpServerNames: ['github'],
-            enabledPlugins: [],
-            firstPartyTools: { 'git-tools': true },
-          },
-        },
-      },
-    })
-  })
-
   it('edits a new-session automation without resending the unchanged target', async () => {
     mockApi.automations = [newSessionView()]
     render(<AutomationsPage sessions={sessions} onNewAutomation={() => {}} />)

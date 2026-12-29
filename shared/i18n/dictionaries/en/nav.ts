@@ -61,7 +61,6 @@ export const en = {
   'menu.unpin': 'Unpin',
   'menu.fork': 'Fork from this point',
   'menu.newLikeThis': 'New session like this',
-  'menu.automate': 'Automate this session...',
   'menu.groupFull.title': 'Group is full',
   'menu.groupFull.message':
     'Group “{name}” is full ({count} sessions). The new session will be created without a group. Continue?',

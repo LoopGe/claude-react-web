@@ -384,13 +384,10 @@ export function App() {
     setPluginCenterPaneRequest({ pane: 'agents', nonce: Date.now() })
     setActivePage('plugins')
   }, [])
-  const [automationsInitialSessionId, setAutomationsInitialSessionId] = useState<string | null>(null)
-  // Bumped on every entry so re-opening the same session's context-menu
-  // create form (or the sidebar entry) remounts the page to its initial view
-  // even when initialSessionId is unchanged.
+  // Bumped on every entry so re-opening the Automations page remounts it to
+  // its initial (list) view.
   const [automationsPageNonce, setAutomationsPageNonce] = useState(0)
-  const openAutomations = useCallback((sessionId?: string) => {
-    setAutomationsInitialSessionId(sessionId ?? null)
+  const openAutomations = useCallback(() => {
     setAutomationsPageNonce((n) => n + 1)
     setDrawerOpen(false)
     setActivePage('automations')
@@ -5188,7 +5185,6 @@ export function App() {
                 canMoveDown={sidebarMoveTarget(sidebarSections, stripMenu.id, 'down') !== null}
                 onFork={handleFork}
                 onNewLikeThis={handleNewLikeThis}
-                onAutomate={(id) => openAutomations(id)}
                 onRestart={handleRestart}
                 groups={groups}
                 onAddToGroup={(sessionId, groupId) => {
@@ -5329,7 +5325,6 @@ export function App() {
           pluginCenterActive={activePage === 'plugins'}
           automationsActive={activePage === 'automations'}
           onOpenAutomations={() => openAutomations()}
-          onAutomate={(id) => openAutomations(id)}
           onNewDefaultSession={handleCreateDefaultSession}
           firstPartyTools={globalPrefs.firstPartyTools}
           onDelete={handleDelete}
@@ -5599,11 +5594,9 @@ export function App() {
         {activePage === 'automations' && (
           <Suspense fallback={null}>
             <AutomationsPage
-              // A session context-menu entry remounts the page on its create
-              // form; the plain sidebar entry mounts the list.
-              key={`${automationsInitialSessionId ?? 'automations'}:${automationsPageNonce}`}
+              // Every entry remounts the page on its list view.
+              key={automationsPageNonce}
               sessions={sessions}
-              initialSessionId={automationsInitialSessionId}
               onNewAutomation={handleNewAutomationDraft}
               onOpenSession={handleOpenAutomationSession}
             />
