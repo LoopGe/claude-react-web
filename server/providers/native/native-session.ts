@@ -59,6 +59,7 @@ import { runTurn, updatedInputRefusal, type LoopDeps, type NativeLoopFrame, type
 import { NativeContextUsageService } from './session-context-usage.js'
 import { NativePromptSuggestionService } from './prompt-suggestion-service.js'
 import { SUGGESTION_MAX_TOKENS } from './prompt-suggestion.js'
+import { commandCatalog, mcpInstructionsSection, mcpPromptCommands, renderMcpPromptCommand } from './prompt/catalog.js'
 import { estimateMessage } from './estimate.js'
 import { createUserMessage, freezeMessage, type RequestMessage, type ToolResultMessage } from './vocabulary/message.js'
 import { brandString } from './vocabulary/brand.js'
@@ -115,17 +116,14 @@ import { TeamToolError, type TeamToolPort } from '../team-port.js'
 import { createAgentTool, type AgentToolDeps } from './subagent.js'
 import { EXPLORE_AGENT_DESCRIPTION, EXPLORE_AGENT_NAME } from './explore.js'
 import { NativeTaskManager, taskNotificationXml, type TaskNotificationFacts } from './task-manager.js'
-import { NativeSkillCatalog, type NativeSkillCommand, type NativeSkillInvocationView, type NativeSkillView } from './skills.js'
+import { NativeSkillCatalog, type NativeSkillInvocationView, type NativeSkillView } from './skills.js'
 import {
   BUILTIN_COMMANDS,
   expandCommandBody,
-  mcpPromptArguments,
-  mcpPromptCommandRows,
   pluginCommandRows,
   type NativeCommand,
 } from './commands.js'
 import { discoverClaudeCompatCommands } from '../../compat/claude-compat.js'
-import { renderMcpPromptMessages } from './mcp/prompt-render.js'
 import { createSkillTool } from './tools/skill.js'
 import { createTaskOutputTool } from './tools/task-output.js'
 import { createTaskStopTool } from './tools/task-stop.js'
@@ -2827,84 +2825,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     return reload
   }
 
-  /** The `# MCP Server Instructions` section, exactly the CLI's wording: the
-   *  handshake advisory text of every connected server that supplied any.
-   *  Empty when nothing supplied instructions, so it never occupies a prompt
-   *  slot for a plain tools-only setup. Read per turn (like the skill section)
-   *  so a reconnect or a `setMcpServers` replace lands on the next round. */
-  private mcpInstructionsSection(): string {
-    if (!this.mcp || typeof this.mcp.instructions !== 'function') return ''
-    const entries = this.mcp.instructions()
-    if (entries.length === 0) return ''
-    const blocks = entries.map((entry) => `## ${entry.server}\n${entry.instructions}`)
-    return [
-      '# MCP Server Instructions',
-      'The following MCP servers have provided instructions for how to use their tools and resources:',
-      ...blocks,
-    ].join('\n')
-  }
-
-  /** MCP prompt rows of the CURRENTLY connected servers. Read at catalog /
-   *  turn time (not cached on the session): the connections own the prompt
-   *  discovery, so a reconnect or a `setMcpServers` replace is reflected
-   *  without a second source of truth. */
-  private mcpPromptCommands(): NativeCommand[] {
-    // The method guard keeps a partially-shaped connections stub (tests build
-    // one) from breaking the whole catalog fetch.
-    if (!this.mcp || typeof this.mcp.promptCommands !== 'function') return []
-    return mcpPromptCommandRows(this.mcp.promptCommands())
-  }
-
-  /** Resolve a `/mcp__<server>__<prompt> args` row: map the typed positional
-   *  arguments, call `prompts/get`, render the returned messages to text. */
-  private async renderMcpPromptCommand(
-    cmd: NativeCommand,
-    args: string,
-    signal: AbortSignal,
-  ): Promise<string> {
-    const spec = cmd.mcpPrompt
-    if (!spec || !this.mcp) throw new Error(`MCP prompt command is not available: ${cmd.name}`)
-    const promptArguments = mcpPromptArguments(cmd, args)
-    const result = await this.mcp.getPrompt(spec.server, spec.prompt, promptArguments, signal)
-    return renderMcpPromptMessages(spec.server, result)
-  }
-
-  /** The full slash surface: builtin rows, then discovered custom rows, then
-   *  qualified plugin rows, then the current skill view's rows — deduped by
-   *  lowercased name so a command wins a same-name skill, a builtin wins a
-   *  same-name custom file, and a plugin command wins a same-name plugin
-   *  skill. Display names stay as authored; only the dedupe key is
-   *  case-folded. */
-  private commandCatalog(
-    custom: readonly NativeCommand[],
-    plugin: readonly NativeCommand[],
-    skillCommands: readonly NativeSkillCommand[],
-    mcpPrompts: readonly NativeCommand[] = [],
-  ): NativeSkillCommand[] {
-    const out: NativeSkillCommand[] = []
-    const seen = new Set<string>()
-    const push = (row: NativeSkillCommand): void => {
-      const key = row.name.toLowerCase()
-      if (seen.has(key)) return
-      seen.add(key)
-      out.push(row)
-    }
-    for (const cmd of BUILTIN_COMMANDS) {
-      push({ name: cmd.name, description: cmd.description, argumentHint: cmd.argumentHint, builtin: true })
-    }
-    for (const cmd of custom) {
-      push({ name: cmd.name, description: cmd.description, argumentHint: cmd.argumentHint })
-    }
-    for (const cmd of plugin) {
-      push({ name: cmd.name, description: cmd.description, argumentHint: cmd.argumentHint })
-    }
-    for (const cmd of mcpPrompts) {
-      push({ name: cmd.name, description: cmd.description, argumentHint: cmd.argumentHint })
-    }
-    for (const row of skillCommands) push(row)
-    return out
-  }
-
   /** The nested (Agent/Task) prompt: the subagent system plus MCP instructions.
    *  The scoped skill catalog is no longer a system section — it arrives as an
    *  ephemeral sourced context message reconciled against the nested history.
@@ -2917,7 +2837,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
         this.opts.subagentSystem ?? this.baseSystem,
         this.environmentSection(),
       ),
-      this.mcpInstructionsSection(),
+      mcpInstructionsSection(this.mcp),
     )
   }
 
@@ -3291,10 +3211,10 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
                 ...BUILTIN_COMMANDS,
                 ...this.customCommands,
                 ...this.pluginCommands,
-                ...this.mcpPromptCommands(),
+                ...mcpPromptCommands(this.mcp),
               ]
               invocation = (await commandInvocationForTurn(effectiveMessage.content, turnCommands, (cmd, args) =>
-                this.renderMcpPromptCommand(cmd, args, turnAbort.signal),
+                renderMcpPromptCommand(this.mcp, cmd, args, turnAbort.signal),
               )) ?? skillInvocationForTurn(effectiveMessage.content, turnSkillView)
             }
           } catch (err) {
@@ -4686,7 +4606,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     const autoMemory = memoryOverride ?? this.autoMemorySection()
     const environment = this.environmentSection()
     const sandbox = this.sandboxSection()
-    const mcpInstructions = this.mcpInstructionsSection()
+    const mcpInstructions = mcpInstructionsSection(this.mcp)
     const text = joinPromptParts(
       joinPromptParts(baseText, teamPolicy, autoMemory, environment, sandbox),
       mcpInstructions,
@@ -4794,11 +4714,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
   async supportedCommands(): Promise<unknown> {
     await this.skillsReady
     await this.commandsReady
-    return this.commandCatalog(
+    return commandCatalog(
       this.customCommands,
       this.pluginCommands,
       this.currentSkillView().commands(),
-      this.mcpPromptCommands(),
+      mcpPromptCommands(this.mcp),
     )
   }
 
@@ -4948,11 +4868,11 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     await this.skillsReady
     await this.commandsReady
     return {
-      skills: this.commandCatalog(
+      skills: commandCatalog(
         this.customCommands,
         this.pluginCommands,
         this.currentSkillView().commands(),
-        this.mcpPromptCommands(),
+        mcpPromptCommands(this.mcp),
       ),
     }
   }
