@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Automation;
 using System.Windows.Automation.Text;
 
@@ -223,9 +224,8 @@ namespace Crw.Cua
                 var pattern = (TextPattern)patternValue;
                 if (pattern.SupportedTextSelection == SupportedTextSelection.None)
                     throw new NativeFailure("UNSUPPORTED", "The control does not support text selection");
-                const int MaxChars = 400000;
                 TextPatternRange document = pattern.DocumentRange;
-                string documentText = document.GetText(MaxChars);
+                string documentText = document.GetText(MaxTextChars);
                 int expectedStart = FindOccurrence(documentText, text, prefix, suffix);
                 TextPatternRange selected = null;
                 TextPatternRange search = document.Clone();
@@ -236,7 +236,7 @@ namespace Crw.Cua
                     if (found == null) break;
                     TextPatternRange before = document.Clone();
                     before.MoveEndpointByRange(TextPatternRangeEndpoint.End, found, TextPatternRangeEndpoint.Start);
-                    if (before.GetText(MaxChars).Length == expectedStart)
+                    if (before.GetText(MaxTextChars).Length == expectedStart)
                     {
                         selected = found;
                         break;
@@ -246,7 +246,7 @@ namespace Crw.Cua
                     search.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, 1);
                     if (search.CompareEndpoints(TextPatternRangeEndpoint.Start, oldStart, TextPatternRangeEndpoint.Start) <= 0) break;
                 }
-                if (selected == null || selected.GetText(MaxChars) != text)
+                if (selected == null || selected.GetText(MaxTextChars) != text)
                     throw new NativeFailure("SELECTION_CHANGED", "The control text changed; read fresh state before selecting");
                 if (selectionType == "cursor_before")
                     selected.MoveEndpointByRange(TextPatternRangeEndpoint.End, selected, TextPatternRangeEndpoint.Start);
@@ -254,13 +254,20 @@ namespace Crw.Cua
                     selected.MoveEndpointByRange(TextPatternRangeEndpoint.Start, selected, TextPatternRangeEndpoint.End);
                 context.Check();
                 selected.Select();
-                TextPatternRange[] actual = pattern.GetSelection();
-                if (actual.Length != 1 ||
-                    actual[0].CompareEndpoints(TextPatternRangeEndpoint.Start, selected, TextPatternRangeEndpoint.Start) != 0 ||
-                    actual[0].CompareEndpoints(TextPatternRangeEndpoint.End, selected, TextPatternRangeEndpoint.End) != 0)
+                // TextPatternRange.Select() is asynchronous in some providers
+                // (Chromium commits it to the renderer after returning, so the
+                // first GetSelection still reports the previous selection).
+                // Poll briefly before treating the mismatch as a lost selection.
+                bool textSelection = selectionType == "text";
+                bool retained = SelectionRetained(pattern, selected, text, textSelection);
+                for (int attempt = 0; !retained && attempt < SelectionSettleAttempts; attempt++)
                 {
-                    throw new NativeFailure("SELECTION_CHANGED", "The control did not retain the requested selection; read fresh state");
+                    context.Check();
+                    Thread.Sleep(SelectionSettleIntervalMs);
+                    retained = SelectionRetained(pattern, selected, text, textSelection);
                 }
+                if (!retained)
+                    throw new NativeFailure("SELECTION_CHANGED", "The control did not retain the requested selection; read fresh state");
                 return Json.Map("selected", true, "selectionType", selectionType);
             }
             catch (ElementNotAvailableException)
@@ -275,6 +282,28 @@ namespace Crw.Cua
             {
                 throw new NativeFailure("UIA_FAILED", "UI Automation could not select text (0x" + error.HResult.ToString("x8", CultureInfo.InvariantCulture) + ")");
             }
+        }
+
+        private const int SelectionSettleAttempts = 24;
+        private const int SelectionSettleIntervalMs = 25;
+        private const int MaxTextChars = 400000;
+
+        // GetSelection() can briefly report the previous selection after
+        // Select(), so callers poll this. Start endpoints compare reliably
+        // across providers; Chromium's end endpoint can differ by one unit at
+        // a paragraph boundary even for the range just selected, so text
+        // selections are verified by content instead of by end endpoint.
+        private static bool SelectionRetained(
+            TextPattern pattern,
+            TextPatternRange expected,
+            string text,
+            bool textSelection)
+        {
+            TextPatternRange[] actual = pattern.GetSelection();
+            if (actual.Length != 1) return false;
+            if (actual[0].CompareEndpoints(TextPatternRangeEndpoint.Start, expected, TextPatternRangeEndpoint.Start) != 0) return false;
+            string actualText = actual[0].GetText(MaxTextChars);
+            return textSelection ? actualText == text : actualText.Length == 0;
         }
 
         private static int FindOccurrence(string document, string text, string prefix, string suffix)
