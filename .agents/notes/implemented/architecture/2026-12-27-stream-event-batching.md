@@ -25,15 +25,18 @@ reduced frames 30k → 1.9k, bytes 6.19 → 2.86 MiB, server `JSON.stringify`
   'streamEventsV1'`; `useWsHub` advertises it. Connections without the
   capability keep the exact legacy per-event `message` path. Plugin
   subscribers still receive raw events because batching lives in
-  `server/frame-bridge.ts`, not in the pump/manager.
-- **Per-connection, per-session batcher** in `frame-bridge`:
+  `server/stream-event-batcher.ts` (composed by `server/frame-bridge.ts`), not
+  in the pump/manager.
+- **Per-connection, per-session batcher** in `server/stream-event-batcher.ts`,
+  composed per subscription by `frame-bridge.ts`:
   `16 ms` window (one animation frame), max `16` items, max ~`256 KiB` estimated
   payload; first event arms the timer, count/bytes caps flush immediately.
   Pending items flush **before** any durable/control frame on the primary
   channel and before the `session-cleared` side-channel boundary
   (`transcript-rebased`/`rebuild-waiting` included), so wire order stays
   delta* → final / delta* → clear. Teardown drops pending items and clears the
-  timer. Exportable constants/metrics live beside the batcher.
+  timer. Exportable constants/metrics live beside the batcher; `frame-bridge.ts`
+  re-exports its constants/types/factory for existing imports.
 - **Client batch reducer**: `SessionSynchronizer` handles `stream-events` with
   one `STREAM_EVENTS_BATCH` action. `message-pipeline.applyStreamEventsBatch`
   reuses `live-turn.updateLiveTurnForEvent` (the field-level core also used by
@@ -79,6 +82,8 @@ if multi-tab metrics show it matters.
   and cleared on unsubscribe/close. `stream-events` never replays, so a
   reconnect still reconciles via the durable assistant/result frames and the
   seq window.
-- Tests: `server/frame-bridge.test.ts` covers batching, capability fallback,
-  window/item/byte flushes, barriers and teardown; reducer parity and
-  synchronizer single-emit tests pin client behavior.
+- Tests: `server/stream-event-batcher.test.ts` covers the timer/item/char caps,
+  teardown/dispose and stopped-channel handling without WebSocket plumbing, and
+  `server/frame-bridge.test.ts` covers capability fallback, wire-order barriers
+  and subscription integration; reducer parity and synchronizer single-emit
+  tests pin client behavior.

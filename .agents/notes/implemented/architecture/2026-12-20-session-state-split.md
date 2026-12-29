@@ -112,10 +112,18 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   (`pendingRecoveryOf`/`replacePendingRecovery`, `sidecarOf`, `isDegradedSync`,
   `imagePayloadOf`, `resetForRebuild`, `quiesceForUnload`,
   `cachedTranscriptSeqOfUuid`, `writerFor`, `dropTranscriptWriter`) let the
-  manager adapt without reaching into coordinator maps. The shared pure
-  transcript helpers (`mergeResultFrames`, `backfillSubagentCompletions`,
-  `sidecarImageContentByUuid`, `projectSeedImageRefs`) moved into the same
-  module; consumers import them directly from `session-transcript.ts`.
+  manager adapt without reaching into coordinator maps. The pure disk-seed
+  helpers (`mergeResultFrames`, `backfillSubagentCompletions`,
+  `sidecarImageContentByUuid`, `projectSeedImageRefs`) live in
+  `server/session-transcript-seed.ts`; consumers import them directly from
+  there, and the pure `backgroundSubagentLaunches` ack parser lives in
+  `subagent-watcher.ts` so the seed module does not pull in the pump. Reconcile,
+  rebuild admission/scheduling and holder/writer ownership stay together in the
+  coordinator: the scheduler state machine shares holder admission flags and
+  writer pending operations with reconcile, so extracting it would create a
+  wide callback seam over the same mutable state; its blocked/defer/retry/
+  single-flight transitions are pinned by focused tests in
+  `session-transcript.test.ts`.
   `quiesceForUnload` returns a promise only when a drain/close actually awaits,
   preserving unload's synchronous fast path for idle/fire-and-forget callers.
   No wire frame, sidecar/reset-journal/fork-seed/prompt-uuid disk format, or
@@ -450,7 +458,27 @@ also aligns the property name with the bucket it now lives in.
   ingest/reconcile/eviction/reset-journal/rebuild flows; unit tests cover seq
   assignment/accessors, recovery view sync, queued status frames, eviction
   broadcast, synchronous idle unload, single-flight retry, durable admission
-  reads, and armed-rebuild fencing/abort.
+  reads, armed-rebuild fencing/abort, and scheduler transitions (auto-fire +
+  single-flight, rebuild-waiting emit/clear, defer/resume, retry clearing the
+  defer pause, durable-pending confirmation).
+- `server/session-transcript-seed.ts`: pure disk-seed reconstruction helpers
+  (`mergeResultFrames`, `backfillSubagentCompletions`,
+  `sidecarImageContentByUuid`, `projectSeedImageRefs`) extracted from the
+  coordinator so resume/cut/fork/seed callers and the coordinator share them
+  without depending on the live transcript state machine. The pure
+  `backgroundSubagentLaunches` ack parser moved from `session-pump.ts` to
+  `subagent-watcher.ts` (pump imports it from there), keeping the seed module
+  off the pump.
+- `server/stream-event-batcher.ts` / `.test.ts`: connection-scoped
+  `streamEventsV1` batching state machine (16 ms window, 16-item / 256 KiB
+  caps, payload extraction, flush/dispose, metrics) extracted from
+  `frame-bridge.ts`; `frame-bridge.ts` composes it per subscription and
+  re-exports its constants/types/factory so existing imports stay stable.
+- `server/app-plugins/app-plugin-config-service.ts`:
+  `AppPluginConfigService` owning per-plugin configuration stores, permission
+  declarations/grants and mention-source/RPC handling behind an explicit
+  `AppPluginConfigHost` callback seam; `AppPluginManager` keeps its public
+  facade methods and remains the registry/runtime composition point.
 - `server/session-context-usage.ts`: pure context-usage derivation, SDK
   auto-compact facts and reconciliation helpers moved out of the pump loop
   (`session-pump.ts` re-exports them for existing imports).
@@ -668,6 +696,21 @@ Given up / known edges:
   `SessionRecoveryCoordinator`; new rebuild/recovery features extend its
   explicit deps/host callbacks rather than growing `SessionManager`. The
   manager's wrapper seams remain the interception points for existing tests.
+- The `streamEventsV1` batching policy belongs in `server/stream-event-batcher.ts`;
+  `frame-bridge.ts` owns only subscription lifecycle and wire-order barriers
+  (flush before durable frames / `session-cleared`), and keeps its re-exports
+  for callers that still import the constants/factory from the bridge.
+- App-plugin configuration, permissions and mention RPC belong in
+  `AppPluginConfigService`; new changes there extend `AppPluginConfigHost`
+  rather than growing `AppPluginManager`. If the host seam grows further,
+  narrow high-fan-out callbacks (especially runtime activation) behind a
+  smaller collaborator instead of adding more manager callbacks.
+- Disk-seed backfill/projection helpers belong in
+  `session-transcript-seed.ts`; new seed logic must not import the coordinator,
+  `session-pump.ts` or the manager. Live transcript ingest/reconcile/scheduler
+  state stays in `SessionTranscriptCoordinator`; tests get private access via
+  the coordinator test view or the focused scheduler cases in
+  `session-transcript.test.ts`.
 
 ## Testing
 
@@ -708,10 +751,26 @@ Given up / known edges:
 - Broker, pump, manager, MCP, skills, steering, file-block, watcher, broadcast,
   health, e2e and fixture suites updated for `Session.meta`, `Session.runtime`
   domains and `Session.services`; `server/session-transcript.test.ts` covers the
-  extracted transcript coordinator and `server/session-manager.test.ts` /
-  `server/session-manager-helpers.test.ts` (pure backfill/merge/seed-projection/
-  model-resolution cases split out of the manager suite) /
+  extracted transcript coordinator (13 cases including scheduler auto-fire/
+  single-flight, rebuild-waiting emit/clear, defer/resume, retry clearing the
+  defer pause and durable-pending confirmation) and
+  `server/session-manager-helpers.test.ts` covers the pure backfill/merge/
+  seed-projection helpers imported directly from
+  `server/session-transcript-seed.ts` (plus model-resolution cases split out
+  of the manager suite) /
   `compact-hooks.test.ts` / `session-outline.test.ts` use the shared coordinator
-  test views for private access. `npm run typecheck`, `npm run lint`,
-  `npm run verify:agent-notes` and `npm run build` pass, and the affected server
-  suites (including all native e2e suites) pass.
+  test views for private access. The seed extraction keeps `session-pump.test.ts`,
+  `subagent-watcher.test.ts`, `session-cut.test.ts` and `transcript-incident.test.ts`
+  green (355 focused tests) with `backgroundSubagentLaunches` imported from
+  `subagent-watcher.ts`; `session-coordinator-boundaries.test.ts` pins the seed
+  module off the coordinator/pump/manager and the coordinator off the pump.
+  `stream-event-batcher.test.ts` adds 7 timer/cap/
+  teardown unit tests alongside `frame-bridge.test.ts` (86 combined), and the
+  app-plugin config service extraction keeps the 6 plugin suites green (60
+  tests). `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.node.json --noEmit`,
+  `npm run lint`, `npm run verify:agent-notes` and `npm run build` pass, and
+  `server/session-manager.test.ts` + the transcript/sidecar/store/writer suites
+  pass (946 tests). The full `npm run typecheck` still stops in
+  `desktop/tsconfig.json` on pre-existing `Buffer`/`BodyInit` errors in
+  `server/api-response-edge.ts` and `server/static-assets.ts` (files untouched
+  by this change).
