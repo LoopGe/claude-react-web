@@ -193,12 +193,17 @@ export function stripDndPlan(sections: SidebarSection[]): StripDndPlan {
  *  a DIFFERENT marker is a swap: the spans are keyed by kind so the old one
  *  unmounts and the new one's mount pop plays (a reused node would neither
  *  restart session-nav-dot-in nor fade the dropped pulse). */
-function NavTabDots({ status, unread }: { status: TabDotStatus | null; unread?: boolean }) {
+/** The marker key a tab wants to show right now (null = plain live tab). */
+function tabMarkerKey(status: TabDotStatus | null, unread?: boolean): string | null {
   // Working wins over unread: a running turn is the stronger, live signal,
   // and two adjacent markers would read as one blob.
-  const dot =
-    status === 'working' ? 'working' : unread ? 'unread' : status ? `status:${status}` : null
-  const { shown, exiting } = useExitRetention(dot)
+  return status === 'working' ? 'working' : unread ? 'unread' : status ? `status:${status}` : null
+}
+
+type TabMarker = { shown: string | null; exiting: boolean }
+
+function NavTabDots({ marker }: { marker: TabMarker }) {
+  const { shown, exiting } = marker
   if (shown === null) return null
   const cls = exiting ? ' exiting' : ''
   if (shown === 'working') {
@@ -272,13 +277,18 @@ function SessionNavTab({
   // out (`.working.exiting`) instead of being cut mid-breath when the turn
   // ends.
   const wash = useExitRetention(status === 'working' ? 'working' : null)
-  const dots = <NavTabDots status={status} unread={unread} />
+  // The marker's retention also drives the trailing-cell reservation: the tab
+  // only holds space for the swap while a marker is on screen (or its exit
+  // fade is still playing), so a plain resting tab keeps its pre-delete width.
+  const marker = useExitRetention(tabMarkerKey(status, unread))
+  const dots = <NavTabDots marker={marker} />
   const content = (
     <>
       <span className="session-nav-label">{label}</span>
       {session.pinned && <PinnedGlyph className="session-nav-pin" />}
-      {/* A deletable tab moves the markers into the trailing slot below, so
-          the hover × swaps in over the same cell instead of reflowing. */}
+      {/* A deletable tab moves the markers into the trailing slot below so
+          the hover × swaps in over the same cell (a marker-less tab grows
+          that cell in on hover). */}
       {!deletable && dots}
     </>
   )
@@ -295,7 +305,9 @@ function SessionNavTab({
           // Grid-stacked wrapper, deliberately NOT positioned: a positioned
           // ancestor here would become the tab's offsetParent and collapse
           // useSlidingLens's offsetLeft/offsetTop reads to 0.
-          <div className={`session-nav-tab-wrap${deletable ? ' deletable' : ''}`}>
+          <div
+            className={`session-nav-tab-wrap${deletable ? ' deletable' : ''}${deletable && marker.shown !== null ? ' has-marker' : ''}`}
+          >
             <button
               type="button"
               ref={(node) => {
@@ -366,13 +378,14 @@ function SessionNavTab({
 export function SessionNavTabGhost({ session, unread }: { session: SessionInfo; unread?: boolean }) {
   const label = sessionTitleOrFallback(session)
   const status = tabDotStatus(session)
+  const marker = useExitRetention(tabMarkerKey(status, unread))
   return (
     // The dormant dim rides the ghost too — the lifted item IS the tab, and
     // a full-opacity ghost over a dimmed source would read as a different tab.
     <span className={`session-nav-tab session-nav-tab-ghost${status === 'dormant' ? ' dormant' : ''}`}>
       <span className="session-nav-label">{label}</span>
       {session.pinned && <PinnedGlyph className="session-nav-pin" />}
-      <NavTabDots status={status} unread={unread} />
+      <NavTabDots marker={marker} />
     </span>
   )
 }

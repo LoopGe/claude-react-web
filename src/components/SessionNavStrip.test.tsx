@@ -592,6 +592,28 @@ describe('SessionNavStrip hover delete', () => {
     // The button still carries its pressed state when the delete wraps it.
     expect(screen.getByRole('button', { name: 'Alpha' })).toBeTruthy()
   })
+
+  it('reserves the trailing cell only for tabs that show a marker', () => {
+    const sections: SidebarSection[] = [
+      {
+        kind: 'ungrouped',
+        sessions: [
+          makeSession({ id: 'plain', title: 'Plain' }),
+          makeSession({ id: 'busy', title: 'Busy', working: true }),
+          makeSession({ id: 'unread', title: 'Unread' }),
+        ],
+      },
+    ]
+    const { container } = renderStrip(sections, { onDelete: vi.fn(), unread: { unread: true } })
+    const wraps = [...container.querySelectorAll('.session-nav-tab-wrap')]
+    const wrapFor = (label: string) =>
+      wraps.find((w) => w.querySelector('.session-nav-label')?.textContent === label)
+    expect(wrapFor('Plain')?.classList.contains('has-marker')).toBe(false)
+    expect(wrapFor('Busy')?.classList.contains('has-marker')).toBe(true)
+    expect(wrapFor('Unread')?.classList.contains('has-marker')).toBe(true)
+    // A plain resting tab's trail is empty, so the grid gives it no width.
+    expect(wrapFor('Plain')?.querySelector('.session-nav-trail')?.childElementCount).toBe(0)
+  })
 })
 
 describe('SessionNavTabGhost', () => {

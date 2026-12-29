@@ -403,7 +403,11 @@ body.resizing-col .app-body {
     color var(--motion-duration-fast) var(--motion-ease-standard),
     /* Covers the .dormant container dim — sleep/wake fades, not snaps. */
     opacity var(--motion-duration-moderate) var(--motion-ease-standard),
-    transform var(--motion-duration-base) var(--motion-ease-standard);
+    transform var(--motion-duration-base) var(--motion-ease-standard),
+    /* Hover-delete: a marker-less tab grows the 20px trailing cell on hover.
+       Moderate (not fast) so the growth lands with the active lens, which
+       re-measures the active tab through its own 240ms width transition. */
+    padding-right var(--motion-duration-moderate) var(--motion-ease-standard);
 }
 .session-nav-tab:hover {
   background: var(--btn-hover-bg);
@@ -419,13 +423,15 @@ body.resizing-col .app-body {
   color: var(--accent-text);
 }
 /* Hover delete (opencode parity): a deletable tab holds its trailing status
-   marker and × in ONE reserved right-hand cell; hovering or keyboard-focusing
-   the tab swaps the marker for the ×, so the row never reflows. A session
-   mid-turn keeps the × visible but disabled (aria-disabled — it stays
-   focusable and still stops the click from selecting the tab). The wrapper is
-   a plain grid stack — deliberately NOT positioned: a positioned ancestor
-   between the scroller and the tab would become the tab's offsetParent and
-   collapse useSlidingLens's offset reads to 0. */
+   marker and × in ONE stacked right-hand cell; when a marker is on screen the
+   tab reserves that cell and hovering or keyboard-focusing swaps the marker
+   for the × in place (no reflow). A marker-less tab keeps its resting width
+   and grows the cell in on hover/focus instead. A session mid-turn keeps the
+   × visible but disabled (aria-disabled — it stays focusable and still stops
+   the click from selecting the tab). The wrapper is a plain grid stack —
+   deliberately NOT positioned: a positioned ancestor between the scroller and
+   the tab would become the tab's offsetParent and collapse useSlidingLens's
+   offset reads to 0. */
 .session-nav-tab-wrap {
   display: inline-grid;
   grid-template-columns: auto;
@@ -437,7 +443,13 @@ body.resizing-col .app-body {
 .session-nav-tab-wrap > .session-nav-tab-delete {
   grid-area: 1 / 1;
 }
-.session-nav-tab-wrap.deletable > .session-nav-tab {
+/* Reserve the trailing cell only while a marker is on screen (so the marker
+   swaps for the × without reflowing) or while the tab is hovered/focused (so
+   the × has a cell to land in). A plain resting tab keeps its pre-delete
+   width instead of carrying an empty 20px cell forever. */
+.session-nav-tab-wrap.deletable.has-marker > .session-nav-tab,
+.session-nav-tab-wrap.deletable:hover > .session-nav-tab,
+.session-nav-tab-wrap.deletable:has(:focus-visible) > .session-nav-tab {
   /* space for the 20px trailing cell + its 4px right inset + a 4px breath */
   padding-right: calc(var(--space-2) + var(--size-20px));
 }
@@ -450,7 +462,14 @@ body.resizing-col .app-body {
   height: var(--size-20px);
   margin-right: var(--space-1);
   pointer-events: none;
-  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+  /* Same cadence as the × fade below and the tab's padding-right growth, so
+     the marker→× swap stays phased with the trailing-cell animation. */
+  transition: opacity var(--motion-duration-moderate) var(--motion-ease-standard);
+}
+/* No marker = no grid-track contribution: the wrapper stays the tab's own
+   width at rest. */
+.session-nav-trail:empty {
+  display: none;
 }
 .session-nav-tab-delete {
   justify-self: end;
@@ -471,7 +490,9 @@ body.resizing-col .app-body {
   pointer-events: none;
   z-index: 2;
   transition:
-    opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    /* The × reveal rides the same 240ms as the trailing cell's growth and
+       the marker's fade-out — width and icon stay in phase. */
+    opacity var(--motion-duration-moderate) var(--motion-ease-standard),
     background var(--motion-duration-fast) var(--motion-ease-standard),
     color var(--motion-duration-fast) var(--motion-ease-standard);
 }
