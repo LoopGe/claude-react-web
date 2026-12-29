@@ -18,6 +18,11 @@ import type {
   PluginToolContext,
   PluginToolDefinition,
   PluginToolServerLease,
+  RpcClient,
+  RpcClientOptions,
+  RpcContract,
+  RpcHandlers,
+  RpcRegistration,
 } from '@claude-react-web/plugin-api'
 import * as z from 'zod'
 
@@ -209,10 +214,12 @@ export function createTestPluginContext(options: {
 } = {}): PluginCtx & {
   registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }>
   registeredContributionSources: Array<{ familyId: string; source: PluginContributionSource }>
+  registeredRpcs: Array<{ contract: RpcContract; handlers: Record<string, unknown> }>
   dispose(): Promise<void>
 } {
   const registeredToolServers: Array<{ id: string; tools: PluginToolDefinition<any>[] }> = []
   const registeredContributionSources: Array<{ familyId: string; source: PluginContributionSource }> = []
+  const registeredRpcs: Array<{ contract: RpcContract; handlers: Record<string, unknown> }> = []
   const scope = new RecordingScope()
   const ctx = {
     pluginId: options.pluginId ?? 'test.plugin',
@@ -258,6 +265,19 @@ export function createTestPluginContext(options: {
         (async () => ({ outcome: 'unavailable' as const, reason: 'testkit' })),
     },
     commands: { register: () => {} },
+    rpc: {
+      register: <C extends RpcContract>(contract: C, handlers: RpcHandlers<C>): RpcRegistration<C> => {
+        registeredRpcs.push({ contract, handlers: handlers as unknown as Record<string, unknown> })
+        const entry = registeredRpcs[registeredRpcs.length - 1]
+        return {
+          dispose: () => {
+            const index = registeredRpcs.indexOf(entry)
+            if (index >= 0) registeredRpcs.splice(index, 1)
+          },
+          events: { emit: () => {} },
+        } as unknown as RpcRegistration<C>
+      },
+    },
     mentions: { register: () => {} },
     transcripts: { register: () => ({ dispose: () => {} }) },
     memory: { register: () => ({ dispose: () => {} }) },
@@ -311,6 +331,7 @@ export function createTestPluginContext(options: {
     },
     registeredToolServers,
     registeredContributionSources,
+    registeredRpcs,
     dispose: () => scope.dispose(),
   }
   return ctx
@@ -375,6 +396,25 @@ export interface TestClientHostApiOptions {
   version?: string
   /** Override the panel UI kit builders (defaults to `createTestPanelUiKit()`). */
   ui?: PluginPanelUiKit
+  /** Supply a fake `host.rpc` implementation (default: every method rejects
+   *  as not stubbed and event subscriptions are no-ops). */
+  rpc?: <C extends RpcContract>(contract: C, options?: RpcClientOptions) => RpcClient<C>
+}
+
+function createDefaultTestRpcClient<C extends RpcContract>(
+  contract: C,
+  _options?: RpcClientOptions,
+): RpcClient<C> {
+  const client: Record<string, unknown> = {}
+  for (const name of Object.keys(contract.methods)) {
+    client[name] = async () => {
+      throw new Error(`createTestClientHostApi: rpc '${contract.id}.${name}' is not stubbed`)
+    }
+  }
+  return {
+    ...client,
+    events: { on: () => () => {} },
+  } as unknown as RpcClient<C>
 }
 
 export interface TestClientHostApi extends PluginClientHostApi {
@@ -415,6 +455,9 @@ export function createTestClientHostApi(options: TestClientHostApiOptions = {}):
     },
     async sessionRpc() {
       throw new Error('createTestClientHostApi: sessionRpc is not stubbed')
+    },
+    rpc(contract, rpcOptions) {
+      return (options.rpc ?? createDefaultTestRpcClient)(contract, rpcOptions)
     },
     async updateSessionSettings() {
       throw new Error('createTestClientHostApi: updateSessionSettings is not stubbed')

@@ -62,6 +62,7 @@ import { createCliAccountService } from '../../connector-cli/service.js'
 import { createUpstreamSkillsService } from '../../upstream-skills/service.js'
 import type { SessionManager } from '../../session-manager.js'
 import { SessionBadgeRegistry } from '../session-badges.js'
+import { PluginRpcRegistry, type RpcEventEmission } from './rpc-registry.js'
 
 const log = createLogger('app-plugins:v2-pool')
 
@@ -114,6 +115,8 @@ export interface RuntimePoolOptions {
     sessionId: string,
     frame: PluginPanelMediaFrameInput,
   ) => boolean
+  /** A plugin emitted a validated, bounded RPC contract event. */
+  onRpcEvent?: (emission: RpcEventEmission) => void
 }
 
 /** Build the `ctx.panelState.publish` sink for one activation. Mirrors the
@@ -293,6 +296,7 @@ interface PoolEntry {
 
 export class InProcessRuntimePool {
   private readonly pool = new Map<string, PoolEntry>()
+  private readonly rpcRegistries = new Map<string, PluginRpcRegistry>()
   private readonly badgeRegistry: SessionBadgeRegistry
 
   constructor(private readonly opts: RuntimePoolOptions) {
@@ -323,6 +327,7 @@ export class InProcessRuntimePool {
     const managedMcpRegistry = this.opts.managedMcpRegistry
     const connectorAccounts = this.opts.connectorAccounts
     const manifestConnector = manifest.contributes?.connector
+    const rpcState: { registry: PluginRpcRegistry | null } = { registry: null }
     const activating = (async () => {
       const dataDir = resolvePath(this.opts.stateDir, 'app-plugins', 'data', record.id)
       await mkdir(dataDir, { recursive: true })
@@ -381,6 +386,11 @@ export class InProcessRuntimePool {
         (pluginId, panelId, sessionId, frame) =>
           this.opts.onPanelMedia?.(pluginId, panelId, sessionId, frame) === true,
       )
+      const rpcRegistry = new PluginRpcRegistry({
+        pluginId: record.id,
+        onEvent: (emission) => this.opts.onRpcEvent?.(emission),
+      })
+      rpcState.registry = rpcRegistry
       const tools = {
         z: zod as unknown as typeof import('zod'),
         defineTool,
@@ -482,6 +492,15 @@ export class InProcessRuntimePool {
           effect: (execute, label) => scope.effect(execute, label),
           signal: scope.signal,
           commands: { register },
+          rpc: {
+            register(contract, handlers) {
+              if (scope.closed) {
+                log.warn(`[${record.id}] rpc registered after teardown; ignored`)
+                return { dispose() {}, events: { emit() {} } } as ReturnType<typeof rpcRegistry.register<typeof contract>>
+              }
+              return rpcRegistry.register(contract, handlers)
+            },
+          },
           session: {
             ...services.session,
             subscribe(sessionId, onEvent) {
@@ -750,6 +769,8 @@ export class InProcessRuntimePool {
           },
         }),
         disposeTools: () => {
+          rpcRegistry.dispose()
+          if (this.rpcRegistries.get(record.id) === rpcRegistry) this.rpcRegistries.delete(record.id)
           for (const lease of leases.splice(0)) lease.dispose()
           badgeRegistry.clearPlugin(record.id)
           sessionSubscriptions.dispose()
@@ -768,6 +789,7 @@ export class InProcessRuntimePool {
         return runtime
       }
       this.pool.set(record.id, { runtime, checker, activating: null, token })
+      this.rpcRegistries.set(record.id, rpcRegistry)
       this.opts.onActivated(record.id)
       return runtime
     })()
@@ -777,6 +799,8 @@ export class InProcessRuntimePool {
       return await activating
     } catch (err) {
       this.pool.delete(record.id)
+      this.rpcRegistries.delete(record.id)
+      rpcState.registry?.dispose()
       const e = err instanceof Error ? err : new Error(String(err))
       log.warn(`[${record.id}] activation failed: ${e.message}`)
       this.opts.onActivateError(record.id, e)
@@ -788,6 +812,10 @@ export class InProcessRuntimePool {
     return this.pool.get(pluginId)?.runtime ?? undefined
   }
 
+  getRpcRegistry(pluginId: string): PluginRpcRegistry | undefined {
+    return this.rpcRegistries.get(pluginId)
+  }
+
   async waitForActive(pluginId: string): Promise<InProcessPluginRuntime | undefined> {
     const entry = this.pool.get(pluginId)
     if (!entry) return undefined
@@ -797,9 +825,15 @@ export class InProcessRuntimePool {
 
   async deactivate(pluginId: string, reason: string): Promise<void> {
     const entry = this.pool.get(pluginId)
-    if (!entry) return
+    const rpcs = this.rpcRegistries.get(pluginId)
+    this.rpcRegistries.delete(pluginId)
+    if (!entry) {
+      rpcs?.dispose()
+      return
+    }
     this.pool.delete(pluginId)
     if (entry.runtime) await entry.runtime.deactivate(reason)
+    rpcs?.dispose()
     // An in-flight activation notices the missing token and tears its own
     // runtime down; nothing to await here.
   }

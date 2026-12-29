@@ -19,6 +19,7 @@ import type {
 } from '../../../packages/plugin-api/src/client.js'
 import type { PluginSessionSettingsContribution } from '../../../shared/app-plugins/contributions.js'
 import manifest from '../crw-plugin.json'
+import { MemoryRpc } from './rpc-contract.js'
 
 /** English fallbacks for the plugin-panel dictionary keys used by this panel.
  *  The host translator wins when present; this table keeps the bundle
@@ -108,14 +109,6 @@ interface MemoryStoreSnapshot {
   externalStores: ExternalStore[]
   index: { path: string; bytes: number; lines: number; truncated: boolean; mtimeMs: number } | null
   files: MemoryFileEntry[]
-}
-
-interface MemoryFileResponse {
-  source: string
-  name: string
-  content: string
-  truncated: boolean
-  bytes: number
 }
 
 type PanelView = { kind: 'list' } | { kind: 'detail'; file: MemoryFileEntry }
@@ -243,14 +236,6 @@ export function stripFrontmatter(content: string): string {
   return content
 }
 
-async function rpc<T>(host: PluginClientHostApi, sessionId: string, op: string, params?: unknown): Promise<T> {
-  const data = await host.sessionRpc(sessionId, op, params)
-  if (data && typeof data === 'object' && 'error' in data) {
-    throw new Error(String((data as { error: unknown }).error))
-  }
-  return data as T
-}
-
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -261,6 +246,7 @@ function rowFocusId(file: MemoryFileEntry): string {
 
 function createMemoryView(host: PluginClientHostApi, context: PluginPanelViewContext): PluginPanelView {
   const ui = host.ui
+  const panelRpc = host.rpc(MemoryRpc, { sessionId: context.sessionId })
   let disposed = false
   let snapshot: MemoryStoreSnapshot | null = null
   let auditLoading = true
@@ -297,7 +283,7 @@ function createMemoryView(host: PluginClientHostApi, context: PluginPanelViewCon
     auditError = null
     invalidate()
     try {
-      const next = await rpc<MemoryStoreSnapshot>(host, context.sessionId, 'audit')
+      const next = await panelRpc.audit()
       if (disposed || seq !== auditSeq) return
       snapshot = next
       auditLoading = false
@@ -317,7 +303,7 @@ function createMemoryView(host: PluginClientHostApi, context: PluginPanelViewCon
     detail = { status: 'loading', content: null, truncated: false, bytes: file.bytes, error: null }
     invalidate()
     try {
-      const response = await rpc<MemoryFileResponse | null>(host, context.sessionId, 'file', {
+      const response = await panelRpc.file({
         source: file.source,
         name: file.filename,
       })

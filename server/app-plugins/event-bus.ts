@@ -28,6 +28,14 @@ export type AppPluginEvent =
       revision: number
       state: unknown
     }
+  | {
+      kind: 'rpc-event'
+      pluginId: string
+      rpcId: string
+      event: string
+      sessionId?: string
+      data: unknown
+    }
 
 export interface AppPluginBroadcaster {
   /** One subscription per WS connection. Snapshot is emitted as the first
@@ -135,6 +143,26 @@ export class AppPluginEventBus implements AppPluginBroadcaster {
     state: unknown,
   ): void {
     const ev: AppPluginEvent = { kind: 'panel-state', pluginId, panelId, sessionId, revision, state }
+    for (const sub of this.subscribers.values()) sub.push(ev)
+  }
+
+  /** Broadcast one validated, bounded RPC contract event. No history/replay:
+   *  subscribers that are not connected at emit time miss it. */
+  emitRpcEvent(
+    pluginId: string,
+    rpcId: string,
+    event: string,
+    sessionId: string | undefined,
+    data: unknown,
+  ): void {
+    const ev: AppPluginEvent = {
+      kind: 'rpc-event',
+      pluginId,
+      rpcId,
+      event,
+      ...(sessionId !== undefined ? { sessionId } : {}),
+      data,
+    }
     for (const sub of this.subscribers.values()) sub.push(ev)
   }
 

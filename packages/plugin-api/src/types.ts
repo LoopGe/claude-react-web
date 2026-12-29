@@ -4,7 +4,9 @@
 // host paths. Keep these shapes in sync with `shared/app-plugins/*` and
 // `server/app-plugins/runtime-v2/types.ts`.
 
-export const PLUGIN_API_VERSION = '2.12.0'
+import type { RpcContract, RpcHandlers, RpcRegistration } from './rpc.js'
+
+export const PLUGIN_API_VERSION = '2.13.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 
@@ -944,6 +946,12 @@ export interface PluginCtx extends PluginEffectHost {
     approve(sessionId: string, request: PluginApprovalRequest, api?: { signal?: AbortSignal }): Promise<PluginApprovalResult>
   }
   commands: { register(commandId: string, handler: PluginCommandHandler): void }
+  /** Register a typed RPC contract and its method handlers (plugin API 2.13).
+   *  The host validates calls/output and exposes it to the client half through
+   *  `host.rpc(contract, options)`. Released automatically on deactivation. */
+  rpc: {
+    register<C extends RpcContract>(contract: C, handlers: RpcHandlers<C>): RpcRegistration<C>
+  }
   mentions: { register(sourceId: string, handlers: unknown): void }
   transcripts: { register(localId: string, handler: unknown): { dispose(): void } }
   /** Memory source declared in `contributes.memorySources` (needs

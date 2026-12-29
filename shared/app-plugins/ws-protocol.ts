@@ -4,7 +4,9 @@
 // the narrow exceptions are: `WsAppPluginEvent` (stat-grid widget payloads),
 // `WsAppPluginPanelState` (latest panel state for one of the plugin's own
 // declared panels + a session; host-validated, size- and rate-limited,
-// latest-wins — no history, no cross-plugin delivery), and the binary panel
+// latest-wins — no history, no cross-plugin delivery), contract events
+// (`WsAppPluginRpcEvent`, plugin API 2.13; schema- and size-validated, rate-
+// limited, no history/replay, own plugin only), and the binary panel
 // media channel (client `WsAppPluginMediaSubscribe` /
 // `WsAppPluginMediaUnsubscribe` frames here; the binary envelopes themselves
 // live in shared/app-plugins/media.ts and carry only the same key + payload).
@@ -74,6 +76,18 @@ export interface WsAppPluginPanelState {
   state: unknown
 }
 
+/** One validated, bounded RPC contract event (plugin API 2.13). No history or
+ *  replay; clients filter by pluginId + rpcId + event (+ sessionId for
+ *  session-scoped events). */
+export interface WsAppPluginRpcEvent {
+  kind: 'app-plugin-rpc-event'
+  pluginId: string
+  rpcId: string
+  event: string
+  sessionId?: string
+  data: unknown
+}
+
 /** Subscribe this connection to one declared panel's binary media stream for
  *  a session (plugin API 2.11). The host answers with binary envelopes on the
  *  same WS connection (see shared/app-plugins/media.ts) until the matching
@@ -102,5 +116,6 @@ export type AppPluginWsFrame =
   | WsAppPluginContributionsChanged
   | WsAppPluginEvent
   | WsAppPluginPanelState
+  | WsAppPluginRpcEvent
   | WsAppPluginMediaSubscribe
   | WsAppPluginMediaUnsubscribe

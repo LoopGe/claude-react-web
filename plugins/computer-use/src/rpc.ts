@@ -1,68 +1,48 @@
-import type { PluginCommandHandler, PluginCommandResult } from '@claude-react-web/plugin-api'
-import type { ComputerUseService } from './computer-use-service.js'
-import { paramsOf, requireString, textNotification } from './command-utils.js'
+// Computer-use RPC registration: typed contract handlers over the per-session
+// ComputerUseService. Called from the service half's activate(ctx).
 
-interface RpcContext {
-  invocationId: string
-  source: string
-  sessionId?: string
-  op?: unknown
+import type { PluginCtx, RpcCallContext } from '@claude-react-web/plugin-api'
+import type { ComputerUseService } from './computer-use-service.js'
+import { ComputerUseRpc } from './rpc-contract.js'
+
+function sessionOf(call: RpcCallContext): string {
+  if (!call.sessionId) throw new Error('computer-use rpc requires a session context')
+  return call.sessionId
 }
 
-export function createComputerUseRpc(service: ComputerUseService): PluginCommandHandler {
-  return async (context): Promise<PluginCommandResult> => {
-    const rpc = context as unknown as RpcContext
-    if (rpc.source !== 'session' || typeof rpc.sessionId !== 'string') {
-      throw new Error('computer-use rpc requires a session context')
-    }
-    const op = typeof rpc.op === 'string' ? rpc.op : ''
-    const params = paramsOf(context)
-    let data: unknown
-    switch (op) {
-      case 'status':
-        data = service.status(rpc.sessionId)
-        break
-      case 'sessionApps':
-        data = await service.sessionApps(rpc.sessionId)
-        break
-      case 'preview':
-        data = service.preview(rpc.sessionId, params.captureId)
-        break
-      case 'rules':
-        data = service.listRules(rpc.sessionId)
-        break
-      case 'setRule':
-        data = service.setRule(rpc.sessionId, {
-          selector: params.selector,
-          intervalMs: params.intervalMs,
-          ttlMs: params.ttlMs,
-        })
-        break
-      case 'deleteRule':
-        data = { ok: true, changed: service.deleteRule(rpc.sessionId, requireString(params, 'ruleId')) }
-        break
-      case 'streamStart':
-        data = await service.startStream(rpc.sessionId, {
-          target: params.target,
-          monitorId: params.monitorId,
-          fps: params.fps,
-        })
-        break
-      case 'streamStop':
-        data = { ok: true, stream: await service.stopStream(rpc.sessionId, 'user') }
-        break
-      case 'clearOverlay':
-        data = { ok: true, cleared: await service.clearOverlay(rpc.sessionId, params.ids) }
-        break
-      case 'revokeSession':
-        data = {
-          ok: true,
-          changed: await service.revokeSession(rpc.sessionId, requireString(params, 'appId')),
-        }
-        break
-      default:
-        throw new Error(`unknown rpc op '${op}'`)
-    }
-    return textNotification(rpc.invocationId, data)
-  }
+export function registerComputerUseRpc(ctx: Pick<PluginCtx, 'rpc'>, service: ComputerUseService) {
+  return ctx.rpc.register(ComputerUseRpc, {
+    status: (_input, call) => service.status(sessionOf(call)),
+    sessionApps: (_input, call) => service.sessionApps(sessionOf(call)),
+    preview: (input, call) => service.preview(sessionOf(call), input.captureId),
+    rules: (_input, call) => service.listRules(sessionOf(call)),
+    setRule: (input, call) =>
+      service.setRule(sessionOf(call), {
+        selector: input.selector,
+        intervalMs: input.intervalMs,
+        ttlMs: input.ttlMs,
+      }),
+    deleteRule: (input, call) => ({
+      ok: true as const,
+      changed: service.deleteRule(sessionOf(call), input.ruleId),
+    }),
+    streamStart: (input, call) =>
+      service.startStream(sessionOf(call), {
+        target: input.target,
+        monitorId: input.monitorId,
+        fps: input.fps,
+      }),
+    streamStop: async (_input, call) => ({
+      ok: true as const,
+      stream: await service.stopStream(sessionOf(call), 'user'),
+    }),
+    clearOverlay: async (input, call) => ({
+      ok: true as const,
+      cleared: await service.clearOverlay(sessionOf(call), input.ids),
+    }),
+    revokeSession: async (input, call) => ({
+      ok: true as const,
+      changed: await service.revokeSession(sessionOf(call), input.appId),
+    }),
+  })
 }

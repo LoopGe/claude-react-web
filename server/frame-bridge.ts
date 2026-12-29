@@ -381,6 +381,16 @@ export class SessionConnection {
               state: ev.state,
             })
           }
+          else if (ev.kind === 'rpc-event') {
+            this.sink.send({
+              kind: 'app-plugin-rpc-event',
+              pluginId: ev.pluginId,
+              rpcId: ev.rpcId,
+              event: ev.event,
+              ...(ev.sessionId !== undefined ? { sessionId: ev.sessionId } : {}),
+              data: ev.data,
+            })
+          }
         }
       } catch (err) {
         if (!this.closed) {

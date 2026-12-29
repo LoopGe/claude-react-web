@@ -18,6 +18,7 @@ import {
   type SessionRpcFailure,
 } from '../../shared/app-plugins/session-rpc.js'
 import type { PluginCommandContext, SessionCommandContext } from '../../shared/app-plugins/command-context.js'
+import { PLUGIN_RPC_REQUEST_MAX_BYTES, type PluginRpcFailure } from '../../shared/app-plugins/rpc.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
 import type { AppPluginManager } from './app-plugin-manager.js'
 import type { InstallSource } from './app-plugin-manager.js'
@@ -29,6 +30,16 @@ const CLIENT_BUNDLE_MAX_BYTES = 4 * 1024 * 1024 // 4 MB
  *  client host API branches on `code`). */
 function rpcFailure(status: number, code: string, message: string): HttpError {
   return new HttpError(status, message, { ok: false, error: { code, message } } satisfies SessionRpcFailure)
+}
+
+/** A typed plugin RPC failure carries `{ ok: false, error: { type, message,
+ *  data? } }` (plugin API 2.13). */
+function pluginRpcFailure(status: number, type: string, message: string, data?: unknown): HttpError {
+  const failure: PluginRpcFailure = {
+    ok: false,
+    error: { type, message, ...(data === undefined ? {} : { data }) },
+  }
+  return new HttpError(status, message, failure)
 }
 
 /** Runtime states in which a plugin cannot serve a client RPC. `inactive` is
@@ -139,6 +150,46 @@ export function buildAppPluginRouter(manager: AppPluginManager): Hono {
       context: body.context as never,
     })
     return c.json({ result })
+  })
+
+  // Typed plugin RPC contracts (plugin API 2.13). One generic plugin-scoped
+  // route; the plugin's service half registers the contract at activation and
+  // the host validates input/output against it. `sessionId` is required by
+  // session-scoped methods and ignored by global methods.
+  app.post('/:pluginId/rpc/:rpcId/:method', async (c) => {
+    const pluginId = c.req.param('pluginId')
+    const rpcId = c.req.param('rpcId')
+    const method = c.req.param('method')
+    const contentType = (c.req.header('content-type') ?? '').trim()
+    if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
+      throw pluginRpcFailure(415, 'invalid-request', 'Content-Type must be application/json')
+    }
+    const raw = await c.req.text()
+    if (Buffer.byteLength(raw, 'utf8') > PLUGIN_RPC_REQUEST_MAX_BYTES) {
+      throw pluginRpcFailure(413, 'request-too-large', `request exceeds ${PLUGIN_RPC_REQUEST_MAX_BYTES} bytes`)
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      throw pluginRpcFailure(400, 'invalid-request', 'Malformed JSON body')
+    }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw pluginRpcFailure(400, 'invalid-request', 'Body must be a JSON object')
+    }
+    const record = body as { sessionId?: unknown; params?: unknown }
+    if (record.sessionId !== undefined && (typeof record.sessionId !== 'string' || record.sessionId.length === 0)) {
+      throw pluginRpcFailure(400, 'invalid-request', 'body.sessionId must be a non-empty string')
+    }
+    const result = await manager.executeRpc({
+      pluginId,
+      rpcId,
+      method,
+      ...(record.sessionId !== undefined ? { sessionId: record.sessionId as string } : {}),
+      params: record.params,
+      signal: c.req.raw.signal,
+    })
+    return c.json(result)
   })
 
   // Client-safe session RPC: a plugin panel reads its own session-scoped data

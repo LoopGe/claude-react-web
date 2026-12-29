@@ -13,6 +13,16 @@ import type { PluginCommandResult } from '../../shared/app-plugins/command-resul
 import type { EffectScope, PluginEffectHost } from '../../shared/app-plugins/effect-scope.js'
 import { SessionRpcError } from '../../shared/app-plugins/session-rpc.js'
 import type { SessionRpcFailure, SessionRpcSuccess } from '../../shared/app-plugins/session-rpc.js'
+import {
+  RpcCallError,
+  type PluginRpcFailure,
+  type PluginRpcRequest,
+  type RpcClient,
+  type RpcClientOptions,
+  type RpcContract,
+  type RpcEventEnvelope,
+} from '../../shared/app-plugins/rpc.js'
+import type { WsServerFrame } from '../ws-types'
 import type { PluginPanelMount } from './panel-registry'
 import { pluginPanelRegistry, settingsPagePanelKey } from './panel-registry'
 import { panelUi } from './panel-ui-builders'
@@ -27,8 +37,15 @@ export interface PluginClientHostApi extends PluginEffectHost {
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
   /** Read this plugin's session-scoped data through the client-safe session
    *  RPC route. Only the plugin's declared `clientData` command is reachable;
-   *  the result is data, never a host-rendered command result. */
+   *  the result is data, never a host-rendered command result.
+   *  @deprecated since plugin API 2.13 — use `rpc(contract, options)`. */
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
+  /** Call a typed RPC contract registered by this plugin's service half via
+   *  `ctx.rpc.register(contract, handlers)` (plugin API 2.13). Method names,
+   *  inputs, outputs, and declared errors are typed from the contract; errors
+   *  throw `RpcCallError`. `options.sessionId` is required for session-scoped
+   *  methods/events and ignored for global ones. */
+  rpc<C extends RpcContract>(contract: C, options?: RpcClientOptions): RpcClient<C>
   /** Write a partial patch to THIS plugin's per-session settings via the
    *  host's validated plugin-settings route (`null` clears a key back to the
    *  schema default). */
@@ -57,6 +74,9 @@ export interface PluginApiOptions {
   baseUrl?: string
   fetcher?: typeof fetch
   logger?: Pick<Console, 'debug' | 'info' | 'warn' | 'error'>
+  /** App-provided WS frame subscription source for `host.rpc(...).events.on`.
+   *  Absent in tests or older hosts: subscriptions return a no-op disposer. */
+  subscribeFrame?: (listener: (frame: WsServerFrame) => void) => () => void
 }
 
 /** Extract a readable message from a failed JSON response body, falling back
@@ -81,6 +101,89 @@ export function createPluginHostApi(
   const fetcher = opts.fetcher ?? fetch
   const log = opts.logger ?? console
   const { scope } = opts
+
+  function createRpcClient<C extends RpcContract>(contract: C, options?: RpcClientOptions): RpcClient<C> {
+    const client: Record<string, unknown> = {}
+    for (const name of Object.keys(contract.methods)) {
+      const def = contract.methods[name]
+      client[name] = async (input: unknown) => {
+        const body: PluginRpcRequest = { params: input }
+        if ((def.scope ?? 'global') === 'session') {
+          if (!options?.sessionId) {
+            throw new RpcCallError('unknown-session', `rpc '${contract.id}.${name}' requires a sessionId`)
+          }
+          body.sessionId = options.sessionId
+        }
+        const url = `${baseUrl}/api/app-plugins/${encodeURIComponent(pluginId)}/rpc/${encodeURIComponent(contract.id)}/${encodeURIComponent(name)}`
+        let res: Response
+        try {
+          res = await fetcher(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: scope.signal,
+          })
+        } catch (err) {
+          throw new RpcCallError('rpc-network-error', err instanceof Error ? err.message : String(err))
+        }
+        let payload: unknown = null
+        try {
+          payload = await res.json()
+        } catch {
+          // non-JSON error body — handled below
+        }
+        const failure =
+          payload !== null && typeof payload === 'object' && (payload as { ok?: unknown }).ok === false
+            ? (payload as PluginRpcFailure)
+            : null
+        if (!res.ok) {
+          throw new RpcCallError(
+            failure?.error.type ?? 'rpc-error',
+            failure?.error.message ?? `rpc failed (HTTP ${res.status})`,
+            failure?.error.data,
+            res.status,
+          )
+        }
+        if (failure) {
+          throw new RpcCallError(failure.error.type, failure.error.message, failure.error.data, res.status)
+        }
+        if (payload !== null && typeof payload === 'object' && (payload as { ok?: unknown }).ok === true && 'data' in payload) {
+          return (payload as { data: unknown }).data
+        }
+        throw new RpcCallError('rpc-error', 'rpc returned an invalid payload', undefined, res.status)
+      }
+    }
+    const events = {
+      on(name: string, listener: (event: RpcEventEnvelope<C, never>) => void): () => void {
+        const def = contract.events?.[name]
+        if (!def) {
+          throw new RpcCallError('event-not-found', `rpc '${contract.id}' declares no event '${name}'`)
+        }
+        const subscribe = opts.subscribeFrame
+        if (!subscribe) return () => {}
+        const sessionScoped = (def.scope ?? 'global') === 'session'
+        const off = subscribe((frame: WsServerFrame) => {
+          if (frame.kind !== 'app-plugin-rpc-event') return
+          if (frame.pluginId !== pluginId || frame.rpcId !== contract.id || frame.event !== name) return
+          if (sessionScoped) {
+            if (!options?.sessionId || frame.sessionId !== options.sessionId) return
+          } else if (frame.sessionId !== undefined) {
+            return
+          }
+          listener({
+            event: name,
+            data: frame.data,
+            ...(frame.sessionId !== undefined ? { sessionId: frame.sessionId } : {}),
+          } as RpcEventEnvelope<C, never>)
+        })
+        const revert = scope.effect(() => off, `rpc-event:${contract.id}.${name}`)
+        return () => {
+          void revert()
+        }
+      },
+    }
+    return { ...client, events } as unknown as RpcClient<C>
+  }
 
   return {
     pluginId,
@@ -140,6 +243,9 @@ export function createPluginHostApi(
         throw new SessionRpcError('rpc-error', 'session rpc returned an invalid payload', res.status)
       }
       return success.data
+    },
+    rpc(contract, options) {
+      return createRpcClient(contract, options)
     },
     async updateSessionSettings(sessionId, patch) {
       const url = `${baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/plugin-settings/${encodeURIComponent(pluginId)}`

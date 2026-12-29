@@ -60,12 +60,19 @@ describe('trace panel client', () => {
           if (typeof cleanup === 'function') cleanup()
         }
       },
-      sessionRpc: vi.fn(async (_sessionId: string, op: string, params: unknown) => {
-        calls.push({ op, params })
-        const response = responses[op]
-        if (!response) throw new Error(`unexpected op ${op}`)
-        return response(params)
-      }),
+      rpc: (contract: { methods: Record<string, unknown> }) => {
+        const client: Record<string, unknown> = {}
+        for (const op of Object.keys(contract.methods)) {
+          client[op] = async (params: unknown) => {
+            calls.push({ op, params })
+            const response = responses[op]
+            if (!response) throw new Error(`unexpected op ${op}`)
+            return response(params)
+          }
+        }
+        client.events = { on: () => () => {} }
+        return client
+      },
       log: () => {},
       registerPanel: (_panelId: string, m: PluginPanelMount) => {
         mount = m

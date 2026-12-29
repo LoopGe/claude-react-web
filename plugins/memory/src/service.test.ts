@@ -2,15 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
+import type { PluginCtx, RpcCallContext } from '@claude-react-web/plugin-api'
+import { RpcHandlerError, type RpcContract } from '@claude-react-web/plugin-api/rpc'
 import type { PluginMemoryProviderHandler } from '../../../shared/app-plugins/memory-provider.js'
+import { validateRpcSchema } from '../../../shared/app-plugins/rpc.js'
 import service from './service.js'
 
 let dir: string
 let stateDir: string
 let cwd: string
 let provider: PluginMemoryProviderHandler
-let rpc: (context: unknown) => Promise<unknown>
+let rpcContract: RpcContract
+let rpcHandlers: Record<string, (input: unknown, call: RpcCallContext) => unknown | Promise<unknown>>
 let disposer: (() => void) | undefined
 let configGet: ReturnType<typeof vi.fn>
 const memory = new Map<string, unknown>()
@@ -48,10 +51,11 @@ beforeEach(async () => {
         return { dispose: () => { disposer = undefined } }
       },
     },
-    commands: {
-      register: (commandId: string, handler: (context: unknown) => Promise<unknown>) => {
-        expect(commandId).toBe('rpc')
-        rpc = handler
+    rpc: {
+      register: (contract: RpcContract, handlers: typeof rpcHandlers) => {
+        rpcContract = contract
+        rpcHandlers = handlers
+        return { dispose: () => {}, events: { emit: () => {} } }
       },
     },
   } as unknown as PluginCtx
@@ -64,8 +68,35 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
+async function callRpc(
+  op: string,
+  params: unknown,
+  options: { sessionId: string; settings: Record<string, boolean | string> },
+): Promise<unknown> {
+  const def = rpcContract.methods[op]
+  const handler = rpcHandlers[op]
+  if (!def || !handler) throw new Error(`unknown rpc op '${op}'`)
+  const check = await validateRpcSchema(def.input, params)
+  if (!check.ok) throw new Error(check.issues.join('; '))
+  const call: RpcCallContext = {
+    invocationId: 'i1',
+    pluginId: 'memory.claude-react-web',
+    rpcId: rpcContract.id,
+    method: op,
+    sessionId: options.sessionId,
+    session: { provider: 'native', cwd },
+    sessionSettings: options.settings,
+    signal: new AbortController().signal,
+    error: (type, message, data) => new RpcHandlerError(type, message, data),
+  }
+  const output = await handler(check.value, call)
+  const outCheck = await validateRpcSchema(def.output, output)
+  if (!outCheck.ok) throw new Error(`invalid output: ${outCheck.issues.join('; ')}`)
+  return outCheck.value
+}
+
 describe('memory plugin service', () => {
-  it('registers a provider that resolves, prompts, recalls and audits through sessionRpc', async () => {
+  it('registers a provider that resolves, prompts, recalls and audits through typed RPC', async () => {
     const settings = { autoMemoryEnabled: true, autoDreamEnabled: true }
     const rootsResult = await provider.resolve({
       sessionId: 's1',
@@ -107,27 +138,18 @@ describe('memory plugin service', () => {
     expect(recall?.text).toContain('Use the blue pipeline.')
     expect(recall?.entries).toHaveLength(1)
 
-    const auditContext = {
-      invocationId: 'i1',
-      commandId: 'memory.claude-react-web.rpc',
-      invokedAt: 1,
-      source: 'session',
-      sessionId: 's1',
-      session: { provider: 'native', cwd },
-      sessionSettings: settings,
-      op: 'audit',
+    const options = { sessionId: 's1', settings }
+    const snapshot = (await callRpc('audit', undefined, options)) as {
+      files: Array<{ filename: string }>
     }
-    const audit = (await rpc(auditContext)) as { content?: { text?: string } }
-    const snapshot = JSON.parse(audit.content!.text!) as { files: Array<{ filename: string }> }
     expect(snapshot.files.map((f) => f.filename)).toEqual(['deploy.md'])
 
-    const fileResult = (await rpc({ ...auditContext, op: 'file', params: { source: 'own', name: 'deploy.md' } })) as {
-      content?: { text?: string }
+    const fileResult = (await callRpc('file', { source: 'own', name: 'deploy.md' }, options)) as {
+      content: string
     }
-    expect(JSON.parse(fileResult.content!.text!).content).toContain('blue pipeline')
+    expect(fileResult.content).toContain('blue pipeline')
 
-    const unknown = (await rpc({ ...auditContext, op: 'nope' })) as { level?: string }
-    expect(unknown.level).toBe('error')
+    await expect(callRpc('nope', undefined, options)).rejects.toThrow(/unknown rpc op/)
   })
 
   it('returns null roots when auto-memory is disabled', async () => {
@@ -156,17 +178,9 @@ describe('memory plugin service', () => {
       ],
       sessionLogsDir: join(stateDir, 'native-sessions'),
     })
-    const audit = (await rpc({
-      invocationId: 'i9',
-      commandId: 'memory.claude-react-web.rpc',
-      invokedAt: 1,
-      source: 'session',
-      sessionId: 's9',
-      session: { provider: 'native', cwd },
-      sessionSettings: settings,
-      op: 'audit',
-    })) as { content?: { text?: string } }
-    const snapshot = JSON.parse(audit.content!.text!) as { externalStores: Array<{ id: string }> }
+    const snapshot = (await callRpc('audit', undefined, { sessionId: 's9', settings })) as {
+      externalStores: Array<{ id: string }>
+    }
     expect(snapshot.externalStores.map((store) => store.id)).toEqual(['test.existing'])
   })
 

@@ -22,6 +22,7 @@ lives in `shared/app-plugins/`, `server/app-plugins/runtime-v2/`, and
 | [effects.md](effects.md) | `ctx.effect` / `host.effect`: resource lifetime, teardown order, `signal`, migration |
 | [tool-provider.md](tool-provider.md) | `contributes.toolServers` + `ctx.tools.register`, lease semantics, diagnostics |
 | [memory-provider.md](memory-provider.md) | `contributes.memoryProvider` + `ctx.memoryProvider`, single active provider by priority, `contributes.sessionSettings` |
+| [rpc.md](rpc.md) | typed plugin RPC contracts (`defineRpc` / `ctx.rpc.register` / `host.rpc`) and contract events |
 | [client-ui.md](client-ui.md) | `runtime.client`, `activate(hostApi)`, panels/header chips, host services, shared scope |
 | [panel-ui.md](panel-ui.md) | host-rendered panel tree (`host.registerPanelView` + `host.ui`, plugin API 2.10): node builders, lifecycle, focus/scroll/a11y, i18n |
 | [git-client.md](git-client.md) | `@claude-react-web/plugin-client`: typed session-scoped Git HTTP + snapshot frames |
@@ -42,19 +43,24 @@ Rules that are enforced, not advisory:
 - `runtime.service` / `runtime.client` must be **pre-built `.mjs`** and
   relative. The host never runs `npm install` or a build script for a plugin.
 - `engines.pluginApi` is required in v2 and enforced; the current contract is
-  `^2.12.0` (2.12 adds panel settings primitives — `host.ui.settingsGroup` /
-  `settingsRow` / `switch` / `textField` / `linkButton` — live
-  `PluginPanelViewContext` session-settings getters,
+  `^2.13.0` (2.13 adds typed RPC contracts: `defineRpc` / `rpcSchema`,
+  `ctx.rpc.register(contract, handlers)`, `host.rpc(contract, options)`,
+  `RpcCallError`, the generic `/api/app-plugins/:pluginId/rpc/:rpcId/:method`
+  route, and bounded contract events delivered via `host.rpc(...).events.on`
+  / `PluginPanelServices.watchRpcEvent`; 2.12 adds panel settings primitives —
+  `host.ui.settingsGroup` / `settingsRow` / `switch` / `textField` /
+  `linkButton` — live `PluginPanelViewContext` session-settings getters,
   `host.updateSessionSettings`, and `contributes.sessionSettings[].location:
   "panel"`; 2.11 adds the binary panel-media channel:
   `ctx.panelMedia.publish` + `PluginPanelServices.watchPanelMedia`, carried as
   binary WebSocket envelopes; 2.10 added the host-rendered panel tree:
   `host.registerPanelView`, `host.ui` builders and
   `PluginPanelServices.locale`; 2.9 added the panel-scoped state stream:
-  `ctx.panelState.publish` + `PluginPanelServices.watchPanelState`). A 2.12
-  host still accepts older `^2.x` manifests (`^2.0.0` … `^2.11.0`); plugins
-  that use the 2.12 surface should declare `^2.12.0` so a pre-2.12 host
-  reports them incompatible instead of silently omitting the new API.
+  `ctx.panelState.publish` + `PluginPanelServices.watchPanelState`). A 2.13
+  host still accepts older `^2.x` manifests (`^2.0.0` … `^2.12.0`); plugins
+  that use the 2.13 surface should declare `^2.13.0` so a pre-2.13 host
+  reports them incompatible instead of silently omitting the new API. See
+  [rpc.md](rpc.md).
 - Long-lived resources — timers, observers, subscriptions, listeners — belong
   to the activation lifetime: register them through `ctx.effect` /
   `host.effect`, or bind listeners to `ctx.signal` / `host.signal`. A bare

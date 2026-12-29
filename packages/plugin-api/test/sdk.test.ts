@@ -11,6 +11,11 @@ import {
   type PluginPanelNode,
   type PluginPanelViewContext,
   type PluginPanelViewDefinition,
+  type PluginClientHostApi,
+  type RpcClient,
+  defineRpc,
+  isRpcCallError,
+  rpcSchema,
   z,
 } from '../src/index.js'
 
@@ -27,7 +32,7 @@ describe('plugin SDK v2', () => {
       contributes: {},
     })
     expect(manifest.id).toBe('com.example.hello')
-    expect(PLUGIN_API_VERSION).toBe('2.12.0')
+    expect(PLUGIN_API_VERSION).toBe('2.13.0')
   })
 
   it('rejects a v1 manifest and a manifest without a runtime entry', () => {
@@ -79,6 +84,55 @@ describe('plugin SDK v2', () => {
     const json = ok({ a: 1 }).content[0]
     expect(json?.type === 'text' ? json.text : null).toBe('{\n  "a": 1\n}')
     expect(fail('boom').isError).toBe(true)
+  })
+
+  it('declares typed RPC contracts and infers client method types', async () => {
+    const DemoRpc = defineRpc({
+      id: 'demo',
+      methods: {
+        echo: {
+          input: z.object({ text: z.string() }),
+          output: z.object({ text: z.string() }),
+        },
+        count: {
+          input: rpcSchema((value) => {
+            if (typeof value !== 'number') throw new Error('number required')
+            return value
+          }),
+          output: rpcSchema((value) => Number(value)),
+        },
+      },
+      events: {
+        changed: { data: z.object({ at: z.number() }) },
+      },
+    })
+    expect(DemoRpc.id).toBe('demo')
+    expect(() => defineRpc({ id: 'bad id', methods: {} } as never)).toThrow(/contract id/)
+    expect(() => defineRpc({ id: 'x', methods: {} } as never)).toThrow(/at least one method/)
+
+    const input = z.object({ text: z.string() })
+    expect(input['~standard'].validate({ text: 'hi' })).toEqual({ value: { text: 'hi' } })
+
+    const checkTypes = (client: RpcClient<typeof DemoRpc>, host: PluginClientHostApi) => {
+      void client.echo({ text: 'x' }).then((out) => {
+        const text: string = out.text
+        return text
+      })
+      void client.count(2).then((out) => {
+        const n: number = out
+        return n
+      })
+      client.events.on('changed', (ev) => {
+        const at: number = ev.data.at
+        return at
+      })
+      void host.rpc(DemoRpc, { sessionId: 's' })
+    }
+    expect(typeof checkTypes).toBe('function')
+
+    const err = Object.assign(new Error('busy'), { name: 'RpcCallError', type: 'busy', data: { retryAfterMs: 1 }, status: 422 })
+    expect(isRpcCallError(err)).toBe(true)
+    expect(isRpcCallError(new Error('x'))).toBe(false)
   })
 
   it('declares the 2.10 host-rendered panel view surface', () => {

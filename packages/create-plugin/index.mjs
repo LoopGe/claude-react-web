@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const HOST_VERSION = '0.8.0'
-const PLUGIN_API_VERSION = '2.12.0'
+const PLUGIN_API_VERSION = '2.13.0'
 
 const rawName = process.argv[2]?.trim()
 if (!rawName || !/^[a-z0-9][a-z0-9._-]*$/.test(rawName)) {

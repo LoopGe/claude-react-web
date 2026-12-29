@@ -25,6 +25,14 @@ export interface PluginPanelStateUpdate {
   state: unknown
 }
 
+/** One validated, bounded RPC contract event delivered to a panel. */
+export interface PluginPanelRpcEvent {
+  rpcId: string
+  event: string
+  sessionId?: string
+  data: unknown
+}
+
 /** One decoded binary media frame pushed by a plugin service through
  *  `ctx.panelMedia.publish` (plugin API 2.11). `bytes` is a Uint8Array view
  *  of the encoded payload (e.g. JPEG bytes for `image/jpeg`). */
@@ -62,6 +70,14 @@ export interface PluginPanelServices {
     pluginId: string,
     panelId: string,
     listener: (update: PluginPanelMediaUpdate) => void,
+  ): () => void
+  /** Subscribe to RPC contract events for this plugin's contracts (plugin API
+   *  2.13). Optional; absent on older hosts. Prefer `host.rpc(contract,
+   *  options).events.on(...)` when the client half has the host API in scope. */
+  watchRpcEvent?(
+    pluginId: string,
+    rpcId: string,
+    listener: (event: PluginPanelRpcEvent) => void,
   ): () => void
   /** Translate one key in the panel's namespace for the active window locale.
    *  A self-contained plugin bundle cannot import app dictionaries; the host

@@ -1,18 +1,13 @@
 import type { PluginClientHostApi } from '@claude-react-web/plugin-api'
 import { createPerfettoHandshake, type PerfettoHandshake } from './perfetto-embed.js'
+import { TraceRpc } from './rpc-contract.js'
 
 // Plain-DOM panel: no React, no bundler-shared component library. Every piece
-// of state comes from the client-safe session RPC route; the panel never
-// talks to arbitrary session endpoints.
+// of state comes from the typed `TraceRpc` contract; the panel never talks to
+// arbitrary session endpoints.
 
 const PERFETTO_ORIGIN = 'https://ui.perfetto.dev'
 const PERFETTO_URL = `${PERFETTO_ORIGIN}/#!/?mode=embedded`
-
-interface TraceStatus {
-  session_id: string
-  active_trace_id: string | null
-  loaded: number
-}
 
 interface TraceSummary {
   platform: string
@@ -218,7 +213,7 @@ export default {
       let closed = false
       let refreshing = false
 
-      const rpc = (op: string, params?: unknown) => host.sessionRpc(ctx.sessionId, op, params)
+      const rpc = host.rpc(TraceRpc, { sessionId: ctx.sessionId })
 
       let iframe: HTMLIFrameElement | null = null
       let handshake: PerfettoHandshake | null = null
@@ -369,15 +364,15 @@ export default {
         if (closed || refreshing) return
         refreshing = true
         try {
-          const status = (await rpc('status')) as TraceStatus
+          const status = await rpc.status()
           if (closed) return
           if (!status.active_trace_id) {
             renderInactive()
           } else {
             const [summary, sources, entries] = await Promise.all([
-              rpc('summary') as Promise<TraceSummaryView>,
-              rpc('dataSources') as Promise<DataSourcesView>,
-              rpc('activity') as Promise<ActivityEntry[]>,
+              rpc.summary({}),
+              rpc.dataSources({}),
+              rpc.activity(),
             ])
             if (closed) return
             renderActive(summary, sources)
@@ -400,7 +395,7 @@ export default {
           return
         }
         try {
-          await rpc('open', { path })
+          await rpc.open({ path })
           pathInput.value = ''
           await refresh()
         } catch (err) {
@@ -410,7 +405,7 @@ export default {
 
       closeBtn.addEventListener('click', async () => {
         try {
-          await rpc('close')
+          await rpc.close({})
           await refresh()
         } catch (err) {
           showError(messageOf(err))

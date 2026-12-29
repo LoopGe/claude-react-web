@@ -1,4 +1,4 @@
-// crw-plugin.json
+// plugins/memory/crw-plugin.json
 var crw_plugin_default = {
   $schema: "https://claude-react-web.dev/schemas/app-plugin-v2.json",
   manifestVersion: 2,
@@ -11,7 +11,7 @@ var crw_plugin_default = {
   version: "1.1.0",
   publisher: "claude-react-web",
   license: "MIT",
-  engines: { claudeReactWeb: "^0.8.0", pluginApi: "^2.12.0", node: ">=20" },
+  engines: { claudeReactWeb: "^0.8.0", pluginApi: "^2.13.0", node: ">=20" },
   runtime: { service: "dist/service.mjs", client: "dist/client.mjs" },
   activationEvents: ["onStartup"],
   permissions: ["memory.provider"],
@@ -96,19 +96,115 @@ var crw_plugin_default = {
         location: "session.side",
         order: 20
       }
-    ],
-    commands: [
-      {
-        id: "memory.claude-react-web.rpc",
-        title: { en: "Memory RPC", zh: "\u8BB0\u5FC6 RPC" },
-        showInPalette: false,
-        clientData: true
-      }
     ]
   }
 };
 
-// src/client.ts
+// packages/plugin-api/src/rpc.ts
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function isRpcSchema(value) {
+  if (!isRecord(value)) return false;
+  const std = value["~standard"];
+  if (isRecord(std) && typeof std.validate === "function") return true;
+  return typeof value.parse === "function";
+}
+function defineRpc(contract) {
+  if (!isRecord(contract)) throw new Error("RPC contract must be an object");
+  if (typeof contract.id !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(contract.id)) {
+    throw new Error("RPC contract id must match [A-Za-z0-9._-]{1,64}");
+  }
+  if (!isRecord(contract.methods) || Object.keys(contract.methods).length === 0) {
+    throw new Error(`RPC contract '${contract.id}' must declare at least one method`);
+  }
+  for (const [name, def] of Object.entries(contract.methods)) {
+    if (!isRecord(def)) throw new Error(`RPC method '${contract.id}.${name}' must be an object`);
+    if (!isRpcSchema(def.input)) throw new Error(`RPC method '${contract.id}.${name}' needs an input schema`);
+    if (!isRpcSchema(def.output)) throw new Error(`RPC method '${contract.id}.${name}' needs an output schema`);
+    if (def.scope !== void 0 && def.scope !== "global" && def.scope !== "session") {
+      throw new Error(`RPC method '${contract.id}.${name}' scope must be 'global' or 'session'`);
+    }
+    if (def.timeoutMs !== void 0 && (typeof def.timeoutMs !== "number" || !Number.isFinite(def.timeoutMs))) {
+      throw new Error(`RPC method '${contract.id}.${name}' timeoutMs must be a finite number`);
+    }
+    if (def.errors !== void 0) {
+      if (!isRecord(def.errors)) throw new Error(`RPC method '${contract.id}.${name}' errors must be an object`);
+      for (const [type, schema] of Object.entries(def.errors)) {
+        if (!isRpcSchema(schema)) {
+          throw new Error(`RPC method '${contract.id}.${name}' error '${type}' needs a data schema`);
+        }
+      }
+    }
+  }
+  if (contract.events !== void 0) {
+    if (!isRecord(contract.events)) throw new Error(`RPC contract '${contract.id}' events must be an object`);
+    for (const [name, def] of Object.entries(contract.events)) {
+      if (!isRecord(def)) throw new Error(`RPC event '${contract.id}.${name}' must be an object`);
+      if (!isRpcSchema(def.data)) throw new Error(`RPC event '${contract.id}.${name}' needs a data schema`);
+      if (def.scope !== void 0 && def.scope !== "global" && def.scope !== "session") {
+        throw new Error(`RPC event '${contract.id}.${name}' scope must be 'global' or 'session'`);
+      }
+    }
+  }
+  return contract;
+}
+function rpcSchema(validate) {
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "claude-react-web",
+      validate(value) {
+        try {
+          return { value: validate(value) };
+        } catch (err) {
+          return { issues: [{ message: err instanceof Error ? err.message : String(err) }] };
+        }
+      }
+    }
+  };
+}
+
+// plugins/memory/src/rpc-contract.ts
+var params = (read) => rpcSchema((value) => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("params must be an object");
+  }
+  return read(value);
+});
+var noParams = rpcSchema((value) => {
+  if (value === void 0) return void 0;
+  if (value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) {
+    return void 0;
+  }
+  throw new Error("params must be empty");
+});
+function requiredString(o, key) {
+  const v = o[key];
+  if (typeof v !== "string" || v.trim() === "") throw new Error(`${key} is required`);
+  return v;
+}
+var output = () => rpcSchema((value) => value);
+var MemoryRpc = defineRpc({
+  id: "memory",
+  methods: {
+    audit: {
+      scope: "session",
+      input: noParams,
+      output: output()
+    },
+    file: {
+      scope: "session",
+      input: params((o) => ({
+        source: requiredString(o, "source"),
+        name: requiredString(o, "name")
+      })),
+      output: output()
+    }
+  }
+});
+
+// plugins/memory/src/client.ts
 var MEMORY_COPY = {
   "memory.title": "Memory",
   "memory.refresh": "Refresh",
@@ -188,17 +284,17 @@ function filterFiles(files, filter, query) {
   }
   return { filtered, groups };
 }
-function interpolate(template, params) {
-  if (!params) return template;
+function interpolate(template, params2) {
+  if (!params2) return template;
   return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
-    const value = params[name];
+    const value = params2[name];
     return value === void 0 ? match : String(value);
   });
 }
-function translate(context, key, params) {
-  const translated = context.services?.translate?.(key, params);
+function translate(context, key, params2) {
+  const translated = context.services?.translate?.(key, params2);
   const template = translated && translated !== key ? translated : MEMORY_COPY[key];
-  return interpolate(template, params);
+  return interpolate(template, params2);
 }
 function typeLabel(context, type) {
   return translate(context, `memory.type.${type}`);
@@ -253,13 +349,6 @@ function stripFrontmatter(content) {
   }
   return content;
 }
-async function rpc(host, sessionId, op, params) {
-  const data = await host.sessionRpc(sessionId, op, params);
-  if (data && typeof data === "object" && "error" in data) {
-    throw new Error(String(data.error));
-  }
-  return data;
-}
 function errorMessage(err) {
   return err instanceof Error ? err.message : String(err);
 }
@@ -268,6 +357,7 @@ function rowFocusId(file) {
 }
 function createMemoryView(host, context) {
   const ui = host.ui;
+  const panelRpc = host.rpc(MemoryRpc, { sessionId: context.sessionId });
   let disposed = false;
   let snapshot = null;
   let auditLoading = true;
@@ -298,7 +388,7 @@ function createMemoryView(host, context) {
     auditError = null;
     invalidate();
     try {
-      const next = await rpc(host, context.sessionId, "audit");
+      const next = await panelRpc.audit();
       if (disposed || seq !== auditSeq) return;
       snapshot = next;
       auditLoading = false;
@@ -317,7 +407,7 @@ function createMemoryView(host, context) {
     detail = { status: "loading", content: null, truncated: false, bytes: file.bytes, error: null };
     invalidate();
     try {
-      const response = await rpc(host, context.sessionId, "file", {
+      const response = await panelRpc.file({
         source: file.source,
         name: file.filename
       });

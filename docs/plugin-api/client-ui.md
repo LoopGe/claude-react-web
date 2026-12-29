@@ -29,6 +29,10 @@ interface PluginClientHostApi {
     label?: string,
   ): PluginDisposable
   executeCommand(commandId: string, context?: Partial<PluginCommandContext>): Promise<PluginCommandResult>
+  /** Plugin API 2.13: call a typed RPC contract registered by the service half
+   *  (`ctx.rpc.register`). See [rpc.md](rpc.md). */
+  rpc<C extends RpcContract>(contract: C, options?: { sessionId?: string }): RpcClient<C>
+  /** @deprecated since plugin API 2.13 — use `rpc` instead. */
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
   /** Plugin API 2.12: write a partial patch to THIS plugin's per-session
    *  settings (`null` resets one key to the schema default). */
@@ -92,6 +96,10 @@ services bound to the shared `pluginPanels` namespace, so settings copy can
 follow the active locale; they have no live session or toast bridge.
 
 ## Session RPC (client-safe data)
+
+> **Deprecated since plugin API 2.13.** Prefer a typed RPC contract
+> (`ctx.rpc.register` + `host.rpc(contract, options)`); see [rpc.md](rpc.md).
+> `sessionRpc` remains supported unchanged for existing plugins.
 
 `sessionRpc` is the client-safe bridge for a panel that needs its own
 session-scoped data — for example analysis state the plugin's service half

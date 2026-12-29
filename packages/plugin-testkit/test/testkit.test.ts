@@ -40,6 +40,47 @@ describe('plugin-testkit', () => {
     ])
   })
 
+  it('records RPC registrations and offers a stubbable host.rpc', async () => {
+    const contract = {
+      id: 'demo',
+      methods: {
+        ping: {
+          input: {
+            '~standard': {
+              version: 1 as const,
+              vendor: 'test',
+              validate: (value: unknown) => ({ value: String(value) }),
+            },
+          },
+          output: {
+            '~standard': {
+              version: 1 as const,
+              vendor: 'test',
+              validate: (value: unknown) => ({ value: String(value) }),
+            },
+          },
+        },
+      },
+    }
+    const ctx = createTestPluginContext()
+    const registration = ctx.rpc.register(contract, { ping: async (input) => String(input).toUpperCase() })
+    expect(ctx.registeredRpcs).toHaveLength(1)
+    expect(ctx.registeredRpcs[0]!.contract).toBe(contract)
+    registration.dispose()
+    expect(ctx.registeredRpcs).toHaveLength(0)
+
+    const host = createTestClientHostApi()
+    await expect((host.rpc(contract) as any).ping('x')).rejects.toThrow(/not stubbed/)
+    const custom = createTestClientHostApi({
+      rpc: () =>
+        ({
+          ping: async (input: string) => input.toUpperCase(),
+          events: { on: () => () => {} },
+        }) as never,
+    })
+    expect(await (custom.rpc(contract) as any).ping('hi')).toBe('HI')
+  })
+
   it('shares one teardown when an abort listener re-enters dispose()', async () => {
     const order: string[] = []
     const ctx = createTestPluginContext()

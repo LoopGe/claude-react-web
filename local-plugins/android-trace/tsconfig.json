@@ -13,7 +13,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@claude-react-web/plugin-api": ["../../packages/plugin-api/src/index.ts"]
+      "@claude-react-web/plugin-api": ["../../packages/plugin-api/src/index.ts"],
+      "@claude-react-web/plugin-api/rpc": ["../../packages/plugin-api/src/rpc.ts"]
     }
   },
   "include": ["src", "test"]

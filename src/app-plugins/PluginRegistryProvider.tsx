@@ -30,7 +30,11 @@ export function PluginRegistryProvider({ children }: { children: ReactNode }) {
   // a post-mutation refresh) must NOT clobber the fresher WS state.
   const wsHydratedRef = useRef(false)
   const clientLoaderRef = useRef<ClientPluginRuntimeLoader | null>(null)
-  if (clientLoaderRef.current === null) clientLoaderRef.current = new ClientPluginRuntimeLoader()
+  if (clientLoaderRef.current === null) {
+    clientLoaderRef.current = new ClientPluginRuntimeLoader({
+      subscribeFrame: (listener) => hub.addListener(listener),
+    })
+  }
 
   const refresh = useCallback(async () => {
     // If WS already hydrated, skip the REST fetch — it can only be stale

@@ -34,6 +34,7 @@ function baseCtx(
     network: { fetch: deny },
     dialogs: { approve: deny },
     commands: { register: register as PluginCtx['commands']['register'] },
+    rpc: { register: deny },
     mentions: { register: registerMention as PluginCtx['mentions']['register'] },
     transcripts: { register: deny },
     memory: { register: deny },

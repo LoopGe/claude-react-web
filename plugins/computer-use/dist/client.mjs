@@ -3,6 +3,193 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+// packages/plugin-api/src/rpc.ts
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function isRpcSchema(value) {
+  if (!isRecord(value)) return false;
+  const std = value["~standard"];
+  if (isRecord(std) && typeof std.validate === "function") return true;
+  return typeof value.parse === "function";
+}
+function defineRpc(contract) {
+  if (!isRecord(contract)) throw new Error("RPC contract must be an object");
+  if (typeof contract.id !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(contract.id)) {
+    throw new Error("RPC contract id must match [A-Za-z0-9._-]{1,64}");
+  }
+  if (!isRecord(contract.methods) || Object.keys(contract.methods).length === 0) {
+    throw new Error(`RPC contract '${contract.id}' must declare at least one method`);
+  }
+  for (const [name, def] of Object.entries(contract.methods)) {
+    if (!isRecord(def)) throw new Error(`RPC method '${contract.id}.${name}' must be an object`);
+    if (!isRpcSchema(def.input)) throw new Error(`RPC method '${contract.id}.${name}' needs an input schema`);
+    if (!isRpcSchema(def.output)) throw new Error(`RPC method '${contract.id}.${name}' needs an output schema`);
+    if (def.scope !== void 0 && def.scope !== "global" && def.scope !== "session") {
+      throw new Error(`RPC method '${contract.id}.${name}' scope must be 'global' or 'session'`);
+    }
+    if (def.timeoutMs !== void 0 && (typeof def.timeoutMs !== "number" || !Number.isFinite(def.timeoutMs))) {
+      throw new Error(`RPC method '${contract.id}.${name}' timeoutMs must be a finite number`);
+    }
+    if (def.errors !== void 0) {
+      if (!isRecord(def.errors)) throw new Error(`RPC method '${contract.id}.${name}' errors must be an object`);
+      for (const [type, schema] of Object.entries(def.errors)) {
+        if (!isRpcSchema(schema)) {
+          throw new Error(`RPC method '${contract.id}.${name}' error '${type}' needs a data schema`);
+        }
+      }
+    }
+  }
+  if (contract.events !== void 0) {
+    if (!isRecord(contract.events)) throw new Error(`RPC contract '${contract.id}' events must be an object`);
+    for (const [name, def] of Object.entries(contract.events)) {
+      if (!isRecord(def)) throw new Error(`RPC event '${contract.id}.${name}' must be an object`);
+      if (!isRpcSchema(def.data)) throw new Error(`RPC event '${contract.id}.${name}' needs a data schema`);
+      if (def.scope !== void 0 && def.scope !== "global" && def.scope !== "session") {
+        throw new Error(`RPC event '${contract.id}.${name}' scope must be 'global' or 'session'`);
+      }
+    }
+  }
+  return contract;
+}
+function rpcSchema(validate) {
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "claude-react-web",
+      validate(value) {
+        try {
+          return { value: validate(value) };
+        } catch (err) {
+          return { issues: [{ message: err instanceof Error ? err.message : String(err) }] };
+        }
+      }
+    }
+  };
+}
+
+// plugins/computer-use/src/rpc-contract.ts
+var params = (read) => rpcSchema((value) => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("params must be an object");
+  }
+  return read(value);
+});
+var noParams = rpcSchema((value) => {
+  if (value === void 0) return void 0;
+  if (value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) {
+    return void 0;
+  }
+  throw new Error("params must be empty");
+});
+function optionalString(o, key) {
+  const v = o[key];
+  if (v === void 0) return void 0;
+  if (typeof v !== "string") throw new Error(`${key} must be a string`);
+  return v;
+}
+function requiredString(o, key) {
+  const v = o[key];
+  if (typeof v !== "string" || v.length === 0) throw new Error(`${key} is required`);
+  return v;
+}
+function optionalNumber(o, key) {
+  const v = o[key];
+  if (v === void 0) return void 0;
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${key} must be a number`);
+  return v;
+}
+function optionalStringArray(o, key) {
+  const v = o[key];
+  if (v === void 0) return void 0;
+  if (!Array.isArray(v) || v.some((item) => typeof item !== "string")) {
+    throw new Error(`${key} must be an array of strings`);
+  }
+  return v;
+}
+var output = () => rpcSchema((value) => value);
+var ComputerUseRpc = defineRpc({
+  id: "computer-use",
+  methods: {
+    status: {
+      scope: "session",
+      input: noParams,
+      output: output()
+    },
+    sessionApps: {
+      scope: "session",
+      input: noParams,
+      output: output()
+    },
+    preview: {
+      scope: "session",
+      input: params((o) => {
+        const captureId = optionalString(o, "captureId");
+        return captureId === void 0 ? {} : { captureId };
+      }),
+      output: output()
+    },
+    rules: {
+      scope: "session",
+      input: noParams,
+      output: output()
+    },
+    setRule: {
+      scope: "session",
+      input: params((o) => {
+        const intervalMs = optionalNumber(o, "intervalMs");
+        const ttlMs = optionalNumber(o, "ttlMs");
+        return {
+          selector: o.selector,
+          ...intervalMs === void 0 ? {} : { intervalMs },
+          ...ttlMs === void 0 ? {} : { ttlMs }
+        };
+      }),
+      output: output()
+    },
+    deleteRule: {
+      scope: "session",
+      input: params((o) => ({ ruleId: requiredString(o, "ruleId") })),
+      output: output()
+    },
+    streamStart: {
+      scope: "session",
+      input: params((o) => {
+        const target = o.target;
+        if (target !== void 0 && target !== "desktop" && target !== "monitor") {
+          throw new Error('target must be "desktop" or "monitor"');
+        }
+        const monitorId = optionalString(o, "monitorId");
+        const fps = optionalNumber(o, "fps");
+        return {
+          ...target === void 0 ? {} : { target },
+          ...monitorId === void 0 ? {} : { monitorId },
+          ...fps === void 0 ? {} : { fps }
+        };
+      }),
+      output: output()
+    },
+    streamStop: {
+      scope: "session",
+      input: noParams,
+      output: output()
+    },
+    clearOverlay: {
+      scope: "session",
+      input: params((o) => {
+        const ids = optionalStringArray(o, "ids");
+        return ids === void 0 ? {} : { ids };
+      }),
+      output: output()
+    },
+    revokeSession: {
+      scope: "session",
+      input: params((o) => ({ appId: requiredString(o, "appId") })),
+      output: output()
+    }
+  }
+});
+
 // plugins/computer-use/src/client.ts
 var STYLE = `
 .cua-root { display:flex; flex-direction:column; gap:10px; height:100%; padding:10px; color:var(--fg); font-size:var(--fs-sm); overflow:auto; }
@@ -79,12 +266,12 @@ function h(tag, className, text) {
   return node;
 }
 function makeT(services) {
-  return (key, fallback, params) => {
-    const translated = services?.translate?.(key, params);
+  return (key, fallback, params2) => {
+    const translated = services?.translate?.(key, params2);
     const template = translated && translated !== key ? translated : fallback;
-    if (!params) return template;
+    if (!params2) return template;
     return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
-      const value = params[name];
+      const value = params2[name];
       return value === void 0 ? match : String(value);
     });
   };
@@ -119,6 +306,7 @@ function formatTime(ts) {
 }
 function mountPanel(host, container, ctx) {
   const t = makeT(ctx.services);
+  const panelRpc = host.rpc(ComputerUseRpc, { sessionId: ctx.sessionId });
   const watchMedia = ctx.services?.watchPanelMedia;
   const root = h("div", "cua-root");
   root.append(styleNode());
@@ -354,7 +542,7 @@ function mountPanel(host, container, ctx) {
     previewCaptureId = captureId;
     const seq = ++previewSeq;
     try {
-      const preview = await host.sessionRpc(ctx.sessionId, "preview", { captureId });
+      const preview = await panelRpc.preview({ captureId });
       if (closed || seq !== previewSeq) return;
       if (!preview || !preview.data) {
         if (previewCaptureId === captureId) previewCaptureId = null;
@@ -374,7 +562,7 @@ function mountPanel(host, container, ctx) {
     if (!windowId) return;
     setLine(rulesStatus, "");
     try {
-      const rule = await host.sessionRpc(ctx.sessionId, "setRule", {
+      const rule = await panelRpc.setRule({
         selector: { where: [{ field: "windowId", op: "eq", value: windowId }], limit: 1 },
         intervalMs: 1e3,
         ttlMs: 6e4
@@ -392,7 +580,7 @@ function mountPanel(host, container, ctx) {
     if (closed) return;
     setLine(rulesStatus, "");
     try {
-      await host.sessionRpc(ctx.sessionId, "deleteRule", { ruleId });
+      await panelRpc.deleteRule({ ruleId });
       if (!closed) await refresh({ silent: true });
     } catch (error) {
       if (!closed) {
@@ -540,14 +728,14 @@ function mountPanel(host, container, ctx) {
     const target = selected.startsWith("monitor:") ? "monitor" : "desktop";
     const monitorId = target === "monitor" ? selected.slice("monitor:".length) : void 0;
     const fps = Number(streamFps.value) || 4;
-    const params = { target, fps };
-    if (monitorId) params.monitorId = monitorId;
+    const params2 = { target, fps };
+    if (monitorId) params2.monitorId = monitorId;
     setLine(streamStatusLine, "");
     streamStarting = true;
     try {
-      const view = await host.sessionRpc(ctx.sessionId, "streamStart", params);
+      const view = await panelRpc.streamStart(params2);
       if (closed) {
-        void Promise.resolve(host.sessionRpc(ctx.sessionId, "streamStop")).catch(() => void 0);
+        void panelRpc.streamStop().catch(() => void 0);
         return;
       }
       streamConfirm.hidden = true;
@@ -580,7 +768,7 @@ function mountPanel(host, container, ctx) {
     lastStreamActive = false;
     renderStream();
     try {
-      const result = await host.sessionRpc(ctx.sessionId, "streamStop");
+      const result = await panelRpc.streamStop();
       if (closed) return;
       if (result && typeof result === "object" && "stream" in result) {
         currentStream = result.stream ?? null;
@@ -750,10 +938,7 @@ function mountPanel(host, container, ctx) {
     const seq = ++loadSeq;
     const epoch = stateEpoch;
     try {
-      const [status, apps] = await Promise.all([
-        host.sessionRpc(ctx.sessionId, "status"),
-        host.sessionRpc(ctx.sessionId, "sessionApps")
-      ]);
+      const [status, apps] = await Promise.all([panelRpc.status(), panelRpc.sessionApps()]);
       if (closed || seq !== loadSeq || epoch !== stateEpoch) return;
       render(status);
       renderSessionApps(apps);
@@ -802,7 +987,7 @@ function mountPanel(host, container, ctx) {
   async function clearOverlay() {
     if (closed) return;
     try {
-      await host.sessionRpc(ctx.sessionId, "clearOverlay", {});
+      await panelRpc.clearOverlay({});
       if (!closed) await refresh({ silent: true });
     } catch (error) {
       if (!closed) setLine(statusLine, messageOf(error), "error");
@@ -812,7 +997,7 @@ function mountPanel(host, container, ctx) {
     if (closed) return;
     setLine(authStatus, "");
     try {
-      await host.sessionRpc(ctx.sessionId, "revokeSession", { appId: app.id });
+      await panelRpc.revokeSession({ appId: app.id });
       if (closed) return;
       setLine(authStatus, t("cua.auth.revoked", "Revoked access to {name}.", { name: app.name }));
       await refresh();
@@ -834,7 +1019,7 @@ function mountPanel(host, container, ctx) {
   return () => {
     closed = true;
     if (currentStream?.active === true || streamStarting) {
-      void Promise.resolve(host.sessionRpc(ctx.sessionId, "streamStop")).catch(() => void 0);
+      void panelRpc.streamStop().catch(() => void 0);
     }
     clearStreamImage();
     stopPanelState();
@@ -845,8 +1030,8 @@ function mountPanel(host, container, ctx) {
     root.remove();
   };
 }
-async function callCommand(host, command, params) {
-  const result = await host.executeCommand(command, params === void 0 ? void 0 : { params });
+async function callCommand(host, command, params2) {
+  const result = await host.executeCommand(command, params2 === void 0 ? void 0 : { params: params2 });
   if (result.type !== "notification") throw new Error("Unexpected command result");
   const content = result.content;
   if (!content || content.kind !== "text") throw new Error("Unexpected command result");

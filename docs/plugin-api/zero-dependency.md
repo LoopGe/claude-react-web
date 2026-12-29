@@ -30,7 +30,7 @@ a build step, so the generated plugin needs no `node_modules` and no
   "name": "Echo",
   "description": "Echo text back.",
   "version": "0.1.0",
-  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.12.0", "node": ">=20" },
+  "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.13.0", "node": ">=20" },
   "runtime": { "service": "dist/service.mjs" },
   "permissions": [],
   "contributes": {
@@ -43,7 +43,7 @@ a build step, so the generated plugin needs no `node_modules` and no
 
 - `id` is lowercase reverse-DNS (`com.example.echo`); tool-server ids are
   global names (prefix them with your plugin name to avoid collisions).
-- `engines.pluginApi` must satisfy the host's plugin API version (`^2.12.0`
+- `engines.pluginApi` must satisfy the host's plugin API version (`^2.13.0`
   for the current host). `engines.claudeReactWeb` must satisfy the host package
   version.
 - `permissions` lists only what the code uses (`"storage"`, `"ai.request"`,

@@ -215,17 +215,20 @@ describe('validateManifest — plugin API gate', () => {
     expect(validateManifest(withApi('^2.10.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi('^2.11.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi('^2.12.0'), opts).ok).toBe(true)
+    expect(validateManifest(withApi('^2.13.0'), opts).ok).toBe(true)
     // A 2.10 plugin (panel UI kit) is refused by a 2.9 host, a 2.11 plugin
     // (binary panel media) is refused by a 2.10 host, a 2.12 plugin (panel
-    // settings primitives) is refused by a 2.11 host, and a future 2.13 range
-    // is refused by this 2.12 host.
+    // settings primitives) is refused by a 2.11 host, a 2.13 plugin (typed
+    // RPC contracts) is refused by a 2.12 host, and a future 2.14 range is
+    // refused by this 2.13 host.
     expect(satisfiesRange('2.9.0', '^2.10.0')).toBe(false)
     expect(satisfiesRange('2.10.0', '^2.10.0')).toBe(true)
     expect(satisfiesRange('2.10.0', '^2.11.0')).toBe(false)
     expect(satisfiesRange('2.11.0', '^2.11.0')).toBe(true)
     expect(satisfiesRange('2.11.0', '^2.12.0')).toBe(false)
     expect(satisfiesRange('2.12.0', '^2.12.0')).toBe(true)
-    expect(validateManifest(withApi('^2.13.0'), opts).errors.join(' ')).toContain(HOST_PLUGIN_API_VERSION)
+    expect(satisfiesRange('2.12.0', '^2.13.0')).toBe(false)
+    expect(validateManifest(withApi('^2.14.0'), opts).errors.join(' ')).toContain(HOST_PLUGIN_API_VERSION)
     expect(validateManifest(withApi(undefined), opts).errors.join(' ')).toContain('engines.pluginApi is required for manifest v2')
     expect(validateManifest({ ...base, engines: { ...base.engines, pluginApi: 2 as unknown as string } }, opts).errors.join(' ')).toContain('engines.pluginApi must be a string range')
   })

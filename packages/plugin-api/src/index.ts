@@ -32,6 +32,7 @@ import type { PluginClientHostApi } from './client.js'
 
 export * from './types.js'
 export * from './client.js'
+export * from './rpc.js'
 export { z }
 
 /** Identity helper for a v2 manifest. Cheap shape checks only; the host runs

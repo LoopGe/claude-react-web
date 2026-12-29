@@ -52,6 +52,9 @@ class FakeWebSocket {
   fireBinary(data: ArrayBuffer) {
     this.emit('message', { data })
   }
+  fireJson(frame: unknown) {
+    this.emit('message', { data: JSON.stringify(frame) })
+  }
   framesOfKind(kind: string): Array<Record<string, unknown>> {
     return this.sent.map((s) => JSON.parse(s) as Record<string, unknown>).filter((f) => f.kind === kind)
   }
@@ -196,5 +199,61 @@ describe('usePluginPanelServices.watchPanelMedia', () => {
 
     act(() => { offB() })
     expect(sock().framesOfKind('app-plugin-media-unsubscribe')).toHaveLength(1)
+  })
+})
+
+describe('usePluginPanelServices.watchRpcEvent', () => {
+  it('delivers matching RPC contract events, filters others, and cleans up', () => {
+    const { result } = renderHook(() => usePluginPanelServices('s1'), { wrapper })
+    act(() => {
+      sock().fireOpen()
+    })
+    const listener = vi.fn()
+    let off: () => void = () => {}
+    act(() => {
+      off = result.current.watchRpcEvent!('com.acme.demo', 'quota', listener)
+    })
+    act(() => {
+      sock().fireJson({
+        kind: 'app-plugin-rpc-event',
+        pluginId: 'com.acme.demo',
+        rpcId: 'quota',
+        event: 'changed',
+        sessionId: 's1',
+        data: { percent: 10 },
+      })
+      sock().fireJson({
+        kind: 'app-plugin-rpc-event',
+        pluginId: 'com.other.plugin',
+        rpcId: 'quota',
+        event: 'changed',
+        data: { percent: 20 },
+      })
+      sock().fireJson({
+        kind: 'app-plugin-rpc-event',
+        pluginId: 'com.acme.demo',
+        rpcId: 'other',
+        event: 'changed',
+        data: { percent: 30 },
+      })
+    })
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledWith({
+      rpcId: 'quota',
+      event: 'changed',
+      sessionId: 's1',
+      data: { percent: 10 },
+    })
+    act(() => {
+      off()
+      sock().fireJson({
+        kind: 'app-plugin-rpc-event',
+        pluginId: 'com.acme.demo',
+        rpcId: 'quota',
+        event: 'changed',
+        data: { percent: 40 },
+      })
+    })
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,4 +1,4 @@
-// Shapes exchanged between the service half's session RPC and the panel.
+// Shapes exchanged between the service half's typed RPC contract and the panel.
 // Kept free of Node imports so the browser client bundle can include it.
 
 import type { QueryCondition, Selector } from './query.js'

@@ -11,6 +11,7 @@
 // that plugin's surface.
 
 import { EffectScope, type PluginDisposable } from '../../../shared/app-plugins/effect-scope.js'
+import type { WsServerFrame } from '../../ws-types'
 import { createPluginHostApi, type PluginClientHostApi } from '../plugin-api'
 import { pluginPanelRegistry } from '../panel-registry'
 
@@ -40,6 +41,8 @@ export interface ClientLoaderOptions {
   /** Test seam; production uses a blob-URL dynamic import. */
   importBundle?: (url: string) => Promise<unknown>
   hostApi?: (info: ClientBundleInfo, scope: EffectScope) => PluginClientHostApi
+  /** WS frame subscription source handed to `host.rpc(...).events.on`. */
+  subscribeFrame?: (listener: (frame: WsServerFrame) => void) => () => void
   /** Bounds each teardown phase (test seam). Defaults to CLIENT_TEARDOWN_TIMEOUT_MS. */
   teardownTimeoutMs?: number
 }
@@ -100,7 +103,10 @@ export class ClientPluginRuntimeLoader {
       if (!candidate || typeof candidate.activate !== 'function') {
         throw new Error(`client bundle for ${info.id} has no activate() export`)
       }
-      const hostApi = (this.opts.hostApi ?? ((i, s) => createPluginHostApi(i.id, i.version, { scope: s })))(info, scope)
+      const hostApi = (this.opts.hostApi ?? ((i, s) => createPluginHostApi(i.id, i.version, {
+        scope: s,
+        ...(this.opts.subscribeFrame ? { subscribeFrame: this.opts.subscribeFrame } : {}),
+      })))(info, scope)
       const returned: unknown = await candidate.activate(hostApi)
       const runtime: PluginClientRuntime = {
         deactivate:

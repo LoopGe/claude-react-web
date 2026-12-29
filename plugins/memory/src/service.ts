@@ -3,12 +3,12 @@
 // Owns the session auto-memory loop: writable store/index, the `# Memory`
 // prompt section, turn-start recall (lexical prefilter + aux selection), and
 // turn-end dream consolidation. Registered as the active memory provider via
-// `ctx.memoryProvider`; the audit panel reads through the `sessionRpc` command.
+// `ctx.memoryProvider`; the audit panel reads through the typed `ctx.rpc` contract.
 
 import { stat } from 'node:fs/promises'
 import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
-import type { PluginCommandContext, SessionCommandContext } from '../../../shared/app-plugins/command-context.js'
-import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
+import type { RpcCallContext } from '../../../packages/plugin-api/src/rpc.js'
+import { MemoryRpc } from './rpc-contract.js'
 import type {
   PluginMemoryProviderExternalStore,
   PluginMemoryProviderHandler,
@@ -26,6 +26,7 @@ import {
   readAuditFile,
   readIndex,
   resolveOwnRoot,
+  type StoreRoots,
 } from './store.js'
 
 let ctx: PluginCtx
@@ -33,19 +34,6 @@ const claims = new Set<string>()
 /** Last validated roots per session (updated by `resolve`); the audit RPC
  *  reuses them so it sees the same external read-only stores. */
 const rootsCache = new Map<string, PluginMemoryProviderRootsView>()
-
-function dataResult(context: PluginCommandContext, data: unknown, level: 'info' | 'error' = 'info'): PluginCommandResult {
-  return {
-    type: 'notification',
-    invocationId: context.invocationId,
-    level,
-    content: { kind: 'text', text: JSON.stringify(data) },
-  }
-}
-
-function errorResult(context: PluginCommandContext, err: unknown): PluginCommandResult {
-  return dataResult(context, { error: err instanceof Error ? err.message : String(err) }, 'error')
-}
 
 function withDeadline(signal: AbortSignal): { signal: AbortSignal; dispose: () => void } {
   const controller = new AbortController()
@@ -168,39 +156,17 @@ const handler: PluginMemoryProviderHandler = {
   },
 }
 
-async function runAuditRpc(context: PluginCommandContext): Promise<PluginCommandResult> {
-  if (context.source !== 'session') return errorResult(context, new Error('memory rpc requires a session context'))
-  const sessionContext = context as SessionCommandContext & { op?: unknown; params?: unknown }
-  const op = sessionContext.op
-  const params = sessionContext.params && typeof sessionContext.params === 'object' && !Array.isArray(sessionContext.params)
-    ? sessionContext.params as Record<string, unknown>
-    : {}
-  const settings = sessionContext.sessionSettings ?? {}
-  try {
-    const cached = rootsCache.get(sessionContext.sessionId)
-    const externalStores = cached?.externalStores ?? []
-    const ownDir = computeOwnDir(
-      ctx.paths.stateDir,
-      sessionContext.session.cwd,
-      memoryDirectoryOverride(settings),
-      externalStores.map((store) => store.dir),
-    )
-    const roots = { ownDir, externalStores }
-    if (op === 'audit') {
-      return dataResult(context, await buildStoreSnapshot(roots))
-    }
-    if (op === 'file') {
-      const source = params.source
-      const name = params.name
-      if (typeof source !== 'string' || typeof name !== 'string' || source.trim() === '' || name === '') {
-        return errorResult(context, new Error('source and name are required'))
-      }
-      return dataResult(context, await readAuditFile(roots, source, name))
-    }
-    return errorResult(context, new Error(`unknown op: ${String(op)}`))
-  } catch (err) {
-    return errorResult(context, err)
-  }
+function auditRoots(call: RpcCallContext): StoreRoots {
+  if (!call.sessionId || !call.session) throw new Error('memory rpc requires a session context')
+  const settings = call.sessionSettings ?? {}
+  const externalStores = rootsCache.get(call.sessionId)?.externalStores ?? []
+  const ownDir = computeOwnDir(
+    ctx.paths.stateDir,
+    call.session.cwd,
+    memoryDirectoryOverride(settings),
+    externalStores.map((store) => store.dir),
+  )
+  return { ownDir, externalStores }
 }
 
 export default {
@@ -212,7 +178,10 @@ export default {
       rootsCache.clear()
       claims.clear()
     }, 'memory-provider')
-    ctx.commands.register('rpc', runAuditRpc)
+    ctx.rpc.register(MemoryRpc, {
+      audit: async (_input, call) => buildStoreSnapshot(auditRoots(call)),
+      file: async (input, call) => readAuditFile(auditRoots(call), input.source, input.name),
+    })
     await migrateLegacyDreamState({ stateDir: ctx.paths.stateDir, storage: ctx.storage })
   },
 }

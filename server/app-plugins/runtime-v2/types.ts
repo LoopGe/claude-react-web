@@ -26,6 +26,7 @@ import type { PluginMemoryProviderHandler } from '../../../shared/app-plugins/me
 import type { PluginContributionSource } from '../../../shared/session-contributions/types.js'
 import type { PluginDialogsService } from '../../../shared/app-plugins/plugin-approval.js'
 import type { PluginPanelMediaFrameInput } from '../../../shared/app-plugins/media.js'
+import type { RpcContract, RpcHandlers, RpcRegistration } from '../../../shared/app-plugins/rpc.js'
 import type {
   CliAccountHandle,
   CliAccountRegistration,
@@ -171,6 +172,14 @@ export interface PluginCtx extends PluginEffectHost {
    *  (`contributes.commands[].id`). A second registration of the same id is
    *  rejected so a buggy double-activate cannot silently swap implementations. */
   commands: { register(commandId: string, handler: PluginCommandHandler): void }
+  /** Register a typed RPC contract and its method handlers (plugin API 2.13).
+   *  The host validates every call input/output and exposes it to this
+   *  plugin's client half through `host.rpc(contract, options)`. Registration
+   *  is plugin-local; no manifest entry is required. The registration (and
+   *  its emitted events) is released automatically on deactivation. */
+  rpc: {
+    register<C extends RpcContract>(contract: C, handlers: RpcHandlers<C>): RpcRegistration<C>
+  }
   /** Register the handlers for one manifest-declared mention source
    *  (`contributes.mentionSources[]`), phase 5.3's v1 contract carried over to
    *  the in-process runtime. The id is the DECLARED qualified form

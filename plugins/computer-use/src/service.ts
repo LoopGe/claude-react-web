@@ -5,7 +5,7 @@ import { definePlugin, defineToolServer } from '@claude-react-web/plugin-api'
 import { ComputerUseService } from './computer-use-service.js'
 import type { PanelMediaFrame } from './rpc-types.js'
 import { createComputerUseAdminCommands } from './admin.js'
-import { createComputerUseRpc } from './rpc.js'
+import { registerComputerUseRpc } from './rpc.js'
 import { buildComputerUseTools } from './tools.js'
 
 export const PLUGIN_ID = 'computer-use.claude-react-web'
@@ -73,7 +73,7 @@ export default definePlugin({
       ...(publishPanelMedia ? { publishPanelMedia } : {}),
     })
     ctx.effect(() => () => service.dispose(), 'computer-use helper')
-    ctx.commands.register('rpc', createComputerUseRpc(service))
+    registerComputerUseRpc(ctx, service)
     for (const [id, handler] of Object.entries(createComputerUseAdminCommands(service))) {
       ctx.commands.register(id, handler)
     }

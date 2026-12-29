@@ -83,6 +83,31 @@ export function usePluginPanelServices(sessionId: string): PluginPanelServices {
     [hub, sessionId],
   )
 
+  const watchRpcEvent = useCallback(
+    (
+      pluginId: string,
+      rpcId: string,
+      listener: (event: { rpcId: string; event: string; sessionId?: string; data: unknown }) => void,
+    ) => {
+      if (!hub) return () => {}
+      return hub.addListener((frame) => {
+        if (
+          frame.kind === 'app-plugin-rpc-event'
+          && frame.pluginId === pluginId
+          && frame.rpcId === rpcId
+        ) {
+          listener({
+            rpcId: frame.rpcId,
+            event: frame.event,
+            ...(frame.sessionId !== undefined ? { sessionId: frame.sessionId } : {}),
+            data: frame.data,
+          })
+        }
+      })
+    },
+    [hub],
+  )
+
   const watchPanelMedia = useCallback(
     (
       pluginId: string,
@@ -125,8 +150,8 @@ export function usePluginPanelServices(sessionId: string): PluginPanelServices {
 
   return useMemo(
     () => (hub
-      ? { ...translateServices, notify, watchGitSnapshot, watchPanelState, watchPanelMedia }
+      ? { ...translateServices, notify, watchGitSnapshot, watchPanelState, watchRpcEvent, watchPanelMedia }
       : { ...translateServices, notify }),
-    [hub, translateServices, notify, watchGitSnapshot, watchPanelState, watchPanelMedia],
+    [hub, translateServices, notify, watchGitSnapshot, watchPanelState, watchRpcEvent, watchPanelMedia],
   )
 }

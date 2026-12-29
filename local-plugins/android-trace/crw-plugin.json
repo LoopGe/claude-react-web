@@ -9,7 +9,7 @@
   "license": "MIT",
   "engines": {
     "claudeReactWeb": "^0.8.0",
-    "pluginApi": "^2.3.0",
+    "pluginApi": "^2.13.0",
     "node": ">=20"
   },
   "runtime": {
@@ -19,14 +19,6 @@
   "activationEvents": ["onStartup"],
   "permissions": ["workspace.read", "process.execute"],
   "contributes": {
-    "commands": [
-      {
-        "id": "dev.example.android-trace.rpc",
-        "title": "Android Trace RPC",
-        "showInPalette": false,
-        "clientData": true
-      }
-    ],
     "toolServers": [
       {
         "id": "example-android-trace",

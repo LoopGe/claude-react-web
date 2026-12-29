@@ -2,17 +2,22 @@ import { copyFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { PluginCommandContext, PluginCommandHandler, PluginCommandResult, PluginCtx } from '@claude-react-web/plugin-api'
+import type { PluginCtx, RpcCallContext } from '@claude-react-web/plugin-api'
+import { RpcHandlerError, type RpcContract } from '@claude-react-web/plugin-api/rpc'
+import { validateRpcSchema } from '../../../shared/app-plugins/rpc.js'
 import { TraceService } from '../src/trace-service.js'
 import { registerTraceRpc } from '../src/rpc.js'
 
 const fixture = resolve(__dirname, 'fixtures/tiny.json')
 
-describe('trace rpc command', () => {
+type Handler = (input: unknown, call: RpcCallContext) => unknown | Promise<unknown>
+
+describe('trace typed RPC contract', () => {
   let root: string
   let cwd: string
   let service: TraceService
-  let handler: PluginCommandHandler
+  let contract: RpcContract
+  let handlers: Record<string, Handler>
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'trace-rpc-'))
@@ -21,13 +26,14 @@ describe('trace rpc command', () => {
     copyFileSync(fixture, join(cwd, 'tiny.json'))
     service = new TraceService()
     const ctx = {
-      commands: {
-        register: (id: string, h: PluginCommandHandler) => {
-          if (id !== 'rpc') throw new Error(`unexpected command ${id}`)
-          handler = h
+      rpc: {
+        register: (c: RpcContract, h: Record<string, Handler>) => {
+          contract = c
+          handlers = h
+          return { dispose() {}, events: { emit() {} } }
         },
       },
-    } as unknown as PluginCtx
+    } as unknown as Pick<PluginCtx, 'rpc'>
     registerTraceRpc(ctx, service)
   })
 
@@ -36,57 +42,66 @@ describe('trace rpc command', () => {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   })
 
-  const call = async (op: string, params?: unknown, override: Partial<PluginCommandContext> = {}) => {
-    const context = {
+  const call = async (
+    op: string,
+    params?: unknown,
+    options: { sessionId?: string | undefined } = {},
+  ): Promise<unknown> => {
+    const def = contract.methods[op]
+    const handler = handlers[op]
+    if (!def || !handler) throw new Error(`unknown rpc op '${op}'`)
+    const check = await validateRpcSchema(def.input, params)
+    if (!check.ok) throw new Error(check.issues.join('; '))
+    const sessionId = 'sessionId' in options ? options.sessionId : 'sess-1'
+    const context: RpcCallContext = {
       invocationId: 'inv-1',
-      commandId: 'dev.example.android-trace.rpc',
-      invokedAt: Date.now(),
-      source: 'session',
-      sessionId: 'sess-1',
-      session: { provider: 'native', cwd },
-      op,
-      params,
-      ...override,
-    } as unknown as PluginCommandContext
-    return handler(context, { signal: new AbortController().signal })
+      pluginId: 'dev.example.android-trace',
+      rpcId: contract.id,
+      method: op,
+      ...(sessionId === undefined
+        ? {}
+        : { sessionId, session: { provider: 'native', cwd } }),
+      signal: new AbortController().signal,
+      error: (type, message, data) => new RpcHandlerError(type, message, data),
+    }
+    const output = await handler(check.value, context)
+    const outCheck = await validateRpcSchema(def.output, output)
+    if (!outCheck.ok) throw new Error(`invalid output: ${outCheck.issues.join('; ')}`)
+    return outCheck.value
   }
 
-  const data = (result: PluginCommandResult) => {
-    expect(result.type).toBe('notification')
-    if (result.type !== 'notification') throw new Error('not a notification')
-    expect(result.content?.kind).toBe('text')
-    if (result.content?.kind !== 'text') throw new Error('not text')
-    return JSON.parse(result.content.text)
-  }
-
-  it('dispatches the full panel op chain', async () => {
-    const opened = data(await call('open', { path: 'tiny.json' }))
+  it('dispatches the full panel method chain', async () => {
+    const opened = (await call('open', { path: 'tiny.json' })) as { trace_id: string }
     expect(opened.trace_id).toMatch(/^trace_/)
 
-    const status = data(await call('status'))
+    const status = (await call('status')) as Record<string, unknown>
     expect(status).toMatchObject({ session_id: 'sess-1', active_trace_id: opened.trace_id, loaded: 1 })
 
-    expect(data(await call('list')).traces.map((t: { trace_id: string }) => t.trace_id)).toEqual([opened.trace_id])
-    expect(data(await call('summary', { traceId: opened.trace_id })).summary.processCount).toBeGreaterThanOrEqual(1)
-    expect(data(await call('dataSources')).data_sources.startup.available).toBe(false)
+    const list = (await call('list')) as { traces: Array<{ trace_id: string }> }
+    expect(list.traces.map((t) => t.trace_id)).toEqual([opened.trace_id])
+    const summary = (await call('summary', { traceId: opened.trace_id })) as { summary: { processCount: number } }
+    expect(summary.summary.processCount).toBeGreaterThanOrEqual(1)
+    const sources = (await call('dataSources', {})) as { data_sources: { startup: { available: boolean } } }
+    expect(sources.data_sources.startup.available).toBe(false)
 
-    const sql = data(await call('sql', { sql: 'select name from slice order by ts', limit: 1 }))
+    const sql = (await call('sql', { sql: 'select name from slice order by ts', limit: 1 })) as {
+      rows: unknown[]
+      row_count: number
+    }
     expect(sql.rows).toHaveLength(1)
     expect(sql.row_count).toBe(1)
 
-    expect(data(await call('activity'))).toEqual([])
-    expect(data(await call('close'))).toEqual({ ok: true, closed: opened.trace_id })
-    expect(data(await call('status')).active_trace_id).toBeNull()
+    expect(await call('activity')).toEqual([])
+    expect(await call('close', {})).toEqual({ ok: true, closed: opened.trace_id })
+    expect((await call('status')) as Record<string, unknown>).toMatchObject({ active_trace_id: null })
   }, 60_000)
 
   it('rejects an unknown op', async () => {
     await expect(call('nope')).rejects.toThrow(/unknown rpc op/)
   })
 
-  it('rejects a non-session context', async () => {
-    await expect(call('status', undefined, { source: 'global' } as Partial<PluginCommandContext>)).rejects.toThrow(
-      /session context/,
-    )
+  it('rejects a call without a session context', async () => {
+    await expect(call('status', undefined, { sessionId: undefined })).rejects.toThrow(/session context/)
   })
 
   it('rejects open without a path', async () => {

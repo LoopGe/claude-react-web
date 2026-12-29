@@ -43,6 +43,29 @@ describe('AppPluginEventBus.emitPluginEvent', () => {
     expect(events).toContainEqual({ kind: 'panel-state', pluginId: 'p1', panelId: 'panel', sessionId: 'sess-1', revision: 3, state: { ok: true } })
     sub.unsubscribe()
   })
+
+  it('fans RPC contract events out without a replay cache', async () => {
+    const bus = new AppPluginEventBus()
+    const sub = bus.subscribeAppPlugins()
+    const events: unknown[] = []
+    const collect = (async () => {
+      for await (const ev of sub.iterable) {
+        events.push(ev)
+        if ((ev as { kind?: string }).kind === 'rpc-event') return
+      }
+    })()
+    bus.emitRpcEvent('p1', 'quota', 'changed', 'sess-1', { percent: 10 })
+    await collect
+    expect(events).toContainEqual({
+      kind: 'rpc-event',
+      pluginId: 'p1',
+      rpcId: 'quota',
+      event: 'changed',
+      sessionId: 'sess-1',
+      data: { percent: 10 },
+    })
+    sub.unsubscribe()
+  })
 })
 
 describe('AppPluginEventBus widget payload replay', () => {

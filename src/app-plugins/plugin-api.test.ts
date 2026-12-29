@@ -1,7 +1,28 @@
 import { describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { EffectScope } from '../../shared/app-plugins/effect-scope.js'
+import { defineRpc } from '../../shared/app-plugins/rpc.js'
 import { createPluginHostApi } from './plugin-api'
 import { pluginPanelRegistry } from './panel-registry'
+
+const rpcContract = defineRpc({
+  id: 'quota',
+  methods: {
+    snapshot: {
+      input: z.object({ force: z.boolean().optional() }),
+      output: z.object({ percent: z.number() }),
+    },
+    sessionEcho: {
+      scope: 'session',
+      input: z.object({ text: z.string() }),
+      output: z.object({ text: z.string() }),
+    },
+  },
+  events: {
+    changed: { data: z.object({ percent: z.number() }) },
+    sessionChanged: { scope: 'session', data: z.object({ at: z.number() }) },
+  },
+})
 
 describe('createPluginHostApi', () => {
   it('POSTs a global context with the qualified command id and unwraps the result', async () => {
@@ -129,6 +150,111 @@ describe('createPluginHostApi', () => {
         code: 'rpc-error',
         status: 500,
       })
+    })
+  })
+
+  describe('rpc', () => {
+    it('POSTs global methods without a sessionId and returns typed data', async () => {
+      const calls: Array<{ url: string; init?: RequestInit }> = []
+      const fetcher = (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return new Response(JSON.stringify({ ok: true, data: { percent: 50 } }), { status: 200 })
+      }) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '2.13.0', { fetcher, scope: new EffectScope() })
+
+      const client = api.rpc(rpcContract)
+      const snap = await client.snapshot({ force: true })
+      expect(snap.percent).toBe(50)
+      expect(calls[0]!.url).toBe('/api/app-plugins/com.example.ui/rpc/quota/snapshot')
+      expect(calls[0]!.init?.method).toBe('POST')
+      expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ params: { force: true } })
+    })
+
+    it('requires and sends sessionId for session-scoped methods', async () => {
+      const calls: Array<{ url: string; init?: RequestInit }> = []
+      const fetcher = (async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        return new Response(JSON.stringify({ ok: true, data: { text: 'x' } }), { status: 200 })
+      }) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '2.13.0', { fetcher, scope: new EffectScope() })
+
+      await expect(api.rpc(rpcContract).sessionEcho({ text: 'x' })).rejects.toMatchObject({
+        name: 'RpcCallError',
+        type: 'unknown-session',
+      })
+      expect(calls).toHaveLength(0)
+
+      await api.rpc(rpcContract, { sessionId: 's 1' }).sessionEcho({ text: 'x' })
+      expect(calls[0]!.url).toBe('/api/app-plugins/com.example.ui/rpc/quota/sessionEcho')
+      expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ params: { text: 'x' }, sessionId: 's 1' })
+    })
+
+    it('throws RpcCallError with the declared type, data, and HTTP status', async () => {
+      const fetcher = (async () =>
+        new Response(
+          JSON.stringify({ ok: false, error: { type: 'rate_limited', message: 'try later', data: { retryAfterMs: 5 } } }),
+          { status: 422 },
+        )) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '2.13.0', { fetcher, scope: new EffectScope() })
+
+      await expect(api.rpc(rpcContract).snapshot({})).rejects.toMatchObject({
+        name: 'RpcCallError',
+        type: 'rate_limited',
+        message: 'try later',
+        data: { retryAfterMs: 5 },
+        status: 422,
+      })
+    })
+
+    it('falls back to a generic typed error when the failure body is not JSON', async () => {
+      const fetcher = (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch
+      const api = createPluginHostApi('com.example.ui', '2.13.0', { fetcher, scope: new EffectScope() })
+
+      await expect(api.rpc(rpcContract).snapshot({})).rejects.toMatchObject({
+        name: 'RpcCallError',
+        type: 'rpc-error',
+        status: 500,
+      })
+    })
+
+    it('subscribes to matching contract events and filters by plugin/rpc/event/session', async () => {
+      let push: ((frame: unknown) => void) | null = null
+      const unsubscribed = vi.fn()
+      const subscribeFrame = (listener: (frame: unknown) => void) => {
+        push = listener
+        return unsubscribed
+      }
+      const scope = new EffectScope()
+      const api = createPluginHostApi('com.example.ui', '2.13.0', {
+        scope,
+        subscribeFrame: subscribeFrame as never,
+      })
+
+      const events: unknown[] = []
+      const off = api.rpc(rpcContract, { sessionId: 's1' }).events.on('sessionChanged', (ev) => events.push(ev))
+      push!({ kind: 'app-plugin-rpc-event', pluginId: 'other', rpcId: 'quota', event: 'sessionChanged', sessionId: 's1', data: { at: 1 } })
+      push!({ kind: 'app-plugin-rpc-event', pluginId: 'com.example.ui', rpcId: 'quota', event: 'changed', data: { percent: 1 } })
+      push!({ kind: 'app-plugin-rpc-event', pluginId: 'com.example.ui', rpcId: 'quota', event: 'sessionChanged', sessionId: 'other', data: { at: 2 } })
+      push!({ kind: 'app-plugin-rpc-event', pluginId: 'com.example.ui', rpcId: 'quota', event: 'sessionChanged', sessionId: 's1', data: { at: 3 } })
+      expect(events).toEqual([{ event: 'sessionChanged', sessionId: 's1', data: { at: 3 } }])
+      off()
+      expect(unsubscribed).toHaveBeenCalledTimes(1)
+
+      const globalEvents: unknown[] = []
+      api.rpc(rpcContract).events.on('changed', (ev) => globalEvents.push(ev))
+      push!({ kind: 'app-plugin-rpc-event', pluginId: 'com.example.ui', rpcId: 'quota', event: 'changed', sessionId: 's1', data: { percent: 2 } })
+      push!({ kind: 'app-plugin-rpc-event', pluginId: 'com.example.ui', rpcId: 'quota', event: 'changed', data: { percent: 3 } })
+      expect(globalEvents).toEqual([{ event: 'changed', data: { percent: 3 } }])
+
+      await scope.dispose()
+      expect(unsubscribed).toHaveBeenCalledTimes(2)
+    })
+
+    it('returns a no-op subscription without a frame source and rejects unknown events', () => {
+      const api = createPluginHostApi('com.example.ui', '2.13.0', { scope: new EffectScope() })
+      const off = api.rpc(rpcContract).events.on('changed', () => {})
+      expect(() => off()).not.toThrow()
+      expect(() => (api.rpc(rpcContract).events.on as any)('nope', () => {})).toThrow(/declares no event/)
     })
   })
 

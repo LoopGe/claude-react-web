@@ -906,6 +906,15 @@ export interface WsAppPluginPanelState {
   revision: number
   state: unknown
 }
+/** One validated, bounded RPC contract event (no history/replay). */
+export interface WsAppPluginRpcEvent {
+  kind: 'app-plugin-rpc-event'
+  pluginId: string
+  rpcId: string
+  event: string
+  sessionId?: string
+  data: unknown
+}
 
 /** Initial connector-account list snapshot: emitted on WS connect and after
  *  an account removal (clients replace their whole map). */
@@ -1068,6 +1077,7 @@ export type WsServerFrame<Session, Msg, Perm, Decision, Recap, Command = never, 
   | WsAppPluginContributionsChanged
   | WsAppPluginEvent
   | WsAppPluginPanelState
+  | WsAppPluginRpcEvent
   | WsConnectorAccountsSnapshot
   | WsConnectorAccountChanged
   | WsSessionBadgesSnapshot

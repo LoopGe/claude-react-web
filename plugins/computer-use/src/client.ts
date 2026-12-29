@@ -4,6 +4,7 @@ import type {
   PluginPanelServices,
 } from '@claude-react-web/plugin-api'
 import { messageOf } from './command-utils.js'
+import { ComputerUseRpc } from './rpc-contract.js'
 import type {
   ActivityEntry,
   AppGrantView,
@@ -167,6 +168,7 @@ function formatTime(ts: number): string {
 
 function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: PluginPanelContext): () => void {
   const t = makeT(ctx.services)
+  const panelRpc = host.rpc(ComputerUseRpc, { sessionId: ctx.sessionId })
   const watchMedia = (ctx.services as { watchPanelMedia?: WatchPanelMedia } | undefined)?.watchPanelMedia
 
   const root = h('div', 'cua-root')
@@ -431,12 +433,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     previewCaptureId = captureId
     const seq = ++previewSeq
     try {
-      const preview = (await host.sessionRpc(ctx.sessionId, 'preview', { captureId })) as {
-        mimeType: string
-        data: string
-        width: number
-        height: number
-      } | null
+      const preview = await panelRpc.preview({ captureId })
       if (closed || seq !== previewSeq) return
       if (!preview || !preview.data) {
         if (previewCaptureId === captureId) previewCaptureId = null
@@ -457,11 +454,11 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     if (!windowId) return
     setLine(rulesStatus, '')
     try {
-      const rule = (await host.sessionRpc(ctx.sessionId, 'setRule', {
+      const rule = await panelRpc.setRule({
         selector: { where: [{ field: 'windowId', op: 'eq', value: windowId }], limit: 1 },
         intervalMs: 1000,
         ttlMs: 60_000,
-      })) as WatchRuleView
+      })
       if (closed) return
       setLine(rulesStatus, t('cua.rules.started', 'Preview rule {id} started.', { id: rule.id }))
       await refresh({ silent: true })
@@ -476,7 +473,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     if (closed) return
     setLine(rulesStatus, '')
     try {
-      await host.sessionRpc(ctx.sessionId, 'deleteRule', { ruleId })
+      await panelRpc.deleteRule({ ruleId })
       if (!closed) await refresh({ silent: true })
     } catch (error) {
       if (!closed) {
@@ -641,16 +638,16 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     const target: 'desktop' | 'monitor' = selected.startsWith('monitor:') ? 'monitor' : 'desktop'
     const monitorId = target === 'monitor' ? selected.slice('monitor:'.length) : undefined
     const fps = Number(streamFps.value) || 4
-    const params: Record<string, unknown> = { target, fps }
+    const params: { target: 'desktop' | 'monitor'; monitorId?: string; fps: number } = { target, fps }
     if (monitorId) params.monitorId = monitorId
     setLine(streamStatusLine, '')
     streamStarting = true
     try {
-      const view = (await host.sessionRpc(ctx.sessionId, 'streamStart', params)) as ScreenStreamView | null
+      const view = await panelRpc.streamStart(params)
       if (closed) {
         // The panel unmounted while startStream was in flight: stop the stream
         // it may have just created instead of leaving an unwatched capture.
-        void Promise.resolve(host.sessionRpc(ctx.sessionId, 'streamStop')).catch(() => undefined)
+        void panelRpc.streamStop().catch(() => undefined)
         return
       }
       streamConfirm.hidden = true
@@ -684,10 +681,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     lastStreamActive = false
     renderStream()
     try {
-      const result = (await host.sessionRpc(ctx.sessionId, 'streamStop')) as {
-        ok?: boolean
-        stream?: ScreenStreamView | null
-      } | null
+      const result = await panelRpc.streamStop()
       if (closed) return
       if (result && typeof result === 'object' && 'stream' in result) {
         currentStream = result.stream ?? null
@@ -882,10 +876,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     const seq = ++loadSeq
     const epoch = stateEpoch
     try {
-      const [status, apps] = await Promise.all([
-        host.sessionRpc(ctx.sessionId, 'status') as Promise<PanelStatus>,
-        host.sessionRpc(ctx.sessionId, 'sessionApps') as Promise<SessionAppView[]>,
-      ])
+      const [status, apps] = await Promise.all([panelRpc.status(), panelRpc.sessionApps()])
       if (closed || seq !== loadSeq || epoch !== stateEpoch) return
       render(status)
       renderSessionApps(apps)
@@ -940,7 +931,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   async function clearOverlay(): Promise<void> {
     if (closed) return
     try {
-      await host.sessionRpc(ctx.sessionId, 'clearOverlay', {})
+      await panelRpc.clearOverlay({})
       if (!closed) await refresh({ silent: true })
     } catch (error) {
       if (!closed) setLine(statusLine, messageOf(error), 'error')
@@ -951,7 +942,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
     if (closed) return
     setLine(authStatus, '')
     try {
-      await host.sessionRpc(ctx.sessionId, 'revokeSession', { appId: app.id })
+      await panelRpc.revokeSession({ appId: app.id })
       if (closed) return
       setLine(authStatus, t('cua.auth.revoked', 'Revoked access to {name}.', { name: app.name }))
       await refresh()
@@ -977,7 +968,7 @@ function mountPanel(host: PluginClientHostApi, container: HTMLElement, ctx: Plug
   return () => {
     closed = true
     if (currentStream?.active === true || streamStarting) {
-      void Promise.resolve(host.sessionRpc(ctx.sessionId, 'streamStop')).catch(() => undefined)
+      void panelRpc.streamStop().catch(() => undefined)
     }
     clearStreamImage()
     stopPanelState()

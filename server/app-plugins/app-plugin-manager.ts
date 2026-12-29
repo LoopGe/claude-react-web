@@ -46,6 +46,7 @@ import {
 } from '../../shared/app-plugins/session-settings.js'
 import type { PluginCommandResult } from '../../shared/app-plugins/command-result.js'
 import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/rpc-protocol.js'
+import type { PluginRpcFailure, PluginRpcSuccess } from '../../shared/app-plugins/rpc.js'
 import type { PluginMentionSourceContribution } from '../../shared/app-plugins/mention-sources.js'
 import type { PluginMentionHost } from '../plugin-mentions.js'
 import type { SessionManager } from '../session-manager.js'
@@ -65,6 +66,14 @@ const DEFAULT_INSTALLED_BUNDLED = [
   { id: 'memory.claude-react-web', pluginName: 'memory' },
 ] as const
 const DEFAULTS_MARKER = 'default-installed.json'
+
+function pluginRpcHttpError(status: number, type: string, message: string, data?: unknown): HttpError {
+  const failure: PluginRpcFailure = {
+    ok: false,
+    error: { type, message, ...(data === undefined ? {} : { data }) },
+  }
+  return new HttpError(status, message, failure)
+}
 /** A marker written before the marker tracked ids covered exactly these. */
 const LEGACY_MARKER_IDS = ['claude-adoption.claude-react-web'] as const
 /** Bundled plugins removed from the app. Their installed record points at
@@ -224,6 +233,14 @@ export class AppPluginManager implements AppPluginBroadcaster {
         this.bus.emitPanelState(pluginId, panelId, sessionId, revision, state),
       onPanelMedia: (pluginId, panelId, sessionId, frame) =>
         this.mediaHub.publish(pluginId, panelId, sessionId, frame),
+      onRpcEvent: (emission) =>
+        this.bus.emitRpcEvent(
+          emission.pluginId,
+          emission.rpcId,
+          emission.event,
+          emission.sessionId,
+          emission.data,
+        ),
     })
     this.commands = new AppPluginCommandService({
       usableRecord: (id) => this.usableRecord(id),
@@ -1241,6 +1258,56 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   async executeCommand(req: { pluginId: string; commandId: string; context: PluginCommandContext }): Promise<PluginCommandResult> {
     return this.commands.executeCommand(req)
+  }
+
+  /** Invoke one method of a plugin's registered typed RPC contract (plugin API
+   *  2.13). Lazily activates the in-process runtime like a command; returns
+   *  the wire success shape or throws an HttpError carrying `{ ok: false,
+   *  error }` with the contract's status. */
+  async executeRpc(req: {
+    pluginId: string
+    rpcId: string
+    method: string
+    sessionId?: string
+    params?: unknown
+    signal?: AbortSignal
+  }): Promise<PluginRpcSuccess> {
+    let record: AppPluginRecord
+    try {
+      record = this.usableRecord(req.pluginId)
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 404) {
+        throw pluginRpcHttpError(404, 'unknown-plugin', err.message)
+      }
+      const message = err instanceof Error ? err.message : String(err)
+      throw pluginRpcHttpError(409, 'plugin-not-active', message)
+    }
+    if (!this.isRuntimeV2(record)) {
+      throw pluginRpcHttpError(404, 'rpc-not-found', `plugin '${req.pluginId}' has no server runtime`)
+    }
+    try {
+      await this.pmV2.ensureActive(record)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      throw pluginRpcHttpError(409, 'plugin-not-active', `plugin '${req.pluginId}' failed to activate: ${message}`)
+    }
+    const registry = this.pmV2.getRpcRegistry(req.pluginId)
+    if (!registry) {
+      throw pluginRpcHttpError(404, 'rpc-not-found', `plugin '${req.pluginId}' has no active RPC registry`)
+    }
+    const result = await registry.invoke({
+      rpcId: req.rpcId,
+      method: req.method,
+      params: req.params,
+      ...(req.sessionId !== undefined ? { sessionId: req.sessionId } : {}),
+      getSession: (sessionId) => this.getSessionContext(sessionId),
+      getSessionSettings: (sessionId) => this.getEffectiveSessionSettings(sessionId, req.pluginId),
+      ...(req.signal !== undefined ? { signal: req.signal } : {}),
+    })
+    if (!result.ok) {
+      throw pluginRpcHttpError(result.status, result.error.type, result.error.message, result.error.data)
+    }
+    return { ok: true, data: result.data }
   }
 
   /** Whether an accepted (in-flight) command invocation is registered for a

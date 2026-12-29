@@ -16,7 +16,7 @@
   "license": "MIT",
   "engines": {
     "claudeReactWeb": "^0.8.0",
-    "pluginApi": "^2.9.0",
+    "pluginApi": "^2.13.0",
     "node": ">=20"
   },
   "runtime": {
@@ -33,12 +33,6 @@
   ],
   "contributes": {
     "commands": [
-      {
-        "id": "computer-use.claude-react-web.rpc",
-        "title": "Computer Use RPC",
-        "showInPalette": false,
-        "clientData": true
-      },
       {
         "id": "computer-use.claude-react-web.permissions",
         "title": {

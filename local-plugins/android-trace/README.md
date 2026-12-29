@@ -7,8 +7,8 @@ Read-only Perfetto trace analysis for the agent plus a session side panel.
   `mcp__example-android-trace__trace_open`, `__trace_summary`,
   `__trace_data_sources`, and `__trace_sql`.
 - **Client half** (`src/client.ts` → `dist/client.mjs`): a Trace page in the
-  session side panel (`session.side`), reading data through
-  `host.sessionRpc(sessionId, op, params)`.
+  session side panel (`session.side`), reading data through the typed
+  `TraceRpc` contract (`host.rpc(TraceRpc, { sessionId })`).
 - **Engine**: two adapters behind the same tool surface:
   - traces below 48 MiB use the vendored Perfetto Trace Processor **WASM**
     build (`vendor/perfetto/`, copied to `dist/trace_processor.wasm`);

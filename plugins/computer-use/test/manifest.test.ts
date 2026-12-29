@@ -28,12 +28,12 @@ describe('computer-use manifest', () => {
     ])
     expect(result.contributions?.commands?.map((command) => command.id)).toEqual(
       expect.arrayContaining([
-        'computer-use.claude-react-web.rpc',
         'computer-use.claude-react-web.permissions',
         'computer-use.claude-react-web.revoke-always',
         'computer-use.claude-react-web.clear-denied',
       ]),
     )
+    expect(result.contributions?.commands?.some((command) => command.clientData)).toBe(false)
     expect(manifest).toMatchObject({ version: '0.10.0' })
     const properties = (manifest as {
       contributes?: { configuration?: { properties?: Array<{ key: string; type: string; default?: unknown }> } }

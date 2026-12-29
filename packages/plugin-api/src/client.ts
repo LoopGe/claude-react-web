@@ -11,11 +11,20 @@ import type {
   PluginEffectHost,
   PluginSessionSettingValue,
 } from './types.js'
+import type { RpcClient, RpcClientOptions, RpcContract } from './rpc.js'
 
 export interface PluginPanelStateUpdate {
   /** Host-assigned monotonic revision for this panel/session. */
   revision: number
   state: unknown
+}
+
+/** One validated, bounded RPC contract event delivered to a panel. */
+export interface PluginPanelRpcEvent {
+  rpcId: string
+  event: string
+  sessionId?: string
+  data: unknown
 }
 
 /** One decoded binary media frame pushed by the plugin service through
@@ -55,6 +64,14 @@ export interface PluginPanelServices {
     pluginId: string,
     panelId: string,
     listener: (update: PluginPanelMediaUpdate) => void,
+  ): () => void
+  /** Subscribe to RPC contract events (plugin API 2.13). Optional; absent on
+   *  older hosts. Prefer `host.rpc(contract, options).events.on(...)` when the
+   *  client half has the host API in scope. */
+  watchRpcEvent?(
+    pluginId: string,
+    rpcId: string,
+    listener: (event: PluginPanelRpcEvent) => void,
   ): () => void
   /** Resolve a key in the host's shared plugin-panel namespace; pass an
    *  English fallback for hosts without a translator. */
@@ -524,8 +541,15 @@ export interface PluginClientHostApi extends PluginEffectHost {
   /** Read this plugin's session-scoped data through the client-safe session
    *  RPC route. Only the plugin's declared `clientData` command is reachable;
    *  the result is data, never a host-rendered command result. Throws a
-   *  `SessionRpcError` on failure. */
+   *  `SessionRpcError` on failure.
+   *  @deprecated since plugin API 2.13 — use `host.rpc(contract, options)`. */
   sessionRpc(sessionId: string, op: string, params?: unknown): Promise<unknown>
+  /** Call a typed RPC contract registered by this plugin's service half via
+   *  `ctx.rpc.register(contract, handlers)` (plugin API 2.13). Method names,
+   *  inputs, outputs, and declared errors are typed from the contract;
+   *  failures throw an `RpcCallError` (see `isRpcCallError`). `options.sessionId`
+   *  is used by session-scoped methods/events. */
+  rpc<C extends RpcContract>(contract: C, options?: RpcClientOptions): RpcClient<C>
   /** Write a partial patch to THIS plugin's per-session settings (`null`
    *  clears one key back to the schema default). The host validates against
    *  the plugin's declared `contributes.sessionSettings` schema (and the

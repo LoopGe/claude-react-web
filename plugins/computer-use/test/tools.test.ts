@@ -23,7 +23,7 @@ import {
   type CuaHelperClientOptions,
   type CuaHelperHelloResult,
 } from '../src/helper-client.js'
-import { createComputerUseRpc } from '../src/rpc.js'
+import { makeComputerUseRpc } from './rpc-helper.js'
 import type { PanelStreamState } from '../src/rpc-types.js'
 import { buildComputerUseTools } from '../src/tools.js'
 
@@ -694,24 +694,8 @@ describe('Computer Use tools', () => {
       limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
     }
     const { service } = setup({ helper })
-    const rpc = createComputerUseRpc(service)
-    const signal = new AbortController().signal
-    const result = await rpc(
-      {
-        invocationId: 'inv-1',
-        commandId: 'computer-use.claude-react-web.rpc',
-        invokedAt: 1,
-        source: 'session',
-        sessionId: 'sess-1',
-        session: { provider: 'native', cwd: 'C:\\work' },
-        op: 'status',
-      } as never,
-      { signal },
-    )
-    expect(result.type).toBe('notification')
-    if (result.type !== 'notification') throw new Error('expected notification')
-    if (result.content?.kind !== 'text') throw new Error('expected text content')
-    const status = JSON.parse(result.content.text)
+    const rpc = makeComputerUseRpc(service)
+    const status = await rpc('status')
     expect(status).toMatchObject({
       supported: true,
       running: true,
@@ -723,26 +707,10 @@ describe('Computer Use tools', () => {
         maxImageSide: 2000,
       },
     })
-    await expect(
-      rpc({ invocationId: 'inv-2', commandId: 'x', invokedAt: 1, source: 'global' } as never, { signal }),
-    ).rejects.toThrow()
-    await expect(
-      rpc(
-        {
-          invocationId: 'inv-3',
-          commandId: 'computer-use.claude-react-web.rpc',
-          invokedAt: 1,
-          source: 'session',
-          sessionId: 'sess-1',
-          session: { provider: 'native', cwd: 'C:\\work' },
-          op: 'other',
-        } as never,
-        { signal },
-      ),
-    ).rejects.toThrow(/unknown rpc op/)
+    await expect(rpc('other')).rejects.toThrow(/unknown rpc op/)
   })
 
-  it('lists and revokes session grants through the session RPC', async () => {
+  it('lists and revokes session grants through the typed RPC contract', async () => {
     const helper = new FakeHelper()
     helper.responses.observe = () => ({
       snapshotId: 's1',
@@ -754,35 +722,15 @@ describe('Computer Use tools', () => {
     })
     const { service, call } = setup({ helper })
     await call('cua_observe', { window_id: 'w1' })
-    const rpc = createComputerUseRpc(service)
-    const signal = new AbortController().signal
-    const invoke = (op: string, params?: unknown) => rpc(
-      {
-        invocationId: 'inv',
-        commandId: 'computer-use.claude-react-web.rpc',
-        invokedAt: 1,
-        source: 'session',
-        sessionId: 'sess-1',
-        session: { provider: 'native', cwd: 'C:\\work' },
-        op,
-        ...(params !== undefined ? { params } : {}),
-      } as never,
-      { signal },
-    )
-    const dataOf = async (op: string, params?: unknown): Promise<unknown> => {
-      const result = await invoke(op, params)
-      if (result.type !== 'notification' || result.content?.kind !== 'text') {
-        throw new Error('expected text notification')
-      }
-      return JSON.parse(result.content.text)
-    }
+    const rpc = makeComputerUseRpc(service)
+    const invoke = (op: string, params?: Record<string, unknown>) => rpc(op, params)
 
-    const apps = await dataOf('sessionApps') as Array<{ id: string; name: string; always: boolean }>
+    const apps = await rpc('sessionApps') as Array<{ id: string; name: string; always: boolean }>
     expect(apps).toMatchObject([{ name: 'Editor', always: false }])
     const appId = apps[0].id
 
-    await expect(dataOf('revokeSession', { appId })).resolves.toEqual({ ok: true, changed: true })
-    await expect(dataOf('sessionApps')).resolves.toEqual([])
+    await expect(invoke('revokeSession', { appId })).resolves.toEqual({ ok: true, changed: true })
+    await expect(invoke('sessionApps')).resolves.toEqual([])
     expect(service.status('sess-1')).toMatchObject({ appId: null, windowId: null, snapshotId: null })
     await expect(invoke('revokeSession', {})).rejects.toThrow(/appId is required/)
   })
@@ -1287,21 +1235,8 @@ describe('Computer Use tools', () => {
     expect('preview' in last.status).toBe(false)
     expect(JSON.stringify(last)).not.toContain('cHJldmlldw==')
     expect(last.sessionApps).toHaveLength(1)
-    const rpc = createComputerUseRpc(service)
-    const result = await rpc(
-      {
-        invocationId: 'inv',
-        commandId: 'computer-use.claude-react-web.rpc',
-        invokedAt: 1,
-        source: 'session',
-        sessionId: 'sess-1',
-        op: 'preview',
-        params: { captureId: 'c7' },
-      } as never,
-      { signal: new AbortController().signal },
-    )
-    const previewJson = result.type === 'notification' && result.content?.kind === 'text' ? result.content.text : 'null'
-    expect(JSON.parse(previewJson)).toMatchObject({ data: 'cHJldmlldw==' })
+    const rpc = makeComputerUseRpc(service)
+    expect(await rpc('preview', { captureId: 'c7' })).toMatchObject({ data: 'cHJldmlldw==' })
   })
 
   it('reports structured capability diagnostics and records tool failures', async () => {
@@ -1372,32 +1307,20 @@ describe('Computer Use tools', () => {
       capturedAt: 1,
       preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 100, height: 100 },
     })
-    const rpc = createComputerUseRpc(service)
-    const invoke = (op: string, params?: unknown) => rpc(
-      {
-        invocationId: 'inv',
-        commandId: 'computer-use.claude-react-web.rpc',
-        invokedAt: 1,
-        source: 'session',
-        sessionId: 'sess-1',
-        op,
-        params,
-      } as never,
-      { signal: new AbortController().signal },
-    )
+    const rpc = makeComputerUseRpc(service)
+    const invoke = (op: string, params?: Record<string, unknown>) => rpc(op, params)
     const before = await invoke('setRule', { selector: { where: [{ field: 'windowId', op: 'eq', value: 'w2' }] } })
-    expect(before.type).toBe('notification')
+    expect(before).toMatchObject({ state: expect.any(String) })
     await vi.waitFor(() => expect(service.listRules('sess-1').some((rule) => rule.lastError === 'APP_APPROVAL_UNAVAILABLE')).toBe(true))
     expect(approve).not.toHaveBeenCalled()
 
     await call('cua_observe', { window_id: 'w1' })
     const approveCount = approve.mock.calls.length
-    const started = await invoke('setRule', {
+    const rule = await invoke('setRule', {
       selector: { where: [{ field: 'windowId', op: 'eq', value: 'w1' }] },
       intervalMs: 500,
       ttlMs: 60_000,
-    })
-    const rule = JSON.parse((started as { content?: { text?: string } }).content?.text ?? 'null') as { id: string; state: string }
+    }) as { id: string; state: string }
     expect(rule.state).toBe('active')
     await vi.waitFor(() => expect(service.listRules('sess-1').find((item) => item.id === rule.id)?.lastCaptureAt).toBeTruthy())
     expect(approve.mock.calls.length).toBe(approveCount)
@@ -1596,20 +1519,9 @@ describe('Computer Use tools', () => {
     expect(service.status('sess-1').overlay).toEqual({ supported: true, active: false, count: 0 })
     clock = 5_000
 
-    const rpc = createComputerUseRpc(service)
-    const cleared = await rpc(
-      {
-        invocationId: 'inv',
-        commandId: 'computer-use.claude-react-web.rpc',
-        invokedAt: 1,
-        source: 'session',
-        sessionId: 'sess-1',
-        op: 'clearOverlay',
-        params: {},
-      } as never,
-      { signal: new AbortController().signal },
-    )
-    expect(cleared.type).toBe('notification')
+    const rpc = makeComputerUseRpc(service)
+    const cleared = await rpc('clearOverlay', {})
+    expect(cleared).toMatchObject({ ok: true })
     expect(helper.last('overlayClear').params).toEqual({ ids: ['o1'] })
     expect(service.status('sess-1').overlay).toEqual({ supported: true, active: false, count: 0 })
 

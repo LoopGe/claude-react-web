@@ -11,8 +11,8 @@ const manifest = JSON.parse(readFileSync(join(root, 'crw-plugin.json'), 'utf8'))
 describe('memory plugin manifest', () => {
   const opts = { hostVersion: '0.8.0', hostNodeMajor: 20 }
 
-  it('requires the plugin API 2.12 panel settings surface', () => {
-    expect(manifest.engines.pluginApi).toBe('^2.12.0')
+  it('requires the plugin API 2.13 typed-RPC surface', () => {
+    expect(manifest.engines.pluginApi).toBe('^2.13.0')
   })
 
   it('validates and resolves its contributions', () => {
@@ -35,10 +35,7 @@ describe('memory plugin manifest', () => {
       id: 'memory.claude-react-web.memory',
       location: 'session.side',
     })
-    expect(result.contributions?.commands[0]).toMatchObject({
-      id: 'memory.claude-react-web.rpc',
-      clientData: true,
-    })
+    expect(result.contributions?.commands ?? []).toEqual([])
     expect(result.permissions.map((p) => p.permission)).toEqual(['memory.provider'])
   })
 

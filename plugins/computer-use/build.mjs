@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const sdk = resolve(root, '../../packages/plugin-api/src/index.ts')
+const sdkRpc = resolve(root, '../../packages/plugin-api/src/rpc.ts')
 const outdir = resolve(root, 'dist')
 
 mkdirSync(outdir, { recursive: true })
@@ -20,6 +21,7 @@ const shared = {
   target: 'es2022',
   logLevel: 'warning',
   alias: {
+    '@claude-react-web/plugin-api/rpc': sdkRpc,
     '@claude-react-web/plugin-api': sdk,
   },
 }

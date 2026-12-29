@@ -123,18 +123,31 @@ describe('computer-use panel client', () => {
           if (typeof cleanup === 'function') cleanup()
         }
       },
-      sessionRpc: vi.fn(async (sessionId: string, op: string, params?: unknown) => {
-        calls.push({ sessionId, op, ...(params !== undefined ? { params } : {}) })
-        const override = options.onRpc?.(sessionId, op, params)
-        if (override !== undefined) return override
-        if (op === 'sessionApps') {
-          return typeof options.sessionApps === 'function'
-            ? options.sessionApps()
-            : options.sessionApps ?? []
+      rpc: (contract: { methods: Record<string, unknown> }, rpcOptions?: { sessionId?: string }) => {
+        const sessionId = rpcOptions?.sessionId ?? ''
+        const client: Record<string, unknown> = {}
+        for (const method of Object.keys(contract.methods)) {
+          client[method] = async (params?: unknown) => {
+            calls.push({ sessionId, op: method, ...(params !== undefined ? { params } : {}) })
+            const override = options.onRpc?.(sessionId, method, params)
+            if (override !== undefined) return override
+            if (method === 'sessionApps') {
+              return typeof options.sessionApps === 'function'
+                ? options.sessionApps()
+                : options.sessionApps ?? []
+            }
+            if (method === 'revokeSession') return { ok: true, changed: true }
+            if (method === 'deleteRule' || method === 'clearOverlay') return { ok: true, changed: true, cleared: 0 }
+            if (method === 'rules') return []
+            if (method === 'preview') return null
+            if (method === 'streamStop') return { ok: true, stream: null }
+            if (method === 'streamStart') return null
+            return typeof status === 'function' ? status() : status
+          }
         }
-        if (op === 'revokeSession') return { ok: true, changed: true }
-        return typeof status === 'function' ? status() : status
-      }),
+        client.events = { on: () => () => {} }
+        return client
+      },
       executeCommand: vi.fn(async () => commandResult({})),
       log: () => {},
       registerPanel: (panelId: string, m: PluginPanelMount) => {
@@ -183,7 +196,6 @@ describe('computer-use panel client', () => {
       version: '0.3.0',
       signal: new AbortController().signal,
       effect: (execute: () => (() => void) | void) => execute() ?? (() => {}),
-      sessionRpc: vi.fn(),
       executeCommand: vi.fn(async (commandId: string, context?: { params?: unknown }) => {
         calls.push({ commandId, ...(context?.params !== undefined ? { params: context.params } : {}) })
         const override = options.onCommand?.(commandId, context?.params)
@@ -251,7 +263,7 @@ describe('computer-use panel client', () => {
     expect(items[0]?.getAttribute('data-ok')).toBe('false')
   })
 
-  it('lists session grants and revokes one through sessionRpc', async () => {
+  it('lists session grants and revokes one through the typed RPC contract', async () => {
     let apps: SessionAppView[] = [
       {
         id: 'a1',

@@ -1,4 +1,8 @@
 import { build } from 'esbuild'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = dirname(fileURLToPath(import.meta.url))
 
 const common = {
   bundle: true,
@@ -10,8 +14,8 @@ const common = {
 await Promise.all([
   build({
     ...common,
-    entryPoints: ['src/service.ts'],
-    outfile: 'dist/service.mjs',
+    entryPoints: [resolve(root, 'src/service.ts')],
+    outfile: resolve(root, 'dist/service.mjs'),
     platform: 'node',
     target: 'node20',
     // The bundled `yaml` CJS dependency issues `require('process')` through
@@ -24,8 +28,8 @@ const require = __cr(import.meta.url);`,
   }),
   build({
     ...common,
-    entryPoints: ['src/client.ts'],
-    outfile: 'dist/client.mjs',
+    entryPoints: [resolve(root, 'src/client.ts')],
+    outfile: resolve(root, 'dist/client.mjs'),
     platform: 'browser',
     target: 'es2022',
   }),
