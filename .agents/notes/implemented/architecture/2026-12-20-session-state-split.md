@@ -509,6 +509,27 @@ also aligns the property name with the bucket it now lives in.
   (`READONLY_TOOL_NAMES`, `SAFE_AUTO_TOOLS`, dynamic first-party read-only
   lookup), plugin approval decoding/summary and SubmitPlan input validation;
   `PermissionBroker` keeps pending state, broadcasts and flow orchestration.
+- `server/config-normalize.ts` / `.test.ts` and `server/config-file.ts`:
+  `normalizeConfigFile` is pure (input parsed object -> frozen `ServerConfig`,
+  log-update directive and notices; no global/logger/disk mutation);
+  `createConfigFileStore` owns config path resolution, read-modify-write locks,
+  serialized write queue, atomic writes, writable-key filtering and credential
+  clearing. `server/config.ts` keeps the frozen runtime snapshot, config path
+  override, load/migrate orchestration, log side-effect application and the
+  existing public exports.
+- `src/components/settings/global/` (`ServerTab`, `AppearanceTab`, `LogsTab`,
+  `AboutTab`, `controls`): global settings tabs split out of
+  `GlobalSettingsModal.tsx`; the modal keeps only tab state, config load/save,
+  navigation and lazy dialog composition. `AppearanceTab` remains exported
+  from `GlobalSettingsModal.tsx` for existing test/import compatibility.
+- `src/app-plugins/panel-ui/` (`shared.ts`, `leaf-nodes.tsx`, `HostNode.tsx`,
+  `PluginPanelViewMount.tsx`): plugin panel tree renderer split into pure
+  helpers/context, leaf components, node dispatch and mount lifecycle;
+  `src/app-plugins/panel-ui.tsx` is the stable public entry re-exporting
+  `PluginPanelViewMount` / its props.
+- `server/__test-utils__/session-manager-fixture.ts`: shared real-temp-dir,
+  timing, native-log, transcript/subagent and plugin hang fixtures extracted
+  from `server/session-manager.test.ts` for reuse by future domain suites.
 - `server/session-context-usage.ts`: pure context-usage derivation, SDK
   auto-compact facts and reconciliation helpers moved out of the pump loop
   (`session-pump.ts` re-exports them for existing imports).
@@ -756,6 +777,20 @@ Given up / known edges:
   belong in `permission-policy.ts`; PermissionBroker owns only pending
   maps/broadcast/flow orchestration and must import policy helpers rather than
   re-declaring the sets.
+- Config normalization stays pure in `config-normalize.ts` (no global state,
+  logger or file I/O); config file locking/queueing/atomic persistence stays in
+  `config-file.ts`; `config.ts` remains the stateful public facade. New config
+  fields belong in the normalizer/defaults, not in the file store.
+- Global settings tab views belong under `src/components/settings/global/`;
+  `GlobalSettingsModal.tsx` owns only modal orchestration and must not regain
+  update/log/appearance domain logic. Plugin panel node rendering belongs under
+  `src/app-plugins/panel-ui/`; keep the `panel-ui.tsx` public re-export stable
+  for host consumers and tests.
+- Shared SessionManager test fixtures belong in
+  `server/__test-utils__/session-manager-fixture.ts`; new suites import them
+  rather than copying timing/transcript/plugin fixtures into another file.
+  Domain test splitting should add shared mocks/fixtures deliberately instead
+  of duplicating `vi.mock` blocks.
 
 ## Testing
 
@@ -808,7 +843,12 @@ Given up / known edges:
   plugin command service (43 tests across the command/manager integration
   files), domain route split (709 routes+ws tests), native prompt suggestion
   service/catalog (4 + 4 focused tests alongside 339 native-session/prompt
-  tests) and permission policy (144 policy+broker tests). The seed extraction keeps `session-pump.test.ts`,
+  tests) and permission policy (144 policy+broker tests). The next P1 batch
+  adds config-normalize tests (pure defaults/validation/legacy-first-party
+  folding) alongside 223 existing config/profile/route tests, and keeps
+  `GlobalSettingsModal` tests (36), panel UI renderer tests (26) and the
+  session manager suite (766) green after tab/renderer/fixture extraction.
+  The seed extraction keeps `session-pump.test.ts`,
   `subagent-watcher.test.ts`, `session-cut.test.ts` and `transcript-incident.test.ts`
   green (355 focused tests) with `backgroundSubagentLaunches` imported from
   `subagent-watcher.ts`; `session-coordinator-boundaries.test.ts` pins the seed
