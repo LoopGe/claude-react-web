@@ -4,7 +4,7 @@ Guidance for coding agents working in this repository.
 
 ## What this is
 
-A local browser and desktop UI for AI coding agents. Ships as a single `npx claude-react-web` binary serving the Hono API (port 3456) and the built React client; `desktop/` hosts the Electron app. Sessions run through a pluggable provider layer (`server/providers/`) with one registered provider, `native` — an in-process agent loop that talks directly to Anthropic Messages or OpenAI Chat Completions-compatible endpoints, with no CLI subprocess and no `@anthropic-ai/claude-agent-sdk` dependency. Multi-turn conversations, interrupts, model switches, and permission-mode changes all run in-process. The [native-only removal](.agents/notes/implemented/architecture/2026-11-30-native-only-provider-removal.md) records why the second provider went away; host-facing SDK-shaped types are vendored under `shared/sdk-shapes/` and are the app's own wire vocabulary.
+A local browser and desktop UI for AI coding agents. Ships as a single `npx claude-react-web` binary serving the Hono API (port 3456) and the built React client; `desktop/` hosts the Electron app. Sessions run through a pluggable provider layer (`server/providers/`) with one registered provider, `native` — an in-process agent loop that talks directly to Anthropic Messages or OpenAI Chat Completions-compatible endpoints. Multi-turn conversations, interrupts, model switches, and permission-mode changes all run in-process. The [native-only removal](.agents/notes/implemented/architecture/2026-11-30-native-only-provider-removal.md) records why the second provider went away; host-facing SDK-shaped types are vendored under `shared/sdk-shapes/` and are the app's own wire vocabulary.
 
 ## Commands
 
