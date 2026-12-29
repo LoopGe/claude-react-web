@@ -52,8 +52,9 @@
 !macro customInstall
   !ifndef BUILD_UNINSTALLER
     ${If} $CrwUpdateBannerJob != 0
-      ; Ends the banner process before electron-builder relaunches the app.
-      System::Call 'kernel32::CloseHandle(p $CrwUpdateBannerJob)'
+      ; Terminates the banner process and waits for it, then `u` unloads the
+      ; plug-in DLL (FreeLibrary) so NSIS can delete $PLUGINSDIR afterwards.
+      System::Call '$PLUGINSDIR\update-banner.dll::InstallerStopUpdateBanner(p $CrwUpdateBannerJob) ?cu'
       StrCpy $CrwUpdateBannerJob 0
     ${EndIf}
   !endif

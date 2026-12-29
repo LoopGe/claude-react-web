@@ -37,9 +37,13 @@ runs during the silent update relaunch:
   resolves the DLL's `ShowUpdateBannerW` export and passes a Unicode command
   line; naming the `W` export directly makes rundll32 pass ANSI bytes (which
   garbles the localized copy). The job handle goes back to NSIS (`$CrwUpdateBannerJob`);
-  `customInstall` closes it just before electron-builder relaunches the app,
-  and installer exit/crash closes it too — the system kills the card. No IPC,
-  no orphan window, no lock on the install directory.
+  `customInstall` calls `InstallerStopUpdateBanner(job)`
+  (`TerminateJobObject` + wait + close) just before electron-builder relaunches
+  the app, and the final `System::Call ... ?cu` unloads the plug-in DLL so NSIS
+  can delete `$PLUGINSDIR` (System::Call otherwise keeps it mapped and the temp
+  copy leaks). Installer exit/crash closes the job handle too — the system
+  kills the card. No IPC, no orphan window, no lock on the install directory;
+  only a forcibly killed installer leaves its temp plug-in dir behind.
 - **Rendering** (`update-banner-window.h`, `update-banner-text.h`): a borderless
   Win32 dialog with three static controls (32px icon extracted from the
   installer EXE, 16px/600 title, 14px/400 body) and an indeterminate 4px

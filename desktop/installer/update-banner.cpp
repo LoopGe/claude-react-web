@@ -135,6 +135,16 @@ extern "C" __declspec(dllexport) HANDLE __cdecl InstallerStartUpdateBanner(LPCWS
     return nullptr;
 }
 
+// Ends the card before electron-builder relaunches the app and waits for the
+// job's process to be gone, so NSIS can delete $PLUGINSDIR\update-banner.dll
+// (closing the job alone kills the child asynchronously and the delete races it).
+extern "C" __declspec(dllexport) void __cdecl InstallerStopUpdateBanner(HANDLE job) noexcept {
+    if (!job) return;
+    TerminateJobObject(job, 0);
+    WaitForSingleObject(job, 1000);
+    CloseHandle(job);
+}
+
 #if defined(_M_IX86)
 #pragma comment(linker, "/EXPORT:ShowUpdateBannerW=_ShowUpdateBannerW@16")
 #else
