@@ -191,3 +191,7 @@ tools of connected servers; large servers keep their prompt cost.
   sync, loopback account operations, process-runner limits and cancellation, archive
   rejection/digest vectors, runtime-context reconciliation and client account UX; the plugin API
   and manifest validators are part of the normal typecheck/test gates.
+
+## Addendum (2026-12-29): bundled connectors are removable
+
+The Plugin Center no longer treats `bundled` as remove-only-invisible: `PluginCard` keeps the `⋯` row menu and its Remove item, `PluginDetail` always renders the Remove button, and the Connectors pane's installed rows carry the same menu. The Host already allowed `DELETE /api/app-plugins/:id` for any record; only the client hid the affordance. Removal drops the plugin record and its shared desired entry. Bundled connectors are not default-installed, so they stay removed across restarts and reappear in the Connectors pane as an installable built-in catalog entry; the two default-installed plugins (`claude-plugins`, `memory`) are equally removable because the handled-once default marker suppresses reinstallation. `deleteData` removes the plugin's data and secrets, while OAuth grants in `mcp-connectors.json` and vendor CLI logins are kept (sign out first to drop a grant).

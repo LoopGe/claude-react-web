@@ -158,7 +158,7 @@
   gap: var(--space-3);
 }
 /* A row with a trailing ⋯ menu reserves a fixed fourth track so the switch /
-   action column never drifts between removable and bundled plugins. */
+   action column never drifts between rows with wider or narrower actions. */
 .app-plugins-card--menu-track {
   grid-template-columns: 30px minmax(0, 1fr) auto var(--size-28px);
 }
@@ -273,10 +273,6 @@
 }
 .app-plugins-reason-detail {
   overflow-wrap: anywhere;
-}
-.app-plugins-row-menu-slot {
-  width: var(--size-26px);
-  height: var(--size-26px);
 }
 /* An expanded marketplace sits under the marketplace row's main column, so
    its catalog reads as a panel inside the row, not another top-level list. */

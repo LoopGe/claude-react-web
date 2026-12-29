@@ -193,7 +193,7 @@ describe('PluginCenterPage status projection', () => {
     expect(screen.queryByText('stale failure')).toBeNull()
   })
 
-  it('merges bundled and installed plugins into one list and hides removal for bundled', () => {
+  it('merges bundled and installed plugins into one list and exposes removal for bundled too', async () => {
     mockRegistry.plugins = [
       makePlugin({ id: 'app.bundled', name: 'Bundled One', bundled: true }),
       makePlugin({ id: 'user.third', name: 'Third Party' }),
@@ -205,10 +205,16 @@ describe('PluginCenterPage status projection', () => {
 
     const bundledRow = screen.getByText('Bundled One').closest('li') as HTMLLIElement
     const thirdPartyRow = screen.getByText('Third Party').closest('li') as HTMLLIElement
-    expect(within(bundledRow).queryByRole('button', { name: /More actions for Bundled One/ })).toBeNull()
-    fireEvent.click(within(thirdPartyRow).getByRole('button', { name: /More actions for Third Party/ }))
-    expect(screen.getByRole('menuitem', { name: /Remove plugin/ })).toBeTruthy()
-    expect(screen.queryByText('Ships with the app — disable to turn it off.')).toBeNull()
+    expect(within(bundledRow).getByRole('button', { name: /More actions for Bundled One/ })).toBeTruthy()
+    expect(within(thirdPartyRow).getByRole('button', { name: /More actions for Third Party/ })).toBeTruthy()
+    fireEvent.click(within(bundledRow).getByRole('button', { name: /More actions for Bundled One/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Remove plugin/ }))
+    expect(screen.getByText(/will be uninstalled and disabled/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove plugin' }))
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/app-plugins/app.bundled', {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: true, deleteData: false }),
+    }))
   })
 
   it('wires the shared switch to enable and disable the plugin', async () => {
