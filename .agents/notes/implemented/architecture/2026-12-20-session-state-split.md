@@ -479,6 +479,36 @@ also aligns the property name with the bucket it now lives in.
   declarations/grants and mention-source/RPC handling behind an explicit
   `AppPluginConfigHost` callback seam; `AppPluginManager` keeps its public
   facade methods and remains the registry/runtime composition point.
+- `server/app-plugins/app-plugin-command-service.ts` / `.test.ts`:
+  `AppPluginCommandService` owning the in-flight invocation map, execution
+  lifecycle, session-cleared cancellation, per-plugin teardown cancellation
+  and typed 422 error classification (`mapCommandError`/`pluginCommandError`);
+  `AppPluginManager` keeps the `executeCommand`/`hasInFlightInvocation`
+  facade and routes config-service teardown cancellation to the command
+  service. Focused tests cover error classification, session/settings
+  projection, per-plugin cancel scoping, session-cleared unsubscribe and
+  global-command isolation.
+- `server/routes/sessions-core.ts`, `sessions-transcript.ts`,
+  `sessions-tasks.ts`, `sessions-settings.ts`, `sessions-catalog.ts`:
+  session routes split by HTTP domain under the existing
+  `sessions-create-body` / `sessions-team` / `sessions-workspace` pattern;
+  `buildSessionRouter` only composes the five registrars plus team/workspace
+  in order. Core keeps the static `/sessions/resumable` and
+  `/sessions/importable` routes ahead of `/sessions/:id`.
+- `server/providers/native/prompt-suggestion-service.ts` / `.test.ts`:
+  `NativePromptSuggestionService` owning the suggestion snapshot, abort
+  controller, in-flight promise, suppression gate, fork orchestration and
+  bounded destroy wait behind a `PromptSuggestionHost` callback seam;
+  `NativeSession.streamFor` captures through the service and
+  enqueue/pumpLoop/interrupt/destroy call its `abort`/`destroy` surface.
+- `server/providers/native/prompt/catalog.ts` / `.test.ts`: pure MCP
+  instructions, MCP prompt command rows/resolution and slash-command catalog
+  helpers extracted from `native-session.ts`; the session keeps only thin
+  field/cache access.
+- `server/permission-policy.ts` / `.test.ts`: pure permission policy tables
+  (`READONLY_TOOL_NAMES`, `SAFE_AUTO_TOOLS`, dynamic first-party read-only
+  lookup), plugin approval decoding/summary and SubmitPlan input validation;
+  `PermissionBroker` keeps pending state, broadcasts and flow orchestration.
 - `server/session-context-usage.ts`: pure context-usage derivation, SDK
   auto-compact facts and reconciliation helpers moved out of the pump loop
   (`session-pump.ts` re-exports them for existing imports).
@@ -711,6 +741,21 @@ Given up / known edges:
   state stays in `SessionTranscriptCoordinator`; tests get private access via
   the coordinator test view or the focused scheduler cases in
   `session-transcript.test.ts`.
+- In-flight plugin command state and cancellation belong in
+  `AppPluginCommandService`; do not reintroduce an `inFlight` map or command
+  error-classification methods in `AppPluginManager`. New domains for session
+  routes belong in the matching `routes/sessions-*.ts` module with only the
+  deps it needs; `routes/sessions.ts` stays composition-only and must keep the
+  static routes before `/sessions/:id`.
+- The native turn-end suggestion lifecycle (snapshot/abort/in-flight/destroy)
+  belongs in `NativePromptSuggestionService`; new callers use its
+  `captureSnapshot`/`maybeSuggestPrompt`/`abort`/`destroy` API rather than
+  touching session fields. Prompt catalog/MCP guidance projections belong in
+  `prompt/catalog.ts`; the turn loop (`pumpLoop`) stays in `native-session.ts`.
+- Permission allowlists, plugin approval decoding and plan-input validation
+  belong in `permission-policy.ts`; PermissionBroker owns only pending
+  maps/broadcast/flow orchestration and must import policy helpers rather than
+  re-declaring the sets.
 
 ## Testing
 
@@ -759,7 +804,11 @@ Given up / known edges:
   `server/session-transcript-seed.ts` (plus model-resolution cases split out
   of the manager suite) /
   `compact-hooks.test.ts` / `session-outline.test.ts` use the shared coordinator
-  test views for private access. The seed extraction keeps `session-pump.test.ts`,
+  test views for private access. The P0 batch adds focused suites for the
+  plugin command service (43 tests across the command/manager integration
+  files), domain route split (709 routes+ws tests), native prompt suggestion
+  service/catalog (4 + 4 focused tests alongside 339 native-session/prompt
+  tests) and permission policy (144 policy+broker tests). The seed extraction keeps `session-pump.test.ts`,
   `subagent-watcher.test.ts`, `session-cut.test.ts` and `transcript-incident.test.ts`
   green (355 focused tests) with `backgroundSubagentLaunches` imported from
   `subagent-watcher.ts`; `session-coordinator-boundaries.test.ts` pins the seed
