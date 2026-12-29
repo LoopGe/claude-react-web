@@ -248,7 +248,7 @@ import { COMPACT_SUMMARY_TIMEOUT_MS } from '../shared/compact-deadline.js'
 import { cleanupGitFixtures, makeRepo } from './test-git-fixtures.js'
 import { branchExists } from './git.js'
 import { SnapshotStore } from './snapshot/snapshot-store.js'
-import { TranscriptSidecar, makeCommitV2, readPendingRebuilds } from './transcript-sidecar.js'
+import { TranscriptSidecar, foldSidecarRowsV2, makeCommitV2, readPendingRebuilds } from './transcript-sidecar.js'
 import { TranscriptWriter } from './transcript-writer.js'
 import { buildOrderedProjection, type PendingOperation, type ProjectionEntry } from './transcript-reconcile.js'
 import { occurrenceIdOf } from './transcript-projection.js'
@@ -10104,6 +10104,10 @@ describe('SessionManager', () => {
 
     const loadTranscriptRows = (sessionId: string) => new TranscriptSidecar(dir, sessionId).load()
     const transcriptRowCount = async (sessionId: string) => (await loadTranscriptRows(sessionId)).length
+    /** Test-double hook: session ids reported as held by another host process. */
+    const heldElsewhereOf = (manager: SessionManager) =>
+      (manager as unknown as { providers: { get(name: string): { heldElsewhere: Set<string> } } })
+        .providers.get('test').heldElsewhere
 
     it('T7b-1: idle send records durable dispatch states and still broadcasts + seqs synchronously', async () => {
       const info = await sm.create({ cwd: TEST_CWD })
@@ -10658,6 +10662,187 @@ describe('SessionManager', () => {
           expect(uuids).toEqual(['base', 'u0', 'a0', 'a1'])
           const holder = transcriptOf(sm2).transcriptStores.get(info.id)!
           expect(holder.degraded).toBe(false)
+        } finally {
+          await sm2.shutdown()
+        }
+      } finally {
+        if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
+        else process.env.CLAUDE_CONFIG_DIR = prevConfigDir
+      }
+    })
+
+    it('duplicate v1 base seq (synthetic repair + real result) rebuilds from the provider log instead of degrading', async () => {
+      // The 2cce466a incident shape: another host's reconcile persisted a
+      // read-time synthetic repair row at the live host's next seq; the real
+      // tool result then landed at the same seq. Pre-fix the v1 fold threw
+      // duplicate-seq → permanent degraded (423 on every resume). Now the
+      // corrupt base is demoted and an ordered rebuild publishes a v2
+      // generation from the authoritative provider log.
+      const prevConfigDir = process.env.CLAUDE_CONFIG_DIR
+      process.env.CLAUDE_CONFIG_DIR = dir
+      try {
+        const info = await sm.create({ cwd: TEST_CWD })
+        await sm.shutdown()
+        const jsonlPath = join(dir, 'projects', encodeCwd(TEST_CWD), `${info.id}.jsonl`)
+        mkdirSync(dirname(jsonlPath), { recursive: true })
+        writeFileSync(jsonlPath, [
+          JSON.stringify({ type: 'user', uuid: 'u0', message: { role: 'user', content: 'run' } }),
+          JSON.stringify({ type: 'assistant', uuid: 'a0', message: { id: 'm0', role: 'assistant', content: [{ type: 'tool_use', id: 'call_x', name: 'Read', input: {} }] } }),
+          JSON.stringify({ type: 'user', uuid: 'r0', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_x', content: 'real result', is_error: false }] } }),
+        ].join('\n') + '\n')
+        const sidecarPath = join(dir, 'transcripts', `${info.id}.ndjson`)
+        mkdirSync(dirname(sidecarPath), { recursive: true })
+        const rows = [
+          { seq: 0, uuid: 'u0', type: 'user', msg: { type: 'user', uuid: 'u0', message: { role: 'user', content: 'run' } } },
+          {
+            seq: 1, uuid: 'synthetic', type: 'user',
+            msg: {
+              type: 'user', uuid: 'synthetic', restoredFromDisk: true, receivedAt: 1, consumedAt: 1,
+              message: {
+                role: 'user',
+                content: [{ type: 'tool_result', tool_use_id: 'call_x', content: [{ type: 'text', text: 'tool result missing (session interrupted)' }], is_error: true }],
+              },
+            },
+          },
+          {
+            seq: 1, uuid: 'r0', type: 'user',
+            msg: {
+              type: 'user', uuid: 'r0',
+              message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_x', content: 'real result', is_error: false }] },
+            },
+          },
+        ]
+        writeFileSync(sidecarPath, rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+        const store2 = new SessionStore({ stateDir: dir })
+        await store2.load()
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
+        try {
+          const win = await sm2.getTranscriptWindow(info.id)
+          expect(win.degraded).toBe(false)
+          expect(win.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toEqual(['u0', 'a0', 'r0'])
+          const holder = transcriptOf(sm2).transcriptStores.get(info.id)!
+          expect(holder.degraded).toBe(false)
+          expect(holder.store.generation).toBe(1)
+          // A committed v2 generation supersedes the corrupt v1 base, so a
+          // fresh fold of the sidecar is clean and duplicate-free.
+          const folded = foldSidecarRowsV2(await loadTranscriptRows(info.id))
+          expect(folded.hasCommittedGeneration).toBe(true)
+          expect(folded.entries.map((e) => e.uuid)).toEqual(['u0', 'a0', 'r0'])
+        } finally {
+          await sm2.shutdown()
+        }
+      } finally {
+        if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
+        else process.env.CLAUDE_CONFIG_DIR = prevConfigDir
+      }
+    })
+
+    it('held-elsewhere reconcile leaves a corrupt base untouched (degraded) and rebuilds once ownership returns', async () => {
+      const prevConfigDir = process.env.CLAUDE_CONFIG_DIR
+      process.env.CLAUDE_CONFIG_DIR = dir
+      try {
+        const info = await sm.create({ cwd: TEST_CWD })
+        await sm.shutdown()
+        const jsonlPath = join(dir, 'projects', encodeCwd(TEST_CWD), `${info.id}.jsonl`)
+        mkdirSync(dirname(jsonlPath), { recursive: true })
+        writeFileSync(jsonlPath, [
+          JSON.stringify({ type: 'user', uuid: 'u0', message: { role: 'user', content: 'hi' } }),
+          JSON.stringify({ type: 'assistant', uuid: 'a0', message: { id: 'm0', role: 'assistant', content: [{ type: 'text', text: 'r0' }] } }),
+        ].join('\n') + '\n')
+        const sidecarPath = join(dir, 'transcripts', `${info.id}.ndjson`)
+        mkdirSync(dirname(sidecarPath), { recursive: true })
+        const dupRows = [
+          { seq: 0, uuid: 'u0', type: 'user', msg: { type: 'user', uuid: 'u0', message: { role: 'user', content: 'hi' } } },
+          { seq: 1, uuid: 'dup-a', type: 'user', msg: { type: 'user', uuid: 'dup-a', message: { role: 'user', content: 'a' } } },
+          { seq: 1, uuid: 'dup-b', type: 'user', msg: { type: 'user', uuid: 'dup-b', message: { role: 'user', content: 'b' } } },
+        ]
+        const dupText = dupRows.map((r) => JSON.stringify(r)).join('\n') + '\n'
+        writeFileSync(sidecarPath, dupText)
+        const store2 = new SessionStore({ stateDir: dir })
+        await store2.load()
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
+        try {
+          const heldElsewhere = heldElsewhereOf(sm2)
+          heldElsewhere.add(info.id)
+          const held = await sm2.getTranscriptWindow(info.id)
+          expect(held.degraded).toBe(true)
+          expect(readFileSync(sidecarPath, 'utf8')).toBe(dupText)
+          heldElsewhere.delete(info.id)
+          const caught = await sm2.getTranscriptWindow(info.id)
+          expect(caught.degraded).toBe(false)
+          expect(caught.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toEqual(['u0', 'a0'])
+          expect(transcriptOf(sm2).transcriptStores.get(info.id)!.store.generation).toBe(1)
+        } finally {
+          await sm2.shutdown()
+        }
+      } finally {
+        if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR
+        else process.env.CLAUDE_CONFIG_DIR = prevConfigDir
+      }
+    })
+
+    it('resume of a session held by another host refuses with writer-held before touching the sidecar', async () => {
+      const info = await sm.create({ cwd: TEST_CWD })
+      await sm.shutdown()
+      const store2 = new SessionStore({ stateDir: dir })
+      await store2.load()
+      store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+      const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
+      heldElsewhereOf(sm2).add(info.id)
+      const sidecarPath = join(dir, 'transcripts', `${info.id}.ndjson`)
+      const before = existsSync(sidecarPath) ? readFileSync(sidecarPath, 'utf8') : null
+      try {
+        await expect(sm2.resume(info.id)).rejects.toMatchObject({
+          status: 409,
+          body: { error: { code: 'session/writer-held' } },
+        })
+        const after = existsSync(sidecarPath) ? readFileSync(sidecarPath, 'utf8') : null
+        expect(after).toBe(before)
+        expect(sm2.isSessionLive(info.id)).toBe(false)
+      } finally {
+        await sm2.shutdown()
+      }
+    })
+
+    it('transcript reconcile skips sidecar writes while another host holds the session, then catches up when ownership returns', async () => {
+      const prevConfigDir = process.env.CLAUDE_CONFIG_DIR
+      process.env.CLAUDE_CONFIG_DIR = dir
+      try {
+        const info = await sm.create({ cwd: TEST_CWD })
+        await sm.shutdown()
+        // Provider log carries two rows; the sidecar only has the first (short
+        // projection). Reconcile would normally backfill the second into the
+        // shared sidecar — but the session is live in another host.
+        const jsonlPath = join(dir, 'projects', encodeCwd(TEST_CWD), `${info.id}.jsonl`)
+        mkdirSync(dirname(jsonlPath), { recursive: true })
+        writeFileSync(jsonlPath, [
+          JSON.stringify({ type: 'user', uuid: 'u0', message: { role: 'user', content: 'hi' } }),
+          JSON.stringify({ type: 'assistant', uuid: 'a0', message: { id: 'm0', role: 'assistant', content: [{ type: 'text', text: 'r0' }] } }),
+        ].join('\n') + '\n')
+        const sidecarPath = join(dir, 'transcripts', `${info.id}.ndjson`)
+        mkdirSync(dirname(sidecarPath), { recursive: true })
+        const seedRows = [{ seq: 0, uuid: 'u0', type: 'user', msg: { type: 'user', uuid: 'u0', message: { role: 'user', content: 'hi' } } }]
+        const seedText = seedRows.map((r) => JSON.stringify(r)).join('\n') + '\n'
+        writeFileSync(sidecarPath, seedText)
+        const store2 = new SessionStore({ stateDir: dir })
+        await store2.load()
+        store2.upsert({ ...store2.get(info.id)!, provider: 'test' })
+        const sm2 = new SessionManager({ defaultProvider: 'test', store: store2 })
+        try {
+          const heldElsewhere = heldElsewhereOf(sm2)
+          heldElsewhere.add(info.id)
+          const held = await sm2.getTranscriptWindow(info.id)
+          expect(held.degraded).toBe(false)
+          expect(held.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toEqual(['u0'])
+          expect(readFileSync(sidecarPath, 'utf8')).toBe(seedText)
+          // Ownership returns: the read-only snapshot holder is dropped and
+          // reconcile backfills the rows the live host's tail carried.
+          heldElsewhere.delete(info.id)
+          const caught = await sm2.getTranscriptWindow(info.id)
+          expect(caught.messages.map((m) => (m.msg as { uuid?: string }).uuid)).toEqual(['u0', 'a0'])
+          expect(await waitFor(async () => (await loadTranscriptRows(info.id)).length === 2)).toBe(true)
         } finally {
           await sm2.shutdown()
         }

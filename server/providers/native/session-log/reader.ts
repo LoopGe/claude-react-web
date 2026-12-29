@@ -305,7 +305,17 @@ async function nativeLogTornTail(stateDir: string, id: string): Promise<boolean>
  *  boundary + summary dual occurrence, sourceOrdinal-bearing entries, and an
  *  explicit read status. The summary-only projection in the public
  *  entries/page paths above applies to the legacy floor only; retain
- *  markers render boundary + summary in every path. */
+ *  markers render boundary + summary in every path.
+ *
+ *  Deliberately WITHOUT `withRepair`: the snapshot is the seq reconcile's
+ *  canonical "what belongs in the store" list, and read-time synthetic
+ *  tool_result lines are a render-only fallback with a fresh random uuid per
+ *  read. Feeding them into reconcile persisted them as durable rows — a
+ *  second reconcile appended another copy for the same unanswered call, and a
+ *  concurrent read of a LIVE session minted one that collided with the real
+ *  result's seq (duplicate-seq → permanent degraded). A dead session's repair
+ *  is persisted to the log by prepareResume, so it reaches the snapshot as a
+ *  normal event with a stable identity. */
 export async function readNativeHistorySnapshot(
   stateDir: string,
   id: string,
@@ -314,8 +324,7 @@ export async function readNativeHistorySnapshot(
   const loaded = await nativeHistoryCache.load(stateDir, id)
   if (!loaded) return { status: 'missing', entries: [] }
   const verdict = await loadCompactVerdict(stateDir, id, loaded.size, loaded.mtimeMs)
-  const repaired = withRepair(projectCompactAware(loaded.lines, verdict, true))
-  const stream = repaired.map(publicNativeHistoryLine)
+  const stream = projectCompactAware(loaded.lines, verdict, true).map(publicNativeHistoryLine)
   const entries: HistoryEntry[] = []
   for (const [index, line] of stream.entries()) {
     if (isSidechainEvent(line)) continue

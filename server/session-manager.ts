@@ -669,6 +669,7 @@ export class SessionManager {
         syncPendingInputReferences: (id, view) => this.registerPendingInputReferences(id, view),
         schedulePendingRebuilds: (id) => this.schedulePendingRebuilds(id),
         runQuiesceAndRebuild: (id, opts) => this.quiesceAndRebuild(id, opts),
+        isSessionHeldElsewhere: (id) => this.isSessionHeldElsewhere(id),
       },
     })
 
@@ -941,6 +942,9 @@ export class SessionManager {
         respawnInPlace: (session, opts, reason) => this.respawnInPlace(session, opts, reason),
         adoptDiskSession: (id) => this.adoptDiskSession(id),
         adoptToNativeIfPossible: (meta) => this.adoptToNativeIfPossible(meta),
+        // Direct provider probe (no store-entry guard): the resume gate must
+        // run before explicit adoption can register an unknown session.
+        isSessionHeldElsewhere: (id) => this.sessionHeldElsewhere(id),
         destroyProviderHandle: (handle, reason) => this.destroyProviderHandle(handle, reason),
         defaultProvider: () => this.defaultProvider,
         info: (s) => this.info(s),

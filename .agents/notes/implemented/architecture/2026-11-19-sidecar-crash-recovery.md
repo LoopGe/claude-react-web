@@ -26,6 +26,9 @@ Two defenses, both in `server/transcript-sidecar.ts`, plus reconcile logging:
 **B. Demote corrupt commits, never permanently degrade.** `validateCommit(b)` returns a corruption reason (`count mismatch` / `checksum mismatch`) or `null` — crash damage, not a fatal state. `parseBatches(rows)` returns `{ batches, corrupt }`: an invalid committed batch and its rows are excluded from `batches` and reported in `corrupt`. `foldSidecarRowsV2` adopts the latest VALID committed generation (the existing `committedBatchIds` replay gate already excludes demoted rows), or returns `hasCommittedGeneration: false` so the caller falls back to the intact v1 projection; it threads `corrupt` to the caller. `truncateToLastCommit` skips corrupt commits as anchors (their rows salvage into the tail) instead of throwing. `ensureTranscriptReconciled` logs `folded.corrupt` as a warning and proceeds to hydrate + `reconcileOrdered`, which rebuilds a fresh valid generation from the authoritative provider log. The durable-before-publish invariant is unchanged: a rebuild is exposed only after its own commit fsyncs; recovery discards the bad projection, it does not publish it.
 
 `load()`'s docblock states the real failure mode and the two defenses.
+Duplicate-seq on the v1 base (`foldSidecarRows` / the gen-0 mixed path) follows the same
+demote-and-rebuild rule since the cross-host reconcile race fix — see
+[cross-host reconcile race](../bug-fix/2026-12-29-cross-host-reconcile-sidecar-race.md).
 
 ## Verified runtime facts
 

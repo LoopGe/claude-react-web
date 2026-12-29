@@ -13,7 +13,7 @@ import {
   type NativeSessionKernelAcquireResult,
 } from './lease.js'
 import { nativeSessionLockPath } from './paths.js'
-import { isFileLeaseHeld } from '../../../file-lease.js'
+import { isFileLeaseHeld, isFileLeaseHeldByOtherProcess } from '../../../file-lease.js'
 
 const LIVE_OTHER_PID = 424242
 
@@ -235,13 +235,18 @@ describe('native session write lease', () => {
     expect(isFileLeaseHeld(path)).toBe(false)
     const lease = acquireNativeSessionWriteLease(stateDir, 's1')
     expect(isFileLeaseHeld(path)).toBe(true)
+    // The cross-host probe ignores this process's own lease: a same-process
+    // handoff (e.g. resume right after unload) is not "held elsewhere".
+    expect(isFileLeaseHeldByOtherProcess(path)).toBe(false)
     lease.release()
     expect(isFileLeaseHeld(path)).toBe(false)
 
-    // A gate owned by another host name classifies as held.
+    // A gate owned by another host name classifies as held by both probes.
     plantGate(stateDir, { hostname: `${hostname()}-other` })
     expect(isFileLeaseHeld(path)).toBe(true)
+    expect(isFileLeaseHeldByOtherProcess(path)).toBe(true)
     rmSync(path)
     expect(isFileLeaseHeld(path)).toBe(false)
+    expect(isFileLeaseHeldByOtherProcess(path)).toBe(false)
   })
 })

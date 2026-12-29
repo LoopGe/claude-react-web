@@ -202,6 +202,11 @@ export interface SessionLifecycleDeps {
     respawnInPlace: (session: Session, resumeOpts: Options, destroyReason: string) => Promise<void>
     adoptDiskSession: (id: string) => Promise<SessionMeta | undefined>
     adoptToNativeIfPossible: (meta: SessionMeta) => Promise<SessionMeta>
+    /** Read-only cross-host probe: another host/process holds this session's
+     *  native writer lease. Checked BEFORE any resume side effect (repair,
+     *  seed read, transcript reconcile) so a second host never writes the
+     *  shared sidecar from a mid-turn snapshot of a live log. */
+    isSessionHeldElsewhere: (id: string) => boolean
     destroyProviderHandle: (handle: ProviderSessionHandle, reason?: string) => Promise<void>
     readProviderHistoryPage: (
       providerName: string,

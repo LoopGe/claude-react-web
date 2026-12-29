@@ -150,6 +150,28 @@ describe('native history reader', () => {
     })
     expect(toolResultIds).toEqual(['post'])
   })
+  it('snapshot excludes read-time synthetic repair lines (reconcile compose stays canonical)', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-reader-'))
+    const log = NativeSessionLog.open({ stateDir: dir, id: 's1', cwd: '/repo', resume: false })
+    const push = (e: never) => log.append(e)
+    push({ type: 'user', uuid: 'u1', session_id: 's1', parent_tool_use_id: null, timestamp: '2026-11-09T00:00:00.000Z', message: { role: 'user', content: [{ type: 'text', text: 'run' }] } } as never)
+    // An unanswered tool_use (a live turn mid-flight, or a crash before repair).
+    push({ type: 'assistant', uuid: 'a1', session_id: 's1', parent_tool_use_id: null, timestamp: '2026-11-09T00:00:01.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'open-call', name: 'Read', input: {} }] } } as never)
+    await log.flush(); await log.close()
+
+    // Render surfaces still synthesize the interrupted-result fallback…
+    const page = await readNativeHistoryPage(dir, 's1', transcriptPort, { limit: 10 })
+    expect(pageText(page)).toContain('tool result missing (session interrupted)')
+    // …but the reconcile snapshot must not carry it: its uuid is random per
+    // read, so persisting it as a durable row accumulated duplicates and could
+    // collide with the real result's seq when the live turn finished.
+    const snapshot = await readNativeHistorySnapshot(dir, 's1', transcriptPort)
+    expect(snapshot.status).toBe('ok')
+    if (snapshot.status === 'ok') {
+      expect(JSON.stringify(snapshot.entries)).not.toContain('tool result missing (session interrupted)')
+      expect(snapshot.entries.map((e) => (e.message as { uuid?: string }).uuid)).toEqual(['u1', 'a1'])
+    }
+  })
   it('floors at the last compact when several exist', async () => {
     dir = await mkdtemp(join(tmpdir(), 'native-reader-'))
     const log = NativeSessionLog.open({ stateDir: dir, id: 's1', cwd: '/repo', resume: false })

@@ -541,13 +541,26 @@ function canonicalProbePath(requested: string): string {
  *  never creates directories. Used by cross-host ownership guardrails before
  *  attempting to resume/deliver to a session. Errors classify as not held. */
 export function isFileLeaseHeld(lockPath: string): boolean {
+  return probeLeaseHeld(lockPath, true)
+}
+
+/** Read-only probe for cross-host ownership: true only when ANOTHER live
+ *  process/host holds the lease. A lease held by this process is not "held
+ *  elsewhere" — e.g. a same-process destroy still releasing after unload (a
+ *  right-after-sleep resume) must not be refused as another host's session.
+ *  Same no-acquire/no-reap semantics as isFileLeaseHeld. */
+export function isFileLeaseHeldByOtherProcess(lockPath: string): boolean {
+  return probeLeaseHeld(lockPath, false)
+}
+
+function probeLeaseHeld(lockPath: string, includeSelf: boolean): boolean {
   let canonical: string
   try {
     canonical = canonicalProbePath(lockPath)
   } catch {
     return false
   }
-  if (entries.has(leaseKey(canonical))) return true
+  if (entries.has(leaseKey(canonical))) return includeSelf
   let read: GateRead
   try {
     read = readGate(canonical)
