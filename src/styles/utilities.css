@@ -1382,7 +1382,9 @@ button.tool-group-failed-jump:focus-visible {
 [data-motion="off"] .session-nav-unread,
 [data-motion="off"] .session-nav-unread.exiting,
 [data-motion="off"] .session-nav-tab .session-status-dot,
-[data-motion="off"] .session-nav-tab .session-status-dot.exiting {
+[data-motion="off"] .session-nav-tab .session-status-dot.exiting,
+[data-motion="off"] .session-nav-trail .session-status-dot,
+[data-motion="off"] .session-nav-trail .session-status-dot.exiting {
   animation: none;
 }
 [data-motion="off"] .session-nav-strip,
@@ -1390,10 +1392,13 @@ button.tool-group-failed-jump:focus-visible {
 [data-motion="off"] .session-nav-chip,
 [data-motion="off"] .session-nav-slot,
 [data-motion="off"] .session-nav-label,
+[data-motion="off"] .session-nav-trail,
+[data-motion="off"] .session-nav-tab-delete,
+[data-motion="off"] .session-item-delete,
 [data-motion="off"] .session-status-dot {
   transition: none;
 }
-[data-motion="off"] .session-nav-slot.deleting > .session-nav-tab { transform: none; }
+[data-motion="off"] .session-nav-slot.deleting > .session-nav-tab-wrap { transform: none; }
 [data-motion="off"] .skeleton-row { background: var(--bg-elev-2); }
 /* Clearing/exit states use `both`/`forwards` fills; at 0.01ms they would
    retain their final frame instead of reverting to rest like `animation:

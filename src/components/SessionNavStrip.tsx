@@ -46,6 +46,7 @@ import { NAV_ITEM_ID_ATTR } from '../utils/flip'
 import { motionSuppressed } from '../utils/reduced-motion'
 import { PinnedGlyph } from './PinnedGlyph'
 import { SessionWorkingSpinner } from './SessionStatusDot'
+import { IconX } from './icons/ToolIcons'
 
 interface Props {
   sections: SidebarSection[]
@@ -71,6 +72,9 @@ interface Props {
    *  same guards the sidebar cards apply before enabling their sortables. */
   resumingIds?: ReadonlySet<string>
   deletingIds?: ReadonlySet<string>
+  /** Delete a session (hover × on its tab). Absent = no × button (the strip
+   *  is purely navigational then). */
+  onDelete?: (id: string) => void
   /** The strip shell is playing its exit (unmounting) — the parent
    *  holds the unmount for one exit window via useExitRetention and drops
    *  this class when the window closes. */
@@ -216,6 +220,7 @@ function SessionNavTab({
   resuming,
   deleting,
   onSelect,
+  onDelete,
   onContextMenu,
   dnd,
   dndDisabled,
@@ -235,6 +240,8 @@ function SessionNavTab({
    *  `.deleting` shell. */
   deleting: boolean
   onSelect: (id: string) => void
+  /** Delete this session (the hover ×). Absent = the tab renders no ×. */
+  onDelete?: (id: string) => void
   onContextMenu?: (e: React.MouseEvent, sessionId: string) => void
   /** Drag registration from stripDndPlan — one entry per rendered tab (the
    *  plan always emits them), wrapping the tab in a SortableNode. */
@@ -242,7 +249,18 @@ function SessionNavTab({
   dndDisabled?: boolean
 }) {
   const tStatus = useT('status')
+  const t = useT('nav')
   const label = sessionTitleOrFallback(session)
+  const deletable = !!onDelete
+  // A turn in flight or a resume still waking the session both block the
+  // delete — the tab folds resuming to working, so the × matches.
+  const deleteDisabled = !!session.working || resuming
+  const deleteLabel = t('sessionCard.deleteAria', { label })
+  const deleteTitle = session.working
+    ? t('sessionCard.deleteWorking')
+    : resuming
+      ? t('sessionCard.deleteResuming')
+      : deleteLabel
   const tabRef = useRef<HTMLButtonElement>(null)
   // ONE fold per tab render: the working class, the dormant dim, the dot and
   // the tooltip all read this status. A resume-in-flight folds to 'working' —
@@ -254,11 +272,14 @@ function SessionNavTab({
   // out (`.working.exiting`) instead of being cut mid-breath when the turn
   // ends.
   const wash = useExitRetention(status === 'working' ? 'working' : null)
+  const dots = <NavTabDots status={status} unread={unread} />
   const content = (
     <>
       <span className="session-nav-label">{label}</span>
       {session.pinned && <PinnedGlyph className="session-nav-pin" />}
-      <NavTabDots status={status} unread={unread} />
+      {/* A deletable tab moves the markers into the trailing slot below, so
+          the hover × swaps in over the same cell instead of reflowing. */}
+      {!deletable && dots}
     </>
   )
   return (
@@ -271,33 +292,60 @@ function SessionNavTab({
         nodeAttrs={{ [NAV_ITEM_ID_ATTR]: session.id }}
       >
         {({ isDragging, setActivatorNodeRef, listeners }) => (
-          <button
-            type="button"
-            ref={(node) => {
-              tabRef.current = node
-              setActivatorNodeRef(node)
-            }}
-            {...listeners}
-            className={`session-nav-tab${focused ? ' active' : ''}${isDragging ? ' dragging' : ''}${wash.shown === 'working' ? ' working' : ''}${wash.exiting ? ' exiting' : ''}${status === 'dormant' ? ' dormant' : ''}`}
-            // Pointer-events alone leaves the collapsing tab keyboard-
-            // activatable — inert (same as the exiting shell) drops it from the
-            // tab order while the DELETE is in flight.
-            inert={deleting}
-            aria-pressed={focused}
-            onClick={() => onSelect(session.id)}
-            // preventDefault lives here (not in the caller) so the native menu
-            // is suppressed synchronously, before any state update can render.
-            onContextMenu={
-              onContextMenu
-                ? (e: React.MouseEvent) => {
-                    e.preventDefault()
-                    onContextMenu(e, session.id)
-                  }
-                : undefined
-            }
-          >
-            {content}
-          </button>
+          // Grid-stacked wrapper, deliberately NOT positioned: a positioned
+          // ancestor here would become the tab's offsetParent and collapse
+          // useSlidingLens's offsetLeft/offsetTop reads to 0.
+          <div className={`session-nav-tab-wrap${deletable ? ' deletable' : ''}`}>
+            <button
+              type="button"
+              ref={(node) => {
+                tabRef.current = node
+                setActivatorNodeRef(node)
+              }}
+              {...listeners}
+              className={`session-nav-tab${focused ? ' active' : ''}${isDragging ? ' dragging' : ''}${wash.shown === 'working' ? ' working' : ''}${wash.exiting ? ' exiting' : ''}${status === 'dormant' ? ' dormant' : ''}`}
+              // Pointer-events alone leaves the collapsing tab keyboard-
+              // activatable — inert (same as the exiting shell) drops it from the
+              // tab order while the DELETE is in flight.
+              inert={deleting}
+              aria-pressed={focused}
+              onClick={() => onSelect(session.id)}
+              // preventDefault lives here (not in the caller) so the native menu
+              // is suppressed synchronously, before any state update can render.
+              onContextMenu={
+                onContextMenu
+                  ? (e: React.MouseEvent) => {
+                      e.preventDefault()
+                      onContextMenu(e, session.id)
+                    }
+                  : undefined
+              }
+            >
+              {content}
+            </button>
+            {deletable && (
+              <>
+                <span className="session-nav-trail">{dots}</span>
+                <button
+                  type="button"
+                  className="session-nav-tab-delete"
+                  aria-label={deleteLabel}
+                  title={deleteTitle}
+                  aria-disabled={deleteDisabled || undefined}
+                  inert={deleting}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (deleteDisabled) return
+                    onDelete?.(session.id)
+                  }}
+                >
+                  <IconX size={12} />
+                </button>
+              </>
+            )}
+          </div>
         )}
       </SortableNode>
       <HoverPopover triggerRef={tabRef} side="bottom" align="start" closeKey={focusKey}>
@@ -352,6 +400,7 @@ export const SessionNavStrip = memo(function SessionNavStrip({
   onGroupContextMenu,
   resumingIds,
   deletingIds,
+  onDelete,
   exiting,
   poppedIdsRef,
 }: Props) {
@@ -598,6 +647,7 @@ export const SessionNavStrip = memo(function SessionNavStrip({
                       resuming={!!resumingIds?.has(s.id)}
                       deleting={!!deletingIds?.has(s.id)}
                       onSelect={onSelect}
+                      onDelete={onDelete}
                       onContextMenu={onSessionContextMenu}
                       dnd={sp.tabs[j]}
                       dndDisabled={tabDndDisabled(s)}
@@ -623,6 +673,7 @@ export const SessionNavStrip = memo(function SessionNavStrip({
                     resuming={!!resumingIds?.has(s.id)}
                     deleting={!!deletingIds?.has(s.id)}
                     onSelect={onSelect}
+                    onDelete={onDelete}
                     onContextMenu={onSessionContextMenu}
                     dnd={sp.tabs[j]}
                     dndDisabled={tabDndDisabled(s)}

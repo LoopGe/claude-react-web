@@ -56,6 +56,7 @@ function stripProps(sections: SidebarSection[], overrides: StripOverrides = {}) 
     onGroupContextMenu: overrides.onGroupContextMenu,
     resumingIds: overrides.resumingIds,
     deletingIds: overrides.deletingIds,
+    onDelete: overrides.onDelete,
     exiting: overrides.exiting,
     poppedIdsRef: overrides.poppedIdsRef,
   }
@@ -517,6 +518,79 @@ describe('SessionNavStrip', () => {
     mockStripGeometry(scroller, 0, 300, 200)
     fireEvent.scroll(scroller)
     expect(strip.style.getPropertyValue('--fade-end-w')).toBe('var(--fade-width)')
+  })
+})
+
+describe('SessionNavStrip hover delete', () => {
+  it('shows a delete control on every tab when onDelete is wired', () => {
+    const sections: SidebarSection[] = [
+      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', title: 'Alpha' }), makeSession({ id: 's2', title: 'Beta' })] },
+    ]
+    renderStrip(sections, { onDelete: vi.fn() })
+    expect(screen.getByRole('button', { name: 'Delete Alpha' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Delete Beta' })).toBeTruthy()
+  })
+
+  it('omits the delete control when the caller does not wire onDelete', () => {
+    const sections: SidebarSection[] = [
+      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', title: 'Alpha' })] },
+    ]
+    renderStrip(sections)
+    expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull()
+  })
+
+  it('deletes without selecting the tab', () => {
+    const sections: SidebarSection[] = [
+      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', title: 'Alpha' })] },
+    ]
+    const onSelect = vi.fn()
+    const onDelete = vi.fn()
+    renderStrip(sections, { onDelete, onSelect })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Alpha' }))
+    expect(onDelete).toHaveBeenCalledWith('s1')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('disables the delete control while a session is working and keeps the click from selecting', () => {
+    const sections: SidebarSection[] = [
+      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', title: 'Alpha', working: true })] },
+    ]
+    const onSelect = vi.fn()
+    const onDelete = vi.fn()
+    renderStrip(sections, { onDelete, onSelect })
+    const del = screen.getByRole('button', { name: 'Delete Alpha' })
+    expect(del.getAttribute('aria-disabled')).toBe('true')
+    expect(del.getAttribute('title')).toBe('Session is working on a turn — cannot delete')
+    fireEvent.click(del)
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('disables the delete control while a session is resuming', () => {
+    const sections: SidebarSection[] = [
+      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', title: 'Alpha', running: false })] },
+    ]
+    const onSelect = vi.fn()
+    const onDelete = vi.fn()
+    renderStrip(sections, { resumingIds: new Set(['s1']), onDelete, onSelect })
+    const del = screen.getByRole('button', { name: 'Delete Alpha' })
+    expect(del.getAttribute('aria-disabled')).toBe('true')
+    expect(del.getAttribute('title')).toBe('Session is resuming — cannot delete')
+    fireEvent.click(del)
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('keeps the status markers on deletable tabs, in the trailing slot', () => {
+    const sections: SidebarSection[] = [
+      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', title: 'Alpha', working: true })] },
+    ]
+    const { container } = renderStrip(sections, { onDelete: vi.fn() })
+    expect(container.querySelectorAll('.session-nav-dot')).toHaveLength(1)
+    const trail = container.querySelector('.session-nav-trail')
+    expect(trail?.querySelector('.session-nav-dot')).toBeTruthy()
+    // The button still carries its pressed state when the delete wraps it.
+    expect(screen.getByRole('button', { name: 'Alpha' })).toBeTruthy()
   })
 })
 

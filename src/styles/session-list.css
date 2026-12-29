@@ -1249,6 +1249,71 @@
   50% { opacity: 1; transform: scale(1.1); }
 }
 .session-item-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); min-width: 0; }
+/* Hover delete (opencode parity): every deletable card stacks its status dot
+   and the × in one 20px trailing cell; hovering or keyboard-focusing the card
+   swaps the dot for the ×, so the row never reflows. A session mid-turn keeps
+   the × visible but disabled (aria-disabled — it stays focusable and still
+   stops the click from selecting the card). */
+.session-item-trail {
+  flex: none;
+  width: var(--size-20px);
+  height: var(--size-20px);
+  display: inline-grid;
+  place-items: center;
+}
+.session-item-trail > .session-status-dot,
+.session-item-delete { grid-area: 1 / 1; }
+/* The dot is purely decorative — and an opacity < 1 creates a stacking
+   context that would otherwise paint it above the non-positioned × and
+   swallow the click while it fades out. */
+.session-item-trail > .session-status-dot { pointer-events: none; }
+.session-item-delete {
+  width: var(--size-20px);
+  height: var(--size-20px);
+  padding: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.session-item:not(.dragging):hover .session-item-delete,
+.session-item:not(.dragging):has(:focus-visible) .session-item-delete {
+  opacity: 1;
+  pointer-events: auto;
+}
+.session-item:not(.dragging):hover .session-item-trail > .session-status-dot,
+.session-item:not(.dragging):has(:focus-visible) .session-item-trail > .session-status-dot {
+  opacity: 0;
+}
+.session-item-delete:hover {
+  background: var(--btn-hover-bg);
+  color: var(--fg);
+}
+.session-item:not(.dragging):hover .session-item-delete[aria-disabled="true"],
+.session-item:not(.dragging):has(:focus-visible) .session-item-delete[aria-disabled="true"] {
+  opacity: var(--v2-disabled-opacity, 0.5);
+  cursor: not-allowed;
+}
+.session-item-delete[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--fg-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  /* After the base rule on purpose: equal specificity, source order decides
+     (same single-owner rule as `.session-item.dragging` above). */
+  .session-item-delete { transition: none; }
+}
 .session-item-title {
   /* Flex row: the mode badge and the label share ONE centering
      mechanism (align-items: center). The previous inline flow centered the

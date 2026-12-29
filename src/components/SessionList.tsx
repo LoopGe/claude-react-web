@@ -536,6 +536,7 @@ export const SessionList = memo(function SessionList({
               dragListeners={listeners}
               onSelect={onSelect}
               onContextMenu={handleCardContextMenu}
+              onDelete={onDelete}
               renameDraft={renameDraft}
               onRenameDraftChange={handleRenameDraftChange}
               onCommitRename={commitRename}
@@ -546,7 +547,7 @@ export const SessionList = memo(function SessionList({
         </SortableNode>
       )
     },
-    [isMobile, openIdSet, focusedId, resumingIds, unread, deletingIds, renamingId, onSelect, handleCardContextMenu, onReorder, onReorderInGroup, renameDraft, handleRenameDraftChange, commitRename, cancelRename, startRename],
+    [isMobile, openIdSet, focusedId, resumingIds, unread, deletingIds, renamingId, onSelect, handleCardContextMenu, onDelete, onReorder, onReorderInGroup, renameDraft, handleRenameDraftChange, commitRename, cancelRename, startRename],
   )
 
   /** Resolve which ordered list a session belongs to and, when it lives in

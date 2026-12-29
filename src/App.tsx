@@ -5162,6 +5162,7 @@ export function App() {
               onGroupContextMenu={handleStripGroupContextMenu}
               resumingIds={resuming}
               deletingIds={deletingSessionIds}
+              onDelete={handleDelete}
             />
           )}
           {/* Strip context menus (state only fills while the strip is mounted;

@@ -19,7 +19,7 @@ import { SessionHoverContent } from './SessionHoverContent'
 import { PermissionModeIcon, permissionModeLabel } from '../permission-mode-display'
 import { PinnedGlyph } from '../PinnedGlyph'
 import { SessionStatusDot } from '../SessionStatusDot'
-import { IconUsers } from '../icons/ToolIcons'
+import { IconUsers, IconX } from '../icons/ToolIcons'
 import { leadTeamRootId, useTeamAttention } from '../../team/team-attention'
 import { useSessionBadges, type SessionBadgeView } from '../../app-plugins/session-badges'
 
@@ -70,6 +70,9 @@ export interface SessionCardProps {
 
   onSelect: (id: string) => void
   onContextMenu: (e: React.MouseEvent, id: string) => void
+  /** Delete the session (hover × on the card). Absent = no delete affordance
+   *  (e.g. the drag ghost). */
+  onDelete?: (id: string) => void
 
   /** Rename callbacks. The draft state and input ref live in SessionList
    *  so that only the currently-renaming card pays the cost. */
@@ -93,6 +96,7 @@ export const SessionCard = memo(function SessionCard({
   dragListeners,
   onSelect,
   onContextMenu,
+  onDelete,
   renameDraft,
   onRenameDraftChange,
   onCommitRename,
@@ -149,6 +153,20 @@ export const SessionCard = memo(function SessionCard({
     : statusText
   const dotAria = hasUnread ? `${tStatus('session.unread')}, ${dotTitle}` : dotTitle
   const permissionMode = s.permissionMode ?? 'default'
+  const label = s.title ?? s.id.slice(0, 8)
+  // Hover delete mirrors the header tab: every card carries it, the × swaps
+  // in over the trailing status dot (no reflow), and a session mid-turn keeps
+  // the × disabled so a running turn can't be deleted by mistake.
+  const deletable = !!onDelete
+  // A turn in flight or a resume still waking the session both block the
+  // delete — the card reads "working" for either, so the × matches.
+  const deleteDisabled = !!s.working || isResuming
+  const deleteLabel = t('sessionCard.deleteAria', { label })
+  const deleteTitle = s.working
+    ? t('sessionCard.deleteWorking')
+    : isResuming
+      ? t('sessionCard.deleteResuming')
+      : deleteLabel
   const pluginBadges = useSessionBadges(s.id)
 
   // Team lead rows carry a compact status line below the title row when there
@@ -280,7 +298,7 @@ export const SessionCard = memo(function SessionCard({
                 onStartRename(s)
               }}
             >
-              {s.title ?? <span className="session-item-id">{s.id.slice(0, 8)}</span>}
+              {s.title ?? <span className="session-item-id">{label}</span>}
             </span>
             {s.team?.role === 'lead' && (
               <span
@@ -297,8 +315,33 @@ export const SessionCard = memo(function SessionCard({
             ))}
             {s.pinned && <PinnedGlyph className="session-item-pin" />}
           </strong>
-          {dot !== null && (
-            <SessionStatusDot status={dot} role="img" aria-label={dotAria} />
+          {deletable ? (
+            <span className="session-item-trail">
+              {dot !== null && <SessionStatusDot status={dot} role="img" aria-label={dotAria} />}
+              <button
+                type="button"
+                className="session-item-delete"
+                aria-label={deleteLabel}
+                title={deleteTitle}
+                aria-disabled={deleteDisabled || undefined}
+                inert={isDeleting}
+                // Keep the card's click/select, its keyboard activation and
+                // the drag activator out of the delete affordance's event path.
+                onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (deleteDisabled) return
+                  onDelete?.(s.id)
+                }}
+              >
+                <IconX size={12} />
+              </button>
+            </span>
+          ) : (
+            dot !== null && (
+              <SessionStatusDot status={dot} role="img" aria-label={dotAria} />
+            )
           )}
         </div>
       )}

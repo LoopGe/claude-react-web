@@ -169,11 +169,11 @@ describe('SessionCard single-line layout', () => {
     }
   })
 
-  it('does not render the hover sleep or delete buttons', () => {
+  it('renders no hover sleep/actions cluster, and no delete without onDelete', () => {
     const { container } = render(<SessionCard {...baseProps} />)
     expect(container.querySelector('.session-item-sleep')).toBeNull()
-    expect(container.querySelector('.session-item-delete')).toBeNull()
     expect(container.querySelector('.session-item-actions')).toBeNull()
+    expect(container.querySelector('.session-item-delete')).toBeNull()
   })
 
   it('does not render status wording in the row', () => {
@@ -478,6 +478,95 @@ describe('SessionCard pending badge', () => {
   })
 })
 
+
+describe('SessionCard hover delete', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('renders the delete control on every card when onDelete is wired', () => {
+    const { container, unmount } = render(
+      <SessionCard {...baseProps} isOpen={false} onDelete={vi.fn()} />,
+    )
+    expect(container.querySelector('.session-item-delete')).toBeTruthy()
+    expect(container.querySelector('.session-item-trail')).toBeTruthy()
+    unmount()
+    const open = render(<SessionCard {...baseProps} isOpen onDelete={vi.fn()} />)
+    expect(open.container.querySelector('.session-item-delete')).toBeTruthy()
+    expect(open.getByRole('button', { name: 'Delete Test Session' })).toBeTruthy()
+  })
+
+  it('omits the delete control when the caller does not wire onDelete', () => {
+    const { container } = render(<SessionCard {...baseProps} isOpen />)
+    expect(container.querySelector('.session-item-delete')).toBeNull()
+  })
+
+  it('deletes without selecting the card', () => {
+    const onSelect = vi.fn()
+    const onDelete = vi.fn()
+    const { container } = render(
+      <SessionCard {...baseProps} onSelect={onSelect} onDelete={onDelete} />,
+    )
+    fireEvent.click(container.querySelector('.session-item-delete')!)
+    expect(onDelete).toHaveBeenCalledWith('abc12345-xxxx')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('does not select the card on Enter from the delete control', () => {
+    const onSelect = vi.fn()
+    const { container } = render(
+      <SessionCard {...baseProps} onSelect={onSelect} onDelete={vi.fn()} />,
+    )
+    fireEvent.keyDown(container.querySelector('.session-item-delete')!, { key: 'Enter' })
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('disables the delete control while the session is working', () => {
+    const onSelect = vi.fn()
+    const onDelete = vi.fn()
+    const { container } = render(
+      <SessionCard
+        {...baseProps}
+        session={makeSession({ working: true })}
+        onSelect={onSelect}
+        onDelete={onDelete}
+      />,
+    )
+    const del = container.querySelector<HTMLButtonElement>('.session-item-delete')!
+    expect(del.getAttribute('aria-disabled')).toBe('true')
+    expect(del.getAttribute('title')).toBe('Session is working on a turn — cannot delete')
+    fireEvent.click(del)
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('disables the delete control while the session is resuming', () => {
+    const onSelect = vi.fn()
+    const onDelete = vi.fn()
+    const { container } = render(
+      <SessionCard
+        {...baseProps}
+        session={makeSession({ running: false })}
+        isResuming
+        onSelect={onSelect}
+        onDelete={onDelete}
+      />,
+    )
+    const del = container.querySelector<HTMLButtonElement>('.session-item-delete')!
+    expect(del.getAttribute('aria-disabled')).toBe('true')
+    expect(del.getAttribute('title')).toBe('Session is resuming — cannot delete')
+    fireEvent.click(del)
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('keeps the status dot inside the trailing slot so the hover × swaps in place', () => {
+    const { container } = render(
+      <SessionCard {...baseProps} hasUnread onDelete={vi.fn()} />,
+    )
+    expect(container.querySelector('.session-item-trail .session-status-dot')).toBeTruthy()
+  })
+})
 
 describe('SessionCard plugin badges', () => {
   const plugin = {
