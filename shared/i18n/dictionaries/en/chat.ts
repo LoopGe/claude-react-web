@@ -795,7 +795,6 @@ export const en = {
   'contextPage.group.config': 'Config & rules',
   'contextPage.autoCompact': 'Auto-compacts at {tokens}',
   'contextPage.autoCompactOff': 'Auto-compact is off',
-  'contextPage.buffer': 'Reserve {tokens}',
   'contextPage.free': 'Free {tokens}',
   'contextPage.empty': 'No context usage yet.',
   'contextPage.loading': 'Loading breakdown…',

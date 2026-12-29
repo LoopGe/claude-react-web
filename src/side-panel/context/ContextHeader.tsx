@@ -84,7 +84,6 @@ export function ContextHeader({
       ? t('contextPage.autoCompact', { tokens: formatTokens(view.threshold) })
       : null
   const headroomParts: string[] = []
-  if (view.bufferTokens > 0) headroomParts.push(t('contextPage.buffer', { tokens: formatTokens(view.bufferTokens) }))
   if (view.freeTokens > 0) headroomParts.push(t('contextPage.free', { tokens: formatTokens(view.freeTokens) }))
 
   return (

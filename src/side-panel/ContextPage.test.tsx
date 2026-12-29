@@ -215,12 +215,15 @@ describe('ContextPage', () => {
     expect(screen.getByText('20%')).toBeTruthy()
     expect(screen.getByText('40k / 200k')).toBeTruthy()
     expect(screen.getByText('Auto-compacts at 160k')).toBeTruthy()
-    expect(screen.getByText('Reserve 40k · Free 120k')).toBeTruthy()
+    expect(screen.getByText('Free 120k')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Cache hit 75%' })).toBeTruthy()
     expect(screen.getByText('test-model')).toBeTruthy()
 
-    // Rail has one segment per non-zero bucket plus buffer and free.
-    expect(container.querySelectorAll('.ctx-rail .ctx-page-seg').length).toBeGreaterThanOrEqual(5)
+    // Rail has one segment per non-zero bucket plus free; the compaction
+    // reserve stays bare track (the threshold tick marks it) — no buffer
+    // segment / tone.
+    expect(container.querySelector('.ctx-rail [data-ctx-tone="buffer"]')).toBeNull()
+    expect(container.querySelectorAll('.ctx-rail .ctx-page-seg').length).toBeGreaterThanOrEqual(4)
 
     // Proportional map tiles carry their bucket labels.
     expect(screen.getByRole('button', { name: /Messages · 27k/ })).toBeTruthy()

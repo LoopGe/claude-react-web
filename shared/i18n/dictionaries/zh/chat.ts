@@ -759,7 +759,6 @@ export const zh = {
   'contextPage.group.config': '配置与规则',
   'contextPage.autoCompact': '自动压缩于 {tokens}',
   'contextPage.autoCompactOff': '自动压缩已关闭',
-  'contextPage.buffer': '压缩预留 {tokens}',
   'contextPage.free': '剩余 {tokens}',
   'contextPage.empty': '暂无上下文用量数据。',
   'contextPage.loading': '正在加载构成…',

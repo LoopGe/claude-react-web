@@ -2323,7 +2323,6 @@ body.resizing-col .side-panel {
 .context-raw-modal [data-ctx-tone="connector"] { --ctx-tone: color-mix(in srgb, var(--fast) 50%, var(--accent)); }
 .side-page-context [data-ctx-tone="unattributed"],
 .context-raw-modal [data-ctx-tone="unattributed"] { --ctx-tone: var(--fg-muted); }
-.side-page-context [data-ctx-tone="buffer"] { --ctx-tone: color-mix(in srgb, var(--warn) 55%, transparent); }
 .side-page-context [data-ctx-tone="free"] { --ctx-tone: color-mix(in srgb, var(--fg-muted) 25%, transparent); }
 
 .ctx-page-cache-btn {
