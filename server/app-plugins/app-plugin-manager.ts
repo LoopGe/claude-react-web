@@ -13,7 +13,6 @@
 // stable shape.
 
 import { promises as fs } from 'node:fs'
-import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { createLogger } from '../log.js'
 import { HttpError } from '../errors.js'
@@ -31,7 +30,7 @@ import { loadManifest, resolvePluginDir } from './manifest-loader.js'
 import { AppPluginMarketplaceStore } from './marketplace-store.js'
 import { pluginDirInClone } from './marketplace-parser.js'
 import { InProcessRuntimePool } from './runtime-v2/pool.js'
-import { PluginRuntimeError } from './runtime-v2/types.js'
+import { AppPluginCommandService, pluginCommandError } from './app-plugin-command-service.js'
 import { AppPluginConfigService } from './app-plugin-config-service.js'
 import { memoryProviderRegistry, type MemoryProviderRegistry } from '../memory-providers/registry.js'
 import { diffPermissions, normalisePermissions, type NormalisedPermission, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
@@ -40,12 +39,12 @@ import type { DesiredPlugin, DesiredSource } from '../../shared/app-plugins/desi
 import { isPathInside } from '../../shared/app-plugins/path-security.js'
 import type { PluginManifest } from '../../shared/app-plugins/manifest.js'
 import type { ResolvedPluginContributions, PluginSessionSettingsContribution } from '../../shared/app-plugins/contributions.js'
-import type { PluginCommandContext, SessionCommandContext } from '../../shared/app-plugins/command-context.js'
+import type { PluginCommandContext } from '../../shared/app-plugins/command-context.js'
 import {
   effectivePluginSessionSettings,
   type PluginSessionSettingValue,
 } from '../../shared/app-plugins/session-settings.js'
-import type { PluginCommandResult, PluginCommandErrorCode } from '../../shared/app-plugins/command-result.js'
+import type { PluginCommandResult } from '../../shared/app-plugins/command-result.js'
 import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/rpc-protocol.js'
 import type { PluginMentionSourceContribution } from '../../shared/app-plugins/mention-sources.js'
 import type { PluginMentionHost } from '../plugin-mentions.js'
@@ -180,10 +179,8 @@ export class AppPluginManager implements AppPluginBroadcaster {
    *  (manifest v2 with `runtime.service`). Client-only v2 manifests have no
    *  server runtime. */
   private readonly pmV2: InProcessRuntimePool
-  /** In-flight commands keyed by invocationId, for cancel-on-session-cleared
-   *  and cancel-on-disable. Carries pluginId so cancellation can be scoped
-   *  to the plugin being torn down (not every plugin's commands). */
-  private readonly inFlight = new Map<string, { pluginId: string; sessionId?: string; controller: AbortController; proc?: { cancelCommand: (invocationId: string) => void }; cancelCode?: PluginCommandErrorCode }>()
+  /** In-flight command execution, cancellation and typed error mapping. */
+  private readonly commands: AppPluginCommandService
   /** Configuration, permissions and mention RPC projection. */
   private readonly configService: AppPluginConfigService
 
@@ -228,6 +225,13 @@ export class AppPluginManager implements AppPluginBroadcaster {
       onPanelMedia: (pluginId, panelId, sessionId, frame) =>
         this.mediaHub.publish(pluginId, panelId, sessionId, frame),
     })
+    this.commands = new AppPluginCommandService({
+      usableRecord: (id) => this.usableRecord(id),
+      getEffectiveSessionSettings: (sessionId, pluginId) => this.getEffectiveSessionSettings(sessionId, pluginId),
+      ensureRuntimeActive: (record) => this.pmV2.ensureActive(record),
+      subscribeSessionCleared: (sessionId) => this.sm.subscribeSessionCleared(sessionId),
+      schedulePendingRebuilds: (sessionId) => this.sm.schedulePendingRebuilds(sessionId),
+    })
     this.configService = new AppPluginConfigService({
       stateDir: this.stateDir,
       disabled: this.disabled,
@@ -243,7 +247,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
       maybeRegisterContributions: (record) => this.maybeRegisterContributions(record),
       refreshSnapshot: () => this.refreshSnapshot(),
       broadcastChanged: (record) => this.broadcastChanged(record),
-      cancelPluginCommands: (id, code) => this.cancelPluginCommands(id, code),
+      cancelPluginCommands: (id, code) => this.commands.cancelPluginCommands(id, code),
       deactivateRuntime: (id, reason) => this.deactivateRuntime(id, reason),
       activateRuntime: (record) => this.activateRuntime(record),
       runHostOperation: (operation) => this.runHostOperation(operation),
@@ -408,7 +412,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     const desired = this.store.getDesired()
     for (const record of this.store.list()) {
       if (desired.plugins[record.id]) continue
-      this.cancelPluginCommands(record.id, 'disabled')
+      this.commands.cancelPluginCommands(record.id, 'disabled')
       await this.pmV2.kill(record.id).catch((err) => log.warn(`[${record.id}] kill after desired removal: ${(err as Error).message}`))
       this.contributions.unregister(record.id)
       this.store.removeHostOnly(record.id)
@@ -666,7 +670,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
         }
       }
     } else if (next.runtimeState !== 'disabled') {
-      this.cancelPluginCommands(entry.id, 'disabled')
+      this.commands.cancelPluginCommands(entry.id, 'disabled')
       await this.deactivateRuntime(entry.id, 'disable')
       this.contributions.unregister(entry.id)
       next = this.transition(next, 'disabled', undefined)
@@ -1194,7 +1198,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
     // cancel in-flight commands for this plugin, deactivate the subprocess
     // (5s) then kill. In-flight command results are discarded as
     // CommandError('disabled').
-    this.cancelPluginCommands(id, 'disabled')
+    this.commands.cancelPluginCommands(id, 'disabled')
     await this.deactivateRuntime(id, 'disable')
     const next = this.transition({ ...record, enabled: false }, 'disabled', undefined)
     this.store.upsert(next)
@@ -1213,7 +1217,7 @@ export class AppPluginManager implements AppPluginBroadcaster {
   private async uninstallInternal(id: string, opts: { deleteData?: boolean } = {}): Promise<void> {
     this.guardEnabled()
     this.requireRecord(id)
-    this.cancelPluginCommands(id, 'disabled')
+    this.commands.cancelPluginCommands(id, 'disabled')
     await this.pmV2.kill(id).catch((err) => log.warn(`[${id}] kill v2: ${(err as Error).message}`))
     this.contributions.unregister(id)
     this.bus.clearPluginEvents(id)
@@ -1233,137 +1237,19 @@ export class AppPluginManager implements AppPluginBroadcaster {
     log.info(`uninstalled ${id}${opts.deleteData ? ' (data deleted)' : ''}`)
   }
 
-  // ── Command execution (Stage B2) ───────────────────────────────────
+  // ?? Command execution (Stage B2) ???????????????????????????????????
 
   async executeCommand(req: { pluginId: string; commandId: string; context: PluginCommandContext }): Promise<PluginCommandResult> {
-    const record = this.usableRecord(req.pluginId)
-
-    // invocationId is ALWAYS server-generated — a client-supplied id could
-    // collide across tabs and orphan an in-flight command's controller.
-    const invocationId = randomUUID()
-    const context = { ...req.context, invocationId } as PluginCommandContext
-    if (context.source === 'session') {
-      ;(context as SessionCommandContext).sessionSettings = this.getEffectiveSessionSettings(
-        context.sessionId,
-        req.pluginId,
-      )
-    }
-    const sessionId = 'sessionId' in context ? (context as { sessionId?: string }).sessionId : undefined
-
-    const controller = new AbortController()
-    const entry: { pluginId: string; sessionId?: string; controller: AbortController; cancelCode?: PluginCommandErrorCode } = {
-      pluginId: req.pluginId,
-      sessionId,
-      controller,
-    }
-    this.inFlight.set(invocationId, entry)
-
-    // If the session is cleared mid-flight, cancel the command (the SDK
-    // truncated the transcript; a late Popover would anchor to a dead msg).
-    let clearedSub: { iterable: AsyncIterable<unknown>; unsubscribe: () => void } | null = null
-    if (sessionId) {
-      clearedSub = this.sm.subscribeSessionCleared(sessionId)
-      if (clearedSub) {
-        void (async () => {
-          for await (const _ev of clearedSub!.iterable) {
-            void _ev
-            this.cancelInvocation(invocationId, 'session-cleared')
-            clearedSub?.unsubscribe()
-            clearedSub = null
-            return
-          }
-        })()
-      }
-    }
-
-    try {
-      // In-process: the abort signal IS the cancel channel. v2 command ids are
-      // authored as local slugs (`run`); the HTTP route carries the qualified
-      // `<pluginId>.run` form — strip the prefix for the registration lookup.
-      const runtime = await this.pmV2.ensureActive(record)
-      const commandId = req.commandId.startsWith(`${record.id}.`)
-        ? req.commandId.slice(record.id.length + 1)
-        : req.commandId
-      return await runtime.executeCommand(commandId, context, controller.signal)
-    } catch (err) {
-      // On any failure (timeout/cancel) abort the controller so the in-process
-      // handler sees a cancelled signal and stops spending ai.request quota.
-      controller.abort()
-      throw this.mapCommandError(err, entry.cancelCode)
-    } finally {
-      this.inFlight.delete(invocationId)
-      clearedSub?.unsubscribe()
-      // The invocation settled (success OR failure) — the accepted-work quiesce
-      // blocker it registered is gone. Re-evaluate a pending transcript rebuild
-      // so an idle session whose only blocker was this command auto-fires promptly
-      // instead of waiting for the next unrelated lifecycle event (spec §8.1,
-      // Task 6 carried ruling). No-op when no rebuild is pending.
-      if (sessionId) this.sm.schedulePendingRebuilds(sessionId)
-    }
+    return this.commands.executeCommand(req)
   }
 
   /** Whether an accepted (in-flight) command invocation is registered for a
    *  session. The SessionManager's quiesceEligible probe reads this (wired in
    *  bootstrap) so an ordered rebuild never quiesces over accepted plugin work
-   *  (spec §8.1). Global commands (no sessionId) never block a specific session. */
+   *  (spec ?8.1). Global commands (no sessionId) never block a specific session. */
   hasInFlightInvocation(sessionId: string): boolean {
-    for (const entry of this.inFlight.values()) {
-      if (entry.sessionId === sessionId) return true
-    }
-    return false
+    return this.commands.hasInFlightInvocation(sessionId)
   }
-
-  /** Abort an in-flight command and notify the child to stop. Used by
-   *  session-cleared and disable/uninstall teardown. `code` is the typed
-   *  error code the caller will see (vs the generic command-cancelled). */
-  private cancelInvocation(invocationId: string, code: PluginCommandErrorCode): void {
-    const entry = this.inFlight.get(invocationId)
-    if (!entry) return
-    entry.cancelCode = code
-    entry.controller.abort()
-    // The abort listener added in executeCommand forwards to proc.cancelCommand.
-  }
-
-  /** Cancel every in-flight command for a plugin (disable/uninstall). Scoped
-   *  to the plugin being torn down — disabling plugin A must not cancel
-   *  plugin B's running command. Records `code` so the caller sees a typed
-   *  error instead of generic `command-cancelled`. */
-  private cancelPluginCommands(pluginId: string, code: PluginCommandErrorCode): void {
-    for (const [invocationId, entry] of this.inFlight) {
-      if (entry.pluginId !== pluginId) continue
-      entry.cancelCode = code
-      entry.controller.abort()
-      void invocationId
-    }
-  }
-
-  private mapCommandError(err: unknown, overrideCode?: PluginCommandErrorCode): HttpError {
-    const msg = err instanceof Error ? err.message : String(err)
-    // A caller-supplied code (from cancelInvocation/cancelPluginCommands:
-    // 'disabled' / 'session-cleared') wins over message-regex classification.
-    let code: PluginCommandErrorCode = overrideCode ?? 'unknown'
-    if (!overrideCode) {
-      // Anchor to host-generated message prefixes so a benign error containing
-      // "exited" (e.g. a plugin returning "user exited the flow") isn't
-      // misclassified as a crash.
-      if (err instanceof PluginRuntimeError) {
-        if (err.code === 'timeout') code = 'command-timeout'
-        else if (err.code === 'not-active' || err.code === 'no-activate') code = 'plugin-crashed'
-        else if (/cancelled/.test(msg)) code = 'command-cancelled'
-      } else if (/^rpc call .* timed out/.test(msg)) code = 'command-timeout'
-      else if (/^rpc call .* cancelled/.test(msg)) code = 'command-cancelled'
-      else if (/^plugin process exited/.test(msg) || /spawn|ENOENT/.test(msg)) code = 'plugin-crashed'
-      else if (/^permission denied/.test(msg)) code = 'permission-denied'
-    }
-    return this.commandError(code, msg)
-  }
-
-  private commandError(code: PluginCommandErrorCode, message: string): HttpError {
-    // 422 carries a typed PluginCommandError body (HttpError.body) the client
-    // branches on by `code` — NOT a stringified JSON in `error`.
-    return new HttpError(422, message, { error: { code, message } })
-  }
-
 
   /** Scheduled/manual artifact GC. Shared by both hosts through
    *  `<artifacts>/.gc.lock`; safe to call while another host is running. */
@@ -1494,11 +1380,11 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.guardEnabled()
     if (this.safeMode) throw new HttpError(503, 'app plugins are in safe mode (no subprocess activation)')
     const record = this.requireRecord(pluginId)
-    if (!record.enabled) throw this.commandError('plugin-not-enabled', 'plugin is not enabled')
-    if (record.runtimeState === 'quarantined') throw this.commandError('plugin-quarantined', 'plugin is quarantined after repeated crashes')
-    if (record.runtimeState === 'permission-required') throw this.commandError('plugin-not-enabled', 'plugin requires re-consent')
+    if (!record.enabled) throw pluginCommandError('plugin-not-enabled', 'plugin is not enabled')
+    if (record.runtimeState === 'quarantined') throw pluginCommandError('plugin-quarantined', 'plugin is quarantined after repeated crashes')
+    if (record.runtimeState === 'permission-required') throw pluginCommandError('plugin-not-enabled', 'plugin requires re-consent')
     if (record.runtimeState === 'incompatible' || record.runtimeState === 'corrupted') {
-      throw this.commandError('plugin-not-enabled', `plugin is ${record.runtimeState}`)
+      throw pluginCommandError('plugin-not-enabled', `plugin is ${record.runtimeState}`)
     }
     return record
   }
