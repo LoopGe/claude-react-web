@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { extractNpmTarball, LARK_CLI_INTEGRITY } from './lark-cli.js'
+import { extractNpmTarball, installerEnv, LARK_CLI_INTEGRITY } from './lark-cli.js'
 import {
   activate,
   isNotConfiguredOutput,
@@ -61,6 +61,15 @@ describe('Feishu connector plugin helpers', () => {
       { path: 'package/../../evil', content: 'x' },
     ]))).toThrow(/unsafe tar path/)
     expect(LARK_CLI_INTEGRITY.startsWith('sha512-')).toBe(true)
+  })
+
+  it('runs the installer as Node when the host binary is Electron', () => {
+    expect(installerEnv({ PATH: '/bin' }, {})).toEqual({ PATH: '/bin', LARK_CLI_RUN: 'true' })
+    expect(installerEnv({ PATH: '/bin' }, { electron: '45.7.0' })).toEqual({
+      PATH: '/bin',
+      LARK_CLI_RUN: 'true',
+      ELECTRON_RUN_AS_NODE: '1',
+    })
   })
 
   it('parses auth status and not-configured outputs', () => {

@@ -139,6 +139,9 @@ function publishPackage(dataDir, dir, files) {
     if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
   }
 }
+function installerEnv(base, versions = process.versions) {
+  return { ...base, LARK_CLI_RUN: "true", ...versions.electron === void 0 ? {} : { ELECTRON_RUN_AS_NODE: "1" } };
+}
 function runInstaller(script, cwd, signal) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -149,7 +152,7 @@ function runInstaller(script, cwd, signal) {
     try {
       child = spawn(process.execPath, [script], {
         cwd,
-        env: { ...process.env, LARK_CLI_RUN: "true" },
+        env: installerEnv(process.env),
         stdio: ["ignore", "ignore", "pipe"],
         windowsHide: true,
         ...signal ? { signal } : {}
