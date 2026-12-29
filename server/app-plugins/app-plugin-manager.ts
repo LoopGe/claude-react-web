@@ -32,7 +32,7 @@ import { AppPluginMarketplaceStore } from './marketplace-store.js'
 import { pluginDirInClone } from './marketplace-parser.js'
 import { InProcessRuntimePool } from './runtime-v2/pool.js'
 import { PluginRuntimeError } from './runtime-v2/types.js'
-import { ConfigurationStore } from './configuration-store.js'
+import { AppPluginConfigService } from './app-plugin-config-service.js'
 import { memoryProviderRegistry, type MemoryProviderRegistry } from '../memory-providers/registry.js'
 import { diffPermissions, normalisePermissions, type NormalisedPermission, type PermissionSpec } from '../../shared/app-plugins/permissions.js'
 import { canTransition, EPHEMERAL_RUNTIME_STATES, type AppPluginClientInfo, type AppPluginRecord, type PluginRuntimeState, type PluginSourceMode, type PluginSourceBase } from '../../shared/app-plugins/runtime-state.js'
@@ -184,8 +184,8 @@ export class AppPluginManager implements AppPluginBroadcaster {
    *  and cancel-on-disable. Carries pluginId so cancellation can be scoped
    *  to the plugin being torn down (not every plugin's commands). */
   private readonly inFlight = new Map<string, { pluginId: string; sessionId?: string; controller: AbortController; proc?: { cancelCommand: (invocationId: string) => void }; cancelCode?: PluginCommandErrorCode }>()
-  /** Per-plugin ConfigurationStore cache (created lazily on first access). */
-  private readonly configStores = new Map<string, ConfigurationStore>()
+  /** Configuration, permissions and mention RPC projection. */
+  private readonly configService: AppPluginConfigService
 
   constructor(opts: AppPluginManagerOptions) {
     this.store = opts.store
@@ -227,6 +227,26 @@ export class AppPluginManager implements AppPluginBroadcaster {
         this.bus.emitPanelState(pluginId, panelId, sessionId, revision, state),
       onPanelMedia: (pluginId, panelId, sessionId, frame) =>
         this.mediaHub.publish(pluginId, panelId, sessionId, frame),
+    })
+    this.configService = new AppPluginConfigService({
+      stateDir: this.stateDir,
+      disabled: this.disabled,
+      store: this.store,
+      pmV2: this.pmV2,
+      contributions: this.contributions,
+      guardEnabled: () => this.guardEnabled(),
+      requireRecord: (id) => this.requireRecord(id),
+      usableRecord: (id) => this.usableRecord(id),
+      resolveContributions: (record) => this.resolveContributions(record),
+      declaredPermissions: (record) => this.declaredPermissions(record),
+      transition: (record, to, lastError) => this.transition(record, to, lastError),
+      maybeRegisterContributions: (record) => this.maybeRegisterContributions(record),
+      refreshSnapshot: () => this.refreshSnapshot(),
+      broadcastChanged: (record) => this.broadcastChanged(record),
+      cancelPluginCommands: (id, code) => this.cancelPluginCommands(id, code),
+      deactivateRuntime: (id, reason) => this.deactivateRuntime(id, reason),
+      activateRuntime: (record) => this.activateRuntime(record),
+      runHostOperation: (operation) => this.runHostOperation(operation),
     })
   }
 
@@ -1344,101 +1364,6 @@ export class AppPluginManager implements AppPluginBroadcaster {
     return new HttpError(422, message, { error: { code, message } })
   }
 
-  // ── Configuration (Stage B2) ───────────────────────────────────────
-
-  private configStoreFor(id: string): ConfigurationStore {
-    let s = this.configStores.get(id)
-    if (!s) {
-      s = new ConfigurationStore(id, resolvePath(this.stateDir, 'app-plugins', 'data', id))
-      this.configStores.set(id, s)
-    }
-    return s
-  }
-
-  async getConfiguration(id: string): Promise<Record<string, unknown>> {
-    this.guardEnabled()
-    const record = this.requireRecord(id)
-    const props = this.resolveContributions(record)?.configuration.properties ?? []
-    return this.configStoreFor(id).get(props)
-  }
-
-  async putConfiguration(id: string, values: Record<string, unknown>): Promise<void> {
-    return this.runHostOperation(() => this.putConfigurationInternal(id, values))
-  }
-
-  private async putConfigurationInternal(id: string, values: Record<string, unknown>): Promise<void> {
-    this.guardEnabled()
-    const record = this.requireRecord(id)
-    const props = this.resolveContributions(record)?.configuration.properties ?? []
-    const { errors, changed } = await this.configStoreFor(id).set(props, values)
-    if (errors.length > 0) throw new HttpError(400, `invalid configuration: ${errors.join('; ')}`)
-    // A no-op PUT (the incoming values leave the stored config identical) must
-    // not tear down and respawn the subprocess — there is nothing new for it to
-    // pick up. The stored config is the source of truth for the next activation,
-    // so the running service already has these values.
-    if (!changed) return
-    // Apply the new config to a running service immediately: reload (deactivate
-    // → fresh activate) so it sees the new values without a manual disable/
-    // enable. `waitForActive` covers a save landing while `enable()` is still
-    // activating (get() returns undefined mid-activation). The record is
-    // re-read AFTER the deactivate and only re-activated if still enabled.
-    const running = this.pmV2.get(id) ?? (await this.pmV2.waitForActive(id))
-    if (running) {
-      // Cancel in-flight commands with a typed code so a reload that tears the
-      // subprocess down doesn't surface as a misleading `plugin-crashed`.
-      this.cancelPluginCommands(id, 'command-cancelled')
-      await this.deactivateRuntime(id, 'reload')
-      const live = this.store.get(id)
-      if (live?.enabled) {
-        try {
-          await this.activateRuntime(live)
-        } catch (err) {
-          log.warn(`[${id}] reload after configuration change failed: ${(err as Error).message}`)
-        }
-      }
-    }
-  }
-
-  getPermissions(id: string): { declared: AppPluginClientInfo['declaredPermissions']; granted: AppPluginClientInfo['grantedPermissions'] } {
-    const record = this.requireRecord(id)
-    return { declared: this.declaredPermissions(record), granted: record.grantedPermissions }
-  }
-
-  async setPermissions(id: string, granted: PermissionSpec[]): Promise<void> {
-    return this.runHostOperation(() => this.setPermissionsInternal(id, granted))
-  }
-
-  private async setPermissionsInternal(id: string, granted: PermissionSpec[]): Promise<void> {
-    this.guardEnabled()
-    const record = this.requireRecord(id)
-    // Re-normalise the incoming grant so a hand-crafted or stale payload
-    // (unknown permissions, malformed hosts) is cleaned before it's stored —
-    // the registry file is hand-editable, and consent should only ever
-    // honour well-formed permissions the host recognises.
-    const { permissions } = normalisePermissions(granted)
-    // Clear the consent gate once the new grant covers the manifest. A
-    // disabled plugin goes to `disabled` (not `inactive`, which would imply
-    // enabled); this also clears the shared `pendingConsent` derived from the
-    // record, so the other host stops showing the prompt.
-    const declared = this.declaredPermissions(record)
-    const stillEscalated = diffPermissions(permissions, declared).isEscalation
-    const next =
-      record.runtimeState === 'permission-required' && !stillEscalated
-        ? this.transition(
-            { ...record, grantedPermissions: permissions },
-            record.enabled ? 'inactive' : 'disabled',
-            undefined,
-          )
-        : { ...record, grantedPermissions: permissions }
-    this.store.upsert(next)
-    await this.store.flush()
-    this.maybeRegisterContributions(next)
-    // Push the new grants to the live in-process runtime so Host API checks
-    // see them immediately (no re-activate needed).
-    this.pmV2.refreshGrants(id, permissions)
-    this.refreshSnapshot()
-    this.broadcastChanged(next)
-  }
 
   /** Scheduled/manual artifact GC. Shared by both hosts through
    *  `<artifacts>/.gc.lock`; safe to call while another host is running. */
@@ -1471,6 +1396,41 @@ export class AppPluginManager implements AppPluginBroadcaster {
     this.sessionBadges.dispose()
   }
 
+  // Configuration / permissions / mentions facade
+
+  async getConfiguration(id: string): Promise<Record<string, unknown>> {
+    return this.configService.getConfiguration(id)
+  }
+
+  async putConfiguration(id: string, values: Record<string, unknown>): Promise<void> {
+    return this.configService.putConfiguration(id, values)
+  }
+
+  getPermissions(id: string): { declared: AppPluginClientInfo['declaredPermissions']; granted: AppPluginClientInfo['grantedPermissions'] } {
+    return this.configService.getPermissions(id)
+  }
+
+  async setPermissions(id: string, granted: PermissionSpec[]): Promise<void> {
+    return this.configService.setPermissions(id, granted)
+  }
+
+  mentionSources(): Array<PluginMentionSourceContribution & { pluginId: string }> {
+    return this.configService.mentionSources()
+  }
+
+  mentionHost(): PluginMentionHost {
+    return this.configService.mentionHost()
+  }
+
+  async mentionCandidates(pluginId: string, params: MentionsCandidatesParams, signal?: AbortSignal): Promise<unknown> {
+    return this.configService.mentionCandidates(pluginId, params, signal)
+  }
+
+  async mentionResolve(pluginId: string, params: MentionsResolveParams, signal?: AbortSignal): Promise<unknown> {
+    return this.configService.mentionResolve(pluginId, params, signal)
+  }
+
+
   // ── Broadcaster (consumed by ws.ts) ────────────────────────────────
 
   subscribeAppPlugins() {
@@ -1487,53 +1447,6 @@ export class AppPluginManager implements AppPluginBroadcaster {
 
   // ── Internals ──────────────────────────────────────────────────────
 
-  /** Declared mention sources of every ENABLED plugin (phase 5.3), prefix-
-   *  unique and ordered. Empty when plugins are disabled entirely. */
-  mentionSources(): Array<PluginMentionSourceContribution & { pluginId: string }> {
-    if (this.disabled) return []
-    return this.contributions.mentionSources()
-  }
-
-  /** The narrow surface the mention pipeline is wired to (phase 5.3). Exists so
-   *  the router never holds a reference to the whole manager, and so tests can
-   *  hand the same object to the pipeline they exercise. */
-  mentionHost(): PluginMentionHost {
-    return {
-      sources: () => this.mentionSources(),
-      candidates: (pluginId, params, signal) => this.mentionCandidates(pluginId, params, signal),
-      resolve: (pluginId, params, signal) => this.mentionResolve(pluginId, params, signal),
-    }
-  }
-
-  /** Candidates for one declared mention source. Same runtime-state guards as
-   *  a command invocation, but no invocation registry: a candidate list is a
-   *  read, it never mutates a session and never blocks a rebuild.
-   *
-   *  Errors are normalised to this module's typed `HttpError`, but fail-open
-   *  stays the CALLER's job: both the route (empty menu) and the send pipeline
-   *  (token stays literal) already swallow them. */
-  async mentionCandidates(pluginId: string, params: MentionsCandidatesParams, signal?: AbortSignal): Promise<unknown> {
-    const record = this.usableRecord(pluginId)
-    try {
-      const runtime = await this.pmV2.ensureActive(record)
-      return await runtime.mentionCandidates(params.sourceId, params, signal)
-    } catch (err) {
-      throw mapMentionError(err)
-    }
-  }
-
-  /** Resolved text for one mention token. Fail-open is the CALLER's job (a
-   *  thrown error must leave the token literal), so this only translates the
-   *  runtime state into typed errors. */
-  async mentionResolve(pluginId: string, params: MentionsResolveParams, signal?: AbortSignal): Promise<unknown> {
-    const record = this.usableRecord(pluginId)
-    try {
-      const runtime = await this.pmV2.ensureActive(record)
-      return await runtime.mentionResolve(params.sourceId, params, signal)
-    } catch (err) {
-      throw mapMentionError(err)
-    }
-  }
 
   /** Serialize host mutations in this process (queue) and across processes
    *  (the host's package-ops file lease). Package operations, runtime
@@ -1735,12 +1648,4 @@ function emptyContributions(): ResolvedPluginContributions {
 /** Translate a runtime-v2 mention failure into the HTTP shape the route and the
  *  send pipeline expect. Both swallow it (empty menu / literal token), so the
  *  status only has to be diagnosable, not actionable. */
-function mapMentionError(err: unknown): HttpError {
-  const msg = err instanceof Error ? err.message : String(err)
-  if (err instanceof PluginRuntimeError) {
-    if (err.code === 'timeout') return new HttpError(504, msg)
-    if (err.code === 'not-active' || err.code === 'no-activate') return new HttpError(503, msg)
-  }
-  if (/permission denied/i.test(msg)) return new HttpError(403, msg)
-  return new HttpError(502, msg)
-}
+
