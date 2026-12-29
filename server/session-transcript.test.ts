@@ -2,8 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { REBUILD_REQUIRED } from './ws-protocol.js'
+import { REBUILD_REQUIRED, type RebuildBlocker, type WsRebuildWaiting } from './ws-protocol.js'
 import { makeTestSession } from './__test-utils__/session.js'
+import type { Subscriber } from './session-types.js'
 import {
   SessionTranscriptCoordinator,
   type SessionTranscriptHost,
@@ -19,6 +20,27 @@ import type { PendingOperation } from './transcript-reconcile.js'
 
 interface CoordinatorInternals {
   transcriptStores: Map<string, TranscriptHolder>
+  pendingRebuildRuns: Set<string>
+  rebuildDeferred: Set<string>
+  rebuildWaitingEmitted: Set<string>
+}
+
+/** Attach a primary-channel subscriber that records pushed frames (the
+ *  scheduler's rebuild-waiting status rides that channel). */
+function attachSubscriber(session: ReturnType<typeof makeTestSession>): Record<string, unknown>[] {
+  const frames: Record<string, unknown>[] = []
+  const sub: Subscriber = {
+    id: 'tab-1',
+    push: (frame) => { frames.push(frame as unknown as Record<string, unknown>) },
+    end: () => {},
+    closed: false,
+  }
+  session.runtime.channels.subscribers.set(sub.id, sub)
+  return frames
+}
+
+function waitingFrames(frames: Record<string, unknown>[]): WsRebuildWaiting[] {
+  return frames.filter((f) => f.kind === 'rebuild-waiting') as unknown as WsRebuildWaiting[]
 }
 
 function makeHost(overrides: Partial<SessionTranscriptHost> = {}): SessionTranscriptHost {
@@ -261,5 +283,145 @@ describe('SessionTranscriptCoordinator', () => {
     await coordinator.abortTranscriptRebuild('s1', 'cancelled')
     expect(() => coordinator.assertRebuildAdmission('s1')).not.toThrow()
     expect(coordinator.isRebuildPending('s1')).toBe(false)
+  })
+
+  it('auto-fires a quiesced eligible pending rebuild once and gates single-flight while in flight', async () => {
+    const dir = await tempDir()
+    const session = makeTestSession({ meta: { id: 's1' } })
+    let release!: () => void
+    const gate = new Promise<{ generation: number; headSeq: number; degraded: boolean }>((resolve) => {
+      release = () => resolve({ generation: 3, headSeq: 4, degraded: false })
+    })
+    const runQuiesceAndRebuild = vi.fn(() => gate)
+    const { coordinator, internals } = makeCoordinator({
+      dir,
+      host: {
+        getSession: () => session,
+        quiesceEligible: () => true,
+        allSubscribersCapable: () => true,
+        runQuiesceAndRebuild,
+      },
+    })
+    await coordinator.beginTranscriptRebuild('s1', pendingOp('op-1', 'a1'))
+
+    coordinator.schedulePendingRebuilds('s1')
+    await vi.waitFor(() => expect(runQuiesceAndRebuild).toHaveBeenCalledTimes(1))
+    expect(runQuiesceAndRebuild).toHaveBeenCalledWith('s1', { preserveQueued: true })
+    expect(internals.pendingRebuildRuns.has('s1')).toBe(true)
+
+    coordinator.schedulePendingRebuilds('s1')
+    expect(runQuiesceAndRebuild).toHaveBeenCalledTimes(1)
+
+    release()
+    await vi.waitFor(() => expect(internals.pendingRebuildRuns.has('s1')).toBe(false))
+  })
+
+  it('emits rebuild-waiting with blockers and pending count while blocked, and clears it once', async () => {
+    const dir = await tempDir()
+    const session = makeTestSession({ meta: { id: 's1' } })
+    const frames = attachSubscriber(session)
+    const blockers: RebuildBlocker[] = ['background-task']
+    const runQuiesceAndRebuild = vi.fn(async () => ({ generation: 0, headSeq: 0, degraded: false }))
+    const { coordinator } = makeCoordinator({
+      dir,
+      host: {
+        getSession: () => session,
+        quiesceEligible: () => false,
+        rebuildBlockersOf: () => blockers,
+        allSubscribersCapable: () => true,
+        runQuiesceAndRebuild,
+      },
+    })
+    await coordinator.beginTranscriptRebuild('s1', pendingOp('op-1', 'a1'))
+
+    coordinator.schedulePendingRebuilds('s1')
+    expect(runQuiesceAndRebuild).not.toHaveBeenCalled()
+    expect(waitingFrames(frames).at(-1)).toMatchObject({
+      kind: 'rebuild-waiting',
+      sessionId: 's1',
+      blockers: ['background-task'],
+      pendingOperationCount: 1,
+    })
+
+    coordinator.clearRebuildWaiting('s1')
+    expect(waitingFrames(frames).at(-1)).toMatchObject({
+      kind: 'rebuild-waiting',
+      sessionId: 's1',
+      blockers: [],
+      pendingOperationCount: 0,
+    })
+    const count = frames.length
+    coordinator.clearRebuildWaiting('s1')
+    expect(frames).toHaveLength(count)
+  })
+
+  it('deferRebuild restores admission and pauses auto-fire; a fresh op resumes scheduling', async () => {
+    const dir = await tempDir()
+    const session = makeTestSession({ meta: { id: 's1' } })
+    const runQuiesceAndRebuild = vi.fn(async () => ({ generation: 0, headSeq: 0, degraded: false }))
+    const { coordinator, internals, host } = makeCoordinator({
+      dir,
+      host: {
+        getSession: () => session,
+        quiesceEligible: () => true,
+        allSubscribersCapable: () => true,
+        runQuiesceAndRebuild,
+      },
+    })
+    await coordinator.beginTranscriptRebuild('s1', pendingOp('op-1', 'a1'))
+
+    expect(await coordinator.deferRebuild('s1')).toEqual({ deferred: true, pendingOperationCount: 1 })
+    expect(host.requireKnownSession).toHaveBeenCalledWith('s1')
+    expect(() => coordinator.assertRebuildAdmission('s1')).not.toThrow()
+    expect(coordinator.isRebuildPending('s1')).toBe(true)
+    expect(internals.rebuildDeferred.has('s1')).toBe(true)
+
+    coordinator.schedulePendingRebuilds('s1')
+    expect(runQuiesceAndRebuild).not.toHaveBeenCalled()
+    expect(internals.pendingRebuildRuns.has('s1')).toBe(false)
+
+    await coordinator.beginTranscriptRebuild('s1', pendingOp('op-2', 'a2'))
+    expect(internals.rebuildDeferred.has('s1')).toBe(false)
+    coordinator.schedulePendingRebuilds('s1')
+    await vi.waitFor(() => expect(runQuiesceAndRebuild).toHaveBeenCalledTimes(1))
+  })
+
+  it('explicit retry clears the defer pause and routes through the host executor', async () => {
+    const dir = await tempDir()
+    const runQuiesceAndRebuild = vi.fn(async () => ({ generation: 2, headSeq: 5, degraded: false }))
+    const { coordinator, internals, host } = makeCoordinator({
+      dir,
+      host: { runQuiesceAndRebuild },
+    })
+    await coordinator.beginTranscriptRebuild('s1', pendingOp('op-1', 'a1'))
+    await coordinator.deferRebuild('s1')
+    expect(internals.rebuildDeferred.has('s1')).toBe(true)
+
+    await expect(coordinator.retryTranscriptReconcile('s1')).resolves.toEqual({ generation: 2, headSeq: 5, degraded: false })
+    expect(host.runQuiesceAndRebuild).toHaveBeenCalledWith('s1', { preserveQueued: false })
+    expect(internals.rebuildDeferred.has('s1')).toBe(false)
+  })
+
+  it('does not auto-fire on the in-memory flag alone when the sidecar has no pending operation', async () => {
+    const dir = await tempDir()
+    const session = makeTestSession({ meta: { id: 's1' } })
+    const runQuiesceAndRebuild = vi.fn(async () => ({ generation: 0, headSeq: 0, degraded: false }))
+    const { coordinator, internals } = makeCoordinator({
+      dir,
+      host: {
+        getSession: () => session,
+        quiesceEligible: () => true,
+        allSubscribersCapable: () => true,
+        runQuiesceAndRebuild,
+      },
+    })
+    coordinator.recordTranscriptFor('s1', userMsg('u1') as never)
+    const holder = internals.transcriptStores.get('s1')!
+    holder.reconciled = true
+    holder.rebuildAdmissionPending = true
+
+    coordinator.schedulePendingRebuilds('s1')
+    await vi.waitFor(() => expect(internals.pendingRebuildRuns.has('s1')).toBe(false))
+    expect(runQuiesceAndRebuild).not.toHaveBeenCalled()
   })
 })
