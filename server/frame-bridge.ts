@@ -28,6 +28,7 @@ import type { ConnectorAccountBroadcaster } from './connector-accounts/registry.
 import type { SubagentTranscriptSource } from './subagent-transcript-source.js'
 import type { SettingsChangeHub } from './settings-change-hub.js'
 import { createLogger } from './log.js'
+import { metrics } from './metrics.js'
 import { subscribeUpdateInfo } from './update-info-hub.js'
 import { subscribeAutomations } from './automation-hub.js'
 import { getCachedUpdateInfo } from './update-checker.js'

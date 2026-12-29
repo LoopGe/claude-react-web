@@ -5,7 +5,7 @@
 // Registration lives in ../default-providers.ts alongside ClaudeProvider.
 
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
-import { HttpError } from '../../errors.js'
+import { HttpError, sessionWriterHeldError } from '../../errors.js'
 import { SETUP_REQUIRED_STATUS, SETUP_REQUIRED_PREFIX } from '../../../shared/setup-required.js'
 import { claudeCompatConfigDir } from '../../compat/claude-compat.js'
 import { normalizeAdditionalDirectories } from '../../additional-directories.js'
@@ -49,7 +49,7 @@ import { repairInterruptedTurn } from './session-log/replay.js'
 import { applyInterruptedTurnRepair } from './session-log/repair-apply.js'
 import { NativeSessionStorageError } from './session-log/errors.js'
 import { resolveNativeStateDir, nativeSessionLockPath } from './session-log/paths.js'
-import { isFileLeaseHeld } from '../../file-lease.js'
+import { isFileLeaseHeldByOtherProcess } from '../../file-lease.js'
 import { readNativeHistoryEntries, readNativeHistoryPage, readNativeHistorySnapshot } from './session-log/reader.js'
 import { readNativeSubagentTranscript } from './subagent-transcripts.js'
 import { bashTool } from './tools/bash.js'
@@ -179,19 +179,8 @@ function renderSystem(
   return opts.systemPromptAppend ? `${rendered}\n\n${opts.systemPromptAppend}` : rendered
 }
 
-/** The cross-process lease refuses a second writer. The HTTP layer and the
- *  client branch on this stable code so the resume toast can explain the
- *  other instance instead of surfacing a generic storage failure. */
-function sessionWriterHeldError(id: string): HttpError {
-  const message = `session ${id} is in use by another running instance (web or desktop). Close it and retry.`
-  return new HttpError(409, message, {
-    error: {
-      code: 'session/writer-held',
-      message,
-      hint: 'Close the other Claude React Web instance that has this session open, then retry.',
-    },
-  })
-}
+// sessionWriterHeldError lives in server/errors.ts — shared with the
+// lifecycle's pre-reconcile ownership gate.
 
 export class NativeProvider implements AgentProvider {
   readonly name = 'native'
@@ -617,10 +606,12 @@ export class NativeProvider implements AgentProvider {
   }
 
   /** Read-only cross-host ownership probe: is this session's native writer
-   *  lease held (a live handle in some host process)? Never acquires a lease. */
+   *  lease held by ANOTHER host process? Never acquires a lease; a lease this
+   *  process still holds (e.g. a same-process destroy mid-release after unload)
+   *  is not "elsewhere" — the spawn-time acquire refcounts in-process. */
   isSessionHeldElsewhere(id: string): boolean {
     try {
-      return isFileLeaseHeld(nativeSessionLockPath(this.stateDir, id))
+      return isFileLeaseHeldByOtherProcess(nativeSessionLockPath(this.stateDir, id))
     } catch {
       return false
     }

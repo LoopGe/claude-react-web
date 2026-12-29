@@ -1,5 +1,7 @@
 // Full-window segmented rail with the auto-compact threshold tick. Segments
-// highlight/dim with the shared focus state and select on click.
+// highlight/dim with the shared focus state and select on click. The
+// compaction reserve is left as bare track (the threshold tick marks where it
+// starts) rather than drawn as its own segment.
 
 import type { ContextBucketId } from '../../../shared/context-usage'
 import type { ContextView } from '../../utils/context-view'
@@ -45,15 +47,6 @@ export function ContextRail({ view, focus, matches, onHover, onSelect }: Context
       width: (view.unattributed.tokens / railTotal) * 100,
       tone: 'unattributed',
       title: `${t('contextPage.bucket.unattributed')}: ${formatTokens(view.unattributed.tokens)}`,
-    })
-  }
-  if (view.bufferTokens > 0) {
-    segments.push({
-      key: 'buffer',
-      id: null,
-      width: (view.bufferTokens / railTotal) * 100,
-      tone: 'buffer',
-      title: t('contextPage.buffer', { tokens: formatTokens(view.bufferTokens) }),
     })
   }
   if (view.freeTokens > 0) {

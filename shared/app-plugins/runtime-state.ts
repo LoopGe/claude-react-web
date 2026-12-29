@@ -179,8 +179,8 @@ export interface AppPluginClientInfo {
   /** Whether the current installed version requires re-consent. */
   permissionRequired: boolean
   /** True for plugins shipped with the app (installed from the built-in
-   *  marketplace). Bundled plugins cannot be removed — only disabled; the
-   *  files stay and are replaced on app upgrade. */
+   *  marketplace). Bundled plugins are removable like any other plugin; their
+   *  files stay in the app bundle and are replaced on app upgrade. */
   bundled?: boolean
   /** Whether the host considers this version compatible. */
   compatible: boolean

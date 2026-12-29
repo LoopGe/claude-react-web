@@ -61,7 +61,6 @@ export const en = {
   'menu.unpin': 'Unpin',
   'menu.fork': 'Fork from this point',
   'menu.newLikeThis': 'New session like this',
-  'menu.automate': 'Automate this session...',
   'menu.groupFull.title': 'Group is full',
   'menu.groupFull.message':
     'Group “{name}” is full ({count} sessions). The new session will be created without a group. Continue?',
@@ -188,6 +187,9 @@ export const en = {
   'strip.activate': 'Open {name} · {count} {sessions}',
   'sessionCard.pinnedAria': 'Pinned',
   'sessionCard.teamLeadAria': 'Team lead',
+  'sessionCard.deleteAria': 'Delete {label}',
+  'sessionCard.deleteWorking': 'Session is working on a turn — cannot delete',
+  'sessionCard.deleteResuming': 'Session is resuming — cannot delete',
   'sessionCard.pendingAria.one': '{count} request awaiting your response',
   'sessionCard.pendingAria.other': '{count} requests awaiting your response',
   'deletePermanent.label': 'Delete permanently',

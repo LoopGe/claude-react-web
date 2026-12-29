@@ -48,7 +48,6 @@ export function PluginDetail({
   const tStatus = useT('status')
   const t = useT('pluginCenter')
   const name = text(plugin.name) ?? plugin.id
-  const bundled = plugin.bundled === true
   const status = getAppPluginRowStatus(plugin, tStatus)
   const toggleLabel = plugin.enabled
     ? t('card.disable', { name })
@@ -94,16 +93,14 @@ export function PluginDetail({
             disabled={busy || (!plugin.enabled && !plugin.compatible)}
             onChange={onToggleEnabled}
           />
-          {!bundled && (
-            <button
-              className="btn"
-              disabled={busy}
-              onClick={onRequestRemove}
-              aria-label={t('detail.removeAria', { name })}
-            >
-              {t('detail.remove')}
-            </button>
-          )}
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={onRequestRemove}
+            aria-label={t('detail.removeAria', { name })}
+          >
+            {t('detail.remove')}
+          </button>
         </div>
       </header>
 

@@ -19,8 +19,12 @@ OS window background showed before the renderer had resolved anything.
   `claude-react-web:theme` (default `system`, resolved via
   `prefers-color-scheme: light`) and writes `data-theme` before stylesheets and
   the app bundle load. In the desktop host it also pushes the resolved glyph
-  colour to the Windows caption overlay through `setTitlebarTheme`, so the
-  pre-mount overlay does not stay on the OS-scheme guess. The script's key and
+  colour to the Windows caption overlay through `setTitlebarTheme` — win32
+  only, since the overlay exists solely where the window is created with
+  `titleBarOverlay` (see [Linux titlebar-overlay startup
+  crash](./2026-12-29-linux-titlebar-overlay-startup-crash.md) for what an
+  unguarded send cost on Linux) — so the pre-mount overlay does not stay on
+  the OS-scheme guess. The script's key and
   accepted values mirror `src/utils/theme.ts`, and
   `src/utils/theme-bootstrap.test.ts` executes the real script from
   `index.html` against stored/system/invalid/OS values and the desktop bridge.

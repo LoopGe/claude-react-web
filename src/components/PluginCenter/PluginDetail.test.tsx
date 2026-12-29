@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import type { PluginPanelContext } from '../../app-plugins/panel-registry'
 import { pluginPanelRegistry, settingsPagePanelKey } from '../../app-plugins/panel-registry'
@@ -102,5 +102,22 @@ describe('PluginDetail settings pages', () => {
       dispose()
       pluginPanelRegistry.unregisterPlugin('example.plugin')
     }
+  })
+
+  it('offers removal for bundled plugins', () => {
+    const onRequestRemove = vi.fn()
+    render(
+      <PluginDetail
+        plugin={makePlugin({ id: 'app.bundled', name: 'Bundled One', bundled: true })}
+        busy={false}
+        toolServers={{ status: 'ready', servers: [] }}
+        onReloadToolServers={() => {}}
+        onBack={() => {}}
+        onToggleEnabled={() => {}}
+        onRequestRemove={onRequestRemove}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Bundled One' }))
+    expect(onRequestRemove).toHaveBeenCalled()
   })
 })

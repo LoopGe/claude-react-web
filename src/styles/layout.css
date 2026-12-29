@@ -403,7 +403,11 @@ body.resizing-col .app-body {
     color var(--motion-duration-fast) var(--motion-ease-standard),
     /* Covers the .dormant container dim — sleep/wake fades, not snaps. */
     opacity var(--motion-duration-moderate) var(--motion-ease-standard),
-    transform var(--motion-duration-base) var(--motion-ease-standard);
+    transform var(--motion-duration-base) var(--motion-ease-standard),
+    /* Hover-delete: a marker-less tab grows the 20px trailing cell on hover.
+       Moderate (not fast) so the growth lands with the active lens, which
+       re-measures the active tab through its own 240ms width transition. */
+    padding-right var(--motion-duration-moderate) var(--motion-ease-standard);
 }
 .session-nav-tab:hover {
   background: var(--btn-hover-bg);
@@ -417,6 +421,102 @@ body.resizing-col .app-body {
      surface, so status-ink-contrast.test.ts sees and verifies this plate. */
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-elev));
   color: var(--accent-text);
+}
+/* Hover delete (opencode parity): a deletable tab holds its trailing status
+   marker and × in ONE stacked right-hand cell; when a marker is on screen the
+   tab reserves that cell and hovering or keyboard-focusing swaps the marker
+   for the × in place (no reflow). A marker-less tab keeps its resting width
+   and grows the cell in on hover/focus instead. A session mid-turn keeps the
+   × visible but disabled (aria-disabled — it stays focusable and still stops
+   the click from selecting the tab). The wrapper is a plain grid stack —
+   deliberately NOT positioned: a positioned ancestor between the scroller and
+   the tab would become the tab's offsetParent and collapse useSlidingLens's
+   offset reads to 0. */
+.session-nav-tab-wrap {
+  display: inline-grid;
+  grid-template-columns: auto;
+  align-items: center;
+  min-width: 0;
+}
+.session-nav-tab-wrap > .session-nav-tab,
+.session-nav-tab-wrap > .session-nav-trail,
+.session-nav-tab-wrap > .session-nav-tab-delete {
+  grid-area: 1 / 1;
+}
+/* Reserve the trailing cell only while a marker is on screen (so the marker
+   swaps for the × without reflowing) or while the tab is hovered/focused (so
+   the × has a cell to land in). A plain resting tab keeps its pre-delete
+   width instead of carrying an empty 20px cell forever. */
+.session-nav-tab-wrap.deletable.has-marker > .session-nav-tab,
+.session-nav-tab-wrap.deletable:hover > .session-nav-tab,
+.session-nav-tab-wrap.deletable:has(:focus-visible) > .session-nav-tab {
+  /* space for the 20px trailing cell + its 4px right inset + a 4px breath */
+  padding-right: calc(var(--space-2) + var(--size-20px));
+}
+.session-nav-trail {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-20px);
+  height: var(--size-20px);
+  margin-right: var(--space-1);
+  pointer-events: none;
+  /* Same cadence as the × fade below and the tab's padding-right growth, so
+     the marker→× swap stays phased with the trailing-cell animation. */
+  transition: opacity var(--motion-duration-moderate) var(--motion-ease-standard);
+}
+/* No marker = no grid-track contribution: the wrapper stays the tab's own
+   width at rest. */
+.session-nav-trail:empty {
+  display: none;
+}
+.session-nav-tab-delete {
+  justify-self: end;
+  align-self: center;
+  width: var(--size-20px);
+  height: var(--size-20px);
+  margin-right: var(--space-1);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  transition:
+    /* The × reveal rides the same 240ms as the trailing cell's growth and
+       the marker's fade-out — width and icon stay in phase. */
+    opacity var(--motion-duration-moderate) var(--motion-ease-standard),
+    background var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.session-nav-tab-wrap.deletable:hover .session-nav-tab-delete,
+.session-nav-tab-wrap.deletable:has(:focus-visible) .session-nav-tab-delete {
+  opacity: 1;
+  pointer-events: auto;
+}
+.session-nav-tab-wrap.deletable:hover .session-nav-trail,
+.session-nav-tab-wrap.deletable:has(:focus-visible) .session-nav-trail {
+  opacity: 0;
+}
+.session-nav-tab-delete:hover {
+  background: var(--btn-hover-bg);
+  color: var(--fg);
+}
+.session-nav-tab-wrap.deletable:hover .session-nav-tab-delete[aria-disabled="true"],
+.session-nav-tab-wrap.deletable:has(:focus-visible) .session-nav-tab-delete[aria-disabled="true"] {
+  opacity: var(--v2-disabled-opacity, 0.5);
+  cursor: not-allowed;
+}
+.session-nav-tab-delete[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--fg-muted);
 }
 .session-nav-label {
   overflow: hidden;
@@ -524,10 +624,12 @@ body.resizing-col .app-body {
    above. */
 /* Status dots pop in / fade out like the unread badge (strip surface only —
    the titlebar tabs keep their own motion scope). */
-.session-nav-tab .session-status-dot {
+.session-nav-tab .session-status-dot,
+.session-nav-trail .session-status-dot {
   animation: session-nav-dot-in var(--motion-duration-fast) var(--motion-ease-enter) backwards;
 }
-.session-nav-tab .session-status-dot.exiting {
+.session-nav-tab .session-status-dot.exiting,
+.session-nav-trail .session-status-dot.exiting {
   animation: session-nav-dot-out var(--motion-duration-fast) var(--motion-ease-exit) forwards;
 }
 /* Dormant (slept) tab: the whole tab recedes — label and hollow-ring dot dim
@@ -568,7 +670,7 @@ body.resizing-col .app-body {
   overflow: hidden;
   pointer-events: none;
 }
-.session-nav-slot.deleting > .session-nav-tab {
+.session-nav-slot.deleting > .session-nav-tab-wrap {
   overflow: hidden;
   transform: translateY(calc(-1 * var(--motion-distance-xs))) scale(var(--motion-scale-enter));
 }
@@ -607,17 +709,21 @@ body.resizing-col .app-body {
   .session-nav-unread,
   .session-nav-unread.exiting,
   .session-nav-tab .session-status-dot,
-  .session-nav-tab .session-status-dot.exiting {
+  .session-nav-tab .session-status-dot.exiting,
+  .session-nav-trail .session-status-dot,
+  .session-nav-trail .session-status-dot.exiting {
     animation: none;
   }
   .session-nav-strip,
   .session-nav-tab,
   .session-nav-chip,
   .session-nav-slot,
-  .session-nav-label {
+  .session-nav-label,
+  .session-nav-trail,
+  .session-nav-tab-delete {
     transition: none;
   }
-  .session-nav-slot.deleting > .session-nav-tab {
+  .session-nav-slot.deleting > .session-nav-tab-wrap {
     transform: none;
   }
 }

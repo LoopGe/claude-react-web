@@ -15,6 +15,23 @@ export class HttpError extends Error {
   }
 }
 
+/** The cross-process native session writer lease refuses a second host. The
+ *  HTTP layer and the client branch on this stable code so the resume toast
+ *  explains the other instance instead of surfacing a generic storage
+ *  failure. Shared by the provider's spawn-time lease failure and the
+ *  lifecycle's pre-reconcile ownership gate (resume must not touch the shared
+ *  transcript sidecar for a session another host owns). */
+export function sessionWriterHeldError(id: string): HttpError {
+  const message = `session ${id} is in use by another running instance (web or desktop). Close it and retry.`
+  return new HttpError(409, message, {
+    error: {
+      code: 'session/writer-held',
+      message,
+      hint: 'Close the other Claude React Web instance that has this session open, then retry.',
+    },
+  })
+}
+
 /** Build a Hono onError handler that formats HttpError / generic errors
  *  as JSON responses. Each sub-router passes its own log prefix. */
 export function createErrorHandler(prefix: string): ErrorHandler {

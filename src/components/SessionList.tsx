@@ -131,8 +131,6 @@ interface Props {
   /** Fork a session — server spawns a new session whose transcript is
    *  seeded from this one. Used by the right-click menu. */
   onFork?: (id: string) => void
-  /** Open the automations manager pre-targeted at this session. */
-  onAutomate?: (id: string) => void
   /** Create a new empty session reusing the source's cwd/model/permissionMode
    *  but without any conversation history. Used by the right-click menu. */
   onNewLikeThis?: (id: string) => void
@@ -248,7 +246,6 @@ export const SessionList = memo(function SessionList({
   onClosePanel,
   onFork,
   onNewLikeThis,
-  onAutomate,
   onRestart,
   onReorder,
   onDropIntoGroup,
@@ -536,6 +533,7 @@ export const SessionList = memo(function SessionList({
               dragListeners={listeners}
               onSelect={onSelect}
               onContextMenu={handleCardContextMenu}
+              onDelete={onDelete}
               renameDraft={renameDraft}
               onRenameDraftChange={handleRenameDraftChange}
               onCommitRename={commitRename}
@@ -546,7 +544,7 @@ export const SessionList = memo(function SessionList({
         </SortableNode>
       )
     },
-    [isMobile, openIdSet, focusedId, resumingIds, unread, deletingIds, renamingId, onSelect, handleCardContextMenu, onReorder, onReorderInGroup, renameDraft, handleRenameDraftChange, commitRename, cancelRename, startRename],
+    [isMobile, openIdSet, focusedId, resumingIds, unread, deletingIds, renamingId, onSelect, handleCardContextMenu, onDelete, onReorder, onReorderInGroup, renameDraft, handleRenameDraftChange, commitRename, cancelRename, startRename],
   )
 
   /** Resolve which ordered list a session belongs to and, when it lives in
@@ -983,7 +981,6 @@ export const SessionList = memo(function SessionList({
         canMoveDown={canMoveDown}
         onFork={(id) => onFork?.(id)}
         onNewLikeThis={(id) => onNewLikeThis?.(id)}
-        onAutomate={onAutomate}
         onRestart={(id) => onRestart?.(id)}
         groups={groups}
         onAddToGroup={animatedAddToGroup}

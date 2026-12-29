@@ -56,13 +56,13 @@ describe('host capabilities', () => {
     expect(caps.nativeMenu).toBe(true)
   })
 
-  it('leaves linux on the native frame and keeps the native menu', () => {
+  it('gives linux the custom titlebar and no native menu, like win32', () => {
     ;(window as { __CRW_DESKTOP__?: unknown }).__CRW_DESKTOP__ = {
       connect: () => {},
       platform: 'linux',
     }
     const caps = getHostCapabilities()
-    expect(caps.customTitlebar).toBe(false)
-    expect(caps.nativeMenu).toBe(true)
+    expect(caps.customTitlebar).toBe(true)
+    expect(caps.nativeMenu).toBe(false)
   })
 })

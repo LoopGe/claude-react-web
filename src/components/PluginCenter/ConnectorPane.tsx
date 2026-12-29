@@ -11,9 +11,11 @@ import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import { useConnectorAccounts } from '../../app-plugins/connector-accounts'
 import { IconGlobe } from '../icons/ToolIcons'
+import { RowMenu } from '../RowMenu'
 import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
 import { connectorPhaseLabel, connectorPhaseTone } from './connector-account-shared'
+import { installedPluginMenuItems } from './plugin-row-menu'
 import { PluginAssetIcon } from './PluginIcon'
 import { PluginErrorNotice } from './PluginErrorNotice'
 import {
@@ -32,11 +34,13 @@ export function ConnectorPane({
   busyId,
   onOpen,
   onToggleEnabled,
+  onRequestRemove,
 }: {
   plugins: AppPluginClientInfo[]
   busyId: string | null
   onOpen: (pluginId: string) => void
   onToggleEnabled: (plugin: AppPluginClientInfo, enabled: boolean) => void
+  onRequestRemove: (plugin: AppPluginClientInfo) => void
 }) {
   const t = useT('pluginCenter')
   const localized = useLocalizedText()
@@ -52,6 +56,10 @@ export function ConnectorPane({
   const [error, setError] = useState<string | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  const connectorPlugins = plugins.filter((plugin) => plugin.contributions.connector !== undefined)
+  // Re-read the catalog whenever the installed connector set changes, so a
+  // removed connector returns to the installable list without a pane switch.
+  const installedKey = connectorPlugins.map((plugin) => plugin.id).join('\n')
 
   useEffect(() => {
     let alive = true
@@ -80,10 +88,9 @@ export function ConnectorPane({
       }
     })()
     return () => { alive = false }
-  }, [refreshKey, t])
+  }, [refreshKey, t, installedKey])
 
-  const installed = [...plugins]
-    .filter((plugin) => plugin.contributions.connector !== undefined)
+  const installed = [...connectorPlugins]
     .sort((a, b) => (localized(a.name) ?? a.id).localeCompare(localized(b.name) ?? b.id))
   const installable = [...catalog].sort((a, b) => catalogName(a.plugin).localeCompare(catalogName(b.plugin)))
 
@@ -138,7 +145,7 @@ export function ConnectorPane({
               const account = getByPlugin(plugin.id)
               return (
                 <li key={plugin.id} className="app-plugins-row" data-plugin-id={plugin.id}>
-                  <div className="app-plugins-card">
+                  <div className="app-plugins-card app-plugins-card--menu-track">
                     <span className="app-plugins-card-icon" aria-hidden="true">
                       <PluginAssetIcon
                         src={firstPluginIconSrc(installedAssetBase(plugin.id), connector.icon, plugin.icon)}
@@ -173,6 +180,15 @@ export function ConnectorPane({
                         onChange={(enabled) => onToggleEnabled(plugin, enabled)}
                       />
                     </div>
+                    <RowMenu
+                      label={t('card.moreAria', { name })}
+                      disabled={busy}
+                      items={installedPluginMenuItems(t, {
+                        busy,
+                        onOpen: () => onOpen(plugin.id),
+                        onRequestRemove: () => onRequestRemove(plugin),
+                      })}
+                    />
                   </div>
                 </li>
               )

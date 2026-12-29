@@ -36,6 +36,7 @@ function makeHost(overrides: Partial<SessionTranscriptHost> = {}): SessionTransc
     syncPendingInputReferences: vi.fn(),
     schedulePendingRebuilds: vi.fn(),
     runQuiesceAndRebuild: vi.fn(async () => ({ generation: 0, headSeq: 0, degraded: false })),
+    isSessionHeldElsewhere: vi.fn(() => false),
     ...overrides,
   }
 }

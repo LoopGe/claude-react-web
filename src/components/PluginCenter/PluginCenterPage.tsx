@@ -438,6 +438,7 @@ export function PluginCenterPage({ onConfigChanged, paneRequest, onCreatePlugin 
                         openPlugin(id)
                       }}
                       onToggleEnabled={(plugin, enabled) => void setEnabled(plugin, enabled)}
+                      onRequestRemove={setPendingRemove}
                     />
                   )
                 : pane === 'discover'

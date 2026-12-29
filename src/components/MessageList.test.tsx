@@ -5021,7 +5021,7 @@ describe('system error divider', () => {
     expect(hoverText(meta!)).toContain('API error 500')
   })
 
-  it('summarizes an Anthropic API envelope in a system/error row, raw body on hover', () => {
+  it('reduces an Anthropic API envelope in a system/error row to its status, raw body on hover', () => {
     const raw = 'Anthropic API 400: {"error":{"type":"upstream_error","message":"upstream rejected the request"}}'
     const items = toItems([
       makeMsg('system', { subtype: 'error', error: raw }),
@@ -5029,8 +5029,7 @@ describe('system error divider', () => {
     const { container } = render(<MessageList items={items} />)
 
     const meta = container.querySelector('.turn-tail-text')
-    expect(meta?.textContent).toBe('Anthropic API 400 · upstream_error: upstream rejected the request')
-    expect(meta?.textContent).not.toContain('{')
+    expect(meta?.textContent).toBe('Anthropic API 400')
     expect(hoverText(meta!)).toContain('"type":"upstream_error"')
   })
 

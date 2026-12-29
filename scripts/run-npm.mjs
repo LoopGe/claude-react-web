@@ -7,11 +7,13 @@
 // contains spaces or cmd metacharacters.
 //
 // The way out is what the shims themselves do: every standard node install
-// (windows installer, nvm-windows, fnm, volta, setup-node) ships npm inside
-// the node directory as node_modules/npm/bin/npm-cli.js, with npx-cli.js
-// alongside, and node.exe as the sibling of node_modules. Spawning
-// `node <npm-cli.js> <args>` reproduces the shim's exec line exactly —
-// no shell, exact argv, identical on Linux/macOS/CI.
+// ships npm next to the node binary — inside the node directory as
+// node_modules/npm/bin/npm-cli.js (windows installer, nvm-windows, fnm,
+// volta, setup-node), or in the sibling lib/ tree as
+// ../lib/node_modules/npm/bin/npm-cli.js (nvm/fnm/volta on Linux/macOS,
+// Debian/Ubuntu's nodejs+npm packages). Spawning `node <npm-cli.js> <args>`
+// reproduces the shim's exec line exactly — no shell, exact argv, identical
+// on Linux/macOS/CI.
 
 import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -21,10 +23,19 @@ import { dirname, join } from 'node:path'
 function npmEntry(bin) {
   // Build scripts always run under plain `node` (npm run …), so
   // process.execPath is the real node.exe — never the Electron app exe.
-  const entry = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', `${bin}-cli.js`)
-  if (!existsSync(entry)) {
+  const nodeDir = dirname(process.execPath)
+  const entryName = `${bin}-cli.js`
+  const candidates = [
+    // Windows-style layout: npm beside the binary.
+    join(nodeDir, 'node_modules', 'npm', 'bin', entryName),
+    // POSIX layout (nvm/fnm/volta on Linux/macOS, distro packages):
+    // nodeDir/../lib/node_modules/npm.
+    join(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', entryName),
+  ]
+  const entry = candidates.find((c) => existsSync(c))
+  if (!entry) {
     throw new Error(
-      `npm CLI entry not found at ${entry} — cannot run ${bin} without its .cmd shim ` +
+      `npm CLI entry not found (tried ${candidates.join(', ')}) — cannot run ${bin} without its .cmd shim ` +
         '(Node >= 18.20 blocks .cmd without a shell). Run this script under a standard node install.',
     )
   }

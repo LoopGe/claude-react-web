@@ -33,6 +33,7 @@ import { metrics } from './metrics.js'
 import { createLogger } from './log.js'
 import { TranscriptStore, type HydrateRow, type SeqMessage, type TranscriptWindow } from './transcript-store.js'
 import {
+  DuplicateSeqError,
   TranscriptSidecar,
   backfillFromEntries,
   classifyPendingInputs,
@@ -77,6 +78,12 @@ import {
 
 const log = createLogger('session-transcript')
 
+/** The sidecar fold's duplicate-seq corruption signal (two v1 base rows share
+ *  one seq). Treated as a corrupt projection to rebuild, never a fatal state. */
+function isDuplicateSeqError(err: unknown): err is DuplicateSeqError {
+  return err instanceof DuplicateSeqError
+}
+
 type StatusFrame = WsMessageConsumed | WsMessageSteered | WsMessageQueued | WsMessagesWithdrawn | WsMessagesEvicted | WsTurnChanges
 
 export interface SessionTranscriptHost {
@@ -93,6 +100,11 @@ export interface SessionTranscriptHost {
   syncPendingInputReferences(id: string, view: PendingInputView): void
   schedulePendingRebuilds(id: string): void
   runQuiesceAndRebuild(id: string, opts: { preserveQueued: boolean }): Promise<{ generation: number; headSeq: number; degraded: boolean }>
+  /** Read-only cross-host probe: another host/process holds this session's
+   *  native writer lease. True → reconcile hydrates a read-only sidecar
+   *  snapshot and skips every sidecar write (the live owner owns the seq
+   *  space). False for a session live in THIS process (this host owns it). */
+  isSessionHeldElsewhere(id: string): boolean
 }
 
 export interface SessionTranscriptDeps {
@@ -848,8 +860,18 @@ export class SessionTranscriptCoordinator {
   async ensureTranscriptReconciled(id: string, opts?: { forcePendingRebuild?: boolean }): Promise<TranscriptHolder> {
     const force = opts?.forcePendingRebuild === true
     let t = this.getOrCreateTranscript(id)
-    if (t.reconciled && !force) return t
     const inFlight = this.transcriptReconciles.get(id)
+    if (t.reconciled && !force && !inFlight) {
+      if (t.heldElsewhere && !this.host.isSessionHeldElsewhere(id)) {
+        // Ownership came back to this host: the read-only snapshot holder
+        // predates everything the previous owner appended — drop it and run
+        // the real reconcile so this host's seq space catches up.
+        this.transcriptStores.delete(id)
+        t = this.getOrCreateTranscript(id)
+      } else {
+        return t
+      }
+    }
     if (inFlight) {
       if (!force) return inFlight
       // A forced request racing an in-flight PASSIVE reconcile must not consume
@@ -867,6 +889,18 @@ export class SessionTranscriptCoordinator {
       t = this.getOrCreateTranscript(id)
     }
     const p = (async () => {
+      // Cross-host write gate: another host holding this session's native
+      // writer lease owns the shared sidecar. Reconcile's writes (reset
+      // fence, back-fill, ordered rebuild) read a mid-turn disk snapshot and
+      // allocate seqs from THIS process's store — racing the live owner's
+      // allocation (the 2cce466a duplicate-seq incident). When held, hydrate
+      // a read-only snapshot and skip every write path; the next reconcile
+      // after ownership returns re-runs normally (see the top-of-method
+      // re-reconcile).
+      const heldElsewhere = this.host.isSessionHeldElsewhere(id)
+      // Mark the holder before any await so a failure below still records the
+      // read-only snapshot origin — the ownership-return drop keys on it.
+      if (heldElsewhere) t.heldElsewhere = true
       // Rebuild-pending recovery bookkeeping (consumed in the finally): the
       // freshest loaded rows and the pre-reconcile generation decide whether
       // the durable pending payload re-arms admission after this reconcile.
@@ -875,77 +909,128 @@ export class SessionTranscriptCoordinator {
       try {
         const rawRows = await t.sidecar.load()
         rows = rawRows
-        let folded = foldSidecarRowsV2(rawRows)
+        // Duplicate-seq on the v1 base is corrupt projection (spec §9), not a
+        // fatal state: demote it the same way a corrupt generation commit is
+        // demoted and let the ordered rebuild re-derive the projection from
+        // the authoritative provider log.
+        const foldV2 = (raw: SidecarRow[]) => {
+          try {
+            return { kind: 'ok' as const, folded: foldSidecarRowsV2(raw) }
+          } catch (err) {
+            if (!isDuplicateSeqError(err)) throw err
+            return { kind: 'corrupt' as const, error: err as Error }
+          }
+        }
+        let outcome = foldV2(rawRows)
+        let corruptBase: Error | null = outcome.kind === 'corrupt' ? outcome.error : null
         // Startup reset-journal fence (spec §8.3): enforce sidecar committed
         // generation >= journal generation, writing a missing reset batch.
         // Generation-comparison (not journal state alone) so a committed
         // journal whose batch write failed still gets its batch on recovery.
-        const fenceWrote = await this.recoverResetJournal(
-          id, t, folded.hasCommittedGeneration ? folded.generation : -1,
-        )
+        const fenceWrote = outcome.kind === 'ok' && !heldElsewhere
+          ? await this.recoverResetJournal(
+            id, t, outcome.folded.hasCommittedGeneration ? outcome.folded.generation : -1,
+          )
+          : false
         if (fenceWrote) {
           // The fence appended a reset batch (which supersedes rebuild-pending
           // rows) — re-read so the pending-rebuild recovery sees the same
           // committed prefix the fold adopted.
           rows = await t.sidecar.load()
-          folded = foldSidecarRowsV2(rows)
+          outcome = foldV2(rows)
+          corruptBase = outcome.kind === 'corrupt' ? outcome.error : null
         }
-        // Warn only for corruption that still affects the adopted projection.
-        // A corrupt batch superseded by a valid rebuild is dead history left
-        // in the append-only file; re-warning on every reconcile would be a
-        // permanent false alarm masking genuine new corruption.
-        const activeCorrupt = unsupersededCorrupt(folded)
-        if (activeCorrupt.length > 0) {
-          log.warn(
-            `[session ${id}] sidecar corrupt batches demoted, rebuilding from provider log: ` +
-            activeCorrupt.map((c) => `${c.batchId} (${c.reason})`).join('; '),
-          )
-        }
-        if (folded.hasCommittedGeneration) {
-          t.store.hydrate(folded.entries)
-          t.store.generation = folded.generation
-          for (const a of folded.aliases) t.store.registerUuidAlias(a.uuid, a.seq)
-          // Derive the subscribe-capability requirement from the committed
-          // generation history (survives restarts — spec §8.3).
-          t.hasOrderedRebuild = folded.history.some((h) => h.reason === 'ordered-rebuild')
-          t.generationHistory = folded.history
+        if (outcome.kind === 'ok') {
+          const folded = outcome.folded
+          // Warn only for corruption that still affects the adopted projection.
+          // A corrupt batch superseded by a valid rebuild is dead history left
+          // in the append-only file; re-warning on every reconcile would be a
+          // permanent false alarm masking genuine new corruption.
+          const activeCorrupt = unsupersededCorrupt(folded)
+          if (activeCorrupt.length > 0) {
+            log.warn(
+              `[session ${id}] sidecar corrupt batches demoted, rebuilding from provider log: ` +
+              activeCorrupt.map((c) => `${c.batchId} (${c.reason})`).join('; '),
+            )
+          }
+          if (folded.hasCommittedGeneration) {
+            t.store.hydrate(folded.entries)
+            t.store.generation = folded.generation
+            for (const a of folded.aliases) t.store.registerUuidAlias(a.uuid, a.seq)
+            // Derive the subscribe-capability requirement from the committed
+            // generation history (survives restarts — spec §8.3).
+            t.hasOrderedRebuild = folded.history.some((h) => h.reason === 'ordered-rebuild')
+            t.generationHistory = folded.history
+          } else {
+            try {
+              // No committed v2 generation yet (incl. a crash before the first
+              // commit): fall back to the intact v1 projection, ignoring any
+              // uncommitted v2 tail rows rather than selecting an empty store.
+              t.store.hydrate(foldSidecarRows(rawRows.filter((r) => r.v !== 2)))
+            } catch (err) {
+              if (!isDuplicateSeqError(err)) throw err
+              corruptBase = err as Error
+              // The store is still empty (hydrate was never reached); leave it
+              // empty — do NOT reset(), whose generation bump is /clear's
+              // contract and would push the rebuild to generation 2.
+            }
+          }
         } else {
-          // No committed v2 generation yet (incl. a crash before the first
-          // commit): fall back to the intact v1 projection, ignoring any
-          // uncommitted v2 tail rows rather than selecting an empty store.
-          t.store.hydrate(foldSidecarRows(rawRows.filter((r) => r.v !== 2)))
+          // foldSidecarRowsV2 itself rejected the v1 base (duplicate seq in a
+          // gen-0 mixed file): nothing safe to hydrate, store stays empty.
         }
-        const composed = await this.composeTranscriptEntries(id)
-        // Crash-recovery classification (spec §7.2, T7b Task 6): the durable
-        // dispatch states decide which prompts to re-materialize/re-dispatch on
-        // resume vs surface for manual recovery. Canonical provider uuids are
-        // dispatch evidence (a prompt the provider already took is resolved).
-        const canonUuids = new Set(
-          composed.map((m) => (m as { uuid?: unknown }).uuid).filter((u): u is string => typeof u === 'string'),
-        )
-        t.pendingRecovery = classifyPendingInputs(rawRows, canonUuids)
-        this.host.syncPendingInputReferences(id, t.pendingRecovery)
-        genBeforeReconcile = t.store.generation
-        // Pending rebuild ops (spec §8.1, Task 5): merge the durable authority
-        // (unsuperseded rebuild-pending rows) with the live writer's list (a
-        // beginTranscriptRebuild may have armed this holder before its first
-        // reconcile). Only the EXECUTOR's forced reconcile passes them into
-        // reconcileOrdered (forcing the ordered rebuild that resolves them
-        // include-once); a passive reconcile passes [] so it stays append-only
-        // and the finally re-arms admission for the scheduler's executor.
-        const durablePending = readPendingRebuilds(rows)
-        const writerPending = this.transcriptWriters.get(id)?.pendingRebuilds ?? []
-        const seenOp = new Set(durablePending.map((p) => p.operationId))
-        const mergedPending = [...durablePending, ...writerPending.filter((p) => !seenOp.has(p.operationId))]
-        const pendingOps = force ? mergedPending : []
-        // Passive back-fill excludes the pending uuids so a held-back anomaly is
-        // not mis-appended at the tail before the executor's forced rebuild (review #9).
-        const pendingExcludeUuids = new Set<string>()
-        for (const p of mergedPending) {
-          const u = (p.entry.msg as { uuid?: unknown })?.uuid
-          if (typeof u === 'string') pendingExcludeUuids.add(u)
+        if (heldElsewhere) {
+          // Read-only snapshot only: no compose (it can persist fork-seed
+          // markers), no back-fill, no rebuild, no pending re-arm. A corrupt
+          // base leaves nothing readable here — surface degraded until the
+          // ownership-return re-reconcile rebuilds it (the holder is dropped,
+          // so the fence does not stick).
+          if (corruptBase !== null) t.degraded = true
+          log.info(`[session ${id}] transcript reconcile skipped: session log is held by another host`)
+        } else {
+          t.heldElsewhere = false
+          if (corruptBase !== null) {
+            log.warn(
+              `[session ${id}] sidecar base projection corrupt (${(corruptBase as Error).message}); rebuilding from provider log`,
+            )
+          }
+          const composed = await this.composeTranscriptEntries(id)
+          // Crash-recovery classification (spec §7.2, T7b Task 6): the durable
+          // dispatch states decide which prompts to re-materialize/re-dispatch on
+          // resume vs surface for manual recovery. Canonical provider uuids are
+          // dispatch evidence (a prompt the provider already took is resolved).
+          const canonUuids = new Set(
+            composed.map((m) => (m as { uuid?: unknown }).uuid).filter((u): u is string => typeof u === 'string'),
+          )
+          t.pendingRecovery = classifyPendingInputs(rawRows, canonUuids)
+          this.host.syncPendingInputReferences(id, t.pendingRecovery)
+          genBeforeReconcile = t.store.generation
+          // Pending rebuild ops (spec §8.1, Task 5): merge the durable authority
+          // (unsuperseded rebuild-pending rows) with the live writer's list (a
+          // beginTranscriptRebuild may have armed this holder before its first
+          // reconcile). Only the EXECUTOR's forced reconcile passes them into
+          // reconcileOrdered (forcing the ordered rebuild that resolves them
+          // include-once); a passive reconcile passes [] so it stays append-only
+          // and the finally re-arms admission for the scheduler's executor.
+          const durablePending = readPendingRebuilds(rows)
+          const writerPending = this.transcriptWriters.get(id)?.pendingRebuilds ?? []
+          const seenOp = new Set(durablePending.map((p) => p.operationId))
+          const mergedPending = [...durablePending, ...writerPending.filter((p) => !seenOp.has(p.operationId))]
+          const pendingOps = force ? mergedPending : []
+          // Passive back-fill excludes the pending uuids so a held-back anomaly is
+          // not mis-appended at the tail before the executor's forced rebuild (review #9).
+          const pendingExcludeUuids = new Set<string>()
+          for (const p of mergedPending) {
+            const u = (p.entry.msg as { uuid?: unknown })?.uuid
+            if (typeof u === 'string') pendingExcludeUuids.add(u)
+          }
+          if (!this.host.isDeleteTombstoned(id)) {
+            // A corrupt base projection must rebuild (never append-only: the
+            // old rows are unusable and appending v1 rows over them would keep
+            // the duplicate-seq corruption).
+            await this.reconcileOrdered(t, id, composed, pendingOps, pendingExcludeUuids, { forceRebuild: corruptBase !== null })
+          }
         }
-        if (!this.host.isDeleteTombstoned(id)) await this.reconcileOrdered(t, id, composed, pendingOps, pendingExcludeUuids)
       } catch (err) {
         if (err instanceof TranscriptRebuildBlockedError) {
           // Capability refusal (spec §8.3): NOT a degradation — the old
@@ -973,8 +1058,10 @@ export class SessionTranscriptCoordinator {
         // a new generation resolved them (the store's generation bumped;
         // readPendingRebuilds supersedes per batch generation), so the re-arm
         // is skipped. Runs even on a capability refusal / degraded error: the
-        // pending operation is unresolved either way.
-        if (t.store.generation === genBeforeReconcile) {
+        // pending operation is unresolved either way. Skipped entirely when
+        // another host owns the log: this host wrote nothing and must not arm
+        // admission/writer state from a read-only snapshot.
+        if (!heldElsewhere && t.store.generation === genBeforeReconcile) {
           const pendingRebuilds = readPendingRebuilds(rows)
           if (pendingRebuilds.length > 0) {
             const w = this.writerFor(id)
@@ -1036,7 +1123,8 @@ export class SessionTranscriptCoordinator {
    *  PASSIVE append-only back-fill (spec §8.1, Task 5): a held-back anomaly stays
    *  suppressed (as the live detector left it) instead of being mis-appended at the
    *  tail, until the executor's forced rebuild places it correctly. */
-  private async reconcileOrdered(t: TranscriptHolder, id: string, composed: SDKMessage[], pendingOps: PendingOperation[] = [], pendingExcludeUuids: ReadonlySet<string> = new Set()): Promise<void> {
+  private async reconcileOrdered(t: TranscriptHolder, id: string, composed: SDKMessage[], pendingOps: PendingOperation[] = [], pendingExcludeUuids: ReadonlySet<string> = new Set(), opts?: { forceRebuild?: boolean }): Promise<void> {
+    const forceRebuild = opts?.forceRebuild === true
     const uuidOf = (m: unknown): string | null => {
       const u = (m as { uuid?: unknown })?.uuid
       return typeof u === 'string' ? u : null
@@ -1098,7 +1186,9 @@ export class SessionTranscriptCoordinator {
     // A pending rebuild op forces the ordered path (see docblock): append-only
     // back-fill ignores pending ops, so it can never resolve one into a committed
     // generation — and for a held-back anomaly it would mis-append at the tail.
-    if (pendingOps.length === 0 && isOrderedSubsequence(oldSharedUuids, canonUuids)) {
+    // A corrupt base projection (forceRebuild) also forces it: the old rows are
+    // unusable, and appending v1 rows after them would keep the corruption.
+    if (!forceRebuild && pendingOps.length === 0 && isOrderedSubsequence(oldSharedUuids, canonUuids)) {
       backfillFromEntries(t, composed, pendingExcludeUuids)
       metrics.count('transcript_reconcile_total', { mode: 'append', result: 'success' })
       return

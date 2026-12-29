@@ -26,12 +26,19 @@
               : 'dark'
             : mode
         document.documentElement.setAttribute('data-theme', resolved)
-        // Desktop host: paint the Windows caption overlay with the resolved
-        // theme's glyph colour before first paint too (it otherwise starts on
-        // the OS-scheme guess until App re-syncs crw:titlebar-theme). The
-        // values mirror --fg in tokens.css and TITLEBAR_HEIGHT_PX.
+        // Desktop host: paint the caption overlay with the resolved theme's
+        // glyph colour before first paint too (it otherwise stays on the
+        // OS-scheme guess until App re-syncs crw:titlebar-theme). win32/linux
+        // only — the overlay exists solely where the window is created with
+        // titleBarOverlay (main.ts); sending elsewhere reaches an ipcMain
+        // handler that must refuse it (mirrors App.tsx's framelessChrome gate).
+        // The values mirror --fg in tokens.css and TITLEBAR_HEIGHT_PX.
         var bridge = window.__CRW_DESKTOP__
-        if (bridge && typeof bridge.setTitlebarTheme === 'function') {
+        if (
+          bridge &&
+          (bridge.platform === 'win32' || bridge.platform === 'linux') &&
+          typeof bridge.setTitlebarTheme === 'function'
+        ) {
           bridge.setTitlebarTheme({
             color: '#00000000',
             symbolColor: resolved === 'light' ? '#1a1d24' : '#e6e8eb',

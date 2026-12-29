@@ -2,7 +2,7 @@
 // Explicit deps + host callbacks only; never imports SessionManager or the pump loop.
 
 import { existsSync } from 'node:fs'
-import { HttpError } from './errors.js'
+import { HttpError, sessionWriterHeldError } from './errors.js'
 import { isInsideWorkTree } from './git.js'
 import { createLogger } from './log.js'
 import { canAdoptToNative } from './providers/native-availability.js'
@@ -226,6 +226,19 @@ export class SessionResumeService {
   }
 
   private async doResume(id: string, opts?: { permissionMode?: SdkAgentPermissionMode; allowAdopt?: boolean }): Promise<SessionInfo> {
+    // Cross-host write-ownership gate BEFORE any side effect (tombstone
+    // re-adoption, meta touch, prepareResume repair, seed read, transcript
+    // reconcile). Another host holding this session's native writer lease
+    // owns the shared native log + transcript sidecar; resuming here used to
+    // fall through prepareResume's lock failure to a reconcile that wrote a
+    // mid-turn synthetic repair row into the sidecar at the live host's next
+    // seq (duplicate-seq → permanent transcript-degraded). Refuse with the
+    // same writer-held contract spawn throws, so the client shows the
+    // "in use by another instance" toast.
+    if (this.deps.host.isSessionHeldElsewhere(id)) {
+      log.warn(`[session ${id}] resume refused: session log is held by another running instance`)
+      throw sessionWriterHeldError(id)
+    }
     if (opts?.allowAdopt) {
       // Explicit re-adoption clears an ordinary delete's tombstone. Active or
       // completed permanent deletion remains blocked.

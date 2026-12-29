@@ -182,12 +182,24 @@ export function wireWindowControls(onQuit: () => void): void {
     }
     const win = targetWindow(evt)
     if (!win) return
-    // titleBarOverlay is a no-op on platforms without it (mac/linux).
-    win.setTitleBarOverlay({
-      color: payload.color,
-      symbolColor: payload.symbolColor,
-      height: payload.height,
-    })
+    // Only windows created with `titleBarOverlay` accept the call — on every
+    // other platform Electron throws `Titlebar overlay is not enabled`, and an
+    // exception escaping an ipcMain.on listener is an uncaughtException that
+    // kills the app (fatal reporting records then exits). buildWindow passes
+    // titleBarOverlay on win32 and linux (macOS keeps traffic lights), so
+    // mirror that condition here — do not rely on the "no-op elsewhere"
+    // assumption: it is false on Linux. try/catch stays as the belt for
+    // future drift between the two conditions.
+    if (process.platform !== 'win32' && process.platform !== 'linux') return
+    try {
+      win.setTitleBarOverlay({
+        color: payload.color,
+        symbolColor: payload.symbolColor,
+        height: payload.height,
+      })
+    } catch (err) {
+      log.warn(`setTitleBarOverlay failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
   })
 
   // Initial maximize snapshot: the ☰ Window menu must not seed a stale

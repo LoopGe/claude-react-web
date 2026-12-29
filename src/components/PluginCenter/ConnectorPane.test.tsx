@@ -71,19 +71,29 @@ function renderPane(
   }
   const onOpen = vi.fn()
   const onToggleEnabled = vi.fn()
-  const pane = (
-    <ConnectorAccountsContext.Provider value={accountsApi}>
-      <ConnectorPane
-        plugins={[connectorPlugin()]}
-        busyId={null}
-        onOpen={onOpen}
-        onToggleEnabled={onToggleEnabled}
-        {...props}
-      />
-    </ConnectorAccountsContext.Provider>
-  )
-  render(locale ? <LocaleContext.Provider value={locale}>{pane}</LocaleContext.Provider> : pane)
-  return { onOpen, onToggleEnabled }
+  const onRequestRemove = vi.fn()
+  const element = (extra: Partial<Parameters<typeof ConnectorPane>[0]> = props) => {
+    const pane = (
+      <ConnectorAccountsContext.Provider value={accountsApi}>
+        <ConnectorPane
+          plugins={[connectorPlugin()]}
+          busyId={null}
+          onOpen={onOpen}
+          onToggleEnabled={onToggleEnabled}
+          onRequestRemove={onRequestRemove}
+          {...extra}
+        />
+      </ConnectorAccountsContext.Provider>
+    )
+    return locale ? <LocaleContext.Provider value={locale}>{pane}</LocaleContext.Provider> : pane
+  }
+  const view = render(element())
+  return {
+    onOpen,
+    onToggleEnabled,
+    onRequestRemove,
+    rerenderPlugins: (plugins: AppPluginClientInfo[]) => view.rerender(element({ ...props, plugins })),
+  }
 }
 
 describe('ConnectorPane', () => {
@@ -119,6 +129,42 @@ describe('ConnectorPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Linear' }))
     expect(onOpen).toHaveBeenCalledWith('com.acme.linear')
+  })
+
+  it('opens the row menu and requests removal of an installed connector', () => {
+    const { onRequestRemove } = renderPane()
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Linear' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Remove plugin/ }))
+    expect(onRequestRemove).toHaveBeenCalledWith(expect.objectContaining({ id: 'com.acme.linear' }))
+  })
+
+  it('re-reads the catalog when the installed set changes so a removed connector becomes installable', async () => {
+    let catalogCalls = 0
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === '/app-plugins/marketplaces') {
+        return { marketplaces: [{ id: 'builtin', displayName: 'Builtin' }] }
+      }
+      if (url === '/app-plugins/marketplaces/builtin/plugins') {
+        catalogCalls += 1
+        return {
+          plugins: [{
+            name: 'removed',
+            dir: 'removed',
+            installed: catalogCalls === 1,
+            connector: { kind: 'cli', title: { en: 'Removed Connector' } },
+          }],
+        }
+      }
+      return {}
+    })
+    const { rerenderPlugins } = renderPane()
+    await waitFor(() => expect(catalogCalls).toBe(1))
+    expect(screen.queryByText('Removed Connector')).toBeNull()
+
+    rerenderPlugins([])
+    await waitFor(() => expect(screen.getByText('Removed Connector')).toBeTruthy())
+    expect(catalogCalls).toBe(2)
+    expect(screen.getByRole('button', { name: 'Install' })).toBeTruthy()
   })
 
   it('localizes an uninstalled catalog row from displayName/description when connector metadata omits them', async () => {

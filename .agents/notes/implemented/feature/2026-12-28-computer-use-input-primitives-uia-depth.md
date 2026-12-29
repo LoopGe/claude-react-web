@@ -96,7 +96,21 @@ comes back in every input result.
   document text (prefix/suffix disambiguate; 0 or >1 matches →
   `TEXT_NOT_FOUND`), locates the matching range by index, adjusts endpoints
   for `cursor_before`/`cursor_after`, selects, and verifies the control kept
-  the requested selection (`SELECTION_CHANGED` otherwise).
+  the requested selection (`SELECTION_CHANGED` otherwise). Helper 0.7.1
+  fixed a false `SELECTION_CHANGED` on Chromium static text: the helper's
+  first `GetSelection` right after `Select()` returned the *previous*
+  selection (Chromium commits the range to the renderer asynchronously;
+  fresh state arrived within ~50–150 ms in a live probe), and once fresh,
+  `CompareEndpoints` on the end endpoint still returned 1 for the very range
+  just selected at a paragraph boundary while the selected text matched
+  exactly. Verification now polls `GetSelection` up to 24 × 25 ms, requires
+  a single range whose start endpoint compares equal, and checks text
+  selections by read-back content (`GetText == text`; collapsed cursor
+  selections by empty text). Verified live: Chrome static text
+  (text/cursor_before/cursor_after, full text, substrings, trailing-space
+  label) and the WinForms `TextBox` fixture all succeed; missing text still
+  returns `TEXT_NOT_FOUND`. Chrome headings (`h1`/`h2`) and `DataItem`s do
+  not expose `TextPattern` at all — that remains `UNSUPPORTED`.
 - `setValue` falls back to `RangeValuePattern` (finite number in range,
   read-only refused) when `ValuePattern` is unavailable.
 
@@ -153,7 +167,7 @@ element/action/argument/text shapes) are validated before any approval prompt.
   falling back to typing/clicking.
 - Helper protocol v1 stays additive; old helpers keep working and new tools
   report `UNSUPPORTED` until the helper is updated. The plugin now ships
-  helper 0.7.0 and plugin 0.10.0; helper `--self-test` grew snapshot-diff,
+  helper 0.7.1 and plugin 0.10.0; helper `--self-test` grew snapshot-diff,
   held-input, pattern-table, relative-coordinate and capability checks.
 
 ## Related

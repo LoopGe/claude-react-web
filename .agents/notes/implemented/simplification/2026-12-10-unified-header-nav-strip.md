@@ -58,7 +58,10 @@ only the header's listing of sessions changed.
 - Desktop headers lose the inline `×` on header tabs: the strip closes a
   session through its right-click menu (Close panel) or the sidebar, exactly
   as the web always did. Accepted — one tab anatomy and one close affordance
-  set beat a host-specific second one.
+  set beat a host-specific second one. Partially superseded 2026-12-29 by
+  [hover delete on session chrome](../feature/2026-12-29-hover-delete-session-chrome.md):
+  header tabs and sidebar cards now reveal a hover/focus `×` that deletes the
+  session (no persistent inline × on every tab).
 - The titlebar drag surface shrinks by the strip's content width; the flex
   spacer stays the only stretching island, and the strip's empty scroller area
   is no-drag like the rest of it.

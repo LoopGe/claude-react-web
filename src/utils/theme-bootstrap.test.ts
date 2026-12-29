@@ -106,7 +106,7 @@ describe('index.html first-paint theme bootstrap', () => {
     const setTitlebarTheme = vi.fn()
     Object.defineProperty(window, '__CRW_DESKTOP__', {
       configurable: true,
-      value: { setTitlebarTheme },
+      value: { platform: 'win32', setTitlebarTheme },
     })
 
     mockOS(false)
@@ -126,5 +126,35 @@ describe('index.html first-paint theme bootstrap', () => {
       symbolColor: '#e6e8eb',
       height: TITLEBAR_HEIGHT_PX,
     })
+  })
+
+  it('also syncs on linux, which shares the frameless chrome with win32', () => {
+    const setTitlebarTheme = vi.fn()
+    Object.defineProperty(window, '__CRW_DESKTOP__', {
+      configurable: true,
+      value: { platform: 'linux', setTitlebarTheme },
+    })
+
+    mockOS(false)
+    runBootstrap()
+    expect(setTitlebarTheme).toHaveBeenCalledTimes(1)
+  })
+
+  // Regression: the overlay exists only where the window is created with
+  // titleBarOverlay (win32/linux). Sending elsewhere reached a main-process
+  // handler that calls Electron's setTitleBarOverlay, which throws off those
+  // platforms and killed the Linux desktop build at startup.
+  it('does not touch the caption overlay on darwin', () => {
+    const setTitlebarTheme = vi.fn()
+    Object.defineProperty(window, '__CRW_DESKTOP__', {
+      configurable: true,
+      value: { platform: 'darwin', setTitlebarTheme },
+    })
+
+    mockOS(false)
+    runBootstrap()
+    expect(setTitlebarTheme).not.toHaveBeenCalled()
+    // The theme itself still resolves — only the overlay sync is skipped.
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
   })
 })

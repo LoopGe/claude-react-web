@@ -1,15 +1,15 @@
 import { useEffect, useRef } from 'react'
 import type { AppPluginClientInfo } from '../../../shared/app-plugins/runtime-state.js'
 import { getAppPluginRowStatus } from '../../utils/app-plugin-status'
-import type { ContextMenuItem } from '../ContextMenu'
 import { HoverHint } from '../HoverHint'
 import { StatusBadge } from '../StatusBadge'
 import { Switch } from '../Switch'
-import { IconInfo, IconLayers, IconTrash } from '../icons/ToolIcons'
+import { IconLayers } from '../icons/ToolIcons'
 import { useLocalizedText } from '../../i18n/localizedText'
 import { useT } from '../../i18n/useT'
 import { RowMenu } from '../RowMenu'
 import { sourceLabel } from './plugin-labels'
+import { installedPluginMenuItems } from './plugin-row-menu'
 import { useConnectorAccounts } from '../../app-plugins/connector-accounts'
 import { connectorPhaseLabel, connectorPhaseTone } from './connector-account-shared'
 import { PluginAssetIcon } from './PluginIcon'
@@ -37,7 +37,6 @@ export function PluginCard({
   const t = useT('pluginCenter')
   const { getByPlugin } = useConnectorAccounts()
   const name = text(plugin.name) ?? plugin.id
-  const bundled = plugin.bundled === true
   const status = getAppPluginRowStatus(plugin, tStatus)
   const connectorAccount = getByPlugin(plugin.id)
   const showConnectorBadge =
@@ -79,22 +78,7 @@ export function PluginCard({
   // in the detail page's Source section.
   const showFilesStatus = plugin.runtimeState === 'incompatible' || status.files.tone === 'danger'
 
-  const menuItems: ContextMenuItem[] = [
-    {
-      label: t('card.details'),
-      icon: <IconInfo size={14} />,
-      onClick: onOpen,
-    },
-    ...(!bundled
-      ? [{
-          label: `${t('page.removeConfirm')}…`,
-          icon: <IconTrash size={14} />,
-          danger: true,
-          disabled: busy,
-          onClick: onRequestRemove,
-        }]
-      : []),
-  ]
+  const menuItems = installedPluginMenuItems(t, { busy, onOpen, onRequestRemove })
 
   return (
     <li
@@ -153,9 +137,7 @@ export function PluginCard({
           />
         </div>
 
-        {!bundled
-          ? <RowMenu label={t('card.moreAria', { name })} items={menuItems} disabled={busy} />
-          : <span className="app-plugins-row-menu-slot" aria-hidden="true" />}
+        <RowMenu label={t('card.moreAria', { name })} items={menuItems} disabled={busy} />
       </div>
     </li>
   )

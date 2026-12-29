@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DESKTOP_OPEN_EXTERNAL_CHANNEL } from '../shared/desktop-bridge.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DESKTOP_OPEN_EXTERNAL_CHANNEL, DESKTOP_TITLEBAR_THEME_CHANNEL } from '../shared/desktop-bridge.js'
 
 const h = vi.hoisted(() => {
   const shell = { openExternal: vi.fn(async (_url: string) => {}) }
@@ -10,11 +10,18 @@ const h = vi.hoisted(() => {
       ipcHandlers.set(channel, fn)
     }),
   }
-  return { shell, ipcHandlers, ipcMain }
+  // The window targetWindow() resolves for IPC tests: one shared instance so
+  // static fromWebContents can hand it back for any sender.
+  const win = { isDestroyed: () => false, setTitleBarOverlay: vi.fn() }
+  return { shell, ipcHandlers, ipcMain, win }
 })
 
 vi.mock('electron', () => ({
-  BrowserWindow: class {},
+  BrowserWindow: Object.assign(class {}, {
+    fromWebContents: vi.fn(() => h.win),
+    getFocusedWindow: vi.fn(() => null),
+    getAllWindows: vi.fn(() => []),
+  }),
   ipcMain: h.ipcMain,
   shell: h.shell,
 }))
@@ -36,6 +43,7 @@ function fakeWindow(): { webContents: FakeWebContents } {
 
 beforeEach(() => {
   h.shell.openExternal.mockReset()
+  h.win.setTitleBarOverlay.mockReset()
   h.ipcHandlers.clear()
   h.ipcMain.on.mockClear()
 })
@@ -94,5 +102,56 @@ describe('openExternal IPC', () => {
     handler!({}, 'https://user:pass@example.com/')
     handler!({}, 42)
     expect(h.shell.openExternal).not.toHaveBeenCalled()
+  })
+})
+
+describe('titlebar theme IPC', () => {
+  const originalPlatform = process.platform
+  const payload = { color: '#00000000', symbolColor: '#e6e8eb', height: 43 }
+
+  function stubPlatform(platform: NodeJS.Platform): void {
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+  }
+
+  afterEach(() => {
+    stubPlatform(originalPlatform)
+  })
+
+  function fireTitlebarTheme(): void {
+    wireWindowControls(() => {})
+    const handler = h.ipcHandlers.get(DESKTOP_TITLEBAR_THEME_CHANNEL)
+    expect(handler).toBeDefined()
+    handler!({ sender: {} }, payload)
+  }
+
+  // Regression: buildWindow passes titleBarOverlay on win32 AND linux, and
+  // Electron THROWS `Titlebar overlay is not enabled` anywhere else — an
+  // exception out of an ipcMain.on listener is an uncaughtException that
+  // kills the app, so an unguarded send crashed the Linux build before the
+  // window ever showed. darwin keeps traffic lights and no overlay.
+  it('never calls setTitleBarOverlay on darwin', () => {
+    stubPlatform('darwin')
+    expect(fireTitlebarTheme).not.toThrow()
+    expect(h.win.setTitleBarOverlay).not.toHaveBeenCalled()
+  })
+
+  it('applies the overlay colours on win32, where the window has the overlay', () => {
+    stubPlatform('win32')
+    fireTitlebarTheme()
+    expect(h.win.setTitleBarOverlay).toHaveBeenCalledWith(payload)
+  })
+
+  it('applies the overlay colours on linux, which shares the frameless chrome', () => {
+    stubPlatform('linux')
+    fireTitlebarTheme()
+    expect(h.win.setTitleBarOverlay).toHaveBeenCalledWith(payload)
+  })
+
+  it('swallows a setTitleBarOverlay failure instead of taking the app down', () => {
+    stubPlatform('win32')
+    h.win.setTitleBarOverlay.mockImplementation(() => {
+      throw new TypeError('Titlebar overlay is not enabled')
+    })
+    expect(fireTitlebarTheme).not.toThrow()
   })
 })

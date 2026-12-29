@@ -47,6 +47,16 @@ type RenderableCheck = Parameters<typeof isRenderableSdkMessage>[0]
  *  `reconciled` flips once the store has been hydrated from the sidecar and
  *  back-filled against the on-disk JSONL (see SessionManager's reconcile);
  *  until then the store may be missing pre-restart history. */
+/** Two distinct v1 base rows share one seq (sidecar corruption — spec §9).
+ *  Typed so the reconcile can demote/rebuild instead of degrading, without
+ *  matching an error message. */
+export class DuplicateSeqError extends Error {
+  constructor(readonly seq: number) {
+    super(`duplicate-seq: ${seq}`)
+    this.name = 'DuplicateSeqError'
+  }
+}
+
 export interface TranscriptHolder {
   store: TranscriptStore
   sidecar: TranscriptSidecar
@@ -86,6 +96,12 @@ export interface TranscriptHolder {
    *  paths are the flag's writers. Cleared when the pending operation enters
    *  a committed generation, or on abortTranscriptRebuild(id, 'cancelled'). */
   rebuildAdmissionPending?: boolean
+  /** True when this holder was hydrated read-only from the sidecar because
+   *  another host/process currently holds the session's native writer lease.
+   *  Reconcile skips every sidecar write (back-fill, reset fence, rebuild) so
+   *  it cannot race the live owner's seq allocation; the first reconcile after
+   *  ownership returns drops this holder and re-runs normally. */
+  heldElsewhere?: boolean
 }
 
 export class TranscriptSidecar {
@@ -513,7 +529,7 @@ export function foldSidecarRowsV2(rows: readonly SidecarRow[]): {
       if (!Number.isInteger(row.seq) || row.seq < 0) return
       // Two distinct BASE rows sharing one seq is corruption (spec §9): a
       // Map last-wins would silently hide the overwritten occurrence.
-      if (baseSeen.has(row.seq)) throw new Error(`duplicate-seq: ${row.seq}`)
+      if (baseSeen.has(row.seq)) throw new DuplicateSeqError(row.seq)
       baseSeen.add(row.seq)
     }
     bySeq.set(row.seq, {
@@ -868,7 +884,7 @@ export function foldSidecarRows(rows: readonly SidecarRow[]): HydrateRow[] {
     }
     // Two distinct BASE rows sharing one seq is corruption (spec §9): a
     // Map last-wins would silently hide the overwritten occurrence.
-    if (baseSeen.has(seq)) throw new Error(`duplicate-seq: ${seq}`)
+    if (baseSeen.has(seq)) throw new DuplicateSeqError(seq)
     baseSeen.add(seq)
     const uuid = typeof row.uuid === 'string' ? row.uuid : null
     bySeq.set(seq, {

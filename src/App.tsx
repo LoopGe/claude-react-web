@@ -384,13 +384,10 @@ export function App() {
     setPluginCenterPaneRequest({ pane: 'agents', nonce: Date.now() })
     setActivePage('plugins')
   }, [])
-  const [automationsInitialSessionId, setAutomationsInitialSessionId] = useState<string | null>(null)
-  // Bumped on every entry so re-opening the same session's context-menu
-  // create form (or the sidebar entry) remounts the page to its initial view
-  // even when initialSessionId is unchanged.
+  // Bumped on every entry so re-opening the Automations page remounts it to
+  // its initial (list) view.
   const [automationsPageNonce, setAutomationsPageNonce] = useState(0)
-  const openAutomations = useCallback((sessionId?: string) => {
-    setAutomationsInitialSessionId(sessionId ?? null)
+  const openAutomations = useCallback(() => {
     setAutomationsPageNonce((n) => n + 1)
     setDrawerOpen(false)
     setActivePage('automations')
@@ -886,20 +883,28 @@ export function App() {
   }, [handleDesktopMenuCommand])
 
   // Host capabilities (stable for the life of the page). Drives the custom
-  // titlebar class, the Windows ☰ menu, and the caption-overlay theme sync.
+  // titlebar class, the ☰ menu, and the caption-overlay theme sync.
   const hostCaps = useMemo(() => getHostCapabilities(), [])
+
+  // Windows-style chrome: a frameless window whose caption buttons ride the
+  // header as a titleBarOverlay, with the ☰ dropdown replacing the native
+  // menu bar. True on win32 and linux (linux joined when it dropped the
+  // native frame); darwin keeps traffic lights + the screen-top native menu;
+  // the web host has neither.
+  const framelessChrome = hostCaps.customTitlebar && hostCaps.desktopPlatform !== 'darwin'
 
   // The npm-channel nag is web-only: on desktop the app bundle updates via
   // electron-updater, and an npm nag would offer an install path the app
   // does not run (POST /update is 400-gated there too). Single decision point.
   useUpdateNag(hostCaps.npxSelfUpdate ? updateInfo.info : null, openUpdateNagDialog)
 
-  // Keep the Windows caption overlay colours in sync with the app theme.
-  // The overlay is painted by the OS; without this it stays on the spawn-time
-  // dark symbolColor after a switch to light mode. `theme === 'system'` does
-  // not change when the OS flips, so we also watch prefers-color-scheme.
+  // Keep the caption-overlay colours in sync with the app theme (win32/linux
+  // frameless chrome). The overlay is painted by the OS; without this it stays
+  // on the spawn-time dark symbolColor after a switch to light mode.
+  // `theme === 'system'` does not change when the OS flips, so we also watch
+  // prefers-color-scheme.
   useEffect(() => {
-    if (!hostCaps.customTitlebar || hostCaps.desktopPlatform !== 'win32') return
+    if (!framelessChrome) return
     const bridge = window.__CRW_DESKTOP__
     if (!bridge?.setTitlebarTheme) return
     const apply = () => {
@@ -924,7 +929,7 @@ export function App() {
       mq.removeEventListener('change', onOsTheme)
     }
     // theme/skin are the attributes useTheme flips; re-read tokens after they change.
-  }, [hostCaps.customTitlebar, hostCaps.desktopPlatform, theme, skin])
+  }, [framelessChrome, theme, skin])
 
   // Listen for SW notification action callbacks. When the user clicks
   // Allow/Deny on an OS notification, the SW calls the decide API
@@ -3149,9 +3154,9 @@ export function App() {
           description: tNav('shortcut.closePanel'),
         },
         // Alt+N is the web-safe New Session combo (browsers hard-bind Ctrl+N).
-        // Windows desktop additionally registers mod+n below — skip alt+n
-        // there so CommandPalette doesn't list two identical rows.
-        ...(hostCaps.desktopPlatform === 'win32'
+        // Frameless desktop (win32/linux) additionally registers mod+n below —
+        // skip alt+n there so CommandPalette doesn't list two identical rows.
+        ...(framelessChrome
           ? []
           : [
               {
@@ -3161,12 +3166,12 @@ export function App() {
                 palettePrimary: true,
               } satisfies Shortcut,
             ]),
-        // Desktop Windows has no native menu (custom titlebar + ☰), so the
+        // Frameless desktop has no native menu (custom titlebar + ☰), so the
         // conventional app accelerators must be registered here. allowInInput
         // is required: the composer holds focus most of the time, and the
         // dispatcher's default input-safe skip would make these dead keys.
-        // macOS/Linux keep the native menu's roles, so this block is win32-only.
-        ...(hostCaps.desktopPlatform === 'win32'
+        // macOS keeps the native menu's roles, so this block is win32/linux-only.
+        ...(framelessChrome
           ? [
               {
                 combo: 'mod+n',
@@ -5097,9 +5102,9 @@ export function App() {
         isMobile && drawerOpen ? 'drawer-open' : '',
         sidebarCollapsed ? 'sidebar-collapsed' : '',
         hostCaps.customTitlebar
-          ? hostCaps.desktopPlatform === 'win32'
-            ? 'titlebar-win'
-            : 'titlebar-mac'
+          ? hostCaps.desktopPlatform === 'darwin'
+            ? 'titlebar-mac'
+            : 'titlebar-win'
           : '',
       ]
         .filter(Boolean)
@@ -5122,11 +5127,9 @@ export function App() {
       <div className="app-titlebar">
         {!isMobile && sidebarBrand}
         <header className="main-header">
-          {/* Windows custom titlebar: ☰ app menu replaces the native File/Edit
-              bar. macOS keeps the native menu (no ☰). */}
-          {hostCaps.customTitlebar && hostCaps.desktopPlatform === 'win32' && (
-            <DesktopAppMenu onCommand={handleDesktopMenuCommand} />
-          )}
+          {/* Frameless chrome (win32/linux): ☰ app menu replaces the native
+              File/Edit bar. macOS keeps the native menu (no ☰). */}
+          {framelessChrome && <DesktopAppMenu onCommand={handleDesktopMenuCommand} />}
           {/* Hamburger toggles the drawer sidebar. Rendered only on mobile;
               CSS pushes it to the left edge (margin-right: auto) so the rest
               of the toolbar stays flush-right. */}
@@ -5168,6 +5171,7 @@ export function App() {
               onGroupContextMenu={handleStripGroupContextMenu}
               resumingIds={resuming}
               deletingIds={deletingSessionIds}
+              onDelete={handleDelete}
             />
           )}
           {/* Strip context menus (state only fills while the strip is mounted;
@@ -5193,7 +5197,6 @@ export function App() {
                 canMoveDown={sidebarMoveTarget(sidebarSections, stripMenu.id, 'down') !== null}
                 onFork={handleFork}
                 onNewLikeThis={handleNewLikeThis}
-                onAutomate={(id) => openAutomations(id)}
                 onRestart={handleRestart}
                 groups={groups}
                 onAddToGroup={(sessionId, groupId) => {
@@ -5334,7 +5337,6 @@ export function App() {
           pluginCenterActive={activePage === 'plugins'}
           automationsActive={activePage === 'automations'}
           onOpenAutomations={() => openAutomations()}
-          onAutomate={(id) => openAutomations(id)}
           onNewDefaultSession={handleCreateDefaultSession}
           firstPartyTools={globalPrefs.firstPartyTools}
           onDelete={handleDelete}
@@ -5605,11 +5607,9 @@ export function App() {
         {activePage === 'automations' && (
           <Suspense fallback={null}>
             <AutomationsPage
-              // A session context-menu entry remounts the page on its create
-              // form; the plain sidebar entry mounts the list.
-              key={`${automationsInitialSessionId ?? 'automations'}:${automationsPageNonce}`}
+              // Every entry remounts the page on its list view.
+              key={automationsPageNonce}
               sessions={sessions}
-              initialSessionId={automationsInitialSessionId}
               onNewAutomation={handleNewAutomationDraft}
               onOpenSession={handleOpenAutomationSession}
             />

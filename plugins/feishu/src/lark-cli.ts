@@ -158,6 +158,18 @@ function publishPackage(dataDir: string, dir: string, files: Map<string, Buffer>
   }
 }
 
+/** Environment for the upstream installer child. The installer runs under the
+ *  host's own binary (`process.execPath`), which inside the desktop app is
+ *  Electron, not Node: without ELECTRON_RUN_AS_NODE the spawn boots a second
+ *  copy of the app, the single-instance lock quits it with exit 0, and the
+ *  installer never runs. */
+export function installerEnv(
+  base: NodeJS.ProcessEnv,
+  versions: { electron?: string } = process.versions as { electron?: string },
+): NodeJS.ProcessEnv {
+  return { ...base, LARK_CLI_RUN: 'true', ...(versions.electron === undefined ? {} : { ELECTRON_RUN_AS_NODE: '1' }) }
+}
+
 function runInstaller(script: string, cwd: string, signal: AbortSignal | undefined): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
@@ -168,7 +180,7 @@ function runInstaller(script: string, cwd: string, signal: AbortSignal | undefin
     try {
       child = spawn(process.execPath, [script], {
         cwd,
-        env: { ...process.env, LARK_CLI_RUN: 'true' },
+        env: installerEnv(process.env),
         stdio: ['ignore', 'ignore', 'pipe'],
         windowsHide: true,
         ...(signal ? { signal } : {}),
