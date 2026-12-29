@@ -1,9 +1,11 @@
-// Windows custom-titlebar app menu (☰).
+// Custom-titlebar app menu (☰) — win32 and linux.
 //
 // Renders shared/desktop-menu.ts — the SAME data that generates the macOS
-// native menu — so the two hosts cannot drift. On Windows the native menu
-// bar is gone (titleBarStyle:'hidden' + no Menu.setApplicationMenu); this
-// dropdown is the File/Edit/View/Window replacement.
+// native menu — so the hosts cannot drift. On frameless chrome the native
+// menu bar is gone (titleBarStyle:'hidden' + no Menu.setApplicationMenu);
+// this dropdown is the File/Edit/View/Window replacement. The flatten uses
+// the 'windows' row set on both hosts: its window-action rows are
+// platform-neutral and it is the set that carries a real Quit row.
 //
 // Reuses the project's ctx-menu popover conventions (portal, viewport clamp,
 // outside-press dismiss with trigger exemption, capture-phase Escape) plus
@@ -135,7 +137,8 @@ export function DesktopAppMenu({ onCommand }: Props) {
   })
   useOutsideMouseDown({ ref: menuRef, onClose: close, triggerRef, surfaceId, active: open })
 
-  // Flatten the shared data for the Windows ☰. The mac-only `app` group is
+  // Flatten the shared data for the ☰ (win32 and linux both use the
+  // 'windows' row set — see the header). The mac-only `app` group is
   // skipped (its Settings/Quit live under File here). Window-group labels
   // flip Maximize↔Restore from the live maximize mirror.
   const rows: Array<
@@ -151,7 +154,7 @@ export function DesktopAppMenu({ onCommand }: Props) {
         rows.push({ kind: 'sep', id: entry.id })
         continue
       }
-      // Skip pure Electron roles that have no Windows ☰ equivalent wired.
+      // Skip pure Electron roles that have no ☰ equivalent wired.
       if (entry.action?.kind === 'role') continue
       let label = entry.labelKey ? t(entry.labelKey) : entry.label
       if (entry.id === 'maximize-win') label = maximized ? t('menu.item.restore') : t('menu.item.maximize')

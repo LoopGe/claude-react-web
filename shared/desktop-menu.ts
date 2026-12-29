@@ -1,9 +1,9 @@
 // One menu description, two renderers.
 //
-// macOS/Linux turn this into a native Menu template (desktop/menu.ts).
-// Windows renders it as the ☰ dropdown in the custom titlebar
+// macOS turns this into a native Menu template (desktop/menu.ts).
+// Windows and Linux render it as the ☰ dropdown in the custom titlebar
 // (src/components/DesktopAppMenu.tsx). Keeping a single source means the
-// two cannot drift — add an item here and both hosts pick it up.
+// hosts cannot drift — add an item here and all of them pick it up.
 //
 // Actions are host-agnostic tags; each renderer maps them to its own
 // mechanism (Electron role / webContents method / renderer callback).

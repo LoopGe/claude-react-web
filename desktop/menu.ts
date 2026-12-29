@@ -1,9 +1,10 @@
-// Native application menu — macOS and Linux.
+// Native application menu — macOS only.
 //
 // The template is GENERATED from shared/desktop-menu.ts so the mac menu and
-// the Windows ☰ dropdown cannot drift. Windows clears the application menu
-// (custom titlebar + renderer ☰); installing one there would fight the
-// frameless chrome (Alt would pop a menu row that steals the drag strip).
+// the Windows/Linux ☰ dropdown cannot drift. Windows and Linux clear the
+// application menu (custom titlebar + renderer ☰); installing one there
+// would fight the frameless chrome (Alt would pop a menu row that steals the
+// drag strip).
 
 import { Menu, shell, app, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import { DESKTOP_MENU_CHANNEL, type DesktopMenuCommand } from '../shared/desktop-bridge.js'
@@ -163,14 +164,14 @@ export function buildAppMenu(
 }
 
 /** Install the application menu. Called once after the first window exists.
- *  Windows clears it (custom titlebar + ☰); macOS and Linux keep the full
- *  native template — Linux has no custom chrome and would otherwise lose
- *  every role accelerator with no replacement. */
+ *  Windows and Linux clear it (frameless custom titlebar + ☰); macOS keeps
+ *  the full native template — it is the only host whose menu bar lives
+ *  outside the window, and its role accelerators have no ☰ counterpart. */
 export function installAppMenu(
   getWindow: () => BrowserWindow | null,
   locale: LocaleId = nativeMenuLocale(),
 ): void {
-  if (process.platform === 'win32') {
+  if (process.platform !== 'darwin') {
     Menu.setApplicationMenu(null)
     return
   }

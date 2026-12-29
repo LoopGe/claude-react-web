@@ -310,21 +310,25 @@ function buildWindow(): BrowserWindow {
     show: false,
     backgroundColor: osDark ? '#0f1115' : '#ffffff',
     // Custom titlebar: hide the OS chrome and let the renderer draw the drag
-    // strip. macOS keeps traffic lights (hidden titleBarStyle); Windows gets
-    // the system caption buttons as an overlay on top of our header row.
-    // Linux keeps the native frame — no custom chrome there.
+    // strip. macOS keeps traffic lights (hidden titleBarStyle); Windows and
+    // Linux get the system caption buttons as an overlay on top of our header
+    // row — Electron implements the overlay on win32 and linux, which is what
+    // lets Linux drop its native titlebar and menu bar entirely.
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hidden' as const,
           trafficLightPosition: { x: 14, y: 14 },
         }
       : {}),
-    ...(process.platform === 'win32'
+    ...(process.platform === 'win32' || process.platform === 'linux'
       ? {
           // frame:false + titleBarStyle:'hidden' + titleBarOverlay is the
           // combination opencode ships and the one that reliably honours
           // -webkit-app-region: drag on Windows. titleBarStyle alone has
-          // been observed to leave the window undraggable.
+          // been observed to leave the window undraggable. On Linux the same
+          // triple is the only recipe Electron accepts for the overlay (an
+          // overlay without titleBarStyle:'hidden' throws
+          // "Titlebar overlay is not enabled").
           frame: false,
           titleBarStyle: 'hidden' as const,
           titleBarOverlay: {
@@ -626,9 +630,10 @@ async function boot(): Promise<void> {  // Pin the process cwd before anything r
     }
   }
 
-  // macOS/Linux draw the menu themselves, so it cannot read React state. The
-  // renderer reports its locale on mount and on every change; Windows has no
-  // application menu (custom titlebar + ☰) and this is a no-op there.
+  // macOS draws the menu itself, so it cannot read React state. The
+  // renderer reports its locale on mount and on every change; Windows and
+  // Linux have no application menu (custom titlebar + ☰) and this is a no-op
+  // there.
   ipcMain.on(DESKTOP_MENU_LOCALE_CHANNEL, (_evt, locale: unknown) => {
     if (typeof locale !== 'string') return
     const next = nativeMenuLocale(locale)
