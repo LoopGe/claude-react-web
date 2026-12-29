@@ -179,7 +179,9 @@ export function createSpaFallback(root: string): SpaFallback | null {
         break
       }
       if (!headers.has('Content-Length')) headers.set('Content-Length', String(html.length))
-      return new Response(body, { status: 200, headers })
+      // Buffer is a valid Node Response body; DOM's BodyInit rejects the
+      // ArrayBufferLike generic, so narrow the view without copying bytes.
+      return new Response(body === null ? null : body as unknown as Uint8Array<ArrayBuffer>, { status: 200, headers })
     },
   }
 }

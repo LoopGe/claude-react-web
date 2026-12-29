@@ -99,7 +99,10 @@ export function apiResponseMiddleware(): MiddlewareHandler {
     }
     headers.delete('Transfer-Encoding')
     headers.set('Content-Length', String(out.length))
-    c.res = new Response(out, {
+    // Node's Buffer is a Uint8Array over ArrayBufferLike; DOM's Response
+    // BodyInit is typed over ArrayBuffer. The runtime value is a valid
+    // BodyInit, so narrow the buffer view without copying the payload.
+    c.res = new Response(out as unknown as Uint8Array<ArrayBuffer>, {
       status: res.status,
       statusText: res.statusText,
       headers,
