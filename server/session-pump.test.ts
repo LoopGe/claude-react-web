@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import {
-  backgroundSubagentLaunches,
   compactingOf,
   fastModeStateOf,
   hookLifecycleMessage,
@@ -25,6 +24,7 @@ import type { LiteContextUsage, SdkAutoCompactFacts } from './session-pump.js'
 import type { Session } from './session-types.js'
 import { makeSessionRuntime } from './__test-utils__/session.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
+import { backgroundSubagentLaunches } from './subagent-watcher.js'
 import { isTaskNotificationUserMessage, userMessageHasToolResult } from '../shared/user-frames.js'
 import { isTranscriptMessage, shouldBroadcastMessage, trimLargeToolResults } from './history-utils.js'
 

@@ -11,7 +11,7 @@ import { imageRefId, type ImageAttachmentRef } from '../shared/image-attachment.
 import { imageHandleText } from '../shared/image-handle.js'
 import { subagentTranscriptPath } from './subagent-watcher.js'
 import { resolveConfiguredModel } from './session-lifecycle.js'
-import { backfillSubagentCompletions, mergeResultFrames, projectSeedImageRefs, sidecarImageContentByUuid } from './session-transcript.js'
+import { backfillSubagentCompletions, mergeResultFrames, projectSeedImageRefs, sidecarImageContentByUuid } from './session-transcript-seed.js'
 
 const dir = mkdtempSync(join(tmpdir(), 'claude-rw-sm-helpers-'))
 afterAll(() => {

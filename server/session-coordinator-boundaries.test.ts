@@ -14,6 +14,14 @@ describe('session coordinator module boundaries', () => {
     }
   })
 
+  it('keeps the transcript coordinator off the pump and the seed helpers pure of coordinator/pump/manager', () => {
+    expect(sourceOf('session-transcript.ts')).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    const seed = sourceOf('session-transcript-seed.ts')
+    expect(seed).not.toMatch(/from\s+['"]\.\/session-transcript(?:\.[jt]s)?['"]/)
+    expect(seed).not.toMatch(/from\s+['"]\.\/session-pump(?:\.[jt]s)?['"]/)
+    expect(seed).not.toMatch(/from\s+['"]\.\/session-manager(?:\.[jt]s)?['"]/)
+  })
+
   it('keeps usage/compaction independent of turn and of the pump module', () => {
     const usage = sourceOf('session-usage-compaction.ts')
     expect(usage).not.toMatch(/from\s+['"]\.\/session-turn(?:\.[jt]s)?['"]/)

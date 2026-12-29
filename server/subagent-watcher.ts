@@ -73,6 +73,7 @@ import type { SDKMessage } from '../shared/sdk-shapes/index.js'
 import { pushBounded, stampReceivedAt } from './history-utils.js'
 import { isTerminalTaskStatus } from '../shared/tasks.js'
 import { broadcastTasksSnapshot } from './session-broadcaster.js'
+import { toolResultText } from './session-task-events.js'
 
 const log = createLogger('subagent-watcher')
 
@@ -94,6 +95,39 @@ const SUPPRESSED_POLL_INTERVAL_MS = 30_000
  *  transcript. */
 export function encodeCwd(cwd: string): string {
   return cwd.replace(/[/\\]+$/, '').replace(/[:\\/]/g, '-')
+}
+
+/** Anchored signature of an async/background subagent launch ack (the
+ *  tool_result content the CLI returns immediately for a run_in_background
+ *  Agent call). Anchored so a synchronous subagent's real result that merely
+ *  mentions the phrase is never mistaken for an ack. Mirrors the reducer's
+ *  client-side ack detector. */
+const LAUNCH_ACK_RE = /^async agent launched successfully/i
+
+/** Detect async/background subagent LAUNCH acks in a user message. An ack is
+ *  a tool_result block whose content starts with "Async agent launched
+ *  successfully" and carries an `agentId: <id>` line. Returns the
+ *  originating Agent tool_use id + the parsed agentId for each, so the
+ *  SessionManager can poll the subagent's own transcript and synthesize a
+ *  completion signal (the CLI doesn't reliably emit task_notification for
+ *  Agent-launched background subagents — see server/subagent-watcher.ts). */
+export function backgroundSubagentLaunches(
+  msg: SDKMessage,
+): Array<{ toolUseId: string; agentId: string }> {
+  if (msg.type !== 'user') return []
+  const content = (msg as { message?: { content?: unknown } }).message?.content
+  if (!Array.isArray(content)) return []
+  const out: Array<{ toolUseId: string; agentId: string }> = []
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue
+    const b = block as { type: unknown; tool_use_id?: unknown; content?: unknown }
+    if (b.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue
+    const text = toolResultText(b.content)
+    if (!text || !LAUNCH_ACK_RE.test(text)) continue
+    const agentId = parseAckAgentId(text)
+    if (agentId) out.push({ toolUseId: b.tool_use_id, agentId })
+  }
+  return out
 }
 
 /** Path of a background subagent's own transcript. */

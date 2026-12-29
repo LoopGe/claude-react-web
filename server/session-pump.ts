@@ -14,16 +14,10 @@ import type { ProviderSessionHandle } from './providers/types.js'
 import { getParentToolUseId, isTranscriptMessage, pushBounded, stampReceivedAt, shouldBroadcastMessage, trimLargeToolResults, truncateMiddle } from './history-utils.js'
 import { mutatingToolUseId, scheduleGitBroadcast } from './git-broadcast.js'
 import { metrics } from './metrics.js'
-import { parseAckAgentId } from './subagent-watcher.js'
+import { backgroundSubagentLaunches } from './subagent-watcher.js'
 import { patchSessionMeta, touchSessionMeta } from './session-meta.js'
 import { SliceBudget } from './cooperative-yield.js'
 
-/** Anchored signature of an async/background subagent launch ack (the
- *  tool_result content the CLI returns immediately for a run_in_background
- *  Agent call). Anchored so a synchronous subagent's real result that merely
- *  mentions the phrase is never mistaken for an ack. Mirrors the reducer's
- *  client-side ack detector. */
-const LAUNCH_ACK_RE = /^async agent launched successfully/i
 import { createLogger } from './log.js'
 import type { HookRunRecord, HookRuntimeEvent, HookRunStatus } from '../shared/hooks.js'
 import type { CliNotification } from '../shared/ws-protocol.js'
@@ -39,7 +33,6 @@ import {
   applyTaskNotificationInjection,
   applyTaskToolResults,
   taskNotificationWithOutput,
-  toolResultText,
 } from './session-task-events.js'
 export {
   TASK_EVENT_SUBTYPES,
@@ -100,32 +93,6 @@ export function toolResultIds(msg: SDKMessage): string[] {
     if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') ids.push(b.tool_use_id)
   }
   return ids
-}
-
-/** Detect async/background subagent LAUNCH acks in a user message. An ack is
- *  a tool_result block whose content starts with "Async agent launched
- *  successfully" and carries an `agentId: <id>` line. Returns the
- *  originating Agent tool_use id + the parsed agentId for each, so the
- *  SessionManager can poll the subagent's own transcript and synthesize a
- *  completion signal (the CLI doesn't reliably emit task_notification for
- *  Agent-launched background subagents — see server/subagent-watcher.ts). */
-export function backgroundSubagentLaunches(
-  msg: SDKMessage,
-): Array<{ toolUseId: string; agentId: string }> {
-  if (msg.type !== 'user') return []
-  const content = (msg as { message?: { content?: unknown } }).message?.content
-  if (!Array.isArray(content)) return []
-  const out: Array<{ toolUseId: string; agentId: string }> = []
-  for (const block of content) {
-    if (!block || typeof block !== 'object') continue
-    const b = block as { type: unknown; tool_use_id?: unknown; content?: unknown }
-    if (b.type !== 'tool_result' || typeof b.tool_use_id !== 'string') continue
-    const text = toolResultText(b.content)
-    if (!text || !LAUNCH_ACK_RE.test(text)) continue
-    const agentId = parseAckAgentId(text)
-    if (agentId) out.push({ toolUseId: b.tool_use_id, agentId })
-  }
-  return out
 }
 
 /** Extract the SDK-reported `fast_mode_state` from a message, if present.
