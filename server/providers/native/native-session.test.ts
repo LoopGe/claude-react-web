@@ -7553,7 +7553,7 @@ describe('NativeSession', () => {
     }
 
     function snapshotOf(session: unknown): SuggestionSnapshot | null {
-      return (coreOf(session) as { suggestionSnapshot: SuggestionSnapshot | null }).suggestionSnapshot
+      return (coreOf(session) as unknown as { suggestions: { snapshot: SuggestionSnapshot | null } }).suggestions.snapshot
     }
 
     it('captures the second turn request after two turns (last main request wins)', async () => {
@@ -7757,7 +7757,7 @@ describe('NativeSession', () => {
 
     const pumpingOf = (s: unknown): boolean => (coreOf(s) as { pumping: boolean }).pumping
     const inFlightOf = (s: unknown): Promise<void> | null =>
-      (coreOf(s) as { suggestionInFlight: Promise<void> | null }).suggestionInFlight
+      (coreOf(s) as unknown as { suggestions: { inFlight: Promise<void> | null } }).suggestions.inFlight
     const historyOf = (s: unknown): Array<{ role: string; content: ContentBlock[] }> =>
       (coreOf(s) as { history: Array<{ role: string; content: ContentBlock[] }> }).history
     const lastUsageOf = (s: unknown): unknown => (coreOf(s) as { lastUsage: unknown }).lastUsage

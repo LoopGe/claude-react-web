@@ -57,6 +57,8 @@ import type {
 } from './core-contract.js'
 import { runTurn, updatedInputRefusal, type LoopDeps, type NativeLoopFrame, type PersistedToolResult, type TurnResult, type TurnStats } from './loop.js'
 import { NativeContextUsageService } from './session-context-usage.js'
+import { NativePromptSuggestionService } from './prompt-suggestion-service.js'
+import { SUGGESTION_MAX_TOKENS } from './prompt-suggestion.js'
 import { estimateMessage } from './estimate.js'
 import { createUserMessage, freezeMessage, type RequestMessage, type ToolResultMessage } from './vocabulary/message.js'
 import { brandString } from './vocabulary/brand.js'
@@ -83,7 +85,6 @@ import type { EffortLevel } from './anthropic-stream.js'
 import { wireProtocolFor } from './wire/protocols.js'
 import type { NativeStreamRequest, WireRuntime, WireStreamSeam } from './wire/protocol.js'
 import type { CanonicalEvent } from './canonical.js'
-import { mergeCanonicalUsage } from './usage-merge.js'
 import type { UsageAuxCaller, UsageAuxReading } from '../../../shared/usage.js'
 import { defaultFrameContext, type FrameContext } from './vocabulary/frame-context.js'
 
@@ -183,14 +184,6 @@ import {
 import { PreparedImageStore, imageModelBlockOf } from './image-documents.js'
 import type { NativeProjectionOptions } from './attachment-projection.js'
 import type { NativeModelContextResolver } from './model-context.js'
-import {
-  SUGGESTION_MAX_TOKENS,
-  SUGGESTION_PROMPT,
-  suggestionSuppressionReason,
-  type SuggestionSnapshot,
-} from './prompt-suggestion.js'
-import { parseSuggestionLines } from './prompt-suggestion-filter.js'
-import { metrics } from '../../metrics.js'
 import type { FileReadResult } from '../../../shared/read-file.js'
 import { CANONICAL_SKILL_NAME_FLAGS, CANONICAL_SKILL_NAME_SOURCE } from '../../../shared/skills.js'
 import type { NativeReadState } from './read-state.js'
@@ -1022,26 +1015,13 @@ export class NativeSession implements NativeSessionCore {
   private lastUsage: Usage = { input_tokens: 0, output_tokens: 0 }
   /** Native context usage probes, pricing, breakdown and raw previews. */
   private readonly contextUsage: NativeContextUsageService
-  /** The wire shape of the last MAIN-thread API request, captured per round in
-   *  the turn's stream lambda (last round wins). The turn-end suggestion fork
-   *  replays this prefix so the parent's cache breakpoints still hit. Nested
-   *  runners wire their own stream and never capture. References are stored
-   *  as-is: the wire projection builds fresh arrays per round, so the snapshot
-   *  holds that round's arrays unchanged. */
-  private suggestionSnapshot: SuggestionSnapshot | null = null
+  /** Turn-end prompt-suggestion snapshot, abort/settle lifecycle and fork. */
+  private readonly suggestions: NativePromptSuggestionService
   /** The LAST MAIN-thread API round's neutral usage — each main-thread
    *  assistant frame overwrites it (nested frames never do), so after a turn it
    *  holds the last round's reading, not the turn total. The suggestion
    *  cache-evidence gate reads it. */
   private lastRoundUsage: TokenUsage | null = null
-  /** Abort controller for the in-flight turn-end suggestion fork. Replaced
-   *  every time a new fork starts; aborted by new input (enqueue), a new turn
-   *  starting (pumpLoop), interrupt, and destroy. Null when no fork is live. */
-  private suggestionAbort: AbortController | null = null
-  /** The in-flight suggestion fork's settlement promise (never rejects — the
-   *  fork owns its failure contract). destroy awaits it under a bounded cap;
-   *  the fork's finally clears it once settled. Null when no fork is live. */
-  private suggestionInFlight: Promise<void> | null = null
   /** Per-model totals for the /usage panel. Accumulated from every persisted
    *  assistant frame (one per API round), which keeps the live value identical
    *  to what a restart rebuilds from the log. */
@@ -1068,6 +1048,19 @@ export class NativeSession implements NativeSessionCore {
     this.baseSkillPolicy = Array.isArray(opts.skills) ? [...opts.skills] : opts.skills
     this.baseToolProfile = opts.toolProfile ? structuredClone(opts.toolProfile) : undefined
     this.model = this.baseModel
+    this.suggestions = new NativePromptSuggestionService({
+      id: opts.id,
+      enabled: opts.promptSuggestions !== false,
+      currentModel: () => this.model,
+      assistantCount: () => this.history.filter((m) => m.role === 'assistant').length,
+      lastAssistantMessage: () => this.history[this.history.length - 1],
+      lastRoundUsage: () => this.lastRoundUsage,
+      isSessionAborted: () => this.sessionAbort.signal.aborted,
+      uuid: () => this.ctx.uuid(),
+      pushOutput: (frame) => this.output.push(frame),
+      recordAuxUsage: (usage, model) => this.recordAuxUsage('promptSuggestion', usage, model),
+      runFork: (req) => this.runSuggestionFork(req),
+    })
     this.profile = opts.profile ?? opts.ports.config.activeProfile()
     this.permissionMode = this.basePermissionMode ?? 'default'
     this.thinking = opts.thinking
@@ -2536,13 +2529,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // Neutral snapshot (a shallow copy of the live history array): the fork
       // re-prepares it through the same protocol adapter, so it stays
       // protocol-agnostic while projecting deterministic wire bytes.
-      this.suggestionSnapshot = {
-        at: Date.now(),
-        model: req.model,
-        system: req.system,
-        tools: req.tools,
-        messages: [...req.messages],
-      }
+      this.suggestions.captureSnapshot(req)
     }
     // The test seam ignores opts: scripted streams have no retry path. A fork
     // tail is flattened into messages (runSuggestionFork's seam projection) so
@@ -2584,146 +2571,6 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       return host !== 'api.anthropic.com' && !host.endsWith('.anthropic.com')
     } catch {
       return true
-    }
-  }
-
-  /** Turn-end prompt-suggestion orchestration (design §5–§7). Runs the
-   *  suppression chain against the just-finished turn; on a pass, spawns ONE
-   *  fire-and-forget fork that replays the captured request snapshot. Never
-   *  blocks or errors the main turn — every outcome is silent bar the frame. */
-  private async maybeSuggestPrompt(turnResult: TurnResult | null): Promise<void> {
-    const reason = suggestionSuppressionReason({
-      enabled: this.opts.promptSuggestions !== false,
-      assistantCount: this.history.filter((m) => m.role === 'assistant').length,
-      turnIsError: turnResult === null || turnResult.isError,
-      currentModel: this.model,
-      snapshot: this.suggestionSnapshot,
-      lastRoundUsage: this.lastRoundUsage,
-      now: Date.now(),
-    })
-    if (reason !== null) {
-      // The gate returns only 'cache_cold'; derive the sub-cause for the log
-      // from the inputs it read (design §5 gate 8 cacheColdBy): no usage / zero
-      // reads is missing evidence, a warm-but-old prefix is expiry.
-      const coldBy = reason === 'cache_cold'
-        ? ((this.lastRoundUsage?.cacheReadTokens ?? 0) === 0 ? 'no_evidence' : 'prefix_expired')
-        : undefined
-      log.debug(`[${this.opts.id}] prompt suggestion suppressed: ${reason}${coldBy ? ` (cacheColdBy: ${coldBy})` : ''}`)
-      metrics.count('native_prompt_suggestion_total', { outcome: 'suppressed', reason })
-      return
-    }
-    // At most one suggestion per turn: abort any previous fork before starting.
-    this.suggestionAbort?.abort()
-    if (this.sessionAbort.signal.aborted) return
-    const abort = new AbortController()
-    this.suggestionAbort = abort
-    // runSuggestion owns its failure contract (never rejects), so this
-    // fire-and-forget assignment can never produce an unhandled rejection.
-    this.suggestionInFlight = this.runSuggestion(abort.signal)
-  }
-
-  /** The suggestion fork: append the final assistant message + the SUGGESTION
-   *  MODE prompt after the captured neutral prefix (protocol-agnostic — the
-   *  session's wire adapter prepares it), stream ONE round, and emit up to
-   *  three normalized + screened suggestions from the resulting lines. Reads
-   *  only the snapshot — never live system/tools — and never touches history,
-   *  the v3 log, read-state, or session usage. */
-  private async runSuggestion(signal: AbortSignal): Promise<void> {
-    // The gate proved the snapshot non-null and no await ran since, so this
-    // synchronous read holds exactly the gated snapshot.
-    const snap = this.suggestionSnapshot!
-    const startedAt = Date.now()
-    // Auxiliary accounting: the fork's own request is billed even when a new
-    // turn aborts it mid-stream, so usage observed before the abort counts.
-    let forkUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
-    let billed = false
-    try {
-      const last = this.history[this.history.length - 1]
-      if (last === undefined || last.role !== 'assistant') {
-        log.debug(`[${this.opts.id}] prompt suggestion skipped: last history message is not an assistant`)
-        return
-      }
-      if (signal.aborted) return
-      // Credentials are resolved by runSuggestionFork's production branch only
-      // (the test seam bypasses them, exactly as streamFor bypasses the real
-      // streamer).
-      const req: NativeStreamRequest = {
-        model: snap.model,
-        system: snap.system,
-        tools: snap.tools,
-        messages: snap.messages,
-        appendMessages: [last, { role: 'user', content: [{ type: 'text', text: SUGGESTION_PROMPT }] }],
-        maxTokens: SUGGESTION_MAX_TOKENS,
-        // The wire gate drops this field on a route that did not declare
-        // thinking, so the intent can be stated unconditionally: a
-        // non-thinking route gets no unexpected field, a thinking route gets
-        // the short fork with thinking off. No effort/fastMode/temperature/
-        // thinkingDisplay — prediction needs none of them.
-        // Known limitation (design §11): always-on-thinking routes 400 on
-        // thinking:disabled, and a deployment that declared `thinking: true`
-        // for such a route hits it; the silent-failure contract below contains
-        // it. A "thinking mode" wire-compat fact is a scheduled follow-up.
-        thinking: { type: 'disabled' as const },
-        signal,
-      }
-      // Collect text by block index; reasoning/tool deltas are ignored (the
-      // fork never executes tools — single round, text only).
-      const textByIndex = new Map<number, string>()
-      for await (const ev of this.runSuggestionFork(req)) {
-        if (signal.aborted) return
-        if (ev.kind === 'message_start' || ev.kind === 'message_end') {
-          if (ev.kind === 'message_start') billed = true
-          forkUsage = mergeCanonicalUsage(forkUsage, ev.usage)
-        }
-        if (ev.kind === 'block_start' && ev.block.type === 'text') textByIndex.set(ev.index, '')
-        else if (ev.kind === 'block_delta' && ev.delta.type === 'text' && textByIndex.has(ev.index)) {
-          textByIndex.set(ev.index, textByIndex.get(ev.index)! + ev.delta.text)
-        }
-      }
-      if (signal.aborted) return
-      // The fork answers one suggestion per line (up to three). Text blocks
-      // are joined in block order, then the same normalize → screen pipeline
-      // each single suggestion always took runs per line, with exact
-      // duplicates dropped. No surviving line is silence, not a failure.
-      const raw = [...textByIndex.keys()]
-        .sort((a, b) => a - b)
-        .map((index) => textByIndex.get(index)!)
-        .join('\n')
-      const suggestions = parseSuggestionLines(raw)
-      if (suggestions.length === 0) {
-        const reason = raw.trim().length === 0 ? 'empty' : 'screened'
-        log.debug(`[${this.opts.id}] prompt suggestion suppressed: ${reason}`)
-        metrics.count('native_prompt_suggestion_total', { outcome: 'suppressed', reason })
-        return
-      }
-      this.output.push({
-        type: 'prompt/suggestion',
-        suggestion: suggestions[0],
-        // Optional on the wire so a one-line answer keeps the exact shape
-        // older tabs already understand; the client derives [suggestion].
-        ...(suggestions.length > 1 ? { suggestions } : {}),
-        sessionId: this.opts.id,
-        uuid: this.ctx.uuid(),
-        parentToolUseId: null,
-      })
-      metrics.count('native_prompt_suggestion_total', { outcome: 'generated' })
-      // §8 parity: count + elapsed (from fork start) + the cacheRead evidence
-      // that authorized this generation (the gate proved it non-zero).
-      log.debug(`[${this.opts.id}] prompt suggestion generated (count=${suggestions.length}, elapsed=${Date.now() - startedAt}ms, cacheRead=${this.lastRoundUsage?.cacheReadTokens ?? 0})`)
-    } catch (err) {
-      if (signal.aborted) return // aborted → silent
-      log.debug(`[${this.opts.id}] prompt suggestion failed:`, err)
-      metrics.count('native_prompt_suggestion_total', { outcome: 'failed', reason: 'error' })
-    } finally {
-      // Auxiliary usage: record whatever the request witnessed, aborted or
-      // not (the upstream billed its input/cache before the abort landed).
-      if (billed) this.recordAuxUsage('promptSuggestion', forkUsage, snap.model)
-      // Clear only if this fork still owns the slot — a newer turn may have
-      // already replaced it while this one was settling.
-      if (this.suggestionAbort?.signal === signal) {
-        this.suggestionAbort = null
-        this.suggestionInFlight = null
-      }
     }
   }
 
@@ -3247,7 +3094,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // path (input queued mid-turn, consumed here without a fresh enqueue) as
       // well as the ordinary next-message path; enqueue aborts too, but a fork
       // spawned after that enqueue (during turn/end finalization) is caught here.
-      this.suggestionAbort?.abort()
+      this.suggestions.abort()
       // T23 (RS §4.4): an injection turn runs only when no user input is
       // pending — user turns always take priority, and a parked durable head
       // keeps its retry precedence. This idle wake branch serves hook-rewakes
@@ -3982,7 +3829,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       // Turn-end prompt suggestion: fire-and-forget AFTER the terminal result
       // and turn/end persistence. The gate reads turnResult (null on the catch
       // path → last_response_error); a spawned fork never blocks the next turn.
-      void this.maybeSuggestPrompt(turnResult)
+      void this.suggestions.maybeSuggestPrompt(turnResult)
       // Turn-end dream consolidation: fire-and-forget on the same seam. The
       // per-cwd trigger owns its failure contract (log + release, never a user-
       // turn error), so this detached call can never strand the pump.
@@ -3997,7 +3844,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
   enqueue(message: RequestMessage): void {
     if (this._closed) return
     // New user input supersedes any in-flight suggestion (CLI onCommand).
-    this.suggestionAbort?.abort()
+    this.suggestions.abort()
     // A direct enqueue is exactly what releases a durable-retry pause: the pump
     // loop (re)starts and retries the parked head prompt before this message.
     this.durableRetryPaused = false
@@ -4713,7 +4560,7 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // receipt lists the cancelled neutral ids (=== host uuids) for the
     // manager's withdrawal accounting.
     // An interrupt also discards any in-flight suggestion (CLI contract).
-    this.suggestionAbort?.abort()
+    this.suggestions.abort()
     let cancelledQueued: string[] | undefined
     if (opts?.cancelQueued) {
       cancelledQueued = this.drainQueued().map((msg) => msg.id!)
@@ -5780,24 +5627,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     this.hostTurnSettle = null
     this.opts.readState.clear()
     this.sessionAbort.abort(new Error('destroyed'))
-    // Turn-end suggestion: abort the in-flight fork, then give it a bounded
-    // window to settle before teardown ends the output stream and closes the
-    // log (CLI cH equivalent, ≤30s). The cap timer is unref'd so a wedged fork
-    // can never keep the process alive; the fork's own catch settles it on abort.
-    this.suggestionAbort?.abort()
-    const suggestionSettle = this.suggestionInFlight
-    if (suggestionSettle) {
-      let timer: NodeJS.Timeout | undefined
-      const cap = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, 30_000)
-        timer.unref()
-      })
-      try {
-        await Promise.race([suggestionSettle, cap])
-      } finally {
-        clearTimeout(timer)
-      }
-    }
+    // Turn-end suggestion: abort the in-flight fork and give it a bounded
+    // window to settle before teardown ends the output stream.
+    await this.suggestions.destroy()
     // Teardown withdraws pending input before releasing its lease.
     this.drainQueued()
     // Abort first, then close: closeAll aborts every record synchronously, so
