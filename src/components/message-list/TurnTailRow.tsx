@@ -130,8 +130,9 @@ export function TurnTailRow({
   // it. Danger pill + truncated error text, full text on hover.
   const isError = msg.is_error === true && !isInterrupted
   const errorText = isError && typeof msg.result === 'string' ? msg.result : ''
-  // The row is one line: show the provider envelope's status + inner message
-  // instead of the raw escaped JSON; `errorText` remains the hover payload.
+  // The row is one line: show only the provider envelope's status
+  // (`Anthropic API <status>`) instead of the raw escaped JSON; `errorText`
+  // remains the hover payload.
   const errorDisplayText = errorText ? formatApiErrorForDisplay(errorText) : ''
 
   const usage = (msg as { usage?: ResultUsage }).usage
