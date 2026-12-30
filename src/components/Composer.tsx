@@ -144,6 +144,9 @@ interface Props {
    *  at the caret, and with null on unmount. The host's floating Quote toolbar
    *  invokes it; unwired hosts simply never register. */
   registerQuoteInsert?: (insert: ((text: string, comment?: string) => void) | null) => void
+  /** Registers the whole-chip quote removal capability (the comment popover's
+   *  Delete): removes the `[Quote #N]` chip with the given side-map id. */
+  registerQuoteRemove?: (remove: ((id: number) => void) | null) => void
   /** Pending pasted images to send inline. */
   pastedImages: PastedImage[]
   /** True while at least one image is still being decoded. Sending and
@@ -321,6 +324,7 @@ export const Composer = memo(function Composer({
   session,
   onMentionClick,
   registerQuoteInsert,
+  registerQuoteRemove,
   pastedImages,
   imagesPending,
   files,
@@ -828,6 +832,14 @@ export const Composer = memo(function Composer({
     })
     return () => registerQuoteInsert(null)
   }, [registerQuoteInsert])
+
+  useEffect(() => {
+    if (!registerQuoteRemove) return
+    registerQuoteRemove((id) => {
+      editorRef.current?.removeQuoteAt(id)
+    })
+    return () => registerQuoteRemove(null)
+  }, [registerQuoteRemove])
 
   // ── Mouse-wheel history navigation ─────────────────────────────
   //

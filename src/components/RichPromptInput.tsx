@@ -41,6 +41,10 @@ export interface RichPromptHandle {
    *  text; it is formatted with `formatQuoteText` and stored in the quote side
    *  map here. The Markdown line rules are applied at send-time expansion. */
   insertQuoteAtCaret(text: string, comment?: string): void
+  /** Remove the quote chip with side-map id `id` (whole chip: quote + comment),
+   *  splicing its `[Quote #N]` label out of the value — the popover's Delete
+   *  action, identical to clicking the chip's × button. */
+  removeQuoteAt(id: number): void
   /** Offset pair for the current selection, or null when nothing is selected. */
   selectionOffsets(): { start: number; end: number } | null
   /** Focus the element and place a collapsed caret at the given character offset. */
@@ -301,6 +305,29 @@ export function RichPromptInput({
     placeCaretAtOffset(el, caret)
     lastCaretRef.current = caret
     onChange(next)
+  }
+
+  /** Whole-chip removal: splice the chip's `[Quote #N]` label out of the value
+   *  (located by its DOM offset, never by string search — identical labels
+   *  must not be confused) and put the caret where the chip began. Shared by
+   *  the × button and `removeQuoteAt` (the comment popover's Delete). */
+  const removeQuoteChipElement = (el: HTMLDivElement, chip: Element) => {
+    const label = formatQuoteRef(Number(chip.getAttribute(QUOTE_REF_ATTR)))
+    const start = offsetOf(el, chip, 0)
+    const next = value.slice(0, start) + value.slice(start + label.length)
+    const doc = el.ownerDocument
+    el.focus()
+    el.replaceChildren(renderTokens(doc, tokenize(next), start, quoteContentOf, quoteCommentOf))
+    placeCaretAtOffset(el, start)
+    onChange(next)
+  }
+
+  const removeQuoteChipById = (id: number) => {
+    const el = ref.current
+    if (!el || disabled) return
+    const chip = el.querySelector(`[${QUOTE_REF_ATTR}="${id}"]`)
+    if (chip === null) return
+    removeQuoteChipElement(el, chip)
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -568,6 +595,7 @@ export function RichPromptInput({
     handle.replaceSlashWord = replaceSlashWord
     handle.replaceAtWord = replaceAtWord
     handle.insertQuoteAtCaret = insertQuoteAtCaret
+    handle.removeQuoteAt = removeQuoteChipById
     handle.selectionOffsets = () => selectionOffsets(el)
     handle.placeCaretIn = (offset: number) => placeCaretIn(el, offset)
     handle.selectRange = (start: number, end: number) => selectRangeIn(el, start, end)
@@ -602,16 +630,8 @@ export function RichPromptInput({
         // be confused) and restores the caret where the chip began.
         const removeBtn = target.closest(`[${QUOTE_REMOVE_ATTR}]`)
         if (removeBtn !== null) {
-          const el = e.currentTarget
           const chip = removeBtn.closest(`[${QUOTE_REF_ATTR}]`)!
-          const label = formatQuoteRef(Number(chip.getAttribute(QUOTE_REF_ATTR)))
-          const start = offsetOf(el, chip, 0)
-          const next = value.slice(0, start) + value.slice(start + label.length)
-          const doc = el.ownerDocument
-          el.focus()
-          el.replaceChildren(renderTokens(doc, tokenize(next), start, quoteContentOf, quoteCommentOf))
-          placeCaretAtOffset(el, start)
-          onChange(next)
+          removeQuoteChipElement(e.currentTarget, chip)
           return
         }
         // Clicking a quote chip (not its ×) opens the comment editor on the

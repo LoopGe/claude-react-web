@@ -572,3 +572,22 @@ describe('RichPromptInput quote chip — comments', () => {
     expect(setData).toHaveBeenCalledWith('text/plain', '> q\n\nwhy')
   })
 })
+
+describe('RichPromptInput quote chip — removeQuoteAt (popover Delete)', () => {
+  it('splices the chip label out of the value and drops the chip from the DOM', () => {
+    const { el, handle, onChange } = mountQuote(`see ${LABEL1} now`, {
+      bodies: { 1: '> q' },
+      comments: { 1: 'why' },
+    })
+    expect(el.querySelector(QUOTE_CHIP_SELECTOR)).not.toBeNull()
+    handle.removeQuoteAt(1)
+    expect(onChange).toHaveBeenLastCalledWith('see  now')
+    expect(el.querySelector(QUOTE_CHIP_SELECTOR)).toBeNull()
+  })
+
+  it('is a no-op for an unknown id', () => {
+    const { handle, onChange } = mountQuote(LABEL1, { bodies: { 1: '> q' } })
+    handle.removeQuoteAt(9)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+})

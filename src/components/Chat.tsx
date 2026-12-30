@@ -2052,6 +2052,12 @@ export const Chat = memo(function Chat({
   const registerQuoteInsert = useCallback((insert: ((text: string, comment?: string) => void) | null) => {
     quoteInsertRef.current = insert
   }, [])
+  // Whole-chip quote removal (the composer chip popover's Delete), registered
+  // by Composer: splices the `[Quote #N]` label out of the draft value.
+  const quoteRemoveRef = useRef<((id: number) => void) | null>(null)
+  const registerQuoteRemove = useCallback((remove: ((id: number) => void) | null) => {
+    quoteRemoveRef.current = remove
+  }, [])
   // Selection → anchored comment popover (the shared AnnotationCommentPopover
   // the plan annotations use). Save inserts the quote chip (with the optional
   // comment) through the registered composer insert; Cancel/Esc/outside click
@@ -2094,7 +2100,13 @@ export const Chat = memo(function Chat({
     closeQuotePopover()
   }, [quotePopover, setComment, closeQuotePopover])
   const handleQuotePopoverDelete = useCallback(() => {
-    if (quotePopover !== null && quotePopover.kind === 'edit') setComment(quotePopover.id, '')
+    if (quotePopover !== null && quotePopover.kind === 'edit') {
+      // Delete removes the WHOLE citation — the quote chip and its comment —
+      // matching the sent card's Delete and the chip's × button. Clearing the
+      // comment but keeping the quote is the Save-with-empty-text path.
+      setComment(quotePopover.id, '')
+      quoteRemoveRef.current?.(quotePopover.id)
+    }
     closeQuotePopover()
   }, [quotePopover, setComment, closeQuotePopover])
 
@@ -2862,6 +2874,7 @@ export const Chat = memo(function Chat({
               session={session}
               onMentionClick={handleMentionClick}
               registerQuoteInsert={registerQuoteInsert}
+              registerQuoteRemove={registerQuoteRemove}
               pastedImages={pastedImages.images}
               imagesPending={pastedImages.pending}
               files={fileDrafts.files}
