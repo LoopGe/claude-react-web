@@ -7428,42 +7428,44 @@ function rpcSchema(validate) {
     }
   };
 }
+function rpcParams(read) {
+  return rpcSchema((value) => {
+    if (!isRecord(value)) throw new Error("params must be an object");
+    return read(value);
+  });
+}
+function rpcEmptyInput() {
+  return rpcSchema((value) => {
+    if (value === void 0 || value === null) return void 0;
+    if (isRecord(value) && Object.keys(value).length === 0) return void 0;
+    throw new Error("params must be empty");
+  });
+}
+function rpcPassthroughOutput(validate) {
+  return rpcSchema(validate ?? ((value) => value));
+}
+function rpcRequiredString(o, key) {
+  const value = o[key];
+  if (typeof value !== "string" || value.length === 0) throw new Error(`${key} is required`);
+  return value;
+}
 
 // plugins/memory/src/rpc-contract.ts
-var params = (read) => rpcSchema((value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("params must be an object");
-  }
-  return read(value);
-});
-var noParams = rpcSchema((value) => {
-  if (value === void 0) return void 0;
-  if (value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) {
-    return void 0;
-  }
-  throw new Error("params must be empty");
-});
-function requiredString(o, key) {
-  const v = o[key];
-  if (typeof v !== "string" || v.trim() === "") throw new Error(`${key} is required`);
-  return v;
-}
-var output = () => rpcSchema((value) => value);
 var MemoryRpc = defineRpc({
   id: "memory",
   methods: {
     audit: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     file: {
       scope: "session",
-      input: params((o) => ({
-        source: requiredString(o, "source"),
-        name: requiredString(o, "name")
+      input: rpcParams((o) => ({
+        source: rpcRequiredString(o, "source"),
+        name: rpcRequiredString(o, "name")
       })),
-      output: output()
+      output: rpcPassthroughOutput()
     }
   }
 });

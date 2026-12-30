@@ -22,7 +22,7 @@ export const SUPPORTED_MANIFEST_VERSIONS = [2] as const
 /** Host-side plugin API version. The published SDK cannot import host
  *  internals, so `packages/plugin-api` duplicates this value as
  *  `PLUGIN_API_VERSION`; `manifest.test.ts` pins the two equal. */
-export const HOST_PLUGIN_API_VERSION = '2.13.0'
+export const HOST_PLUGIN_API_VERSION = '2.14.0'
 
 export interface PluginManifestEngines {
   /** SemVer range against the host's package version. Required. */
@@ -63,8 +63,9 @@ export interface PluginManifest {
   license?: string
   engines: PluginManifestEngines
   runtime: PluginManifestRuntime
-  /** When to lazily activate the subprocess. v1 supports `onCommand:<id>`
-   *  and `onStartup` (the latter activates at host boot). */
+  /** When to activate the runtime. v2 supports only `onStartup` (activate at
+   *  host boot); commands activate the runtime lazily on first use. Legacy
+   *  values such as `onCommand:<id>` are ignored with a validator warning. */
   activationEvents?: string[]
   permissions: PermissionSpec[]
   contributes: PluginContributions

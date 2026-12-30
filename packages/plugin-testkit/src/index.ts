@@ -18,12 +18,16 @@ import type {
   PluginToolContext,
   PluginToolDefinition,
   PluginToolServerLease,
+  RpcCallContext,
+  RpcCallError as RpcCallErrorShape,
   RpcClient,
   RpcClientOptions,
   RpcContract,
   RpcHandlers,
   RpcRegistration,
+  RpcSessionInfo,
 } from '@claude-react-web/plugin-api'
+import { RpcHandlerError, isRpcHandlerError } from '@claude-react-web/plugin-api'
 import * as z from 'zod'
 
 export interface TestToolContextOptions {
@@ -399,6 +403,269 @@ export interface TestClientHostApiOptions {
   /** Supply a fake `host.rpc` implementation (default: every method rejects
    *  as not stubbed and event subscriptions are no-ops). */
   rpc?: <C extends RpcContract>(contract: C, options?: RpcClientOptions) => RpcClient<C>
+  /** Supply a fake `host.executeCommand` (default: rejects as not stubbed). */
+  executeCommand?: PluginClientHostApi['executeCommand']
+  /** Supply a fake `host.updateSessionSettings` (default: rejects as not stubbed). */
+  updateSessionSettings?: PluginClientHostApi['updateSessionSettings']
+}
+
+// ── Test RPC host (server-handler) + client stub ──────────────────────
+
+export class TestRpcCallError extends Error implements RpcCallErrorShape {
+  readonly name = 'RpcCallError'
+  constructor(
+    readonly type: string,
+    message: string,
+    readonly data?: unknown,
+    readonly status?: number,
+  ) {
+    super(message)
+  }
+}
+
+export interface TestRpcEventRecord {
+  rpcId: string
+  event: string
+  data: unknown
+  sessionId?: string
+}
+
+export interface TestRpcInvokeOptions {
+  sessionId?: string
+  session?: RpcSessionInfo
+  sessionSettings?: Record<string, boolean | string>
+  signal?: AbortSignal
+}
+
+export interface TestRpcHost {
+  readonly ctx: Pick<PluginCtx, 'rpc'>
+  readonly registeredRpcs: Array<{ contract: RpcContract; handlers: Record<string, unknown> }>
+  readonly events: TestRpcEventRecord[]
+  invoke(rpcId: string, method: string, params?: unknown, options?: TestRpcInvokeOptions): Promise<unknown>
+  dispose(): void
+}
+
+type TestSchemaLike = {
+  readonly '~standard'?: { readonly validate?: (value: unknown) => unknown }
+  parse?: (value: unknown) => unknown
+}
+
+function schemaFailure(result: unknown): string[] {
+  if (!result || typeof result !== 'object' || !Array.isArray((result as { issues?: unknown }).issues)) {
+    return []
+  }
+  return ((result as { issues: Array<{ message?: unknown }> }).issues).map((issue) =>
+    typeof issue?.message === 'string' ? issue.message : 'invalid value',
+  )
+}
+
+async function validateTestSchema(schema: unknown, value: unknown): Promise<unknown> {
+  if (!schema || typeof schema !== 'object') throw new Error('invalid rpc schema')
+  const schemaLike = schema as TestSchemaLike
+  const std = schemaLike['~standard']
+  if (std && typeof std.validate === 'function') {
+    const result = await std.validate(value)
+    const issues = schemaFailure(result)
+    if (issues.length > 0) throw new Error(issues.join('; '))
+    if (result && typeof result === 'object' && 'value' in result) {
+      return (result as { value: unknown }).value
+    }
+    throw new Error('schema returned no value')
+  }
+  if (typeof schemaLike.parse === 'function') {
+    return await schemaLike.parse.call(schema, value)
+  }
+  throw new Error('invalid rpc schema')
+}
+
+function validateTestSchemaSync(schema: unknown, value: unknown): unknown {
+  if (!schema || typeof schema !== 'object') throw new Error('invalid rpc schema')
+  const schemaLike = schema as TestSchemaLike
+  const std = schemaLike['~standard']
+  if (std && typeof std.validate === 'function') {
+    const result = std.validate(value)
+    if (result && typeof (result as { then?: unknown }).then === 'function') {
+      throw new Error('async schemas are not supported for events')
+    }
+    const issues = schemaFailure(result)
+    if (issues.length > 0) throw new Error(issues.join('; '))
+    if (result && typeof result === 'object' && 'value' in result) {
+      return (result as { value: unknown }).value
+    }
+    throw new Error('schema returned no value')
+  }
+  if (typeof schemaLike.parse === 'function') {
+    return schemaLike.parse.call(schema, value)
+  }
+  throw new Error('invalid rpc schema')
+}
+
+/** In-memory host for `ctx.rpc.register` + `invoke` tests. Mirrors the host's
+ *  contract lookup, schema validation, declared-error mapping (thrown as
+ *  `TestRpcCallError`), and event recording without booting the plugin host. */
+export function createTestRpcHost(options: { pluginId?: string } = {}): TestRpcHost {
+  const pluginId = options.pluginId ?? 'test.plugin'
+  const registeredRpcs: Array<{ contract: RpcContract; handlers: Record<string, unknown> }> = []
+  const events: TestRpcEventRecord[] = []
+  const entries = new Map<string, { contract: RpcContract; handlers: Record<string, unknown> }>()
+
+  const ctx: Pick<PluginCtx, 'rpc'> = {
+    rpc: {
+      register: <C extends RpcContract>(contract: C, handlers: RpcHandlers<C>): RpcRegistration<C> => {
+        if (entries.has(contract.id)) throw new Error(`rpc '${contract.id}' is already registered`)
+        if (!handlers || typeof handlers !== 'object') {
+          throw new Error(`rpc '${contract.id}' needs a handlers object`)
+        }
+        for (const name of Object.keys(contract.methods)) {
+          if (typeof (handlers as Record<string, unknown>)[name] !== 'function') {
+            throw new Error(`rpc '${contract.id}' is missing a handler for method '${name}'`)
+          }
+        }
+        for (const name of Object.keys(handlers)) {
+          if (!Object.prototype.hasOwnProperty.call(contract.methods, name)) {
+            throw new Error(`rpc '${contract.id}' declares no method '${name}'`)
+          }
+        }
+        const entry = { contract, handlers: handlers as unknown as Record<string, unknown> }
+        entries.set(contract.id, entry)
+        registeredRpcs.push(entry)
+        let disposed = false
+        const emit = (name: string, data: unknown, emitOptions?: { sessionId?: string }): void => {
+          if (disposed) return
+          const def = contract.events?.[name]
+          if (!def) throw new Error(`rpc '${contract.id}' declares no event '${name}'`)
+          const scope = def.scope ?? 'global'
+          let sessionId: string | undefined
+          if (scope === 'session') {
+            if (typeof emitOptions?.sessionId !== 'string' || emitOptions.sessionId.length === 0) {
+              throw new Error(`rpc event '${contract.id}.${name}' requires a sessionId`)
+            }
+            sessionId = emitOptions.sessionId
+          }
+          const checked = validateTestSchemaSync(def.data, data)
+          events.push({
+            rpcId: contract.id,
+            event: name,
+            data: checked,
+            ...(sessionId !== undefined ? { sessionId } : {}),
+          })
+        }
+        return {
+          dispose: () => {
+            if (disposed) return
+            disposed = true
+            if (entries.get(contract.id) === entry) entries.delete(contract.id)
+            const index = registeredRpcs.indexOf(entry)
+            if (index >= 0) registeredRpcs.splice(index, 1)
+          },
+          events: { emit: emit as RpcRegistration<C>['events']['emit'] },
+        }
+      },
+    },
+  }
+
+  return {
+    ctx,
+    registeredRpcs,
+    events,
+    async invoke(rpcId, method, params, invokeOptions) {
+      const entry = entries.get(rpcId)
+      const def = entry?.contract.methods[method]
+      const handler = entry?.handlers[method]
+      if (!entry || !def || typeof handler !== 'function') {
+        throw new Error(`unknown rpc '${rpcId}.${method}'`)
+      }
+      const scope = def.scope ?? 'global'
+      if (scope === 'session' && (typeof invokeOptions?.sessionId !== 'string' || invokeOptions.sessionId.length === 0)) {
+        throw new Error(`rpc '${rpcId}.${method}' requires a sessionId`)
+      }
+      const input = await validateTestSchema(def.input, params)
+      const sessionId = invokeOptions?.sessionId
+      const session =
+        sessionId !== undefined
+          ? invokeOptions?.session ?? { provider: 'native', cwd: '/repo' }
+          : invokeOptions?.session
+      const call: RpcCallContext = {
+        invocationId: 'test-invocation',
+        pluginId,
+        rpcId,
+        method,
+        ...(sessionId !== undefined ? { sessionId, session } : {}),
+        ...(invokeOptions?.sessionSettings !== undefined
+          ? { sessionSettings: invokeOptions.sessionSettings }
+          : scope === 'session'
+            ? { sessionSettings: {} }
+            : {}),
+        signal: invokeOptions?.signal ?? new AbortController().signal,
+        error: (type, message, data) => new RpcHandlerError(type, message, data),
+      }
+      let result: unknown
+      try {
+        result = await (handler as (input: unknown, call: RpcCallContext) => unknown)(input, call)
+      } catch (err) {
+        if (isRpcHandlerError(err) || err instanceof RpcHandlerError) {
+          result = err
+        } else {
+          throw err
+        }
+      }
+      if (isRpcHandlerError(result) || result instanceof RpcHandlerError) {
+        const declared = def.errors?.[result.type]
+        if (!declared) throw new Error(`rpc '${rpcId}.${method}' emitted undeclared error '${result.type}'`)
+        const errorData = result.data === undefined ? undefined : await validateTestSchema(declared, result.data)
+        throw new TestRpcCallError(result.type, result.message, errorData, 422)
+      }
+      return validateTestSchema(def.output, result)
+    },
+    dispose() {
+      entries.clear()
+      registeredRpcs.length = 0
+    },
+  }
+}
+
+export interface TestRpcClientCall {
+  sessionId?: string
+  op: string
+  params?: unknown
+}
+
+export type TestRpcClientHandler = (
+  params: any,
+  call: { sessionId?: string },
+) => unknown | Promise<unknown>
+
+export interface TestRpcClientStub {
+  readonly rpc: <C extends RpcContract>(contract: C, options?: RpcClientOptions) => RpcClient<C>
+  readonly calls: TestRpcClientCall[]
+}
+
+/** Client-side fake `host.rpc` backed by method callbacks. Records each call
+ *  (and sessionId) in `calls`; missing handlers reject as not stubbed. */
+export function createTestRpcClientStub(handlers: Record<string, TestRpcClientHandler>): TestRpcClientStub {
+  const calls: TestRpcClientCall[] = []
+  const rpc = <C extends RpcContract>(contract: C, options?: RpcClientOptions): RpcClient<C> => {
+    const client: Record<string, unknown> = {}
+    for (const name of Object.keys(contract.methods)) {
+      client[name] = async (params: unknown) => {
+        calls.push({
+          ...(options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+          op: name,
+          ...(params !== undefined ? { params } : {}),
+        })
+        const handler = handlers[`${contract.id}.${name}`] ?? handlers[name]
+        if (!handler) throw new Error(`createTestRpcClientStub: rpc '${contract.id}.${name}' is not stubbed`)
+        return handler(params, {
+          ...(options?.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+        })
+      }
+    }
+    return {
+      ...client,
+      events: { on: () => () => {} },
+    } as unknown as RpcClient<C>
+  }
+  return { rpc, calls }
 }
 
 function createDefaultTestRpcClient<C extends RpcContract>(
@@ -442,7 +709,7 @@ export function createTestClientHostApi(options: TestClientHostApiOptions = {}):
 
   return {
     pluginId,
-    version: options.version ?? '2.10.0',
+    version: options.version ?? '2.14.0',
     signal: scope.signal,
     ui: options.ui ?? createTestPanelUiKit(),
     registeredPanels,
@@ -450,18 +717,18 @@ export function createTestClientHostApi(options: TestClientHostApiOptions = {}):
     registeredSettingsPages,
     logs,
     effect: (execute, label) => scope.effect(execute, label),
-    async executeCommand() {
+    executeCommand: options.executeCommand ?? (async () => {
       throw new Error('createTestClientHostApi: executeCommand is not stubbed')
-    },
+    }),
     async sessionRpc() {
       throw new Error('createTestClientHostApi: sessionRpc is not stubbed')
     },
     rpc(contract, rpcOptions) {
       return (options.rpc ?? createDefaultTestRpcClient)(contract, rpcOptions)
     },
-    async updateSessionSettings() {
+    updateSessionSettings: options.updateSessionSettings ?? (async () => {
       throw new Error('createTestClientHostApi: updateSessionSettings is not stubbed')
-    },
+    }),
     log(level, message) {
       logs.push({ level, message })
     },

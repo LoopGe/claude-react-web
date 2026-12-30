@@ -31,6 +31,31 @@ import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.j
  */
 export type SessionPhase = 'idle' | 'working' | 'terminated' | 'dormant'
 
+/** Coarse per-session activity snapshot for background watchers — never the
+ *  transcript. One entry per live session, carrying lifecycle + usage signals
+ *  a polling plugin needs (pick an idle session to compact). Returned by
+ *  `SessionManager.listActivity()` and surfaced to plugins via the
+ *  `sessions.list` Host API. */
+export interface SessionActivity {
+  sessionId: string
+  provider: string
+  cwd?: string
+  model?: string
+  running: boolean
+  terminated: boolean
+  slept?: boolean
+  /** Pending user turns (messages sent but no matching `result` yet). */
+  pendingTurns: number
+  /** Number of unanswered tool-permission prompts (0 = none). */
+  pendingPermissions: number
+  /** Epoch ms of last activity (any user turn / SDK result / interrupt). */
+  lastActivityAt: number
+  /** Epoch ms when the current turn started, present only while working. */
+  workingSince?: number
+  /** Number of messages in the in-memory history ring. */
+  historyLength: number
+}
+
 /** AI-generated session recap. Lives on SessionInfo (not in history)
  *  so it travels via WS push and survives the 500-msg history cap. */
 export interface SessionRecapStats {

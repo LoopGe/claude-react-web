@@ -23,6 +23,18 @@ tree API exists in 2.10.
 
 ```ts
 import type { PluginClientHostApi, PluginPanelNode } from '@claude-react-web/plugin-api'
+import { defineRpc, rpcEmptyInput, rpcPassthroughOutput } from '@claude-react-web/plugin-api/rpc'
+
+const MemoryRpc = defineRpc({
+  id: 'memory',
+  methods: {
+    audit: {
+      scope: 'session',
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput<unknown>(),
+    },
+  },
+})
 
 export default {
   activate(host: PluginClientHostApi) {
@@ -31,9 +43,10 @@ export default {
         let loading = true
         let data: unknown = null
         ctx.services?.notify?.('info', 'Loading memory…')
+        const audit = host.rpc(MemoryRpc, { sessionId: ctx.sessionId })
 
         const load = () => {
-          void host.sessionRpc(ctx.sessionId, 'audit')
+          void audit.audit()
             .then((result) => { data = result; loading = false; ctx.invalidate() })
             .catch(() => { loading = false; ctx.invalidate() })
         }

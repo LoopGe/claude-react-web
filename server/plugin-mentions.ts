@@ -12,11 +12,12 @@ import {
   collectPluginMentionRefs,
   MENTION_SOURCE_LIMITS,
   sanitizeMentionCandidates,
+  type MentionsCandidatesParams,
+  type MentionsResolveParams,
   type PluginMentionCandidate,
   type PluginMentionSourceContribution,
   type PluginMentionResolveResult,
 } from '../shared/app-plugins/mention-sources.js'
-import type { MentionsCandidatesParams, MentionsResolveParams } from '../shared/app-plugins/rpc-protocol.js'
 import { escapeUntrusted, fitLines, utf8Bytes, type ContextGroup } from './mention-context.js'
 import { resolveHostText } from '../shared/app-plugins/localized-text.js'
 import type { FamilyBuild, MentionPipelineContext, PayloadFamily } from './mention-pipeline.js'

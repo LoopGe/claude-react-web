@@ -14,7 +14,8 @@
     "baseUrl": ".",
     "paths": {
       "@claude-react-web/plugin-api": ["../../packages/plugin-api/src/index.ts"],
-      "@claude-react-web/plugin-api/rpc": ["../../packages/plugin-api/src/rpc.ts"]
+      "@claude-react-web/plugin-api/rpc": ["../../packages/plugin-api/src/rpc.ts"],
+      "@claude-react-web/plugin-testkit": ["../../packages/plugin-testkit/src/index.ts"]
     }
   },
   "include": ["src", "test"]

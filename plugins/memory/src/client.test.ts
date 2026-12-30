@@ -7,7 +7,6 @@ import { panelUi } from '../../../src/app-plugins/panel-ui-builders.js'
 import { en as enPluginPanels } from '../../../shared/i18n/dictionaries/en/pluginPanels.js'
 import { zh as zhPluginPanels } from '../../../shared/i18n/dictionaries/zh/pluginPanels.js'
 import type {
-  PluginClientHostApi,
   PluginPanelChild,
   PluginPanelNode,
   PluginPanelServices,
@@ -15,6 +14,7 @@ import type {
   PluginPanelViewContext,
   PluginPanelViewDefinition,
 } from '@claude-react-web/plugin-api'
+import { createTestClientHostApi, createTestRpcClientStub, type TestClientHostApi } from '@claude-react-web/plugin-testkit'
 
 const HOUR = 3_600_000
 const DAY = 86_400_000
@@ -104,11 +104,10 @@ function deferred<T>() {
 }
 
 interface Harness {
-  host: PluginClientHostApi
+  host: TestClientHostApi
   view: PluginPanelView
-  rpcCalls: Array<{ sessionId: string; op: string; params?: unknown }>
+  rpcCalls: Array<{ sessionId?: string; op: string; params?: unknown }>
   invalidate: ReturnType<typeof vi.fn>
-  unregister: ReturnType<typeof vi.fn>
   deactivate: () => void
   definition: PluginPanelViewDefinition
 }
@@ -131,39 +130,24 @@ function mount(opts: {
     patch: Record<string, boolean | string | null>,
   ) => Promise<void>
 }): Harness {
-  let definition: PluginPanelViewDefinition | undefined
-  const rpcCalls: Array<{ sessionId: string; op: string; params?: unknown }> = []
-  const rpc = (contract: { methods: Record<string, unknown> }, rpcOptions?: { sessionId?: string }) => {
-    const sessionId = rpcOptions?.sessionId ?? ''
-    const client: Record<string, unknown> = {}
-    for (const op of Object.keys(contract.methods)) {
-      client[op] = async (params?: unknown) => {
-        rpcCalls.push({ sessionId, op, ...(params !== undefined ? { params } : {}) })
-        return opts.rpc(op, params)
-      }
-    }
-    client.events = { on: () => () => {} }
-    return client
-  }
+  const stub = createTestRpcClientStub({
+    audit: (params) => opts.rpc('audit', params),
+    file: (params) => opts.rpc('file', params),
+  })
   const updateSessionSettings = vi.fn(
     (sessionId: string, patch: Record<string, boolean | string | null>) =>
       opts.updateSessionSettings ? opts.updateSessionSettings(sessionId, patch) : Promise.resolve(),
   )
-  const unregister = vi.fn()
-  const host = {
+  const host = createTestClientHostApi({
     pluginId: 'memory.claude-react-web',
     version: '1.1.0',
-    rpc,
+    rpc: stub.rpc,
     updateSessionSettings,
-    registerPanelView: vi.fn((panelId: string, def: PluginPanelViewDefinition) => {
-      if (panelId !== 'memory') throw new Error(`unexpected panel ${panelId}`)
-      definition = def
-      return unregister
-    }),
     ui: panelUi,
-    log: vi.fn(),
-  } as unknown as PluginClientHostApi
+  })
   const deactivate = clientModule.activate(host)
+  const entry = host.registeredPanelViews.find((item) => item.panelId === 'memory')
+  const definition = entry?.definition
   if (!definition) throw new Error('memory view was not registered')
   const invalidate = vi.fn()
   const close = vi.fn()
@@ -192,7 +176,7 @@ function mount(opts: {
     view.dispose?.()
     deactivate()
   })
-  return { host, view, rpcCalls, invalidate, unregister, deactivate, definition }
+  return { host, view, rpcCalls: stub.calls, invalidate, deactivate, definition }
 }
 
 function isPanelNode(value: unknown): value is PluginPanelNode {
@@ -280,10 +264,11 @@ describe('memory panel tree view', () => {
     const rpc = vi.fn((op: string) => (op === 'audit' ? audit.promise : Promise.reject(new Error('unexpected'))))
     const harness = mount({ rpc })
 
-    expect(harness.host.registerPanelView).toHaveBeenCalledWith(
-      'memory',
-      expect.objectContaining({ create: expect.any(Function) }),
-    )
+    expect(harness.host.registeredPanelViews).toHaveLength(1)
+    expect(harness.host.registeredPanelViews[0]).toMatchObject({
+      panelId: 'memory',
+      definition: expect.objectContaining({ create: expect.any(Function) }),
+    })
     expect(harness.rpcCalls).toEqual([{ sessionId: 's1', op: 'audit' }])
 
     const loading = harness.view.render()
@@ -304,7 +289,7 @@ describe('memory panel tree view', () => {
     expect(findAll(ready, 'skeleton')).toHaveLength(0)
 
     harness.deactivate()
-    expect(harness.unregister).toHaveBeenCalledTimes(1)
+    expect(harness.host.registeredPanelViews).toHaveLength(0)
   })
 
   it('renders the approved list layout from the snapshot', async () => {

@@ -15,6 +15,13 @@ import {
   type RpcClient,
   defineRpc,
   isRpcCallError,
+  rpcEmptyInput,
+  rpcOptionalNumber,
+  rpcOptionalString,
+  rpcOptionalStringArray,
+  rpcParams,
+  rpcPassthroughOutput,
+  rpcRequiredString,
   rpcSchema,
   z,
 } from '../src/index.js'
@@ -32,7 +39,7 @@ describe('plugin SDK v2', () => {
       contributes: {},
     })
     expect(manifest.id).toBe('com.example.hello')
-    expect(PLUGIN_API_VERSION).toBe('2.13.0')
+    expect(PLUGIN_API_VERSION).toBe('2.14.0')
   })
 
   it('rejects a v1 manifest and a manifest without a runtime entry', () => {
@@ -133,6 +140,30 @@ describe('plugin SDK v2', () => {
     const err = Object.assign(new Error('busy'), { name: 'RpcCallError', type: 'busy', data: { retryAfterMs: 1 }, status: 422 })
     expect(isRpcCallError(err)).toBe(true)
     expect(isRpcCallError(new Error('x'))).toBe(false)
+  })
+
+  it('ships the RPC contract helper schemas', async () => {
+    const std = (schema: { '~standard': { validate(value: unknown): unknown } }) => schema['~standard'].validate
+    const params = rpcParams((o) => ({
+      name: rpcRequiredString(o, 'name'),
+      note: rpcOptionalString(o, 'note'),
+      count: rpcOptionalNumber(o, 'count'),
+      tags: rpcOptionalStringArray(o, 'tags'),
+    }))
+    expect(std(params)({ name: 'a', count: 2, tags: ['x'] })).toEqual({
+      value: { name: 'a', note: undefined, count: 2, tags: ['x'] },
+    })
+    expect(await std(params)(null)).toMatchObject({ issues: [{ message: 'params must be an object' }] })
+
+    const empty = rpcEmptyInput()
+    expect(std(empty)(undefined)).toEqual({ value: undefined })
+    expect(std(empty)({})).toEqual({ value: undefined })
+    expect(await std(empty)({ a: 1 })).toMatchObject({ issues: [{ message: 'params must be empty' }] })
+
+    const passthrough = rpcPassthroughOutput<number>()
+    expect(std(passthrough)(7)).toEqual({ value: 7 })
+    const checked = rpcPassthroughOutput((value) => Number(value))
+    expect(std(checked)('8')).toEqual({ value: 8 })
   })
 
   it('declares the 2.10 host-rendered panel view surface', () => {

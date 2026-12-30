@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { PluginClientHostApi, PluginPanelContext, PluginPanelMount } from '@claude-react-web/plugin-api'
+import type { PluginPanelContext, PluginPanelMount } from '@claude-react-web/plugin-api'
+import { createTestClientHostApi, createTestRpcClientStub } from '@claude-react-web/plugin-testkit'
 import clientModule from '../src/client.js'
 
 // The Perfetto iframe is a remote page; never load it in unit tests.
@@ -34,7 +35,6 @@ describe('trace panel client', () => {
 
   function setup(options: { active: boolean; translate?: (key: string) => string }) {
     let active: string | null = options.active ? TRACE_ID : null
-    const calls: Array<{ op: string; params: unknown }> = []
     const responses: Record<string, (params: unknown) => unknown> = {
       status: () => ({ session_id: 'sess-1', active_trace_id: active, loaded: active ? 1 : 0 }),
       summary: () => summaryPayload,
@@ -49,37 +49,18 @@ describe('trace panel client', () => {
         return { ok: true, closed: TRACE_ID }
       },
     }
-    let mount: PluginPanelMount | undefined
-    const host = {
+    const stub = createTestRpcClientStub(
+      Object.fromEntries(
+        Object.entries(responses).map(([op, respond]) => [op, (params: unknown) => respond(params)]),
+      ),
+    )
+    const host = createTestClientHostApi({
       pluginId: 'dev.example.android-trace',
       version: '0.1.0',
-      signal: new AbortController().signal,
-      effect: (execute: () => (() => void) | void) => {
-        const cleanup = execute()
-        return () => {
-          if (typeof cleanup === 'function') cleanup()
-        }
-      },
-      rpc: (contract: { methods: Record<string, unknown> }) => {
-        const client: Record<string, unknown> = {}
-        for (const op of Object.keys(contract.methods)) {
-          client[op] = async (params: unknown) => {
-            calls.push({ op, params })
-            const response = responses[op]
-            if (!response) throw new Error(`unexpected op ${op}`)
-            return response(params)
-          }
-        }
-        client.events = { on: () => () => {} }
-        return client
-      },
-      log: () => {},
-      registerPanel: (_panelId: string, m: PluginPanelMount) => {
-        mount = m
-        return () => {}
-      },
-    } as unknown as PluginClientHostApi
+      rpc: stub.rpc,
+    })
     clientModule.activate(host)
+    const mount = host.registeredPanels.find((panel) => panel.panelId === 'trace')?.mount as PluginPanelMount | undefined
     if (!mount) throw new Error('panel was not registered')
 
     const container = document.createElement('div')
@@ -98,7 +79,7 @@ describe('trace panel client', () => {
     const result = mount(container, context)
     const cleanup = typeof result === 'function' ? result : () => {}
     cleanups.push(cleanup)
-    return { container, calls, host, cleanup }
+    return { container, calls: stub.calls, cleanup }
   }
 
   it('stops polling and removes the message listener on unmount', async () => {

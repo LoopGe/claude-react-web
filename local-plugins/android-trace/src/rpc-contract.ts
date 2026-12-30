@@ -1,7 +1,15 @@
 // Typed RPC contract shared by the trace service half (ctx.rpc.register) and
 // the panel client half (host.rpc). Browser-safe: type-only imports only.
 
-import { defineRpc, rpcSchema } from '@claude-react-web/plugin-api/rpc'
+import {
+  defineRpc,
+  rpcEmptyInput,
+  rpcOptionalNumber,
+  rpcOptionalString,
+  rpcParams,
+  rpcPassthroughOutput,
+  rpcRequiredString,
+} from '@claude-react-web/plugin-api/rpc'
 import type {
   ActivityEntry,
   DataSourcesView,
@@ -13,93 +21,53 @@ import type {
   CloseView,
 } from './trace-service.js'
 
-type Params = Record<string, unknown>
-
-const params = <T>(read: (value: Params) => T) =>
-  rpcSchema<T>((value) => {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error('params must be an object')
-    }
-    return read(value as Params)
-  })
-
-const noParams = rpcSchema<void>((value) => {
-  if (value === undefined) return undefined
-  if (value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) {
-    return undefined
-  }
-  throw new Error('params must be empty')
-})
-
-function optionalString(o: Params, key: string): string | undefined {
-  const v = o[key]
-  if (v === undefined) return undefined
-  if (typeof v !== 'string') throw new Error(`${key} must be a string`)
-  return v
-}
-
-function requiredString(o: Params, key: string): string {
-  const v = o[key]
-  if (typeof v !== 'string' || v.length === 0) throw new Error(`${key} is required`)
-  return v
-}
-
-function optionalNumber(o: Params, key: string): number | undefined {
-  const v = o[key]
-  if (v === undefined) return undefined
-  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error(`${key} must be a number`)
-  return v
-}
-
-const output = <T>() => rpcSchema<T>((value) => value as T)
-
 export const TraceRpc = defineRpc({
   id: 'trace',
   methods: {
-    status: { scope: 'session', input: noParams, output: output<TraceStatusView>() },
-    list: { scope: 'session', input: noParams, output: output<TraceListView>() },
+    status: { scope: 'session', input: rpcEmptyInput(), output: rpcPassthroughOutput<TraceStatusView>() },
+    list: { scope: 'session', input: rpcEmptyInput(), output: rpcPassthroughOutput<TraceListView>() },
     open: {
       scope: 'session',
-      input: params<{ path: string }>((o) => ({ path: requiredString(o, 'path') })),
-      output: output<OpenedTrace>(),
+      input: rpcParams<{ path: string }>((o) => ({ path: rpcRequiredString(o, 'path') })),
+      output: rpcPassthroughOutput<OpenedTrace>(),
     },
     summary: {
       scope: 'session',
-      input: params<{ traceId?: string }>((o) => {
-        const traceId = optionalString(o, 'traceId')
+      input: rpcParams<{ traceId?: string }>((o) => {
+        const traceId = rpcOptionalString(o, 'traceId')
         return traceId === undefined ? {} : { traceId }
       }),
-      output: output<TraceSummaryView>(),
+      output: rpcPassthroughOutput<TraceSummaryView>(),
     },
     dataSources: {
       scope: 'session',
-      input: params<{ traceId?: string }>((o) => {
-        const traceId = optionalString(o, 'traceId')
+      input: rpcParams<{ traceId?: string }>((o) => {
+        const traceId = rpcOptionalString(o, 'traceId')
         return traceId === undefined ? {} : { traceId }
       }),
-      output: output<DataSourcesView>(),
+      output: rpcPassthroughOutput<DataSourcesView>(),
     },
     sql: {
       scope: 'session',
-      input: params<{ sql: string; limit?: number; traceId?: string }>((o) => {
-        const limit = optionalNumber(o, 'limit')
-        const traceId = optionalString(o, 'traceId')
+      input: rpcParams<{ sql: string; limit?: number; traceId?: string }>((o) => {
+        const limit = rpcOptionalNumber(o, 'limit')
+        const traceId = rpcOptionalString(o, 'traceId')
         return {
-          sql: requiredString(o, 'sql'),
+          sql: rpcRequiredString(o, 'sql'),
           ...(limit === undefined ? {} : { limit }),
           ...(traceId === undefined ? {} : { traceId }),
         }
       }),
-      output: output<SqlView>(),
+      output: rpcPassthroughOutput<SqlView>(),
     },
-    activity: { scope: 'session', input: noParams, output: output<ActivityEntry[]>() },
+    activity: { scope: 'session', input: rpcEmptyInput(), output: rpcPassthroughOutput<ActivityEntry[]>() },
     close: {
       scope: 'session',
-      input: params<{ traceId?: string }>((o) => {
-        const traceId = optionalString(o, 'traceId')
+      input: rpcParams<{ traceId?: string }>((o) => {
+        const traceId = rpcOptionalString(o, 'traceId')
         return traceId === undefined ? {} : { traceId }
       }),
-      output: output<CloseView>(),
+      output: rpcPassthroughOutput<CloseView>(),
     },
   },
 })

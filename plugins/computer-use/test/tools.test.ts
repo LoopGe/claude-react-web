@@ -23,7 +23,18 @@ import {
   type CuaHelperClientOptions,
   type CuaHelperHelloResult,
 } from '../src/helper-client.js'
-import { makeComputerUseRpc } from './rpc-helper.js'
+import { createTestRpcHost } from '@claude-react-web/plugin-testkit'
+import { registerComputerUseRpc } from '../src/rpc.js'
+
+function makeRpc(service: Parameters<typeof registerComputerUseRpc>[1]) {
+  const host = createTestRpcHost({ pluginId: 'computer-use.claude-react-web' })
+  registerComputerUseRpc(host.ctx, service)
+  return (op: string, params?: Record<string, unknown>) =>
+    host.invoke('computer-use', op, params, {
+      sessionId: 'sess-1',
+      session: { provider: 'native', cwd: 'C:\\work' },
+    })
+}
 import type { PanelStreamState } from '../src/rpc-types.js'
 import { buildComputerUseTools } from '../src/tools.js'
 
@@ -694,7 +705,7 @@ describe('Computer Use tools', () => {
       limits: { maxRequestBytes: 1024, maxResponseBytes: 1024, maxScreenshotBytes: 1024, maxImageSide: 2000 },
     }
     const { service } = setup({ helper })
-    const rpc = makeComputerUseRpc(service)
+    const rpc = makeRpc(service)
     const status = await rpc('status')
     expect(status).toMatchObject({
       supported: true,
@@ -707,7 +718,7 @@ describe('Computer Use tools', () => {
         maxImageSide: 2000,
       },
     })
-    await expect(rpc('other')).rejects.toThrow(/unknown rpc op/)
+    await expect(rpc('other')).rejects.toThrow(/unknown rpc/)
   })
 
   it('lists and revokes session grants through the typed RPC contract', async () => {
@@ -722,7 +733,7 @@ describe('Computer Use tools', () => {
     })
     const { service, call } = setup({ helper })
     await call('cua_observe', { window_id: 'w1' })
-    const rpc = makeComputerUseRpc(service)
+    const rpc = makeRpc(service)
     const invoke = (op: string, params?: Record<string, unknown>) => rpc(op, params)
 
     const apps = await rpc('sessionApps') as Array<{ id: string; name: string; always: boolean }>
@@ -1235,7 +1246,7 @@ describe('Computer Use tools', () => {
     expect('preview' in last.status).toBe(false)
     expect(JSON.stringify(last)).not.toContain('cHJldmlldw==')
     expect(last.sessionApps).toHaveLength(1)
-    const rpc = makeComputerUseRpc(service)
+    const rpc = makeRpc(service)
     expect(await rpc('preview', { captureId: 'c7' })).toMatchObject({ data: 'cHJldmlldw==' })
   })
 
@@ -1307,7 +1318,7 @@ describe('Computer Use tools', () => {
       capturedAt: 1,
       preview: { mimeType: 'image/jpeg', data: 'cHJldmlldw==', width: 100, height: 100 },
     })
-    const rpc = makeComputerUseRpc(service)
+    const rpc = makeRpc(service)
     const invoke = (op: string, params?: Record<string, unknown>) => rpc(op, params)
     const before = await invoke('setRule', { selector: { where: [{ field: 'windowId', op: 'eq', value: 'w2' }] } })
     expect(before).toMatchObject({ state: expect.any(String) })
@@ -1519,7 +1530,7 @@ describe('Computer Use tools', () => {
     expect(service.status('sess-1').overlay).toEqual({ supported: true, active: false, count: 0 })
     clock = 5_000
 
-    const rpc = makeComputerUseRpc(service)
+    const rpc = makeRpc(service)
     const cleared = await rpc('clearOverlay', {})
     expect(cleared).toMatchObject({ ok: true })
     expect(helper.last('overlayClear').params).toEqual({ ids: ['o1'] })

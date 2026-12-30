@@ -57,7 +57,8 @@
     },
     "activationEvents": {
       "type": "array",
-      "items": { "type": "string", "pattern": "^on(Startup|Command:.+)$" }
+      "description": "v2 supports only \"onStartup\" (activate the service at host boot). Commands activate the runtime lazily on first use; legacy onCommand entries are ignored with a validator warning.",
+      "items": { "type": "string", "enum": ["onStartup"] }
     },
     "permissions": {
       "type": "array",

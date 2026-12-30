@@ -69,6 +69,47 @@ function rpcSchema(validate) {
     }
   };
 }
+function rpcParams(read) {
+  return rpcSchema((value) => {
+    if (!isRecord(value)) throw new Error("params must be an object");
+    return read(value);
+  });
+}
+function rpcEmptyInput() {
+  return rpcSchema((value) => {
+    if (value === void 0 || value === null) return void 0;
+    if (isRecord(value) && Object.keys(value).length === 0) return void 0;
+    throw new Error("params must be empty");
+  });
+}
+function rpcPassthroughOutput(validate) {
+  return rpcSchema(validate ?? ((value) => value));
+}
+function rpcOptionalString(o, key) {
+  const value = o[key];
+  if (value === void 0) return void 0;
+  if (typeof value !== "string") throw new Error(`${key} must be a string`);
+  return value;
+}
+function rpcRequiredString(o, key) {
+  const value = o[key];
+  if (typeof value !== "string" || value.length === 0) throw new Error(`${key} is required`);
+  return value;
+}
+function rpcOptionalNumber(o, key) {
+  const value = o[key];
+  if (value === void 0) return void 0;
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${key} must be a number`);
+  return value;
+}
+function rpcOptionalStringArray(o, key) {
+  const value = o[key];
+  if (value === void 0) return void 0;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new Error(`${key} must be an array of strings`);
+  }
+  return value;
+}
 
 // packages/plugin-api/src/index.ts
 function definePlugin(module) {
@@ -418,7 +459,7 @@ var CuaHelperClient = class {
     if (this.disposed) throw new CuaHelperError("HELPER_DISPOSED", "The CUA helper client has been disposed");
     return this.ensureStarted();
   }
-  async call(method, params2 = {}, options = {}) {
+  async call(method, params = {}, options = {}) {
     if (this.disposed) throw new CuaHelperError("HELPER_DISPOSED", "The CUA helper client has been disposed");
     if (options.signal?.aborted) throw new CuaHelperError("CANCELLED", "Request cancelled");
     if (options.retryOnExit && !READ_ONLY_METHODS.has(method)) {
@@ -429,7 +470,7 @@ var CuaHelperClient = class {
       let lastError;
       for (let attempt = 0; attempt < attempts; attempt++) {
         try {
-          return await this.runOnce(method, params2, options);
+          return await this.runOnce(method, params, options);
         } catch (error) {
           lastError = error;
           if (attempt + 1 < attempts && error instanceof CuaHelperError && error.code === "HELPER_EXITED") continue;
@@ -510,11 +551,11 @@ var CuaHelperClient = class {
       );
     });
   }
-  async runOnce(method, params2, options) {
+  async runOnce(method, params, options) {
     const signal = options.signal;
     await this.ensureStarted(signal);
     if (signal?.aborted) throw new CuaHelperError("CANCELLED", "Request cancelled");
-    return this.sendRequest(method, params2, options.timeoutMs ?? this.timeoutFor(method), signal);
+    return this.sendRequest(method, params, options.timeoutMs ?? this.timeoutFor(method), signal);
   }
   ensureStarted(signal) {
     if (this.helperInfo && this.child && this.child.exitCode === null) return Promise.resolve(this.helperInfo);
@@ -761,7 +802,7 @@ var CuaHelperClient = class {
     this.pending.clear();
     for (const entry of entries) entry.reject(error);
   }
-  sendRequest(method, params2, timeoutMs, signal) {
+  sendRequest(method, params, timeoutMs, signal) {
     return new Promise((resolve, reject) => {
       const child = this.child;
       if (!child || child.exitCode !== null) {
@@ -775,7 +816,7 @@ var CuaHelperClient = class {
       const id = this.nextId++;
       let encoded;
       try {
-        encoded = encodeFrame({ id, method, params: params2 });
+        encoded = encodeFrame({ id, method, params });
       } catch (error) {
         reject(new CuaHelperError("INVALID_REQUEST", error instanceof Error ? error.message : String(error)));
         return;
@@ -1062,8 +1103,8 @@ function paramsOf(context) {
   const value = context !== null && typeof context === "object" ? context.params : void 0;
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
-function requireString(params2, key) {
-  const value = params2[key];
+function requireString(params, key) {
+  const value = params[key];
   if (typeof value !== "string" || value.trim() === "") throw new Error(`${key} is required`);
   return value.trim();
 }
@@ -2495,15 +2536,15 @@ var ComputerUseService = class {
       const state = this.state(call.sessionId);
       const app = await this.resolveWindowIdentity(args.windowId, call.signal);
       const lease = await this.authorizeWindowApp(call, args.windowId, app, "operate", state);
-      const params2 = { windowId: args.windowId };
-      if (args.maxNodes !== void 0) params2.maxNodes = args.maxNodes;
-      if (args.maxDepth !== void 0) params2.maxDepth = args.maxDepth;
-      if (selector) params2.query = selector;
-      if (projection.fields) params2.fields = projection.fields;
-      if (projection.detail) params2.detail = projection.detail;
+      const params = { windowId: args.windowId };
+      if (args.maxNodes !== void 0) params.maxNodes = args.maxNodes;
+      if (args.maxDepth !== void 0) params.maxDepth = args.maxDepth;
+      if (selector) params.query = selector;
+      if (projection.fields) params.fields = projection.fields;
+      if (projection.detail) params.detail = projection.detail;
       if (args.showDiff === true) {
-        params2.showDiff = true;
-        if (state.snapshotId) params2.baselineSnapshotId = state.snapshotId;
+        params.showDiff = true;
+        if (state.snapshotId) params.baselineSnapshotId = state.snapshotId;
       }
       const result = await this.dispatchForState(
         state,
@@ -2511,7 +2552,7 @@ var ComputerUseService = class {
         lease,
         call.signal,
         "observe",
-        params2,
+        params,
         { retryOnExit: true }
       );
       this.applyTarget(state, result.windowId, result.title, lease.app);
@@ -2530,15 +2571,15 @@ var ComputerUseService = class {
     const windowId = args.windowId ?? this.requireActiveWindow(state);
     const app = state.windowId === windowId && state.app ? state.app : await this.resolveWindowIdentity(windowId, call.signal);
     const lease = await this.authorizeWindowApp(call, windowId, app, "operate", state);
-    const params2 = { windowId, preview: true };
-    if (args.maxSide !== void 0) params2.maxSide = args.maxSide;
+    const params = { windowId, preview: true };
+    if (args.maxSide !== void 0) params.maxSide = args.maxSide;
     const result = await this.dispatchForState(
       state,
       call.sessionId,
       lease,
       call.signal,
       "screenshot",
-      params2,
+      params,
       { retryOnExit: true }
     );
     if (args.background) {
@@ -2690,19 +2731,19 @@ var ComputerUseService = class {
       }
     }
     const lease = await this.authorizeApp(call, SCREEN_CAPTURE_IDENTITY, "screen");
-    const params2 = {
+    const params = {
       target: options.target,
       fps: options.fps,
       maxSide: options.maxSide,
       quality: STREAM_QUALITY,
       maxFrameBytes: STREAM_MAX_FRAME_BYTES
     };
-    if (options.monitorId) params2.monitorId = options.monitorId;
+    if (options.monitorId) params.monitorId = options.monitorId;
     return this.permissions.runLease(lease, call.signal, async (leaseSignal) => {
       let streamId = null;
       try {
         const started = this.now();
-        const startResult = await client.call("streamStart", params2, { signal: leaseSignal });
+        const startResult = await client.call("streamStart", params, { signal: leaseSignal });
         if (!startResult || typeof startResult !== "object" || typeof startResult.streamId !== "string" || startResult.streamId.length === 0) {
           throw new CuaHelperError("PROTOCOL_ERROR", "Helper streamStart did not return a stream id.");
         }
@@ -2858,10 +2899,10 @@ var ComputerUseService = class {
     }
     const app = appIdentityFromPath(args.path);
     const lease = await this.authorizeApp(call, app, "launch");
-    const params2 = { path: args.path };
-    if (args.args && args.args.length > 0) params2.args = args.args;
-    if (args.cwd !== void 0) params2.cwd = args.cwd;
-    return this.callHelper(lease, call.signal, "launchApp", params2);
+    const params = { path: args.path };
+    if (args.args && args.args.length > 0) params.args = args.args;
+    if (args.cwd !== void 0) params.cwd = args.cwd;
+    return this.callHelper(lease, call.signal, "launchApp", params);
   }
   async click(call, args) {
     this.requireClient();
@@ -2885,12 +2926,12 @@ var ComputerUseService = class {
         throw new CuaHelperError("INVALID_ARGUMENT", "count must be between 1 and 3");
       }
     }
-    const params2 = { windowId, target, owner: call.sessionId };
-    if (args.button !== void 0) params2.button = args.button;
-    if (args.count !== void 0) params2.count = args.count;
-    if (args.modifiers && args.modifiers.length > 0) params2.modifiers = args.modifiers;
-    if (args.holdMs !== void 0) params2.holdMs = args.holdMs;
-    if (this.overlayFeedbackEnabled()) params2.feedback = true;
+    const params = { windowId, target, owner: call.sessionId };
+    if (args.button !== void 0) params.button = args.button;
+    if (args.count !== void 0) params.count = args.count;
+    if (args.modifiers && args.modifiers.length > 0) params.modifiers = args.modifiers;
+    if (args.holdMs !== void 0) params.holdMs = args.holdMs;
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     const holdBudget = 5e3 + (args.holdMs ?? 0) * (args.count ?? 1) + 2e3;
     const result = await this.dispatchForState(
@@ -2899,7 +2940,7 @@ var ComputerUseService = class {
       lease,
       call.signal,
       "click",
-      params2,
+      params,
       { timeoutMs: holdBudget }
     );
     this.trackHeld(state, result);
@@ -2934,10 +2975,10 @@ var ComputerUseService = class {
     }
     validateMouseButton(args.button);
     if (args.durationMs !== void 0) requireInteger(args.durationMs, "durationMs");
-    const params2 = { windowId, from, to, owner: call.sessionId };
-    if (args.button !== void 0) params2.button = args.button;
-    if (args.durationMs !== void 0) params2.durationMs = args.durationMs;
-    if (this.overlayFeedbackEnabled()) params2.feedback = true;
+    const params = { windowId, from, to, owner: call.sessionId };
+    if (args.button !== void 0) params.button = args.button;
+    if (args.durationMs !== void 0) params.durationMs = args.durationMs;
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     const result = await this.dispatchForState(
       state,
@@ -2945,7 +2986,7 @@ var ComputerUseService = class {
       lease,
       call.signal,
       "drag",
-      params2
+      params
     );
     this.trackHeld(state, result);
     return result;
@@ -2971,11 +3012,11 @@ var ComputerUseService = class {
     if (dx === 0 && dy === 0) {
       throw new CuaHelperError("INVALID_ARGUMENT", "dx or dy must be non-zero");
     }
-    const params2 = { windowId, owner: call.sessionId };
-    if (args.dx !== void 0) params2.dx = args.dx;
-    if (args.dy !== void 0) params2.dy = args.dy;
-    if (at) params2.at = at;
-    if (this.overlayFeedbackEnabled()) params2.feedback = true;
+    const params = { windowId, owner: call.sessionId };
+    if (args.dx !== void 0) params.dx = args.dx;
+    if (args.dy !== void 0) params.dy = args.dy;
+    if (at) params.at = at;
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     const result = await this.dispatchForState(
       state,
@@ -2983,7 +3024,7 @@ var ComputerUseService = class {
       lease,
       call.signal,
       "scroll",
-      params2
+      params
     );
     this.trackHeld(state, result);
     return result;
@@ -2999,15 +3040,15 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     const lease = await this.authorizeActive(call, app, state);
-    const params2 = { windowId, text, owner: call.sessionId };
-    if (this.overlayFeedbackEnabled()) params2.feedback = true;
+    const params = { windowId, text, owner: call.sessionId };
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const result = await this.dispatchForState(
       state,
       call.sessionId,
       lease,
       call.signal,
       "typeText",
-      params2
+      params
     );
     this.updateImeState(state, result);
     this.trackHeld(state, result);
@@ -3019,15 +3060,15 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     const lease = await this.authorizeActive(call, app, state);
-    const params2 = { windowId, chord, owner: call.sessionId };
-    if (this.overlayFeedbackEnabled()) params2.feedback = true;
+    const params = { windowId, chord, owner: call.sessionId };
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const result = await this.dispatchForState(
       state,
       call.sessionId,
       lease,
       call.signal,
       "pressKey",
-      params2
+      params
     );
     this.trackHeld(state, result);
     return result;
@@ -3040,8 +3081,8 @@ var ComputerUseService = class {
     const target = this.targetFrom(state, args.elementId, args.x, args.y, args.captureId, args.relative === true);
     if (!target) throw new CuaHelperError("INVALID_ARGUMENT", "Provide element_id or x and y for the move point.");
     await this.ensureInputExtras(call, "mouseMove");
-    const params2 = { windowId, target, owner: call.sessionId };
-    if (this.overlayFeedbackEnabled()) params2.feedback = true;
+    const params = { windowId, target, owner: call.sessionId };
+    if (this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     const result = await this.dispatchForState(
       state,
@@ -3049,7 +3090,7 @@ var ComputerUseService = class {
       lease,
       call.signal,
       "mouseMove",
-      params2
+      params
     );
     this.trackHeld(state, result);
     return result;
@@ -3063,13 +3104,13 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     await this.ensureInputExtras(call, "toggleMouse");
-    const params2 = {
+    const params = {
       windowId,
       button: args.button,
       state: args.state,
       owner: call.sessionId
     };
-    if (args.state === "down" && this.overlayFeedbackEnabled()) params2.feedback = true;
+    if (args.state === "down" && this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     const result = await this.dispatchForState(
       state,
@@ -3077,7 +3118,7 @@ var ComputerUseService = class {
       lease,
       call.signal,
       "toggleMouse",
-      params2
+      params
     );
     this.trackHeld(state, result);
     return result;
@@ -3093,13 +3134,13 @@ var ComputerUseService = class {
     const state = this.state(call.sessionId);
     const { windowId, app } = this.requireActiveTarget(state);
     await this.ensureInputExtras(call, "keyEvent");
-    const params2 = {
+    const params = {
       windowId,
       key: args.key.trim(),
       state: args.state,
       owner: call.sessionId
     };
-    if (args.state === "down" && this.overlayFeedbackEnabled()) params2.feedback = true;
+    if (args.state === "down" && this.overlayFeedbackEnabled()) params.feedback = true;
     const lease = await this.authorizeActive(call, app, state);
     const result = await this.dispatchForState(
       state,
@@ -3107,7 +3148,7 @@ var ComputerUseService = class {
       lease,
       call.signal,
       "sendKeyEvent",
-      params2
+      params
     );
     this.trackHeld(state, result);
     return result;
@@ -3171,13 +3212,13 @@ var ComputerUseService = class {
     const { windowId, app } = this.requireActiveTarget(state);
     await this.ensureUiaActions(call);
     const snapshotId = this.requireSnapshot(state);
-    const params2 = {
+    const params = {
       windowId,
       snapshotId,
       elementId: args.elementId,
       action: args.action
     };
-    if (args.argument !== void 0) params2.argument = args.argument;
+    if (args.argument !== void 0) params.argument = args.argument;
     const lease = await this.authorizeActive(call, app, state);
     return this.dispatchForState(
       state,
@@ -3185,7 +3226,7 @@ var ComputerUseService = class {
       lease,
       call.signal,
       "performAction",
-      params2
+      params
     );
   }
   async selectText(call, args) {
@@ -3212,15 +3253,15 @@ var ComputerUseService = class {
     const { windowId, app } = this.requireActiveTarget(state);
     await this.ensureUiaActions(call);
     const snapshotId = this.requireSnapshot(state);
-    const params2 = {
+    const params = {
       windowId,
       snapshotId,
       elementId: args.elementId,
       text: args.text
     };
-    if (args.prefix !== void 0) params2.prefix = args.prefix;
-    if (args.suffix !== void 0) params2.suffix = args.suffix;
-    if (args.selectionType !== void 0) params2.selectionType = args.selectionType;
+    if (args.prefix !== void 0) params.prefix = args.prefix;
+    if (args.suffix !== void 0) params.suffix = args.suffix;
+    if (args.selectionType !== void 0) params.selectionType = args.selectionType;
     const lease = await this.authorizeActive(call, app, state);
     return this.dispatchForState(
       state,
@@ -3228,7 +3269,7 @@ var ComputerUseService = class {
       lease,
       call.signal,
       "selectText",
-      params2
+      params
     );
   }
   heldInputs(sessionId) {
@@ -3737,17 +3778,17 @@ var ComputerUseService = class {
       throw error;
     }
     if (state.stream) await this.stopStreamInternal(sessionId, "replaced", { helperStop: true });
-    const params2 = {
+    const params = {
       target,
       fps,
       maxSide: STREAM_MAX_SIDE,
       quality: STREAM_QUALITY,
       maxFrameBytes: STREAM_MAX_FRAME_BYTES
     };
-    if (monitorId) params2.monitorId = monitorId;
+    if (monitorId) params.monitorId = monitorId;
     let result;
     try {
-      result = await client.call("streamStart", params2);
+      result = await client.call("streamStart", params);
     } catch (error) {
       this.recordPreviewError(streamErrorInfo(error));
       this.schedulePanelState(sessionId);
@@ -4318,12 +4359,12 @@ var ComputerUseService = class {
       throw error;
     }
   }
-  callHelper(lease, signal, method, params2, options = {}) {
+  callHelper(lease, signal, method, params, options = {}) {
     const client = this.requireClient();
     return this.permissions.runLease(
       lease,
       signal,
-      (leaseSignal) => client.call(method, params2, {
+      (leaseSignal) => client.call(method, params, {
         signal: leaseSignal,
         ...options.retryOnExit ? { retryOnExit: true } : {},
         ...options.timeoutMs !== void 0 ? { timeoutMs: options.timeoutMs } : {}
@@ -4334,13 +4375,13 @@ var ComputerUseService = class {
    *  stale snapshots/captures cannot be reused after a revocation. A display
    *  change for the active window invalidates observations/captures but keeps
    *  the target so the caller only has to re-observe. */
-  async dispatchForState(state, sessionId, lease, signal, method, params2, options = {}) {
+  async dispatchForState(state, sessionId, lease, signal, method, params, options = {}) {
     try {
-      return await this.callHelper(lease, signal, method, params2, options);
+      return await this.callHelper(lease, signal, method, params, options);
     } catch (error) {
       if (isAccessLost(error) && state.app?.id === lease.appId) {
         this.resetTarget(state);
-      } else if (error instanceof CuaHelperError && error.code === "DISPLAY_CHANGED" && typeof params2.windowId === "string" && state.windowId === params2.windowId) {
+      } else if (error instanceof CuaHelperError && error.code === "DISPLAY_CHANGED" && typeof params.windowId === "string" && state.windowId === params.windowId) {
         invalidateObservation(state);
         this.schedulePanelState(sessionId);
       }
@@ -4506,135 +4547,96 @@ function capabilityForError(error) {
 function createComputerUseAdminCommands(service) {
   return {
     permissions: jsonCommand(async () => service.permissionState()),
-    "revoke-always": jsonCommand(async (params2) => ({
+    "revoke-always": jsonCommand(async (params) => ({
       ok: true,
-      changed: await service.revokeAlways(requireString(params2, "appId"))
+      changed: await service.revokeAlways(requireString(params, "appId"))
     })),
-    "clear-denied": jsonCommand(async (params2) => ({
+    "clear-denied": jsonCommand(async (params) => ({
       ok: true,
-      changed: await service.clearDenial(requireString(params2, "appId"))
+      changed: await service.clearDenial(requireString(params, "appId"))
     }))
   };
 }
 
 // plugins/computer-use/src/rpc-contract.ts
-var params = (read) => rpcSchema((value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("params must be an object");
-  }
-  return read(value);
-});
-var noParams = rpcSchema((value) => {
-  if (value === void 0) return void 0;
-  if (value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) {
-    return void 0;
-  }
-  throw new Error("params must be empty");
-});
-function optionalString(o, key) {
-  const v = o[key];
-  if (v === void 0) return void 0;
-  if (typeof v !== "string") throw new Error(`${key} must be a string`);
-  return v;
-}
-function requiredString(o, key) {
-  const v = o[key];
-  if (typeof v !== "string" || v.length === 0) throw new Error(`${key} is required`);
-  return v;
-}
-function optionalNumber(o, key) {
-  const v = o[key];
-  if (v === void 0) return void 0;
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${key} must be a number`);
-  return v;
-}
-function optionalStringArray(o, key) {
-  const v = o[key];
-  if (v === void 0) return void 0;
-  if (!Array.isArray(v) || v.some((item) => typeof item !== "string")) {
-    throw new Error(`${key} must be an array of strings`);
-  }
-  return v;
-}
-var output = () => rpcSchema((value) => value);
 var ComputerUseRpc = defineRpc({
   id: "computer-use",
   methods: {
     status: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     sessionApps: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     preview: {
       scope: "session",
-      input: params((o) => {
-        const captureId = optionalString(o, "captureId");
+      input: rpcParams((o) => {
+        const captureId = rpcOptionalString(o, "captureId");
         return captureId === void 0 ? {} : { captureId };
       }),
-      output: output()
+      output: rpcPassthroughOutput()
     },
     rules: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     setRule: {
       scope: "session",
-      input: params((o) => {
-        const intervalMs = optionalNumber(o, "intervalMs");
-        const ttlMs = optionalNumber(o, "ttlMs");
+      input: rpcParams((o) => {
+        const intervalMs = rpcOptionalNumber(o, "intervalMs");
+        const ttlMs = rpcOptionalNumber(o, "ttlMs");
         return {
           selector: o.selector,
           ...intervalMs === void 0 ? {} : { intervalMs },
           ...ttlMs === void 0 ? {} : { ttlMs }
         };
       }),
-      output: output()
+      output: rpcPassthroughOutput()
     },
     deleteRule: {
       scope: "session",
-      input: params((o) => ({ ruleId: requiredString(o, "ruleId") })),
-      output: output()
+      input: rpcParams((o) => ({ ruleId: rpcRequiredString(o, "ruleId") })),
+      output: rpcPassthroughOutput()
     },
     streamStart: {
       scope: "session",
-      input: params((o) => {
+      input: rpcParams((o) => {
         const target = o.target;
         if (target !== void 0 && target !== "desktop" && target !== "monitor") {
           throw new Error('target must be "desktop" or "monitor"');
         }
-        const monitorId = optionalString(o, "monitorId");
-        const fps = optionalNumber(o, "fps");
+        const monitorId = rpcOptionalString(o, "monitorId");
+        const fps = rpcOptionalNumber(o, "fps");
         return {
           ...target === void 0 ? {} : { target },
           ...monitorId === void 0 ? {} : { monitorId },
           ...fps === void 0 ? {} : { fps }
         };
       }),
-      output: output()
+      output: rpcPassthroughOutput()
     },
     streamStop: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     clearOverlay: {
       scope: "session",
-      input: params((o) => {
-        const ids = optionalStringArray(o, "ids");
+      input: rpcParams((o) => {
+        const ids = rpcOptionalStringArray(o, "ids");
         return ids === void 0 ? {} : { ids };
       }),
-      output: output()
+      output: rpcPassthroughOutput()
     },
     revokeSession: {
       scope: "session",
-      input: params((o) => ({ appId: requiredString(o, "appId") })),
-      output: output()
+      input: rpcParams((o) => ({ appId: rpcRequiredString(o, "appId") })),
+      output: rpcPassthroughOutput()
     }
   }
 });

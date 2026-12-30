@@ -7,7 +7,7 @@ describe('plugin API version', () => {
     expect(PLUGIN_API_VERSION).toBe(HOST_PLUGIN_API_VERSION)
   })
 
-  it('carries the current 2.13 typed-RPC contract', () => {
-    expect(HOST_PLUGIN_API_VERSION).toBe('2.13.0')
+  it('carries the current 2.14 typed-RPC contract', () => {
+    expect(HOST_PLUGIN_API_VERSION).toBe('2.14.0')
   })
 })

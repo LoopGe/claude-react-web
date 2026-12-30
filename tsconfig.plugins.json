@@ -22,5 +22,5 @@
       "@claude-react-web/plugin-testkit": ["packages/plugin-testkit/src/index.ts"]
     }
   },
-  "include": ["plugins/*/src/**/*.ts", "plugins/*/test/**/*.ts"]
+  "include": ["plugins/*/src/**/*.ts", "plugins/*/test/**/*.ts", "plugins/manifest-consistency.test.ts"]
 }

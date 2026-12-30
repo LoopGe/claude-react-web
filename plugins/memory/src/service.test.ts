@@ -2,18 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import type { PluginCtx, RpcCallContext } from '@claude-react-web/plugin-api'
-import { RpcHandlerError, type RpcContract } from '@claude-react-web/plugin-api/rpc'
+import type { PluginCtx } from '@claude-react-web/plugin-api'
+import { createTestRpcHost, type TestRpcHost } from '@claude-react-web/plugin-testkit'
 import type { PluginMemoryProviderHandler } from '../../../shared/app-plugins/memory-provider.js'
-import { validateRpcSchema } from '../../../shared/app-plugins/rpc.js'
 import service from './service.js'
 
 let dir: string
 let stateDir: string
 let cwd: string
 let provider: PluginMemoryProviderHandler
-let rpcContract: RpcContract
-let rpcHandlers: Record<string, (input: unknown, call: RpcCallContext) => unknown | Promise<unknown>>
+let rpcHost: TestRpcHost
 let disposer: (() => void) | undefined
 let configGet: ReturnType<typeof vi.fn>
 const memory = new Map<string, unknown>()
@@ -24,6 +22,7 @@ beforeEach(async () => {
   cwd = join(dir, 'project')
   memory.clear()
   configGet = vi.fn(async () => ({}))
+  rpcHost = createTestRpcHost({ pluginId: 'memory.claude-react-web' })
   const effects: Array<() => void> = []
   const ctx = {
     pluginId: 'memory.claude-react-web',
@@ -51,13 +50,7 @@ beforeEach(async () => {
         return { dispose: () => { disposer = undefined } }
       },
     },
-    rpc: {
-      register: (contract: RpcContract, handlers: typeof rpcHandlers) => {
-        rpcContract = contract
-        rpcHandlers = handlers
-        return { dispose: () => {}, events: { emit: () => {} } }
-      },
-    },
+    rpc: rpcHost.ctx.rpc,
   } as unknown as PluginCtx
   await service.activate(ctx)
   disposer = effects[0]
@@ -73,26 +66,11 @@ async function callRpc(
   params: unknown,
   options: { sessionId: string; settings: Record<string, boolean | string> },
 ): Promise<unknown> {
-  const def = rpcContract.methods[op]
-  const handler = rpcHandlers[op]
-  if (!def || !handler) throw new Error(`unknown rpc op '${op}'`)
-  const check = await validateRpcSchema(def.input, params)
-  if (!check.ok) throw new Error(check.issues.join('; '))
-  const call: RpcCallContext = {
-    invocationId: 'i1',
-    pluginId: 'memory.claude-react-web',
-    rpcId: rpcContract.id,
-    method: op,
+  return rpcHost.invoke('memory', op, params, {
     sessionId: options.sessionId,
     session: { provider: 'native', cwd },
     sessionSettings: options.settings,
-    signal: new AbortController().signal,
-    error: (type, message, data) => new RpcHandlerError(type, message, data),
-  }
-  const output = await handler(check.value, call)
-  const outCheck = await validateRpcSchema(def.output, output)
-  if (!outCheck.ok) throw new Error(`invalid output: ${outCheck.issues.join('; ')}`)
-  return outCheck.value
+  })
 }
 
 describe('memory plugin service', () => {
@@ -149,7 +127,7 @@ describe('memory plugin service', () => {
     }
     expect(fileResult.content).toContain('blue pipeline')
 
-    await expect(callRpc('nope', undefined, options)).rejects.toThrow(/unknown rpc op/)
+    await expect(callRpc('nope', undefined, options)).rejects.toThrow(/unknown rpc/)
   })
 
   it('returns null roots when auto-memory is disabled', async () => {

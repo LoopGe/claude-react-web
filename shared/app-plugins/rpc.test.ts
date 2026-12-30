@@ -5,6 +5,13 @@ import {
   assertRpcContract,
   defineRpc,
   jsonByteLength,
+  rpcEmptyInput,
+  rpcOptionalNumber,
+  rpcOptionalString,
+  rpcOptionalStringArray,
+  rpcParams,
+  rpcPassthroughOutput,
+  rpcRequiredString,
   rpcSchema,
   validateRpcEventData,
   validateRpcSchema,
@@ -60,6 +67,46 @@ describe('defineRpc', () => {
   it('assertRpcContract rejects non-objects', () => {
     expect(() => assertRpcContract(null)).toThrow(/must be an object/)
     expect(() => assertRpcContract('x')).toThrow(/must be an object/)
+  })
+})
+
+describe('contract helper schemas', () => {
+  it('rpcParams validates object params and field helpers', async () => {
+    const schema = rpcParams((o) => ({
+      name: rpcRequiredString(o, 'name'),
+      note: rpcOptionalString(o, 'note'),
+      count: rpcOptionalNumber(o, 'count'),
+      tags: rpcOptionalStringArray(o, 'tags'),
+    }))
+    expect(await validateRpcSchema(schema, { name: 'a', tags: ['x'] })).toEqual({
+      ok: true,
+      value: { name: 'a', note: undefined, count: undefined, tags: ['x'] },
+    })
+    expect((await validateRpcSchema(schema, null)).ok).toBe(false)
+    expect((await validateRpcSchema(schema, [])).ok).toBe(false)
+    expect((await validateRpcSchema(schema, { name: '' })).ok).toBe(false)
+    expect((await validateRpcSchema(schema, { name: 'a', note: 1 })).ok).toBe(false)
+    expect((await validateRpcSchema(schema, { name: 'a', count: Number.NaN })).ok).toBe(false)
+    expect((await validateRpcSchema(schema, { name: 'a', tags: [1] })).ok).toBe(false)
+  })
+
+  it('rpcEmptyInput accepts undefined, null, or an empty object', async () => {
+    const schema = rpcEmptyInput()
+    expect(await validateRpcSchema(schema, undefined)).toEqual({ ok: true, value: undefined })
+    expect(await validateRpcSchema(schema, null)).toEqual({ ok: true, value: undefined })
+    expect(await validateRpcSchema(schema, {})).toEqual({ ok: true, value: undefined })
+    expect((await validateRpcSchema(schema, { a: 1 })).ok).toBe(false)
+    expect((await validateRpcSchema(schema, 'x')).ok).toBe(false)
+  })
+
+  it('rpcPassthroughOutput returns values or applies an optional validator', async () => {
+    expect(await validateRpcSchema(rpcPassthroughOutput<number>(), 42)).toEqual({ ok: true, value: 42 })
+    const validated = rpcPassthroughOutput((value) => {
+      if (typeof value !== 'number') throw new Error('number expected')
+      return value * 2
+    })
+    expect(await validateRpcSchema(validated, 2)).toEqual({ ok: true, value: 4 })
+    expect((await validateRpcSchema(validated, 'no')).ok).toBe(false)
   })
 })
 

@@ -34,13 +34,13 @@ export type RpcSchema<Input = unknown, Output = Input> =
   | RpcStandardSchema<Input, Output>
   | RpcParseSchema<Output>
 
-export type RpcSchemaInput<S> = S extends RpcStandardSchema<infer I, any>
+export type RpcSchemaInput<S> = S extends RpcStandardSchema<infer I, unknown>
   ? I
   : S extends RpcParseSchema<infer O>
     ? O
     : never
 
-export type RpcSchemaOutput<S> = S extends RpcStandardSchema<any, infer O>
+export type RpcSchemaOutput<S> = S extends RpcStandardSchema<unknown, infer O>
   ? O
   : S extends RpcParseSchema<infer O>
     ? O
@@ -48,15 +48,15 @@ export type RpcSchemaOutput<S> = S extends RpcStandardSchema<any, infer O>
 
 export interface RpcMethodDef {
   readonly scope?: RpcScope
-  readonly input: RpcSchema<any, any>
-  readonly output: RpcSchema<any, any>
-  readonly errors?: Readonly<Record<string, RpcSchema<any, any>>>
+  readonly input: RpcSchema
+  readonly output: RpcSchema
+  readonly errors?: Readonly<Record<string, RpcSchema>>
   readonly timeoutMs?: number
 }
 
 export interface RpcEventDef {
   readonly scope?: RpcScope
-  readonly data: RpcSchema<any, any>
+  readonly data: RpcSchema
 }
 
 export interface RpcContract {
@@ -135,6 +135,65 @@ export function rpcSchema<T>(validate: (value: unknown) => T): RpcStandardSchema
       },
     },
   }
+}
+
+/** Standard object-params input schema: rejects non-object/array values and
+ *  hands `read` a plain params record. */
+export function rpcParams<T>(read: (params: Record<string, unknown>) => T): RpcStandardSchema<T, T> {
+  return rpcSchema<T>((value) => {
+    if (!isRecord(value)) throw new Error('params must be an object')
+    return read(value)
+  })
+}
+
+/** Input schema for a method with no parameters: accepts `undefined` (no
+ *  argument), `null`, or an empty object, and yields `undefined`. */
+export function rpcEmptyInput(): RpcStandardSchema<void, void> {
+  return rpcSchema<void>((value) => {
+    if (value === undefined || value === null) return undefined
+    if (isRecord(value) && Object.keys(value).length === 0) return undefined
+    throw new Error('params must be empty')
+  })
+}
+
+/** Named shallow output schema for large/simple payloads where the plugin's
+ *  TypeScript type is authoritative and no deep runtime check is intended.
+ *  Pass an optional validator when a real structural check is wanted. */
+export function rpcPassthroughOutput<T>(validate?: (value: unknown) => T): RpcStandardSchema<T, T> {
+  return rpcSchema<T>(validate ?? ((value) => value as T))
+}
+
+/** Optional string field on a params record. */
+export function rpcOptionalString(o: Record<string, unknown>, key: string): string | undefined {
+  const value = o[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new Error(`${key} must be a string`)
+  return value
+}
+
+/** Required non-empty string field on a params record. */
+export function rpcRequiredString(o: Record<string, unknown>, key: string): string {
+  const value = o[key]
+  if (typeof value !== 'string' || value.length === 0) throw new Error(`${key} is required`)
+  return value
+}
+
+/** Optional finite number field on a params record. */
+export function rpcOptionalNumber(o: Record<string, unknown>, key: string): number | undefined {
+  const value = o[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${key} must be a number`)
+  return value
+}
+
+/** Optional string-array field on a params record. */
+export function rpcOptionalStringArray(o: Record<string, unknown>, key: string): string[] | undefined {
+  const value = o[key]
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw new Error(`${key} must be an array of strings`)
+  }
+  return value as string[]
 }
 
 export type RpcMethodNames<C extends RpcContract> = keyof C['methods'] & string

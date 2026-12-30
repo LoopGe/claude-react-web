@@ -43,11 +43,14 @@ Rules that are enforced, not advisory:
 - `runtime.service` / `runtime.client` must be **pre-built `.mjs`** and
   relative. The host never runs `npm install` or a build script for a plugin.
 - `engines.pluginApi` is required in v2 and enforced; the current contract is
-  `^2.13.0` (2.13 adds typed RPC contracts: `defineRpc` / `rpcSchema`,
-  `ctx.rpc.register(contract, handlers)`, `host.rpc(contract, options)`,
-  `RpcCallError`, the generic `/api/app-plugins/:pluginId/rpc/:rpcId/:method`
-  route, and bounded contract events delivered via `host.rpc(...).events.on`
-  / `PluginPanelServices.watchRpcEvent`; 2.12 adds panel settings primitives —
+  `^2.14.0` (2.14 adds shared RPC contract helper schemas — `rpcParams` /
+  `rpcEmptyInput` / `rpcPassthroughOutput` and field readers — plus the
+  `plugin-testkit` RPC test host/client stub; 2.13 adds typed RPC contracts:
+  `defineRpc` / `rpcSchema`, `ctx.rpc.register(contract, handlers)`,
+  `host.rpc(contract, options)`, `RpcCallError`, the generic
+  `/api/app-plugins/:pluginId/rpc/:rpcId/:method` route, and bounded contract
+  events delivered via `host.rpc(...).events.on` /
+  `PluginPanelServices.watchRpcEvent`; 2.12 adds panel settings primitives —
   `host.ui.settingsGroup` / `settingsRow` / `switch` / `textField` /
   `linkButton` — live `PluginPanelViewContext` session-settings getters,
   `host.updateSessionSettings`, and `contributes.sessionSettings[].location:
@@ -56,11 +59,11 @@ Rules that are enforced, not advisory:
   binary WebSocket envelopes; 2.10 added the host-rendered panel tree:
   `host.registerPanelView`, `host.ui` builders and
   `PluginPanelServices.locale`; 2.9 added the panel-scoped state stream:
-  `ctx.panelState.publish` + `PluginPanelServices.watchPanelState`). A 2.13
-  host still accepts older `^2.x` manifests (`^2.0.0` … `^2.12.0`); plugins
-  that use the 2.13 surface should declare `^2.13.0` so a pre-2.13 host
-  reports them incompatible instead of silently omitting the new API. See
-  [rpc.md](rpc.md).
+  `ctx.panelState.publish` + `PluginPanelServices.watchPanelState`). A 2.14
+  host still accepts older `^2.x` manifests (`^2.0.0` … `^2.13.0`); plugins
+  that use a newer surface should declare the minimum range they actually
+  need (for example `^2.13.0` or `^2.14.0`) so an older host reports them
+  incompatible instead of silently omitting the new API. See [rpc.md](rpc.md).
 - Long-lived resources — timers, observers, subscriptions, listeners — belong
   to the activation lifetime: register them through `ctx.effect` /
   `host.effect`, or bind listeners to `ctx.signal` / `host.signal`. A bare

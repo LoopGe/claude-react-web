@@ -14,10 +14,11 @@ import type { PluginCommandContext } from '../../../shared/app-plugins/command-c
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
 import type { PluginEffectHost } from '../../../shared/app-plugins/effect-scope.js'
 import type {
+  MentionsCandidatesParams,
+  MentionsResolveParams,
   PluginMentionCandidatesResult,
   PluginMentionResolveResult,
 } from '../../../shared/app-plugins/mention-sources.js'
-import type { MentionsCandidatesParams, MentionsResolveParams } from '../../../shared/app-plugins/rpc-protocol.js'
 import type { StatGridPayload } from '../../../shared/app-plugins/widget.js'
 import type { SessionGitApi, GitCallOptions } from '../../../shared/git-api.js'
 import type { PluginTranscriptImporterHandler } from '../../../shared/transcript-importers.js'

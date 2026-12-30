@@ -11,8 +11,8 @@ const manifest = JSON.parse(readFileSync(join(root, 'crw-plugin.json'), 'utf8'))
 describe('memory plugin manifest', () => {
   const opts = { hostVersion: '0.8.0', hostNodeMajor: 20 }
 
-  it('requires the plugin API 2.13 typed-RPC surface', () => {
-    expect(manifest.engines.pluginApi).toBe('^2.13.0')
+  it('requires the plugin API 2.14 typed-RPC surface', () => {
+    expect(manifest.engines.pluginApi).toBe('^2.14.0')
   })
 
   it('validates and resolves its contributions', () => {

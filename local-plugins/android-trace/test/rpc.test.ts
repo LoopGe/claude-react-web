@@ -2,22 +2,17 @@ import { copyFileSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { PluginCtx, RpcCallContext } from '@claude-react-web/plugin-api'
-import { RpcHandlerError, type RpcContract } from '@claude-react-web/plugin-api/rpc'
-import { validateRpcSchema } from '../../../shared/app-plugins/rpc.js'
+import { createTestRpcHost, type TestRpcHost } from '@claude-react-web/plugin-testkit'
 import { TraceService } from '../src/trace-service.js'
 import { registerTraceRpc } from '../src/rpc.js'
 
 const fixture = resolve(__dirname, 'fixtures/tiny.json')
 
-type Handler = (input: unknown, call: RpcCallContext) => unknown | Promise<unknown>
-
 describe('trace typed RPC contract', () => {
   let root: string
   let cwd: string
   let service: TraceService
-  let contract: RpcContract
-  let handlers: Record<string, Handler>
+  let rpcHost: TestRpcHost
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'trace-rpc-'))
@@ -25,16 +20,8 @@ describe('trace typed RPC contract', () => {
     mkdirSync(cwd, { recursive: true })
     copyFileSync(fixture, join(cwd, 'tiny.json'))
     service = new TraceService()
-    const ctx = {
-      rpc: {
-        register: (c: RpcContract, h: Record<string, Handler>) => {
-          contract = c
-          handlers = h
-          return { dispose() {}, events: { emit() {} } }
-        },
-      },
-    } as unknown as Pick<PluginCtx, 'rpc'>
-    registerTraceRpc(ctx, service)
+    rpcHost = createTestRpcHost({ pluginId: 'dev.example.android-trace' })
+    registerTraceRpc(rpcHost.ctx, service)
   })
 
   afterEach(() => {
@@ -45,29 +32,16 @@ describe('trace typed RPC contract', () => {
   const call = async (
     op: string,
     params?: unknown,
-    options: { sessionId?: string | undefined } = {},
+    options: { sessionId?: string } = {},
   ): Promise<unknown> => {
-    const def = contract.methods[op]
-    const handler = handlers[op]
-    if (!def || !handler) throw new Error(`unknown rpc op '${op}'`)
-    const check = await validateRpcSchema(def.input, params)
-    if (!check.ok) throw new Error(check.issues.join('; '))
-    const sessionId = 'sessionId' in options ? options.sessionId : 'sess-1'
-    const context: RpcCallContext = {
-      invocationId: 'inv-1',
-      pluginId: 'dev.example.android-trace',
-      rpcId: contract.id,
-      method: op,
-      ...(sessionId === undefined
-        ? {}
-        : { sessionId, session: { provider: 'native', cwd } }),
-      signal: new AbortController().signal,
-      error: (type, message, data) => new RpcHandlerError(type, message, data),
-    }
-    const output = await handler(check.value, context)
-    const outCheck = await validateRpcSchema(def.output, output)
-    if (!outCheck.ok) throw new Error(`invalid output: ${outCheck.issues.join('; ')}`)
-    return outCheck.value
+    const hasOverride = Object.prototype.hasOwnProperty.call(options, 'sessionId')
+    const sessionId = hasOverride ? options.sessionId : 'sess-1'
+    return rpcHost.invoke(
+      'trace',
+      op,
+      params,
+      sessionId === undefined ? {} : { sessionId, session: { provider: 'native', cwd } },
+    )
   }
 
   it('dispatches the full panel method chain', async () => {
@@ -97,11 +71,11 @@ describe('trace typed RPC contract', () => {
   }, 60_000)
 
   it('rejects an unknown op', async () => {
-    await expect(call('nope')).rejects.toThrow(/unknown rpc op/)
+    await expect(call('nope')).rejects.toThrow(/unknown rpc/)
   })
 
   it('rejects a call without a session context', async () => {
-    await expect(call('status', undefined, { sessionId: undefined })).rejects.toThrow(/session context/)
+    await expect(call('status', undefined, { sessionId: undefined })).rejects.toThrow(/requires a sessionId/)
   })
 
   it('rejects open without a path', async () => {

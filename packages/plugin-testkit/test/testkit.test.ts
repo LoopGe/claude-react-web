@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { defineTool, ok, z } from '../../plugin-api/src/index.js'
+import {
+  defineRpc,
+  defineTool,
+  ok,
+  RpcHandlerError,
+  rpcEmptyInput,
+  rpcOptionalNumber,
+  rpcParams,
+  rpcPassthroughOutput,
+  rpcRequiredString,
+  z,
+} from '../../plugin-api/src/index.js'
 import {
   createTestClientHostApi,
   createTestPanelUiKit,
   createTestPluginContext,
+  createTestRpcClientStub,
+  createTestRpcHost,
   createTestToolContext,
   invokeTool,
+  TestRpcCallError,
 } from '../src/index.js'
 
 function ping() {
@@ -197,5 +211,103 @@ describe('plugin-testkit', () => {
     )
     await host.dispose()
     expect(order).toEqual(['cleanup'])
+  })
+
+  it('runs contract handlers through createTestRpcHost with validation and events', async () => {
+    const contract = defineRpc({
+      id: 'counter',
+      methods: {
+        add: {
+          scope: 'session',
+          input: rpcParams((o) => ({
+            name: rpcRequiredString(o, 'name'),
+            amount: rpcOptionalNumber(o, 'amount'),
+          })),
+          output: rpcPassthroughOutput<{ total: number }>(),
+        },
+        fail: {
+          input: rpcEmptyInput(),
+          output: rpcPassthroughOutput<string>(),
+          errors: { busy: z.object({ retryAfterMs: z.number() }) },
+        },
+      },
+      events: { ticked: { scope: 'session', data: z.object({ total: z.number() }) } },
+    })
+    const rpcHost = createTestRpcHost({ pluginId: 'com.example.counter' })
+    const registration = rpcHost.ctx.rpc.register(contract, {
+      add: (input, call) => {
+        expect(call.sessionId).toBe('s-1')
+        expect(call.sessionSettings).toEqual({ enabled: true })
+        return { total: (input.amount ?? 1) + input.name.length }
+      },
+      fail: () => {
+        throw new RpcHandlerError('busy', 'try later', { retryAfterMs: 5 })
+      },
+    })
+
+    expect(rpcHost.registeredRpcs).toHaveLength(1)
+    expect(
+      await rpcHost.invoke('counter', 'add', { name: 'ab', amount: 3 }, {
+        sessionId: 's-1',
+        sessionSettings: { enabled: true },
+      }),
+    ).toEqual({ total: 5 })
+    await expect(rpcHost.invoke('counter', 'add', { name: 'ab' })).rejects.toThrow(/requires a sessionId/)
+    await expect(rpcHost.invoke('counter', 'add', { name: '' }, { sessionId: 's-1' })).rejects.toThrow(/name is required/)
+    await expect(rpcHost.invoke('counter', 'nope', undefined, { sessionId: 's-1' })).rejects.toThrow(/unknown rpc/)
+
+    const err = await rpcHost.invoke('counter', 'fail', undefined, { sessionId: 's-1' }).catch((e) => e)
+    expect(err).toBeInstanceOf(TestRpcCallError)
+    expect(err).toMatchObject({ type: 'busy', message: 'try later', data: { retryAfterMs: 5 }, status: 422 })
+    const badData = createTestRpcHost({ pluginId: 'com.example.counter' })
+    badData.ctx.rpc.register(contract, {
+      add: () => ({ total: 0 }),
+      fail: () => new RpcHandlerError('busy', 'try later', { retryAfterMs: 'soon' }),
+    })
+    await expect(badData.invoke('counter', 'fail', undefined, { sessionId: 's-1' })).rejects.toThrow(
+      /expected number/,
+    )
+
+    registration.events.emit('ticked', { total: 5 }, { sessionId: 's-1' })
+    expect(rpcHost.events).toEqual([{ rpcId: 'counter', event: 'ticked', data: { total: 5 }, sessionId: 's-1' }])
+    expect(() => registration.events.emit('ticked', { total: 'x' } as never, { sessionId: 's-1' })).toThrow()
+    expect(() =>
+      (registration.events.emit as (...args: unknown[]) => void)('ticked', { total: 1 }),
+    ).toThrow(/requires a sessionId/)
+
+    registration.dispose()
+    expect(rpcHost.registeredRpcs).toHaveLength(0)
+    await expect(rpcHost.invoke('counter', 'add', { name: 'ab' }, { sessionId: 's-1' })).rejects.toThrow(
+      /unknown rpc/,
+    )
+    rpcHost.dispose()
+  })
+
+  it('records client RPC calls and injects client host stubs', async () => {
+    const contract = defineRpc({
+      id: 'counter',
+      methods: {
+        add: {
+          scope: 'session',
+          input: rpcParams((o) => ({ name: rpcRequiredString(o, 'name') })),
+          output: rpcPassthroughOutput<{ total: number }>(),
+        },
+      },
+    })
+    const stub = createTestRpcClientStub({
+      add: (params, call) => ({ total: String(params.name).length + (call.sessionId ? 1 : 0) }),
+    })
+    const host = createTestClientHostApi({
+      pluginId: 'com.example.counter',
+      rpc: stub.rpc,
+      executeCommand: async () => ({ type: 'none', invocationId: 'inv-1' }),
+      updateSessionSettings: async () => {},
+    })
+    const client = host.rpc(contract, { sessionId: 's-9' })
+    expect(await client.add({ name: 'abc' })).toEqual({ total: 4 })
+    expect(stub.calls).toEqual([{ sessionId: 's-9', op: 'add', params: { name: 'abc' } }])
+    expect(await host.executeCommand('counter.add')).toEqual({ type: 'none', invocationId: 'inv-1' })
+    await expect(host.updateSessionSettings('s-9', { enabled: true })).resolves.toBeUndefined()
+    await expect((host.rpc(contract) as any).add({ name: 'x' })).resolves.toEqual({ total: 1 })
   })
 })

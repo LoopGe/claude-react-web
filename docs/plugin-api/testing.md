@@ -75,8 +75,27 @@ settings builders `settingsGroup` / `settingsRow` / `switch` / `textField` /
 `registeredPanelViews` / `registeredPanels` / `registeredSettingsPages`, backs
 `effect` / `signal` with the same recording scope as
 `createTestPluginContext()`, captures `log` calls under `logs`, and rejects
-`executeCommand` / `sessionRpc` / `updateSessionSettings` until a test stubs
-them:
+`rpc` / `executeCommand` / `sessionRpc` / `updateSessionSettings` until a test
+stubs them (pass `rpc`, `executeCommand`, or `updateSessionSettings` options, or
+use the helpers below):
+
+For typed RPC contracts (plugin API 2.14), `createTestRpcHost()` captures
+`ctx.rpc.register` registrations and exposes
+`invoke(rpcId, method, params, options)` — it validates input/output/declared
+errors against the contract, builds the `RpcCallContext`, and records emitted
+events under `events`. On the client side, `createTestRpcClientStub(handlers)`
+returns a `host.rpc`-compatible function plus a `calls` log:
+
+```ts
+const rpcHost = createTestRpcHost({ pluginId: 'com.example.memory' })
+const registration = rpcHost.ctx.rpc.register(MemoryRpc, handlers)
+const snapshot = await rpcHost.invoke('memory', 'audit', undefined, { sessionId: 's-1' })
+registration.events.emit('changed', { revision: 2 }, { sessionId: 's-1' })
+expect(rpcHost.events).toHaveLength(1)
+
+const stub = createTestRpcClientStub({ audit: () => snapshot })
+const client = createTestClientHostApi({ pluginId: 'com.example.memory', rpc: stub.rpc })
+```
 
 ```ts
 const host = createTestClientHostApi({ pluginId: 'com.example.memory' })

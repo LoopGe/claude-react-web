@@ -1,6 +1,7 @@
 # Typed RPC contracts (`defineRpc`)
 
-> Plugin API **2.13**. Additive: existing `sessionRpc` plugins keep working.
+> Plugin API **2.13+** (helper schemas and testkit RPC harness added in 2.14).
+> Additive: existing `sessionRpc` plugins keep working.
 > See [client-ui.md](client-ui.md#session-rpc-client-safe-data) for the older
 > session-only bridge this replaces.
 
@@ -70,6 +71,44 @@ Rules:
 - Contracts are plain objects. In TypeScript, import the same module in both
   halves so the bundler dedupes it; in zero-dependency JS, copy the plain
   object into both bundles and keep the schema validators in sync.
+
+### Helper schemas (plugin API 2.14)
+
+`@claude-react-web/plugin-api/rpc` (also re-exported from the main entry) ships
+small helpers so contracts do not hand-roll the same validators:
+
+- `rpcParams((params) => parsed)` — rejects non-object/array values and hands
+  the reader a plain params record.
+- `rpcEmptyInput()` — accepts `undefined`, `null`, or `{}` and yields
+  `undefined`; use for zero-argument methods.
+- `rpcPassthroughOutput<T>(validate?)` — named shallow output schema for
+  payloads whose TypeScript type is authoritative; pass a validator when a
+  runtime structural check is wanted.
+- Field readers for `rpcParams`: `rpcOptionalString`, `rpcRequiredString`,
+  `rpcOptionalNumber`, `rpcOptionalStringArray`. Each throws a clear message
+  when the field has the wrong type.
+
+```ts
+import { defineRpc, rpcEmptyInput, rpcParams, rpcPassthroughOutput, rpcOptionalString, rpcRequiredString } from '@claude-react-web/plugin-api/rpc'
+
+export const MemoryRpc = defineRpc({
+  id: 'memory',
+  methods: {
+    audit: {
+      scope: 'session',
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput<AuditSnapshot>(),
+    },
+    file: {
+      scope: 'session',
+      input: rpcParams((o) => ({ source: rpcRequiredString(o, 'source'), name: rpcRequiredString(o, 'name') })),
+      output: rpcPassthroughOutput<FileView | null>(),
+    },
+  },
+})
+```
+
+Plugins that import these helpers should declare `"pluginApi": "^2.14.0"`.
 
 ## Implement on the server
 
@@ -214,10 +253,15 @@ WebSocket channel as one closed-union frame:
 - Added in plugin API **2.13.0** (`packages/plugin-api` and host
   `HOST_PLUGIN_API_VERSION`). A plugin using `ctx.rpc` / `host.rpc` /
   `watchRpcEvent` should declare `"pluginApi": "^2.13.0"`.
+- Plugin API **2.14.0** added the helper schemas above and the
+  `plugin-testkit` RPC test host/client stub (`createTestRpcHost`,
+  `createTestRpcClientStub`). A plugin that imports the 2.14 helpers should
+  declare `"pluginApi": "^2.14.0"`.
 - `sessionRpc` and `POST /api/app-plugins/:pluginId/sessions/:sessionId/rpc`
   remain supported and unchanged, but are deprecated; new plugins should use a
   typed contract. A host older than 2.13 lacks `host.rpc` / `ctx.rpc`, so
   feature-detect (`typeof host.rpc === 'function'`) if you need to support it.
 - `@claude-react-web/plugin-api/rpc` exports the contract helpers and types
-  (`defineRpc`, `rpcSchema`, `RpcHandlerError`, `isRpcCallError`, `RpcClient`,
-  `RpcContract`, …); the main entry re-exports them too.
+  (`defineRpc`, `rpcSchema`, `rpcParams`, `rpcEmptyInput`,
+  `rpcPassthroughOutput`, field readers, `RpcHandlerError`, `isRpcCallError`,
+  `RpcClient`, `RpcContract`, …); the main entry re-exports them too.

@@ -320,13 +320,7 @@ export interface ResumableSession {
 /** Re-export the canonical shapes from shared so server-side modules
  *  that import them (recap manager, session manager) can pull them
  *  through `session-types.ts` like everything else. */
-export type { SessionPhase, SessionRecap, SessionRecapStats } from '../shared/session-info.js'
-
-/** Coarse per-session activity snapshot returned by `SessionManager.listActivity()`
- *  and surfaced to plugins via the `sessions.list` Host API. Single source of
- *  truth lives in the shared wire protocol so server and plugin contract can't
- *  drift. */
-export type { SessionActivity } from '../shared/app-plugins/rpc-protocol.js'
+export type { SessionActivity, SessionPhase, SessionRecap, SessionRecapStats } from '../shared/session-info.js'
 
 /** One host-dispatched input tracked for the rebuild drain-preserve-replay
  *  (spec §8.1, Task 5). `payload` is the public wire form (ring/broadcast);

@@ -5,6 +5,7 @@ import type {
   PluginPanelContext,
   PluginPanelMount,
 } from '@claude-react-web/plugin-api'
+import { createTestClientHostApi, createTestRpcClientStub } from '@claude-react-web/plugin-testkit'
 import { en as enPluginPanels } from '../../../shared/i18n/dictionaries/en/pluginPanels.js'
 import { zh as zhPluginPanels } from '../../../shared/i18n/dictionaries/zh/pluginPanels.js'
 import clientModule from '../src/client.js'
@@ -110,25 +111,24 @@ describe('computer-use panel client', () => {
       ) => () => void
     } = {},
   ) {
-    let mount: PluginPanelMount | undefined
-    let registeredPanelId = ''
-    const calls: Array<{ sessionId: string; op: string; params?: unknown }> = []
-    const host = {
-      pluginId: 'computer-use.claude-react-web',
-      version: '0.3.0',
-      signal: new AbortController().signal,
-      effect: (execute: () => (() => void) | void) => {
-        const cleanup = execute()
-        return () => {
-          if (typeof cleanup === 'function') cleanup()
-        }
-      },
-      rpc: (contract: { methods: Record<string, unknown> }, rpcOptions?: { sessionId?: string }) => {
-        const sessionId = rpcOptions?.sessionId ?? ''
-        const client: Record<string, unknown> = {}
-        for (const method of Object.keys(contract.methods)) {
-          client[method] = async (params?: unknown) => {
-            calls.push({ sessionId, op: method, ...(params !== undefined ? { params } : {}) })
+    const methods = [
+      'status',
+      'sessionApps',
+      'preview',
+      'rules',
+      'setRule',
+      'deleteRule',
+      'streamStart',
+      'streamStop',
+      'clearOverlay',
+      'revokeSession',
+    ]
+    const stub = createTestRpcClientStub(
+      Object.fromEntries(
+        methods.map((method) => [
+          method,
+          async (params: unknown, call: { sessionId?: string }) => {
+            const sessionId = call.sessionId ?? ''
             const override = options.onRpc?.(sessionId, method, params)
             if (override !== undefined) return override
             if (method === 'sessionApps') {
@@ -143,21 +143,20 @@ describe('computer-use panel client', () => {
             if (method === 'streamStop') return { ok: true, stream: null }
             if (method === 'streamStart') return null
             return typeof status === 'function' ? status() : status
-          }
-        }
-        client.events = { on: () => () => {} }
-        return client
-      },
-      executeCommand: vi.fn(async () => commandResult({})),
-      log: () => {},
-      registerPanel: (panelId: string, m: PluginPanelMount) => {
-        registeredPanelId = panelId
-        mount = m
-        return () => {}
-      },
-      registerSettingsPage: () => () => {},
-    } as unknown as PluginClientHostApi
+          },
+        ]),
+      ),
+    )
+    const host = createTestClientHostApi({
+      pluginId: 'computer-use.claude-react-web',
+      version: '0.3.0',
+      rpc: stub.rpc,
+      executeCommand: async () => commandResult({}),
+    })
     clientModule.activate(host)
+    const registered = host.registeredPanels.find((panel) => panel.panelId === 'computer-use')
+    const mount = registered?.mount as PluginPanelMount | undefined
+    const registeredPanelId = registered?.panelId ?? ''
     if (!mount) throw new Error('panel was not registered')
     const container = document.createElement('div')
     document.body.append(container)
@@ -180,7 +179,7 @@ describe('computer-use panel client', () => {
     const result = mount(container, context)
     const cleanup = typeof result === 'function' ? result : () => {}
     cleanups.push(cleanup)
-    return { container, calls, cleanup, registeredPanelId }
+    return { container, calls: stub.calls, cleanup, registeredPanelId }
   }
 
   function setupSettings(options: {
@@ -188,33 +187,26 @@ describe('computer-use panel client', () => {
     translate?: (key: string, params?: Record<string, string | number>) => string
     onCommand?: (commandId: string, params?: unknown) => unknown
   }) {
-    let mount: PluginPanelMount | undefined
-    let registeredPageId = ''
     const calls: Array<{ commandId: string; params?: unknown }> = []
-    const host = {
+    const executeCommand = vi.fn(async (commandId: string, context?: { params?: unknown }) => {
+      calls.push({ commandId, ...(context?.params !== undefined ? { params: context.params } : {}) })
+      const override = options.onCommand?.(commandId, context?.params)
+      if (override !== undefined) return override
+      if (commandId === 'permissions') {
+        const state = typeof options.state === 'function' ? await options.state() : options.state
+        return commandResult(state)
+      }
+      return commandResult({ ok: true, changed: true })
+    }) as unknown as PluginClientHostApi['executeCommand']
+    const host = createTestClientHostApi({
       pluginId: 'computer-use.claude-react-web',
       version: '0.3.0',
-      signal: new AbortController().signal,
-      effect: (execute: () => (() => void) | void) => execute() ?? (() => {}),
-      executeCommand: vi.fn(async (commandId: string, context?: { params?: unknown }) => {
-        calls.push({ commandId, ...(context?.params !== undefined ? { params: context.params } : {}) })
-        const override = options.onCommand?.(commandId, context?.params)
-        if (override !== undefined) return override
-        if (commandId === 'permissions') {
-          const state = typeof options.state === 'function' ? await options.state() : options.state
-          return commandResult(state)
-        }
-        return commandResult({ ok: true, changed: true })
-      }),
-      log: () => {},
-      registerPanel: () => () => {},
-      registerSettingsPage: (pageId: string, m: PluginPanelMount) => {
-        registeredPageId = pageId
-        mount = m
-        return () => {}
-      },
-    } as unknown as PluginClientHostApi
+      executeCommand,
+    })
     clientModule.activate(host)
+    const page = host.registeredSettingsPages.find((entry) => entry.pageId === 'permissions')
+    const mount = page?.mount as PluginPanelMount | undefined
+    const registeredPageId = page?.pageId ?? ''
     if (!mount) throw new Error('settings page was not registered')
     const container = document.createElement('div')
     document.body.append(container)

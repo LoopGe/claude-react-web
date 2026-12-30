@@ -134,7 +134,7 @@ export class AppPluginEventBus implements AppPluginBroadcaster {
   }
 
   /** Broadcast the latest state for one declared panel + session. Not cached:
-   *  a panel fetches its initial snapshot over sessionRpc on mount. */
+   *  a panel fetches its initial snapshot over its typed RPC contract on mount. */
   emitPanelState(
     pluginId: string,
     panelId: string,

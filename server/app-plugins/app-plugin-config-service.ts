@@ -13,8 +13,11 @@ import { diffPermissions, normalisePermissions, type PermissionSpec } from '../.
 import type { AppPluginClientInfo, AppPluginRecord, PluginRuntimeState } from '../../shared/app-plugins/runtime-state.js'
 import type { ResolvedPluginContributions } from '../../shared/app-plugins/contributions.js'
 import type { PluginCommandErrorCode } from '../../shared/app-plugins/command-result.js'
-import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/rpc-protocol.js'
-import type { PluginMentionSourceContribution } from '../../shared/app-plugins/mention-sources.js'
+import type {
+  MentionsCandidatesParams,
+  MentionsResolveParams,
+  PluginMentionSourceContribution,
+} from '../../shared/app-plugins/mention-sources.js'
 import type { PluginMentionHost } from '../plugin-mentions.js'
 
 const log = createLogger('app-plugins')

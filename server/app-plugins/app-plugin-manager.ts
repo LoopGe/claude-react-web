@@ -45,7 +45,7 @@ import {
   type PluginSessionSettingValue,
 } from '../../shared/app-plugins/session-settings.js'
 import type { PluginCommandResult } from '../../shared/app-plugins/command-result.js'
-import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/rpc-protocol.js'
+import type { MentionsCandidatesParams, MentionsResolveParams } from '../../shared/app-plugins/mention-sources.js'
 import type { PluginRpcFailure, PluginRpcSuccess } from '../../shared/app-plugins/rpc.js'
 import type { PluginMentionSourceContribution } from '../../shared/app-plugins/mention-sources.js'
 import type { PluginMentionHost } from '../plugin-mentions.js'

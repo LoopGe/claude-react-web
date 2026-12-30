@@ -10,7 +10,8 @@ import {
   type CuaHelperCallOptions,
   type CuaHelperHelloResult,
 } from '../src/helper-client.js'
-import { makeComputerUseRpc } from './rpc-helper.js'
+import { createTestRpcHost } from '@claude-react-web/plugin-testkit'
+import { registerComputerUseRpc } from '../src/rpc.js'
 import type { PanelMediaFrame, PanelStreamState } from '../src/rpc-types.js'
 
 interface RecordedCall {
@@ -618,8 +619,11 @@ describe('Computer Use screen stream', () => {
 
   it('exposes streamStart and streamStop through the typed RPC contract', async () => {
     const h = setup()
-    const rpc = makeComputerUseRpc(h.service)
-    const started = await rpc('streamStart', { target: 'monitor', monitorId: 'MON-A', fps: 2 })
+    const rpcHost = createTestRpcHost({ pluginId: 'computer-use.claude-react-web' })
+    registerComputerUseRpc(rpcHost.ctx, h.service)
+    const invoke = (op: string, params?: Record<string, unknown>) =>
+      rpcHost.invoke('computer-use', op, params, { sessionId: 'sess-1' })
+    const started = await invoke('streamStart', { target: 'monitor', monitorId: 'MON-A', fps: 2 })
     expect(started).toMatchObject({
       active: true,
       target: 'monitor',
@@ -627,7 +631,7 @@ describe('Computer Use screen stream', () => {
       fps: 2,
     })
     await h.tick(0)
-    const stopped = await rpc('streamStop')
+    const stopped = await invoke('streamStop')
     expect(stopped).toMatchObject({
       ok: true,
       stream: { active: false, state: 'stopped', reason: 'user' },

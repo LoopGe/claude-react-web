@@ -13,7 +13,6 @@
   "license": "MIT",
   "engines": { "claudeReactWeb": "^0.8.0", "pluginApi": "^2.0.0", "node": ">=20" },
   "runtime": { "service": "dist/service.mjs" },
-  "activationEvents": ["onCommand:translator.claude-react-web.translate"],
   "permissions": ["messages.selectedText", "ai.request", "storage"],
   "contributes": {
     "commands": [

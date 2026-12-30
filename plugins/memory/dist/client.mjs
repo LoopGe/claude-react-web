@@ -11,7 +11,7 @@ var crw_plugin_default = {
   version: "1.1.0",
   publisher: "claude-react-web",
   license: "MIT",
-  engines: { claudeReactWeb: "^0.8.0", pluginApi: "^2.13.0", node: ">=20" },
+  engines: { claudeReactWeb: "^0.8.0", pluginApi: "^2.14.0", node: ">=20" },
   runtime: { service: "dist/service.mjs", client: "dist/client.mjs" },
   activationEvents: ["onStartup"],
   permissions: ["memory.provider"],
@@ -164,42 +164,44 @@ function rpcSchema(validate) {
     }
   };
 }
+function rpcParams(read) {
+  return rpcSchema((value) => {
+    if (!isRecord(value)) throw new Error("params must be an object");
+    return read(value);
+  });
+}
+function rpcEmptyInput() {
+  return rpcSchema((value) => {
+    if (value === void 0 || value === null) return void 0;
+    if (isRecord(value) && Object.keys(value).length === 0) return void 0;
+    throw new Error("params must be empty");
+  });
+}
+function rpcPassthroughOutput(validate) {
+  return rpcSchema(validate ?? ((value) => value));
+}
+function rpcRequiredString(o, key) {
+  const value = o[key];
+  if (typeof value !== "string" || value.length === 0) throw new Error(`${key} is required`);
+  return value;
+}
 
 // plugins/memory/src/rpc-contract.ts
-var params = (read) => rpcSchema((value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("params must be an object");
-  }
-  return read(value);
-});
-var noParams = rpcSchema((value) => {
-  if (value === void 0) return void 0;
-  if (value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) {
-    return void 0;
-  }
-  throw new Error("params must be empty");
-});
-function requiredString(o, key) {
-  const v = o[key];
-  if (typeof v !== "string" || v.trim() === "") throw new Error(`${key} is required`);
-  return v;
-}
-var output = () => rpcSchema((value) => value);
 var MemoryRpc = defineRpc({
   id: "memory",
   methods: {
     audit: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     file: {
       scope: "session",
-      input: params((o) => ({
-        source: requiredString(o, "source"),
-        name: requiredString(o, "name")
+      input: rpcParams((o) => ({
+        source: rpcRequiredString(o, "source"),
+        name: rpcRequiredString(o, "name")
       })),
-      output: output()
+      output: rpcPassthroughOutput()
     }
   }
 });
@@ -284,17 +286,17 @@ function filterFiles(files, filter, query) {
   }
   return { filtered, groups };
 }
-function interpolate(template, params2) {
-  if (!params2) return template;
+function interpolate(template, params) {
+  if (!params) return template;
   return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
-    const value = params2[name];
+    const value = params[name];
     return value === void 0 ? match : String(value);
   });
 }
-function translate(context, key, params2) {
-  const translated = context.services?.translate?.(key, params2);
+function translate(context, key, params) {
+  const translated = context.services?.translate?.(key, params);
   const template = translated && translated !== key ? translated : MEMORY_COPY[key];
-  return interpolate(template, params2);
+  return interpolate(template, params);
 }
 function typeLabel(context, type) {
   return translate(context, `memory.type.${type}`);

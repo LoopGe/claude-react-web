@@ -196,7 +196,8 @@ interface PluginPanelServices {
 the service half calls `ctx.panelState.publish(panelId, sessionId, state)`
 with a JSON object (≤64 KiB; host rate-limits and assigns a monotonic
 `revision` per panel/session). The host never replays history — fetch the
-initial snapshot with `sessionRpc` on mount and reconcile on a revision gap.
+initial snapshot with a typed RPC method (`host.rpc(...)`) on mount and
+reconcile on a revision gap.
 
 `watchPanelMedia` is the client half of plugin API 2.11's binary panel-media
 channel. The service half calls

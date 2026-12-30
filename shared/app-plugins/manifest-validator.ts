@@ -189,6 +189,23 @@ export function validateManifest(raw: unknown, opts: ValidateManifestOptions): M
     }
   }
 
+  // activationEvents: only `onStartup` is consumed by the v2 runtime. Keep
+  // legacy entries (e.g. `onCommand:<id>`) loading so older third-party
+  // manifests do not become incompatible; surface them as warnings.
+  if (m.activationEvents !== undefined) {
+    if (!Array.isArray(m.activationEvents)) {
+      errors.push('activationEvents must be an array')
+    } else {
+      for (const event of m.activationEvents) {
+        if (typeof event !== 'string') {
+          errors.push('activationEvents entries must be strings')
+        } else if (event !== 'onStartup') {
+          warnings.push(`unsupported activation event ignored: ${event}`)
+        }
+      }
+    }
+  }
+
   // permissions
   if (!Array.isArray(m.permissions)) {
     errors.push('permissions must be an array')

@@ -6,7 +6,7 @@
 
 import type { RpcContract, RpcHandlers, RpcRegistration } from './rpc.js'
 
-export const PLUGIN_API_VERSION = '2.13.0'
+export const PLUGIN_API_VERSION = '2.14.0'
 export const MANIFEST_VERSION = 2
 export const MANIFEST_FILE = 'crw-plugin.json'
 

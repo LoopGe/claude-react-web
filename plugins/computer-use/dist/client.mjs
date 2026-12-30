@@ -67,125 +67,127 @@ function rpcSchema(validate) {
     }
   };
 }
-
-// plugins/computer-use/src/rpc-contract.ts
-var params = (read) => rpcSchema((value) => {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("params must be an object");
-  }
-  return read(value);
-});
-var noParams = rpcSchema((value) => {
+function rpcParams(read) {
+  return rpcSchema((value) => {
+    if (!isRecord(value)) throw new Error("params must be an object");
+    return read(value);
+  });
+}
+function rpcEmptyInput() {
+  return rpcSchema((value) => {
+    if (value === void 0 || value === null) return void 0;
+    if (isRecord(value) && Object.keys(value).length === 0) return void 0;
+    throw new Error("params must be empty");
+  });
+}
+function rpcPassthroughOutput(validate) {
+  return rpcSchema(validate ?? ((value) => value));
+}
+function rpcOptionalString(o, key) {
+  const value = o[key];
   if (value === void 0) return void 0;
-  if (value !== null && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === 0) {
-    return void 0;
-  }
-  throw new Error("params must be empty");
-});
-function optionalString(o, key) {
-  const v = o[key];
-  if (v === void 0) return void 0;
-  if (typeof v !== "string") throw new Error(`${key} must be a string`);
-  return v;
+  if (typeof value !== "string") throw new Error(`${key} must be a string`);
+  return value;
 }
-function requiredString(o, key) {
-  const v = o[key];
-  if (typeof v !== "string" || v.length === 0) throw new Error(`${key} is required`);
-  return v;
+function rpcRequiredString(o, key) {
+  const value = o[key];
+  if (typeof value !== "string" || value.length === 0) throw new Error(`${key} is required`);
+  return value;
 }
-function optionalNumber(o, key) {
-  const v = o[key];
-  if (v === void 0) return void 0;
-  if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`${key} must be a number`);
-  return v;
+function rpcOptionalNumber(o, key) {
+  const value = o[key];
+  if (value === void 0) return void 0;
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`${key} must be a number`);
+  return value;
 }
-function optionalStringArray(o, key) {
-  const v = o[key];
-  if (v === void 0) return void 0;
-  if (!Array.isArray(v) || v.some((item) => typeof item !== "string")) {
+function rpcOptionalStringArray(o, key) {
+  const value = o[key];
+  if (value === void 0) return void 0;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
     throw new Error(`${key} must be an array of strings`);
   }
-  return v;
+  return value;
 }
-var output = () => rpcSchema((value) => value);
+
+// plugins/computer-use/src/rpc-contract.ts
 var ComputerUseRpc = defineRpc({
   id: "computer-use",
   methods: {
     status: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     sessionApps: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     preview: {
       scope: "session",
-      input: params((o) => {
-        const captureId = optionalString(o, "captureId");
+      input: rpcParams((o) => {
+        const captureId = rpcOptionalString(o, "captureId");
         return captureId === void 0 ? {} : { captureId };
       }),
-      output: output()
+      output: rpcPassthroughOutput()
     },
     rules: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     setRule: {
       scope: "session",
-      input: params((o) => {
-        const intervalMs = optionalNumber(o, "intervalMs");
-        const ttlMs = optionalNumber(o, "ttlMs");
+      input: rpcParams((o) => {
+        const intervalMs = rpcOptionalNumber(o, "intervalMs");
+        const ttlMs = rpcOptionalNumber(o, "ttlMs");
         return {
           selector: o.selector,
           ...intervalMs === void 0 ? {} : { intervalMs },
           ...ttlMs === void 0 ? {} : { ttlMs }
         };
       }),
-      output: output()
+      output: rpcPassthroughOutput()
     },
     deleteRule: {
       scope: "session",
-      input: params((o) => ({ ruleId: requiredString(o, "ruleId") })),
-      output: output()
+      input: rpcParams((o) => ({ ruleId: rpcRequiredString(o, "ruleId") })),
+      output: rpcPassthroughOutput()
     },
     streamStart: {
       scope: "session",
-      input: params((o) => {
+      input: rpcParams((o) => {
         const target = o.target;
         if (target !== void 0 && target !== "desktop" && target !== "monitor") {
           throw new Error('target must be "desktop" or "monitor"');
         }
-        const monitorId = optionalString(o, "monitorId");
-        const fps = optionalNumber(o, "fps");
+        const monitorId = rpcOptionalString(o, "monitorId");
+        const fps = rpcOptionalNumber(o, "fps");
         return {
           ...target === void 0 ? {} : { target },
           ...monitorId === void 0 ? {} : { monitorId },
           ...fps === void 0 ? {} : { fps }
         };
       }),
-      output: output()
+      output: rpcPassthroughOutput()
     },
     streamStop: {
       scope: "session",
-      input: noParams,
-      output: output()
+      input: rpcEmptyInput(),
+      output: rpcPassthroughOutput()
     },
     clearOverlay: {
       scope: "session",
-      input: params((o) => {
-        const ids = optionalStringArray(o, "ids");
+      input: rpcParams((o) => {
+        const ids = rpcOptionalStringArray(o, "ids");
         return ids === void 0 ? {} : { ids };
       }),
-      output: output()
+      output: rpcPassthroughOutput()
     },
     revokeSession: {
       scope: "session",
-      input: params((o) => ({ appId: requiredString(o, "appId") })),
-      output: output()
+      input: rpcParams((o) => ({ appId: rpcRequiredString(o, "appId") })),
+      output: rpcPassthroughOutput()
     }
   }
 });
@@ -266,12 +268,12 @@ function h(tag, className, text) {
   return node;
 }
 function makeT(services) {
-  return (key, fallback, params2) => {
-    const translated = services?.translate?.(key, params2);
+  return (key, fallback, params) => {
+    const translated = services?.translate?.(key, params);
     const template = translated && translated !== key ? translated : fallback;
-    if (!params2) return template;
+    if (!params) return template;
     return template.replace(/\{([a-zA-Z0-9_.]+)\}/g, (match, name) => {
-      const value = params2[name];
+      const value = params[name];
       return value === void 0 ? match : String(value);
     });
   };
@@ -728,12 +730,12 @@ function mountPanel(host, container, ctx) {
     const target = selected.startsWith("monitor:") ? "monitor" : "desktop";
     const monitorId = target === "monitor" ? selected.slice("monitor:".length) : void 0;
     const fps = Number(streamFps.value) || 4;
-    const params2 = { target, fps };
-    if (monitorId) params2.monitorId = monitorId;
+    const params = { target, fps };
+    if (monitorId) params.monitorId = monitorId;
     setLine(streamStatusLine, "");
     streamStarting = true;
     try {
-      const view = await panelRpc.streamStart(params2);
+      const view = await panelRpc.streamStart(params);
       if (closed) {
         void panelRpc.streamStop().catch(() => void 0);
         return;
@@ -1030,8 +1032,8 @@ function mountPanel(host, container, ctx) {
     root.remove();
   };
 }
-async function callCommand(host, command, params2) {
-  const result = await host.executeCommand(command, params2 === void 0 ? void 0 : { params: params2 });
+async function callCommand(host, command, params) {
+  const result = await host.executeCommand(command, params === void 0 ? void 0 : { params });
   if (result.type !== "notification") throw new Error("Unexpected command result");
   const content = result.content;
   if (!content || content.kind !== "text") throw new Error("Unexpected command result");

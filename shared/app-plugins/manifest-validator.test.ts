@@ -216,11 +216,13 @@ describe('validateManifest — plugin API gate', () => {
     expect(validateManifest(withApi('^2.11.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi('^2.12.0'), opts).ok).toBe(true)
     expect(validateManifest(withApi('^2.13.0'), opts).ok).toBe(true)
+    expect(validateManifest(withApi('^2.14.0'), opts).ok).toBe(true)
     // A 2.10 plugin (panel UI kit) is refused by a 2.9 host, a 2.11 plugin
     // (binary panel media) is refused by a 2.10 host, a 2.12 plugin (panel
     // settings primitives) is refused by a 2.11 host, a 2.13 plugin (typed
-    // RPC contracts) is refused by a 2.12 host, and a future 2.14 range is
-    // refused by this 2.13 host.
+    // RPC contracts) is refused by a 2.12 host, a 2.14 plugin (RPC contract
+    // helpers) is refused by a 2.13 host, and a future 2.15 range is refused
+    // by this 2.14 host.
     expect(satisfiesRange('2.9.0', '^2.10.0')).toBe(false)
     expect(satisfiesRange('2.10.0', '^2.10.0')).toBe(true)
     expect(satisfiesRange('2.10.0', '^2.11.0')).toBe(false)
@@ -228,7 +230,9 @@ describe('validateManifest — plugin API gate', () => {
     expect(satisfiesRange('2.11.0', '^2.12.0')).toBe(false)
     expect(satisfiesRange('2.12.0', '^2.12.0')).toBe(true)
     expect(satisfiesRange('2.12.0', '^2.13.0')).toBe(false)
-    expect(validateManifest(withApi('^2.14.0'), opts).errors.join(' ')).toContain(HOST_PLUGIN_API_VERSION)
+    expect(satisfiesRange('2.13.0', '^2.14.0')).toBe(false)
+    expect(satisfiesRange('2.14.0', '^2.14.0')).toBe(true)
+    expect(validateManifest(withApi('^2.15.0'), opts).errors.join(' ')).toContain(HOST_PLUGIN_API_VERSION)
     expect(validateManifest(withApi(undefined), opts).errors.join(' ')).toContain('engines.pluginApi is required for manifest v2')
     expect(validateManifest({ ...base, engines: { ...base.engines, pluginApi: 2 as unknown as string } }, opts).errors.join(' ')).toContain('engines.pluginApi must be a string range')
   })
@@ -860,5 +864,38 @@ describe('validateManifest — memory provider and session settings', () => {
     expect(r.ok).toBe(false)
     expect(r.errors.join()).toContain('contributes.memoryProvider requires manifestVersion 2')
     expect(r.errors.join()).toContain('contributes.sessionSettings requires manifestVersion 2')
+  })
+})
+
+describe('validateManifest — activationEvents', () => {
+  it('accepts onStartup and warns on legacy entries without blocking', () => {
+    const startup = validateManifest({ ...base, activationEvents: ['onStartup'] }, opts)
+    expect(startup.ok).toBe(true)
+    expect(startup.warnings).toEqual([])
+
+    const legacy = validateManifest(
+      { ...base, activationEvents: ['onCommand:com.example.plugin.run'] },
+      opts,
+    )
+    expect(legacy.ok).toBe(true)
+    expect(legacy.warnings.join(' ')).toContain(
+      'unsupported activation event ignored: onCommand:com.example.plugin.run',
+    )
+  })
+
+  it('rejects a non-array or non-string activationEvents entry', () => {
+    const notArray = validateManifest(
+      { ...base, activationEvents: 'onStartup' as unknown as string[] },
+      opts,
+    )
+    expect(notArray.ok).toBe(false)
+    expect(notArray.errors.join(' ')).toContain('activationEvents must be an array')
+
+    const badEntry = validateManifest(
+      { ...base, activationEvents: [1 as unknown as string] },
+      opts,
+    )
+    expect(badEntry.ok).toBe(false)
+    expect(badEntry.errors.join(' ')).toContain('activationEvents entries must be strings')
   })
 })

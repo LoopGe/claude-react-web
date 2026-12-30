@@ -19,7 +19,7 @@ import { EffectScope } from '../../../shared/app-plugins/effect-scope.js'
 import { PluginRuntimeError } from './types.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
 import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
-import type { MentionsCandidatesParams, MentionsResolveParams } from '../../../shared/app-plugins/rpc-protocol.js'
+import type { MentionsCandidatesParams, MentionsResolveParams } from '../../../shared/app-plugins/mention-sources.js'
 import type {
   PluginCommandHandler,
   PluginCtx,
