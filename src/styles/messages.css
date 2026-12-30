@@ -3740,6 +3740,11 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
   gap: var(--space-1-5);
   margin-top: var(--space-2);
 }
+/* The cards are the bubble's first content for a quote-only message (empty
+   body): no leading gap, so the bubble's top/bottom padding stays symmetric. */
+.fold-measure > .prompt-comments:first-child {
+  margin-top: 0;
+}
 .prompt-comment-card {
   display: flex;
   flex-direction: column;

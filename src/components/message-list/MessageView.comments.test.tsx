@@ -70,6 +70,20 @@ describe('MessageView: prompt-comment metadata cards', () => {
     expect(card.textContent).toContain('make it tighter')
   })
 
+  it('renders a quote-only message (empty body) with the cards as the first body content', () => {
+    const { container } = renderUser(RAW_TEXT, {
+      body: '',
+      comments: [{ type: 'quote', text: 'quoted passage', comment: 'make it tighter' }],
+    })
+    const measure = container.querySelector('.fold-measure')!
+    expect(measure.firstElementChild?.classList.contains('prompt-comments')).toBe(true)
+    // No stray empty Markdown block above the cards.
+    const emptyMd = [...measure.children].filter(
+      (el) => el.classList.contains('md') && (el.textContent ?? '').trim() === '',
+    )
+    expect(emptyMd).toHaveLength(0)
+  })
+
   it('renders file and note records as compact source rows', () => {
     const { container } = renderUser('see attached', {
       body: 'see attached',

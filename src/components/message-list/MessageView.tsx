@@ -285,11 +285,11 @@ export const MessageView = memo(function MessageView({
     // `> …` + comment expansion for the model and for legacy messages. Messages
     // without metadata keep the text-parsed path unchanged.
     const promptMetadata = metadataByUuid ?? msg.metadata
+    // A quote-only message has an empty display body: no text block is emitted
+    // (an empty Markdown block would add a stray vertical gap above the cards).
     const displayBlocks = promptMetadata?.body !== undefined
       ? [
-          ...(promptMetadata.body !== '' || mentionCtx.blocks.some((b) => b.type === 'text')
-            ? [{ type: 'text', text: promptMetadata.body }]
-            : []),
+          ...(promptMetadata.body !== '' ? [{ type: 'text', text: promptMetadata.body }] : []),
           ...mentionCtx.blocks.filter((b) => b.type !== 'text'),
         ]
       : mentionCtx.blocks
