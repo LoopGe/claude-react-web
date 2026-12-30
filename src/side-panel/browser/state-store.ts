@@ -9,8 +9,9 @@
 
 import type { BrowserHistoryEntry, BrowserNavState } from './navigation'
 import { MAX_BROWSER_HISTORY } from './navigation'
+import { BROWSER_TABS_STORAGE_KEY } from '../../storage/registry'
 
-export const BROWSER_TABS_STORAGE_KEY = 'crw.browser-tabs.v1'
+export { BROWSER_TABS_STORAGE_KEY }
 
 export interface StorageLike {
   getItem(key: string): string | null

@@ -16,8 +16,8 @@
 // src/session-store/debug.ts, with that module's "callers guard the payload"
 // contract made structural.
 import { recordScrollDiagnostic, traceFoldScrollActive } from '../../client-debug/trace-diagnostics'
-
-const FLAG_KEY = 'crw:debug:scroll'
+import { SCROLL_DEBUG_KEY as FLAG_KEY } from '../../storage/registry'
+import { readLocal } from '../../storage/access'
 const FLAG_TTL_MS = 500
 
 let flagCache = false
@@ -27,11 +27,7 @@ function readFlag(): boolean {
   const now = Date.now()
   if (now - flagCacheAt < FLAG_TTL_MS) return flagCache
   flagCacheAt = now
-  try {
-    flagCache = typeof localStorage !== 'undefined' && localStorage.getItem(FLAG_KEY) === '1'
-  } catch {
-    flagCache = false
-  }
+  flagCache = readLocal(FLAG_KEY) === '1'
   return flagCache
 }
 

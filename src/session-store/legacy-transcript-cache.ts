@@ -1,3 +1,5 @@
+import { LEGACY_TRANSCRIPT_PREFIX } from '../storage/registry'
+
 /**
  * One-time sweep of the pre-seq-refactor transcript cache keys.
  *
@@ -18,8 +20,6 @@
  * what the refactor's "客户端零持久化" decision established). The P3 phase
  * of the refactor plan retires the last shims around these keys.
  */
-
-const LEGACY_TRANSCRIPT_PREFIX = 'claude-web-session:'
 
 /** Delete every legacy transcript-cache key. Returns how many were removed
  *  (0 in the steady state — every boot after the first). Never throws: a

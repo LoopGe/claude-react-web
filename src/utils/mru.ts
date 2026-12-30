@@ -13,6 +13,8 @@
 // only fires after React commit, which is too late for a caller that unmounts
 // on the same tick (the New Session dialog's submit path).
 
+import { readLocal, writeLocal } from '../storage/access'
+
 /** Filter an unknown value down to a string[] in a stable, order-preserving way.
  *  Non-arrays collapse to []; arrays keep only string entries in their original
  *  order. No dedup, no truncation — those are `nextMru`'s job. This is the
@@ -49,9 +51,9 @@ export function nextMru(previous: unknown, raw: string, cap: number): string[] |
  *  read boundary. */
 export function readStringList(key: string): string[] {
   if (typeof window === 'undefined') return []
+  const raw = readLocal(key)
+  if (raw == null) return []
   try {
-    const raw = window.localStorage.getItem(key)
-    if (raw == null) return []
     return normalizeStringArray(JSON.parse(raw))
   } catch {
     return []
@@ -73,11 +75,7 @@ export function rememberStringListNow(key: string, raw: string, cap: number): st
   const next = nextMru(readStringList(key), raw, cap)
   if (next === null) return null
   if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(key, JSON.stringify(next))
-    } catch {
-      /* quota / SecurityError — silent; the adapter still gets `next` */
-    }
+    writeLocal(key, JSON.stringify(next))
   }
   return next
 }

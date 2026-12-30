@@ -47,6 +47,7 @@ import { extractTags } from './message-list/rendering'
 import { MonitorDetailPopover, type MonitorDetail } from './MonitorDetailPopover'
 import type { AnchorRect } from './AnchoredPopover'
 import { useT, type TFunction } from '../i18n/useT'
+import { MONITOR_STORAGE_PREFIX as LS_PREFIX } from '../storage/registry'
 
 interface MonitorInfo {
   /** tool_use id of the Monitor call — stable key. */
@@ -78,7 +79,6 @@ const TICK_MS = 5000
 
 // localStorage key for the per-session collapse state (same scheme as the
 // TodoChecklist card). null → pure in-memory state.
-const LS_PREFIX = 'claude-react-web:monitor:'
 function keyCollapsed(sid?: string): string | null {
   return sid ? `${LS_PREFIX}collapsed:${sid}` : null
 }

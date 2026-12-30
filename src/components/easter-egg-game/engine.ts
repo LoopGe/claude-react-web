@@ -4,6 +4,9 @@
 // component (react-refresh/only-export-components). See
 // docs/superpowers/specs/2026-07-02-easter-egg-dino-game-design.md.
 
+import { EASTER_EGG_HI_KEY, EASTER_EGG_MUTE_KEY } from '../../storage/registry'
+import { readLocal, writeLocal } from '../../storage/access'
+
 export const W = 600
 export const H = 200
 // exported for unit tests
@@ -78,20 +81,20 @@ export const MAX_HOLD_FRAMES = 10    // frames of boost to reach full jump
 export const JUMP_BOOST_PER_FRAME = (JUMP_V - JUMP_V_MIN) / MAX_HOLD_FRAMES
 
 // --- Persisted high score + mute preference ---------------------------------
-export const HI_KEY = 'crw_easter_egg_hi'
-export const MUTE_KEY = 'crw_easter_egg_muted'
+export const HI_KEY = EASTER_EGG_HI_KEY
+export const MUTE_KEY = EASTER_EGG_MUTE_KEY
 
 export function readHi(): number {
-  try { return parseInt(localStorage.getItem(HI_KEY) || '0', 10) || 0 } catch { return 0 }
+  return parseInt(readLocal(HI_KEY) || '0', 10) || 0
 }
 export function writeHi(v: number) {
-  try { localStorage.setItem(HI_KEY, String(v)) } catch { /* ignore */ }
+  writeLocal(HI_KEY, String(v))
 }
 export function readMuted(): boolean {
-  try { return localStorage.getItem(MUTE_KEY) === '1' } catch { return false }
+  return readLocal(MUTE_KEY) === '1'
 }
 export function writeMuted(v: boolean) {
-  try { localStorage.setItem(MUTE_KEY, v ? '1' : '0') } catch { /* ignore */ }
+  writeLocal(MUTE_KEY, v ? '1' : '0')
 }
 
 // --- Color mixing (for day/night background blend) --------------------------

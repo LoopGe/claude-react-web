@@ -20,14 +20,17 @@
 // forced reconnect / zombie verdict), never per-frame work. All storage
 // access is try/catch-guarded — private-mode Safari and quota errors must
 // never crash the hub for diagnostics' sake.
-const KEY = 'crw:ws-log'
+import { WS_LOG_KEY } from '../storage/registry'
+import { readLocal, writeLocal } from '../storage/access'
+
+const KEY = WS_LOG_KEY
 const CAP = 100
 
 type WsLogEntry = { t: number; ev: string; d?: Record<string, unknown> }
 
 function loadStored(): WsLogEntry[] {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = readLocal(KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as unknown
       if (Array.isArray(parsed)) return parsed as WsLogEntry[]
@@ -43,7 +46,7 @@ export function wsLog(ev: string, data?: Record<string, unknown>): void {
     const log = loadStored()
     log.push({ t: Date.now(), ev, ...(data ? { d: data } : {}) })
     if (log.length > CAP) log.splice(0, log.length - CAP)
-    localStorage.setItem(KEY, JSON.stringify(log))
+    writeLocal(KEY, JSON.stringify(log))
   } catch { /* diagnostics only — never propagate */ }
   console.debug(`[wsHub] ${ev}`, data ?? '')
 }

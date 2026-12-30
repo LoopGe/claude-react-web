@@ -23,14 +23,10 @@ import {
   type UiStateSnapshot,
 } from '../../shared/ui-state'
 import { subscribeSettingsChanged } from '../utils/settings-sync'
+import { LEGACY_UI_STATE_KEYS as LEGACY_KEYS } from '../storage/registry'
+import { readLocal, removeLocal } from '../storage/access'
 
 // Legacy localStorage keys — read for migration, then cleared.
-const LEGACY_KEYS = {
-  groups: 'claude-react-web:session-groups',
-  order: 'claude-react-web:session-order',
-  collapsed: 'claude-react-web:collapsed-groups',
-} as const
-
 const EMPTY: UiStateSnapshot = { groups: [], sidebarOrder: [], collapsedGroups: {} }
 const FLUSH_DEBOUNCE_MS = 500
 
@@ -38,46 +34,43 @@ function readLegacy(): UiStateSnapshot | null {
   if (typeof window === 'undefined') return null
   let hasData = false
   const result: UiStateSnapshot = { groups: [], sidebarOrder: [], collapsedGroups: {} }
-  try {
-    const g = window.localStorage.getItem(LEGACY_KEYS.groups)
-    if (g) {
+  const g = readLocal(LEGACY_KEYS.groups)
+  if (g) {
+    try {
       const parsed = JSON.parse(g)
       if (Array.isArray(parsed) && parsed.length > 0) {
         result.groups = parsed
         hasData = true
       }
-    }
-  } catch { /* ignore */ }
-  try {
-    const o = window.localStorage.getItem(LEGACY_KEYS.order)
-    if (o) {
+    } catch { /* ignore */ }
+  }
+  const o = readLocal(LEGACY_KEYS.order)
+  if (o) {
+    try {
       const parsed = JSON.parse(o)
       if (Array.isArray(parsed) && parsed.length > 0) {
         result.sidebarOrder = parsed
         hasData = true
       }
-    }
-  } catch { /* ignore */ }
-  try {
-    const c = window.localStorage.getItem(LEGACY_KEYS.collapsed)
-    if (c) {
+    } catch { /* ignore */ }
+  }
+  const c = readLocal(LEGACY_KEYS.collapsed)
+  if (c) {
+    try {
       const parsed = JSON.parse(c)
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length > 0) {
         result.collapsedGroups = parsed
         hasData = true
       }
-    }
-  } catch { /* ignore */ }
+    } catch { /* ignore */ }
+  }
   return hasData ? result : null
 }
 
 function clearLegacy(): void {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.removeItem(LEGACY_KEYS.groups)
-    window.localStorage.removeItem(LEGACY_KEYS.order)
-    window.localStorage.removeItem(LEGACY_KEYS.collapsed)
-  } catch { /* ignore */ }
+  removeLocal(LEGACY_KEYS.groups)
+  removeLocal(LEGACY_KEYS.order)
+  removeLocal(LEGACY_KEYS.collapsed)
 }
 
 export function useUiState(): {

@@ -10,6 +10,7 @@ import { FILE_DRAFT_KEY_PREFIX } from '../constants/storageKeys'
 import { MAX_FILES_PER_MESSAGE } from '../../shared/upload-limits'
 import { randomId } from '../utils/uuid'
 import { uploadFile } from '../utils/upload-file'
+import { readSession, removeSession, writeSession } from '../storage/access'
 
 export interface DraftFile {
   readonly key: string
@@ -50,7 +51,7 @@ function storageKey(sessionId: string): string {
 
 function loadPersisted(sessionId: string): FileAttachmentRef[] {
   try {
-    const raw = sessionStorage.getItem(storageKey(sessionId))
+    const raw = readSession(storageKey(sessionId))
     if (raw === null) return []
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
@@ -100,8 +101,8 @@ export function useFileDrafts(sessionId: string): UseFileDrafts {
     if (json === lastPersisted.current) return
     lastPersisted.current = json
     try {
-      if (ready.length === 0) sessionStorage.removeItem(storageKey(sessionId))
-      else sessionStorage.setItem(storageKey(sessionId), json)
+      if (ready.length === 0) removeSession(storageKey(sessionId))
+      else writeSession(storageKey(sessionId), json)
     } catch {
       // Storage unavailable: chips still work for this mount.
     }
@@ -214,7 +215,7 @@ export function useFileDrafts(sessionId: string): UseFileDrafts {
     // gone and a surviving record would restore already-sent chips.
     lastPersisted.current = '[]'
     try {
-      sessionStorage.removeItem(storageKey(sessionId))
+      removeSession(storageKey(sessionId))
     } catch {
       // Storage unavailable: nothing to remove.
     }

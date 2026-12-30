@@ -25,6 +25,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SdkMessage } from '../types'
+import { TODO_STORAGE_PREFIX as LS_PREFIX } from '../storage/registry'
 import { IconCheck, IconCircleDot, IconCircle, IconChevronDown } from './icons/ToolIcons'
 import { AnimatedCollapse } from './AnimatedCollapse'
 import { DockRotor } from './DockRotor'
@@ -32,6 +33,7 @@ import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { AnimatePresence } from 'motion/react'
 import { BottomCardMotion } from './BottomCardMotion'
 import { useLocalStorage } from '../hooks/useLocalStorage'
+import { removeLocal } from '../storage/access'
 import { useRotor } from '../hooks/useRotor'
 import { useT } from '../i18n/useT'
 import { TodoDetailPopover } from './TodoDetailPopover'
@@ -79,7 +81,6 @@ interface Props {
 }
 
 // localStorage keys for per-session UI state. null → pure in-memory state.
-const LS_PREFIX = 'claude-react-web:todo:'
 function keyCollapsed(sid?: string): string | null {
   return sid ? `${LS_PREFIX}collapsed:${sid}` : null
 }
@@ -107,7 +108,7 @@ export const TodoChecklist = memo(function TodoChecklist({ messages, working, cl
   // One-time cleanup: the long-press-to-hide feature (removed) persisted a
   // `hidden:<sid>` key per session. Nothing reads it anymore — drop it.
   useEffect(() => {
-    if (sessionId) window.localStorage.removeItem(`${LS_PREFIX}hidden:${sessionId}`)
+    if (sessionId) removeLocal(`${LS_PREFIX}hidden:${sessionId}`)
   }, [sessionId])
 
   // The result that would be shown right now under the normal hide rules

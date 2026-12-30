@@ -3,6 +3,12 @@
 // Imported by App.tsx / AppearancePanel (global accent picker) and the
 // AccentSwatchGrid so every site stays in sync without duplication.
 
+import {
+  ACCENT_COLOR_KEY as REGISTRY_ACCENT_COLOR_KEY,
+  BACKGROUND_KEY as REGISTRY_BACKGROUND_KEY,
+  RECENT_COLORS_KEY as REGISTRY_RECENT_COLORS_KEY,
+} from './storage/registry'
+
 /** Each preset carries a main accent, a stronger variant used for
  *  hover / active states, and the display key the swatch grid resolves.
  *  `--accent-strong` falls back to `accent` when no matching preset is found
@@ -18,14 +24,14 @@ export const ACCENT_COLORS = [
   { nameKey: 'appearance.accentName.slate', accent: '#8c94a3', strong: '#6e7685' },
 ] as const
 
-export const ACCENT_COLOR_KEY = 'claude-react-web:accent-color'
+export const ACCENT_COLOR_KEY = REGISTRY_ACCENT_COLOR_KEY
 /** Globally-shared list of recently-used custom accent colours (newest
  *  first). Lets a colour picked via the native colour input survive being
  *  switched away from, so the user can re-select it later without redialing
  *  it in the OS picker. Presets are never stored here (they're always in
  *  the grid). Shared across all three picker sites via useLocalStorage's
  *  same-tab sync. */
-export const RECENT_COLORS_KEY = 'claude-react-web:recent-colors'
+export const RECENT_COLORS_KEY = REGISTRY_RECENT_COLORS_KEY
 /** LRU cap on the recent-custom-colours list. Six keeps the popover's
  *  "Recent" row tidy (the grid is five columns) while still being useful. */
 export const MAX_RECENT_COLORS = 6
@@ -171,7 +177,7 @@ export interface BackgroundSetting {
   lastMedia?: BackgroundMedia
 }
 
-export const BACKGROUND_KEY = 'claude-react-web:background'
+export const BACKGROUND_KEY = REGISTRY_BACKGROUND_KEY
 export const BACKGROUND_DEFAULT_OPACITY = 0.85
 export const BACKGROUND_OPACITY_MIN = 0
 export const BACKGROUND_OPACITY_MAX = 1

@@ -57,6 +57,7 @@ import type { TerminalSnapshot, TerminalState, TerminalStatus } from '../../shar
 import type { WsServerFrame } from '../ws-types'
 import { terminalBindingKey } from '../constants/storageKeys'
 import { useWsHub } from './useWsHub'
+import { readLocal, removeLocal, writeLocal } from '../storage/access'
 
 /** How long a terminal-local control-error notice stays visible. */
 const TERMINAL_ERROR_NOTICE_MS = 5000
@@ -170,7 +171,7 @@ export function useTerminalChannel(sessionId: string, supported: boolean): Termi
   }, [hub, sessionId, liveAnchor])
 
   const close = useCallback(() => {
-    localStorage.removeItem(terminalBindingKey(sessionId))
+    removeLocal(terminalBindingKey(sessionId))
     hub.send({ kind: 'terminal-close', sessionId })
   }, [hub, sessionId])
 
@@ -215,7 +216,7 @@ export function useTerminalChannel(sessionId: string, supported: boolean): Termi
           applyAnchor(snap)
           writeData({ state: snap.state, snapshot: snap })
           if (snap.state.status === 'running' && snap.terminalId) {
-            localStorage.setItem(bindingKey, snap.terminalId)
+            writeLocal(bindingKey, snap.terminalId)
           }
           break
         }
@@ -228,7 +229,7 @@ export function useTerminalChannel(sessionId: string, supported: boolean): Termi
             anchorRef.current = ''
             lastSeqRef.current = 0
             resyncPendingRef.current = false
-            localStorage.removeItem(bindingKey)
+            removeLocal(bindingKey)
             // The clear also empties the screen server-side (killAndClear).
             // The state frame carries no screen, so synthesize the cleared
             // anchor: the body resets and a stale restored badge/banner
@@ -246,7 +247,7 @@ export function useTerminalChannel(sessionId: string, supported: boolean): Termi
               requestResync(frame.terminalId)
             }
             if (frame.state.status === 'running') {
-              localStorage.setItem(bindingKey, frame.terminalId)
+              writeLocal(bindingKey, frame.terminalId)
             }
             writeData({ state: frame.state })
           }
@@ -305,7 +306,7 @@ export function useTerminalChannel(sessionId: string, supported: boolean): Termi
     if (!supported || !snapshot) return
     if (!snapshot.restored || snapshot.state.status !== 'idle') return
     if (autoCreatedRef.current === snapshot) return
-    if (!localStorage.getItem(terminalBindingKey(sessionId))) return
+    if (!readLocal(terminalBindingKey(sessionId))) return
     autoCreatedRef.current = snapshot
     hub.send({ kind: 'terminal-create', sessionId, cols: snapshot.state.cols, rows: snapshot.state.rows })
   }, [hub, sessionId, supported, snapshot])

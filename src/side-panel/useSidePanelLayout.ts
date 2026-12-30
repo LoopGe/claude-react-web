@@ -7,9 +7,9 @@ import { useCallback, useRef } from 'react'
 import { useLocalStorage } from '../hooks/useLocalStorage'
 import { useDragResize } from '../hooks/useDragResize'
 import { clamp } from '../utils/clamp'
+import { SIDE_PANEL_OPEN_KEY, SIDE_PANEL_WIDTH_KEY } from '../storage/registry'
 
-export const SIDE_PANEL_OPEN_KEY = 'crw.side-panel.open'
-export const SIDE_PANEL_WIDTH_KEY = 'crw.side-panel.width'
+export { SIDE_PANEL_OPEN_KEY, SIDE_PANEL_WIDTH_KEY }
 export const SIDE_PANEL_MIN_WIDTH = 280
 export const SIDE_PANEL_MAX_WIDTH = 720
 export const SIDE_PANEL_DEFAULT_WIDTH = 400

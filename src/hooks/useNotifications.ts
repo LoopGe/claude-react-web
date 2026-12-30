@@ -16,8 +16,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { useT } from '../i18n/useT'
 import { useLocalStorage } from './useLocalStorage'
-
-const ENABLED_KEY = 'claude-react-web:notifications-enabled'
+import { NOTIFICATIONS_ENABLED_KEY as ENABLED_KEY } from '../storage/registry'
 
 export type NotificationPermission = 'granted' | 'denied' | 'default' | 'unsupported'
 

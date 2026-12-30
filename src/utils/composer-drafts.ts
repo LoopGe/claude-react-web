@@ -8,6 +8,7 @@
 // re-select stale text.
 
 import { DRAFT_KEY_PREFIX } from '../constants/storageKeys'
+import { writeSession } from '../storage/access'
 
 export interface ComposerDraftSelection {
   start: number
@@ -27,11 +28,7 @@ const seeds = new Map<string, ComposerDraftSeed>()
  *  selection. Best-effort on storage failure (drafts are disposable). */
 export function seedComposerDraft(sessionId: string, seed: ComposerDraftSeed): void {
   seeds.set(sessionId, seed)
-  try {
-    window.sessionStorage.setItem(DRAFT_KEY_PREFIX + sessionId, seed.text)
-  } catch {
-    /* drafts are best-effort */
-  }
+  writeSession(DRAFT_KEY_PREFIX + sessionId, seed.text)
 }
 
 /** Read the seed on Chat mount without consuming it (StrictMode runs the

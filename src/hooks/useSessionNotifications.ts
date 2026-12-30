@@ -61,6 +61,7 @@ import {
   type NotificationSoundKind,
 } from '../utils/notification-sound'
 import { truncateTurnSummary } from '../../shared/turn-summary.js'
+import { NOTIFICATION_SOUND_ENABLED_KEY as REGISTRY_NOTIFICATION_SOUND_ENABLED_KEY } from '../storage/registry'
 
 /** OS notification bodies are short-lived, two-line surfaces — keep the
  *  summary tighter than the in-app toast's server-side budget. */
@@ -69,7 +70,7 @@ const DESKTOP_SUMMARY_CHARS = 160
 /** localStorage key for the notification-sound preference. Mirrors
  *  `useNotifications`'s ENABLED_KEY — like the bell's desktop-notification
  *  master switch, it is a host-local (not server-backed) preference. */
-export const NOTIFICATION_SOUND_ENABLED_KEY = 'claude-react-web:notification-sound-enabled'
+export const NOTIFICATION_SOUND_ENABLED_KEY = REGISTRY_NOTIFICATION_SOUND_ENABLED_KEY
 
 /** How to surface an event, given window focus + which session is on
  *  screen. See the file header for the rationale behind each state. */

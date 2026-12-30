@@ -25,6 +25,7 @@ import type { SessionInfo } from '../types'
 import type { TeamSnapshot } from '../../shared/team'
 import { useWsHub } from '../hooks/useWsHub'
 import { TEAM_LAST_READ_SEQ_KEY } from '../constants/storageKeys'
+import { readLocal, removeLocal, writeLocal } from '../storage/access'
 
 export interface TeamAttentionSummary {
   unread: number
@@ -100,10 +101,9 @@ export function teamRootIds(sessions: readonly SessionInfo[]): string[] {
 }
 
 function loadReadSeqs(): Record<string, number> {
-  if (typeof localStorage === 'undefined') return {}
+  const raw = readLocal(TEAM_LAST_READ_SEQ_KEY)
+  if (!raw) return {}
   try {
-    const raw = localStorage.getItem(TEAM_LAST_READ_SEQ_KEY)
-    if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     const out: Record<string, number> = {}
@@ -117,13 +117,8 @@ function loadReadSeqs(): Record<string, number> {
 }
 
 function saveReadSeqs(seqs: Record<string, number>): void {
-  if (typeof localStorage === 'undefined') return
-  try {
-    if (Object.keys(seqs).length === 0) localStorage.removeItem(TEAM_LAST_READ_SEQ_KEY)
-    else localStorage.setItem(TEAM_LAST_READ_SEQ_KEY, JSON.stringify(seqs))
-  } catch {
-    // quota / disabled storage: keep the in-memory watermark
-  }
+  if (Object.keys(seqs).length === 0) removeLocal(TEAM_LAST_READ_SEQ_KEY)
+  else writeLocal(TEAM_LAST_READ_SEQ_KEY, JSON.stringify(seqs))
 }
 
 function sameSummary(a: TeamAttentionSummary, b: TeamAttentionSummary): boolean {

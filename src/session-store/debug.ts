@@ -22,16 +22,13 @@
 // every reducer call would be wasteful; flipping the flag requires a reload
 // anyway (so the cache is always correct after a reload).
 
-const FLAG_KEY = 'crw:debug:toolstatus'
+import { TOOL_STATUS_DEBUG_KEY } from '../storage/registry'
+import { readLocal } from '../storage/access'
+
+const FLAG_KEY = TOOL_STATUS_DEBUG_KEY
 
 function readFlag(): boolean {
-  try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(FLAG_KEY) === '1'
-  } catch {
-    // localStorage can throw in private-mode / sandboxed iframes — treat
-    // as "disabled" rather than crashing the reducer.
-    return false
-  }
+  return readLocal(FLAG_KEY) === '1'
 }
 
 const enabled = readFlag()

@@ -5,11 +5,10 @@
 // The `data-theme` attribute is always set to 'dark' or 'light' — never 'system'.
 
 import { isContrastLevel, type ContrastLevel } from './material-color'
+import { CONTRAST_KEY, SKIN_KEY, THEME_KEY, TRANSPARENCY_KEY } from '../storage/registry'
+import { readLocal, writeLocal } from '../storage/access'
 
-export const THEME_KEY = 'claude-react-web:theme'
-export const SKIN_KEY = 'claude-react-web:skin'
-export const TRANSPARENCY_KEY = 'claude-react-web:transparency'
-export const CONTRAST_KEY = 'claude-react-web:contrast'
+export { THEME_KEY, SKIN_KEY, TRANSPARENCY_KEY, CONTRAST_KEY }
 
 export type Theme = 'dark' | 'light' | 'system'
 export type TransparencyMode = 'glass' | 'no-frost' | 'opaque'
@@ -26,28 +25,22 @@ export function isTransparencyMode(value: unknown): value is TransparencyMode {
 export type Skin = 'default' | 'material'
 
 export function getStoredTheme(): Theme {
-  try {
-    const v = window.localStorage.getItem(THEME_KEY)
-    if (v === 'light' || v === 'dark' || v === 'system') return v
-  } catch { /* ignored */ }
+  const v = readLocal(THEME_KEY)
+  if (v === 'light' || v === 'dark' || v === 'system') return v
   // Default to the OS preference when no preference is stored.
   return 'system'
 }
 
 export function getStoredSkin(): Skin {
-  try {
-    const v = window.localStorage.getItem(SKIN_KEY)
-    if (v === 'default' || v === 'material') return v
-  } catch { /* ignored */ }
+  const v = readLocal(SKIN_KEY)
+  if (v === 'default' || v === 'material') return v
   // Unknown or retired skin values fall back to the default look.
   return 'default'
 }
 
 export function getStoredContrast(): ContrastLevel {
-  try {
-    const v = window.localStorage.getItem(CONTRAST_KEY)
-    if (isContrastLevel(v)) return v
-  } catch { /* ignored */ }
+  const v = readLocal(CONTRAST_KEY)
+  if (isContrastLevel(v)) return v
   return 'standard'
 }
 
@@ -59,9 +52,7 @@ export function applyContrast(contrast: ContrastLevel): void {
   } else {
     document.documentElement.setAttribute('data-contrast', contrast)
   }
-  try {
-    window.localStorage.setItem(CONTRAST_KEY, contrast)
-  } catch { /* ignored */ }
+  writeLocal(CONTRAST_KEY, contrast)
 }
 
 /** Apply a skin by toggling the `data-skin` attribute on <html>. The
@@ -73,9 +64,7 @@ export function applySkin(skin: Skin): void {
   } else {
     document.documentElement.setAttribute('data-skin', skin)
   }
-  try {
-    window.localStorage.setItem(SKIN_KEY, skin)
-  } catch { /* ignored */ }
+  writeLocal(SKIN_KEY, skin)
 }
 
 /** Apply the global transparency preference through <html>. Absent = glass
@@ -103,9 +92,7 @@ export function resolveSystemTheme(): 'dark' | 'light' {
 export function applyTheme(theme: Theme): void {
   const resolved = theme === 'system' ? resolveSystemTheme() : theme
   document.documentElement.setAttribute('data-theme', resolved)
-  try {
-    window.localStorage.setItem(THEME_KEY, theme)
-  } catch { /* ignored */ }
+  writeLocal(THEME_KEY, theme)
 }
 
 /** Cycle dark → light → system → dark. */

@@ -25,6 +25,7 @@ import { formatError } from '../../utils/format-error'
 import { useAutoHeightTransition } from '../../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../../utils/capped-height-measure'
 import { useOverlayScrollbar } from '../../hooks/useOverlayScrollbar'
+import { readLocal, writeLocal } from '../../storage/access'
 import { useMergedRef } from '../../utils/mergedRef'
 import { Overlay } from '../Overlay'
 
@@ -192,11 +193,7 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
   // choice; written synchronously at submit because the dialog unmounts on
   // the same tick (see the rememberNow note above).
   const [autoCompactWindow, setAutoCompactWindow] = useState(() => {
-    try {
-      return window.localStorage.getItem(NEW_SESSION_AUTO_COMPACT_WINDOW_KEY) ?? ''
-    } catch {
-      return ''
-    }
+    return readLocal(NEW_SESSION_AUTO_COMPACT_WINDOW_KEY) ?? ''
   })
   const [allowedToolsStr, setAllowedToolsStr] = useState('')
   const [disallowedToolsStr, setDisallowedToolsStr] = useState('')
@@ -670,14 +667,10 @@ export function NewSessionDialog({ open = true, defaults, initialCwd, onSubmit, 
     // Remember the EFFECTIVE choice (the parsed+clamped number, or '' for
     // auto) — persisting raw garbage ('500k') would pre-fill the next dialog
     // with a string that silently keeps meaning auto.
-    try {
-      window.localStorage.setItem(
-        NEW_SESSION_AUTO_COMPACT_WINDOW_KEY,
-        autoCompactWindowValue != null ? String(autoCompactWindowValue) : '',
-      )
-    } catch {
-      /* quota / SecurityError — the in-memory state still wins this session */
-    }
+    writeLocal(
+      NEW_SESSION_AUTO_COMPACT_WINDOW_KEY,
+      autoCompactWindowValue != null ? String(autoCompactWindowValue) : '',
+    )
 
     // Parse mcpServers JSON if provided
     let mcpServers: unknown = undefined

@@ -25,6 +25,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import type { VirtuosoHandle } from 'react-virtuoso'
 import { anyCollapseAnimatingInside, claimCollapseMotionInside, snapshotBodyHeights } from '../collapse-animation'
 import { useLocalStorage } from '../../hooks/useLocalStorage'
+import { FOLLOW_DEBOUNCE_KEY } from '../../storage/registry'
 import { scrollDebug as dbg } from './scroll-debug'
 import { clamp } from '../../utils/clamp'
 import { PANEL_RESHOW_SETTLE_MS, TRANSCRIPT_SEEK_EVENT, keyboardTargetsScroller, middleClickTargetsScroller, touchTargetsScroller, wheelChainsToScroller } from '../panel-transition'
@@ -311,7 +312,7 @@ export function useTranscriptScroll({
     return true
   }, [])
   const [followDebounceRaw] = useLocalStorage<number>(
-    'claude-react-web:follow-debounce-ms',
+    FOLLOW_DEBOUNCE_KEY,
     150,
   )
   const FOLLOW_DEBOUNCE_MS = clamp(Math.round(followDebounceRaw), 50, 500)

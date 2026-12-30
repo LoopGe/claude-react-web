@@ -14,6 +14,7 @@ import {
   type PendingQuote,
 } from '../utils/prompt-comments'
 import { DRAFT_KEY_PREFIX, DRAFT_BODIES_KEY_PREFIX, DRAFT_QUOTES_KEY_PREFIX } from '../constants/storageKeys'
+import { readSession, removeSession, writeSession } from '../storage/access'
 
 // Module-level predicates for the three minimize/reopen sets (questions,
 // plan-permissions, non-plan permissions). Stable identity so useMinimizedSet
@@ -90,7 +91,7 @@ export function readDraft(sessionId: string): RestoredDraft {
   let text = pendingDrafts.get(sessionId)
   if (text === undefined) {
     try {
-      text = window.sessionStorage.getItem(DRAFT_KEY_PREFIX + sessionId) ?? ''
+      text = readSession(DRAFT_KEY_PREFIX + sessionId) ?? ''
     } catch {
       text = ''
     }
@@ -98,7 +99,7 @@ export function readDraft(sessionId: string): RestoredDraft {
 
   let texts: PastedTextMap = {}
   try {
-    const raw = window.sessionStorage.getItem(DRAFT_BODIES_KEY_PREFIX + sessionId)
+    const raw = readSession(DRAFT_BODIES_KEY_PREFIX + sessionId)
     if (raw) texts = JSON.parse(raw) as PastedTextMap
   } catch {
     texts = {}
@@ -106,7 +107,7 @@ export function readDraft(sessionId: string): RestoredDraft {
 
   let rawQuotes: unknown = null
   try {
-    const raw = window.sessionStorage.getItem(DRAFT_QUOTES_KEY_PREFIX + sessionId)
+    const raw = readSession(DRAFT_QUOTES_KEY_PREFIX + sessionId)
     if (raw) rawQuotes = JSON.parse(raw)
   } catch {
     rawQuotes = null
@@ -141,8 +142,8 @@ export function writeDraft(sessionId: string, draft: string): void {
   if (draft) pendingDrafts.set(sessionId, draft)
   else pendingDrafts.delete(sessionId)
   try {
-    if (draft) window.sessionStorage.setItem(DRAFT_KEY_PREFIX + sessionId, draft)
-    else window.sessionStorage.removeItem(DRAFT_KEY_PREFIX + sessionId)
+    if (draft) writeSession(DRAFT_KEY_PREFIX + sessionId, draft)
+    else removeSession(DRAFT_KEY_PREFIX + sessionId)
   } catch {
     /* quota or SecurityError — drafts are best-effort */
   }
@@ -152,9 +153,9 @@ export function writeDraft(sessionId: string, draft: string): void {
 export function writeDraftBodies(sessionId: string, texts: PastedTextMap): void {
   try {
     if (Object.keys(texts).length === 0) {
-      window.sessionStorage.removeItem(DRAFT_BODIES_KEY_PREFIX + sessionId)
+      removeSession(DRAFT_BODIES_KEY_PREFIX + sessionId)
     } else {
-      window.sessionStorage.setItem(DRAFT_BODIES_KEY_PREFIX + sessionId, JSON.stringify(texts))
+      writeSession(DRAFT_BODIES_KEY_PREFIX + sessionId, JSON.stringify(texts))
     }
   } catch {
     /* quota — readDraft drops references it cannot resolve */
@@ -165,13 +166,13 @@ export function writeDraftBodies(sessionId: string, texts: PastedTextMap): void 
 export function writeDraftQuotes(sessionId: string, quotes: readonly PendingQuote[]): void {
   try {
     if (quotes.length === 0) {
-      window.sessionStorage.removeItem(DRAFT_QUOTES_KEY_PREFIX + sessionId)
+      removeSession(DRAFT_QUOTES_KEY_PREFIX + sessionId)
     } else {
       const stored: StoredQuote[] = quotes.map((q) => ({
         text: q.text,
         ...(q.comment !== undefined ? { comment: q.comment } : {}),
       }))
-      window.sessionStorage.setItem(DRAFT_QUOTES_KEY_PREFIX + sessionId, JSON.stringify(stored))
+      writeSession(DRAFT_QUOTES_KEY_PREFIX + sessionId, JSON.stringify(stored))
     }
   } catch {
     /* quota — drafts are best-effort */

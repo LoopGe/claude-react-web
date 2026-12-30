@@ -67,7 +67,9 @@ export interface OpenOptions {
   revealIfOpened?: boolean
 }
 
-export const RESOURCE_PANE_KEY_PREFIX = 'crw.resource-pane.v1.'
+import { RESOURCE_PANE_KEY_PREFIX as REGISTRY_RESOURCE_PANE_KEY_PREFIX } from '../storage/registry'
+
+export const RESOURCE_PANE_KEY_PREFIX = REGISTRY_RESOURCE_PANE_KEY_PREFIX
 
 interface Options {
   storage?: StorageLike | null

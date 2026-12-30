@@ -23,26 +23,17 @@ import {
 } from '../../shared/i18n/locales'
 import { peekConfig, subscribeModelOptions } from '../state/modelOptionsStore'
 import { ACTIVE_LOCALE_KEY } from '../constants/storageKeys'
+import { readLocal, writeLocal } from '../storage/access'
 
 /** The last locale this browser actually rendered, or null on a first visit. */
 export function rememberedLocale(): LocaleId | null {
-  try {
-    const raw = localStorage.getItem(ACTIVE_LOCALE_KEY)
-    return isLocaleId(raw) ? raw : null
-  } catch {
-    // Private mode / disabled storage: the seed is an optimization, not a
-    // requirement, so a read failure just means "seed nothing".
-    return null
-  }
+  const raw = readLocal(ACTIVE_LOCALE_KEY)
+  return isLocaleId(raw) ? raw : null
 }
 
 export function rememberLocale(locale: LocaleId): void {
-  try {
-    if (localStorage.getItem(ACTIVE_LOCALE_KEY) === locale) return
-    localStorage.setItem(ACTIVE_LOCALE_KEY, locale)
-  } catch {
-    /* Unpersisted seed is acceptable; see rememberedLocale. */
-  }
+  if (readLocal(ACTIVE_LOCALE_KEY) === locale) return
+  writeLocal(ACTIVE_LOCALE_KEY, locale)
 }
 
 /** The languages this environment asks for, in preference order. Desktop and

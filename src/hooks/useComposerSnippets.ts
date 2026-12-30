@@ -21,6 +21,8 @@ import { api } from './useApi'
 import { subscribeSettingsChanged } from '../utils/settings-sync'
 import { useT } from '../i18n/useT'
 import { randomId } from '../utils/uuid'
+import { LEGACY_COMPOSER_SNIPPETS_KEY } from '../storage/registry'
+import { readLocal, removeLocal } from '../storage/access'
 
 export interface ComposerSnippet {
   id: string
@@ -31,7 +33,7 @@ export interface ComposerSnippet {
 }
 
 /** Legacy localStorage key — read once for the one-time migration to disk. */
-const LEGACY_STORAGE_KEY = 'composer-snippets'
+const LEGACY_STORAGE_KEY = LEGACY_COMPOSER_SNIPPETS_KEY
 
 /** Opaque id for a snippet; the shared randomId is the single generator. */
 function newId(): string {
@@ -125,7 +127,7 @@ export function useComposerSnippets(): ComposerSnippetsApi {
     let cancelled = false
     void (async () => {
       try {
-        const raw = typeof window !== 'undefined' ? window.localStorage.getItem(LEGACY_STORAGE_KEY) : null
+        const raw = typeof window !== 'undefined' ? readLocal(LEGACY_STORAGE_KEY) : null
         if (raw) {
           let legacy: unknown
           try { legacy = JSON.parse(raw) } catch { legacy = null }
@@ -137,7 +139,7 @@ export function useComposerSnippets(): ComposerSnippetsApi {
           // Clear the local copy only after a successful import (or when the
           // value was empty/invalid). If import throws we skip removeItem so
           // the data survives for the next launch.
-          window.localStorage.removeItem(LEGACY_STORAGE_KEY)
+          removeLocal(LEGACY_STORAGE_KEY)
         }
       } catch {
         // Migration failed (server down) — leave localStorage intact; the

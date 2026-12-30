@@ -21,6 +21,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { randomId } from '../utils/uuid'
+import { INPUT_HISTORY_KEY } from '../storage/registry'
 import {
   clearImages,
   deleteImages,
@@ -29,7 +30,7 @@ import {
 } from './inputHistoryImages'
 
 // localStorage key. The single source; no caller reads this key directly anymore.
-export const INPUT_HISTORY_KEY = 'claude-react-web:input-history'
+export { INPUT_HISTORY_KEY } from '../storage/registry'
 
 // Global cap across all sessions, then a tighter per-session cap so one busy
 // session can't crowd the others out of the shared ring.

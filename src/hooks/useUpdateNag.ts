@@ -27,8 +27,10 @@ import { useEffect, useRef } from 'react'
 import { useToast } from './useToast'
 import { useT } from '../i18n/useT'
 import { isUpdateAppliedToDisk, isUpdateNagNeeded, type UpdateInfo } from '../../shared/update-info'
+import { NAG_DISMISS_STORAGE_KEY as REGISTRY_NAG_DISMISS_STORAGE_KEY } from '../storage/registry'
+import { readLocal, writeLocal } from '../storage/access'
 
-export const NAG_DISMISS_STORAGE_KEY = 'claude-react-web:update-nag-dismissed-version'
+export const NAG_DISMISS_STORAGE_KEY = REGISTRY_NAG_DISMISS_STORAGE_KEY
 
 export type UpdateNagMode = 'update' | 'deprecation'
 
@@ -66,7 +68,7 @@ export function nagValueForDeprecated(current: string): string {
 
 export function readNagDismiss(): string | null {
   try {
-    return localStorage.getItem(NAG_DISMISS_STORAGE_KEY)
+    return readLocal(NAG_DISMISS_STORAGE_KEY)
   } catch {
     return null
   }
@@ -74,7 +76,7 @@ export function readNagDismiss(): string | null {
 
 export function writeNagDismiss(value: string): void {
   try {
-    localStorage.setItem(NAG_DISMISS_STORAGE_KEY, value)
+    writeLocal(NAG_DISMISS_STORAGE_KEY, value)
   } catch {
     /* private-mode / quota — the per-mount ref still suppresses this tab. */
   }

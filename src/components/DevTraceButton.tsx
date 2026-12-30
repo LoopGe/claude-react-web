@@ -17,6 +17,7 @@ import {
 } from '../client-debug/trace-diagnostics'
 import { useFloatingSurface, FloatingSurfaceProvider } from '../hooks/useFloatingSurface'
 import { useLocalStorage } from '../hooks/useLocalStorage'
+import { DEV_TRACE_RECORD_OPTIONS_KEY } from '../storage/registry'
 import { useOutsideMouseDown } from '../hooks/useOutsideMouseDown'
 import { downloadJson } from '../utils/downloadJson'
 import { HoverHint } from './HoverHint'
@@ -29,7 +30,7 @@ import { Checkbox } from './ui/FormControls'
 const CAPTURE_WINDOW_MS = 10_000
 const CAPTURE_TAIL_MS = 2_000
 const MAX_RECORD_MS = TRACE_WINDOW_MS
-const RECORD_OPTIONS_KEY = 'crw:dev-trace-record-options:v1'
+const RECORD_OPTIONS_KEY = DEV_TRACE_RECORD_OPTIONS_KEY
 
 const OPTION_LABELS: Array<{ key: keyof TraceRecordOptions; label: ChatKey }> = [
   { key: 'performance', label: 'devTrace.option.performance' },
