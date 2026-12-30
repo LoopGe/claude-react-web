@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
+import { createRequire as __crwCreateRequire } from 'node:module';const require=__crwCreateRequire(import.meta.url);
 
 // plugins/computer-use/src/service.ts
 import { existsSync as existsSync2 } from "node:fs";

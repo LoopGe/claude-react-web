@@ -1,4 +1,4 @@
-import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
+import { createRequire as __crwCreateRequire } from 'node:module';const require=__crwCreateRequire(import.meta.url);
 
 // plugins/quota-monitor/src/volcengine.ts
 import { createHmac, createHash } from "node:crypto";

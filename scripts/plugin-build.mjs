@@ -31,8 +31,11 @@ const SDK_ALIASES = {
 
 // Bundled service code may pull CJS dependencies (yaml, etc.); every service
 // bundle gets the same createRequire shim so no plugin needs a special option.
+// The import is aliased because bundled source may itself import createRequire
+// (e.g. claude-plugins → server/win32-native.ts); a duplicate binding would be
+// a runtime SyntaxError.
 const SERVICE_BANNER =
-  "import { createRequire } from 'node:module';const require=createRequire(import.meta.url);"
+  "import { createRequire as __crwCreateRequire } from 'node:module';const require=__crwCreateRequire(import.meta.url);"
 
 function readManifest(pluginDir) {
   const file = join(pluginDir, 'crw-plugin.json')

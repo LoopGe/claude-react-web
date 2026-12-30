@@ -49,7 +49,10 @@ API or runtime behavior change.
 - Shared options: `bundle: true`, `format: 'esm'`, `sourcemap: false`,
   `legalComments: 'none'`; service targets `node20` with the same
   `createRequire(import.meta.url)` banner for every service bundle (needed by
-  CJS dependencies in `memory`, `quota-monitor`, and `system-stats`); client
+  CJS dependencies in `memory`, `quota-monitor`, and `system-stats`; the
+  import is aliased to `__crwCreateRequire` so bundled source that itself
+  imports `createRequire`, such as `claude-plugins` through
+  `server/win32-native.ts`, does not collide); client
   targets `es2022` for the browser; both SDK paths
   (`@claude-react-web/plugin-api` and `/rpc`) are aliased to
   `packages/plugin-api/src/{index,rpc}.ts` once in the helper.

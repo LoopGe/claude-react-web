@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildPlugin } from './plugin-build.mjs'
 
@@ -31,8 +33,10 @@ describe('plugin-build', () => {
       { id: 'test.plugin', runtime: { service: 'dist/service.mjs' } },
       {
         'src/service.ts':
+          "import { createRequire } from 'node:module'\n" +
           "import { rpcSchema } from '@claude-react-web/plugin-api/rpc'\n" +
-          'export const ping = rpcSchema((value: unknown) => value)\n',
+          'export const ping = rpcSchema((value: unknown) => value)\n' +
+          'export const hasRequire = typeof createRequire === "function"\n',
       },
     )
 
@@ -40,8 +44,20 @@ describe('plugin-build', () => {
     expect(built.built).toEqual(['dist/service.mjs'])
 
     const out = readFileSync(join(dir, 'dist/service.mjs'), 'utf8')
-    expect(out).toContain("import { createRequire } from 'node:module'")
+    expect(out).toContain("import { createRequire as __crwCreateRequire } from 'node:module'")
+    expect(out).toContain('import { createRequire } from "node:module"')
     expect(out).not.toContain('@claude-react-web/plugin-api')
+    // The bundle must be valid ESM even when source also imports createRequire.
+    const probe = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `const m = await import(${JSON.stringify(pathToFileURL(join(dir, 'dist/service.mjs')).href)}); console.log(JSON.stringify({ hasRequire: m.hasRequire }))`,
+      ],
+      { encoding: 'utf8' },
+    )
+    expect(JSON.parse(probe.trim())).toEqual({ hasRequire: true })
 
     const fresh = await buildPlugin(dir, { check: true })
     expect(fresh.drifted).toEqual([])
