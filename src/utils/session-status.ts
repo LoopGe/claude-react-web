@@ -10,6 +10,16 @@ export function isWaiting(s: SessionInfo): boolean {
   return s.running && !s.working && (s.backgroundSubagentCount ?? 0) > 0
 }
 
+/** Whether the session reads as actively busy: a turn in flight/queued
+ *  (`working`) or a host-driven compaction holding the live `compacting` flag.
+ *  Compaction runs outside a turn on the idle paths (manual `/compact`,
+ *  post-settle / pre-send auto-compact) so `working` stays false; folding
+ *  `compacting` in here keeps the working marker on every status surface
+ *  while the summary runs. */
+function isBusy(s: SessionInfo): boolean {
+  return s.working || s.compacting === true
+}
+
 /** Distill a session's liveness/health into a single CSS class used by
  *  the header status dot. Kept separate from the label so colours and
  *  wording can evolve independently. */
@@ -27,7 +37,7 @@ export function statusClass(s: SessionInfo): SessionStatusClass {
   // A running session with background work in flight is "waiting" even if it
   // also carries an error — the amber is more informative than the red here,
   // and the error text still surfaces in the card body / title tooltip.
-  if (s.working) return 'working'
+  if (isBusy(s)) return 'working'
   if (isWaiting(s)) return 'waiting'
   if (s.error) return 'err'
   return 'live'
@@ -54,6 +64,7 @@ export function statusLabel(s: SessionInfo, t: TFunction<'status'>): string {
   // the underlying cause (missing CLI binary, etc.).
   if (!s.running && s.error) return t('session.resumeFailed', { error: s.error })
   if (s.working) return t('session.working')
+  if (s.compacting === true) return t('session.compacting')
   if (isWaiting(s)) {
     const n = s.backgroundSubagentCount!
     return t.plural('session.waitingSubagent', n, { count: n })

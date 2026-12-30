@@ -17,6 +17,7 @@ export const zh = {
   'session.ended.generic': '会话已结束',
   'session.resumeFailed': '恢复失败：{error}',
   'session.working': '正在处理回合',
+  'session.compacting': '正在压缩上下文',
   'session.waitingSubagent.one': '正在等待后台子智能体',
   'session.waitingSubagent.other': '正在等待 {count} 个后台子智能体',
   'session.errored': '出错：{error}',

@@ -217,6 +217,16 @@ describe('SessionNavStrip', () => {
     expect(container.querySelector('.session-nav-dot .icon-loader.glyph-spin')).toBeTruthy()
   })
 
+  it('marks a compacting session as working on its tab (working stays false)', () => {
+    const sections: SidebarSection[] = [
+      { kind: 'ungrouped', sessions: [makeSession({ id: 's1', working: false, compacting: true })] },
+    ]
+    const { container } = renderStrip(sections)
+    expect(container.querySelector<HTMLElement>('.session-nav-tab')!.classList.contains('working')).toBe(true)
+    expect(container.querySelectorAll('.session-nav-dot')).toHaveLength(1)
+    expect(container.querySelector('.session-nav-dot .icon-loader.glyph-spin')).toBeTruthy()
+  })
+
   it('renders the unread dot per the unread map', () => {
     const sections: SidebarSection[] = [
       { kind: 'ungrouped', sessions: [makeSession({ id: 's1' }), makeSession({ id: 's2' })] },

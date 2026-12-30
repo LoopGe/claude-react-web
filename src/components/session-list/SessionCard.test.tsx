@@ -247,6 +247,15 @@ describe('SessionCard status dot matches the header fold', () => {
     expect(dot?.querySelector('.icon-loader.glyph-spin')).toBeTruthy()
   })
 
+  it('renders the working spinner while the session compacts (working stays false)', () => {
+    const { container } = render(
+      <SessionCard {...baseProps} session={makeSession({ working: false, compacting: true })} />,
+    )
+    const dot = statusDot(container)
+    expect(dot?.classList.contains('status-working')).toBe(true)
+    expect(dot?.querySelector('.icon-loader.glyph-spin')).toBeTruthy()
+  })
+
   it('renders the waiting dot when a background subagent is still running', () => {
     const { container } = render(
       <SessionCard

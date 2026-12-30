@@ -20,6 +20,7 @@ export const en = {
   'session.ended.generic': 'Session ended',
   'session.resumeFailed': 'Resume failed: {error}',
   'session.working': 'Working on a turn',
+  'session.compacting': 'Compacting the conversation',
   'session.waitingSubagent.one': 'Waiting for a background subagent',
   'session.waitingSubagent.other': 'Waiting for {count} background subagents',
   'session.errored': 'Errored: {error}',

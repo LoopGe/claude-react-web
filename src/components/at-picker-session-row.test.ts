@@ -57,6 +57,12 @@ describe('sessionAtRow — status comes from the sidebar fold', () => {
     expect(row?.statusText).toBe('Working on a turn')
   })
 
+  it('marks a compacting session as working', () => {
+    const row = atRow(makeSession({ running: true, working: false, compacting: true }), 'self')
+    expect(row?.status).toBe('working')
+    expect(row?.statusText).toBe('Compacting the conversation')
+  })
+
   it('marks a background-subagent wait as waiting', () => {
     const row = atRow(makeSession({ backgroundSubagentCount: 2 }), 'self')
     expect(row?.status).toBe('waiting')

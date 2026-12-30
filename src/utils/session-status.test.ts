@@ -66,6 +66,21 @@ describe('statusClass', () => {
     ).toBe('waiting')
   })
 
+  it('folds a compacting session into "working" even though working is false', () => {
+    // Idle compaction (/compact, auto-compact) runs outside a turn so the
+    // server keeps working=false; the live compacting flag must still show
+    // the working marker.
+    expect(
+      statusClass(makeSession({ running: true, working: false, compacting: true, phase: 'idle' })),
+    ).toBe('working')
+  })
+
+  it('keeps a dormant session dormant even with a stale compacting flag', () => {
+    expect(
+      statusClass(makeSession({ running: false, working: false, compacting: true })),
+    ).toBe('dormant')
+  })
+
   it('returns "dormant" for a session that is not running', () => {
     expect(statusClass(makeSession({ running: false, backgroundSubagentCount: 1 }))).toBe('dormant')
   })
@@ -91,6 +106,18 @@ describe('statusLabel', () => {
   it('still reports "Working on a turn" while the parent turn is active', () => {
     expect(
       statusLabel(makeSession({ running: true, working: true, backgroundSubagentCount: 2 }), statusT),
+    ).toBe('Working on a turn')
+  })
+
+  it('labels a compacting session as compacting', () => {
+    expect(
+      statusLabel(makeSession({ running: true, working: false, compacting: true }), statusT),
+    ).toBe('Compacting the conversation')
+  })
+
+  it('keeps the turn label when a mid-turn compaction runs inside the active turn', () => {
+    expect(
+      statusLabel(makeSession({ running: true, working: true, compacting: true }), statusT),
     ).toBe('Working on a turn')
   })
 
@@ -125,6 +152,12 @@ describe('tabDotStatus', () => {
     // The fold must be total: a fold that dropped 'working' would render the
     // tab unmarked while the sidebar card pulses.
     expect(tabDotStatus(makeSession({ working: true }))).toBe('working')
+  })
+
+  it("returns 'working' while a session compacts with working false", () => {
+    expect(
+      tabDotStatus(makeSession({ running: true, working: false, compacting: true, phase: 'idle' })),
+    ).toBe('working')
   })
 
   it('returns null only for a plain live session', () => {
