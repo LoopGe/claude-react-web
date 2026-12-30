@@ -24,12 +24,18 @@ One surface everywhere. `navStripMounted` (`src/utils/nav-strip-mount.ts`)
 returns `!isMobile` regardless of `customTitlebar`, so the strip renders in the
 win/mac drag row too, and `DesktopTitlebarTabs` is deleted with its test, its
 i18n keys (`nav.titlebar.*`) and its CSS (`.titlebar-tabs`, `.titlebar-tab*`,
-the lens entries in glass-v2/brutalist/layout/utilities). Two titlebar-scoped
-overrides keep the Electron drag model intact (`styles/titlebar.css`): the
-strip shell is `flex: 0 1 auto` — on the web its `flex: 1 1 auto` absorbs the
-header's free width, but in the titlebar the drag spacer is the grab surface —
-and the strip joins the tag/role no-drag island list so tab clicks and
-horizontal scrolls never become window moves. The group-membership semantics
+the lens entries in glass-v2/brutalist/layout/utilities). Titlebar-scoped
+rules keep the Electron drag model intact (`styles/titlebar.css`): the strip
+shell is `flex: 0 1 auto` — on the web its `flex: 1 1 auto` absorbs the header's
+free width, but in the titlebar the drag spacer is the grab surface — and the
+strip joins the tag/role no-drag island list so tab clicks and horizontal
+scrolls never become window moves. The drag spacer keeps a 64px minimum grab
+seat (a full strip had squeezed the old 16px minimum to an unhittable sliver),
+and the direct children of `.brand` / `.main-header` declare `drag` explicitly:
+the drag mode did not reach the brand wordmark, dot or actions cluster on
+win32, so dragging them selected text while only the rows' own padding moved
+the window. Controls still opt out through the higher-specificity no-drag
+list. The group-membership semantics
 of the old open-panel tabs survive untouched: the single-session view still
 shows one session at a time ([single-session group with side
 panel](../architecture/2026-12-07-single-session-group-with-side-panel.md));
@@ -63,8 +69,8 @@ only the header's listing of sessions changed.
   header tabs and sidebar cards now reveal a hover/focus `×` that deletes the
   session (no persistent inline × on every tab).
 - The titlebar drag surface shrinks by the strip's content width; the flex
-  spacer stays the only stretching island, and the strip's empty scroller area
-  is no-drag like the rest of it.
+  spacer stays the only stretching island (with its 64px minimum grab seat),
+  and the strip's empty scroller area is no-drag like the rest of it.
 - `useSlidingLens` strips drop from seven to six; the V2 lens paint, the
   dormant dim and the reduced-motion resets each keep a single header
   selector list instead of a strip/titlebar pair.

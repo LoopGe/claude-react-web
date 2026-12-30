@@ -3,9 +3,13 @@
  * The web build never gets `.titlebar-win` / `.titlebar-mac` on the root, so
  * every rule below is a no-op there.
  *
- * Drag model is OPT-OUT: the header containers are drag regions, and only
- * interactive descendants flip to no-drag. A universal `* { no-drag }` plus a
- * spacer override is one specificity miss away from "window won't move".
+ * Drag model: the two titlebar rows are drag regions AND their direct
+ * children declare drag explicitly — relying on the drag mode inheriting onto
+ * child boxes left the brand wordmark selectable text on win32. Interactive
+ * controls opt out with no-drag (tag/role selectors below). A universal
+ * `* { no-drag }` plus overrides is one specificity miss away from "window
+ * won't move", so keep the no-drag list narrow and higher-specificity than the
+ * child drag rule.
  */
 
 /* ── Drag strip ─────────────────────────────────────────────────────
@@ -21,10 +25,9 @@
   min-height: var(--titlebar-height);
 }
 
-/* Interactive bits must receive clicks, so they leave the drag region.
-   Tag/role based — covers buttons, pickers, tabs, and the profile chip
-   without painting every decorative span as no-drag. The flexible spacer
-   and empty header padding inherit drag from the parent above. */
+/* Interactive bits and no-drag islands must receive clicks, so they leave the
+   drag region — tag/role based for controls, class based for the strip, the
+   profile chip and the update chip. */
 .titlebar-win .brand button,
 .titlebar-win .brand a,
 .titlebar-win .brand input,
@@ -35,6 +38,7 @@
 .titlebar-win .main-header [role='button'],
 .titlebar-win .main-header .session-nav-strip,
 .titlebar-win .main-header .profile-switcher,
+.titlebar-win .brand .brand-update,
 .titlebar-mac .brand button,
 .titlebar-mac .brand a,
 .titlebar-mac .brand input,
@@ -44,17 +48,37 @@
 .titlebar-mac .main-header input,
 .titlebar-mac .main-header [role='button'],
 .titlebar-mac .main-header .session-nav-strip,
-.titlebar-mac .main-header .profile-switcher {
+.titlebar-mac .main-header .profile-switcher,
+.titlebar-mac .brand .brand-update {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
+/* Direct children of the two drag rows stay explicitly draggable. Do not rely
+   on the drag mode inheriting onto child boxes: on win32 the brand wordmark,
+   dot and actions cluster were hit-tested as normal content (dragging the
+   wordmark selected text) while only the row's own padding moved the window.
+   Declaring drag on the children keeps the wordmark / actions cluster / flex
+   spacer grabbable; the no-drag rules above still win for actual controls
+   (buttons 0,2,1 and strip/profile 0,3,0 outrank this 0,2,0 rule). */
+.titlebar-win .brand > *,
+.titlebar-win .main-header > *,
+.titlebar-mac .brand > *,
+.titlebar-mac .main-header > * {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
 /* Flexible drag island between the left chrome cluster and the right-hand
-   toolbar. Inherits drag from .main-header — this rule only supplies layout. */
+   toolbar. Direct-child drag above makes it a drag region; this rule supplies
+   the layout that keeps it grabbable. The strip can fill the whole row on a
+   busy session (it shrinks and scrolls), so the spacer keeps a real grab seat
+   (64px) instead of collapsing to a 16px sliver that is practically unhittable
+   — the window must stay draggable no matter how many tabs are open. */
 .titlebar-win .titlebar-drag-spacer,
 .titlebar-mac .titlebar-drag-spacer {
   flex: 1 1 auto;
-  min-width: var(--space-4);
+  min-width: 64px;
   align-self: stretch;
 }
 
