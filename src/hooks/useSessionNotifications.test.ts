@@ -6,7 +6,7 @@
 // Both `maybeNotify` (turn complete) and `maybePermissionNotify` are covered.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { renderHook, act } from '@testing-library/react'
 import type { RefObject } from 'react'
 import type { SessionInfo } from '../types'
 
@@ -27,6 +27,16 @@ vi.mock('./useNotifications', () => ({
   }),
 }))
 
+// --- Notification sound --------------------------------------------------
+// The synthesized chime is asserted by kind; the real WebAudio path is
+// covered by src/utils/notification-sound.test.ts.
+const playNotificationSound = vi.fn((_kind: string): boolean => true)
+const installNotificationAudioUnlock = vi.fn((): (() => void) => () => {})
+vi.mock('../utils/notification-sound', () => ({
+  playNotificationSound: (kind: string) => playNotificationSound(kind),
+  installNotificationAudioUnlock: () => installNotificationAudioUnlock(),
+}))
+
 const toastInfo = vi.fn().mockReturnValue('toast-1')
 const toastError = vi.fn()
 const toastDismiss = vi.fn()
@@ -41,7 +51,7 @@ vi.mock('./useToast', () => ({
 }))
 
 // Import AFTER the mocks so the hook picks up the mocked modules.
-import { useSessionNotifications } from './useSessionNotifications'
+import { NOTIFICATION_SOUND_ENABLED_KEY, useSessionNotifications } from './useSessionNotifications'
 
 function ref<T>(value: T): RefObject<T> {
   return { current: value }
@@ -71,7 +81,7 @@ function setup(focusedId: string | null) {
       handleSelectRef: ref(handleSelect),
     }),
   )
-  return { api: result.current, handleSelect }
+  return { api: result.current, result, handleSelect }
 }
 
 describe('useSessionNotifications — three-state dispatch', () => {
@@ -422,6 +432,132 @@ describe('useSessionNotifications — three-state dispatch', () => {
       api.maybePermissionNotify('s1', 'Bash', 'permission', 'pB', { cmd: 'rm' })
       expect(notifyWithActions).toHaveBeenCalledTimes(2)
       expect(closeByTag).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('notification sound', () => {
+    beforeEach(() => {
+      window.localStorage.removeItem(NOTIFICATION_SOUND_ENABLED_KEY)
+    })
+
+    it('chimes on a toast turn-complete notification', () => {
+      setFocus(true)
+      const { api } = setup('other')
+      api.seedWorkingState('s1', true)
+      api.maybeNotify(makeSession({ working: false }))
+      expect(playNotificationSound).toHaveBeenCalledWith('turn-complete')
+    })
+
+    it('chimes on a desktop turn-complete notification that was shown', () => {
+      setFocus(false)
+      const { api } = setup('s1')
+      api.seedWorkingState('s1', true)
+      api.maybeNotify(makeSession({ working: false }))
+      expect(notify).toHaveBeenCalledTimes(1)
+      expect(playNotificationSound).toHaveBeenCalledWith('turn-complete')
+    })
+
+    it('stays silent when the desktop notification was suppressed (bell off / permission revoked)', () => {
+      notify.mockReturnValueOnce(false)
+      setFocus(false)
+      const { api } = setup('s1')
+      api.seedWorkingState('s1', true)
+      api.maybeNotify(makeSession({ working: false }))
+      expect(playNotificationSound).not.toHaveBeenCalled()
+    })
+
+    it('plays the attention chime for permission, question and plan-review toasts', () => {
+      setFocus(true)
+      const { api } = setup('other')
+      api.maybePermissionNotify('s1', 'Bash')
+      expect(playNotificationSound).toHaveBeenLastCalledWith('attention')
+      playNotificationSound.mockClear()
+      api.maybePermissionNotify('s1', 'a question', 'question')
+      expect(playNotificationSound).toHaveBeenLastCalledWith('attention')
+      playNotificationSound.mockClear()
+      api.maybePermissionNotify('s1', 'a plan', 'plan-review')
+      expect(playNotificationSound).toHaveBeenLastCalledWith('attention')
+    })
+
+    it('plays the attention chime on the desktop permission path only when shown', () => {
+      setFocus(false)
+      const { api } = setup('s1')
+      api.maybePermissionNotify('s1', 'Bash')
+      expect(notify).toHaveBeenCalledTimes(1)
+      expect(playNotificationSound).toHaveBeenCalledWith('attention')
+
+      playNotificationSound.mockClear()
+      notifyWithActions.mockReturnValueOnce(false)
+      api.maybePermissionNotify('s1', 'Bash', 'permission', 'pid-1', { cmd: 'ls' })
+      expect(notifyWithActions).toHaveBeenCalledTimes(1)
+      expect(playNotificationSound).not.toHaveBeenCalled()
+    })
+
+    it('does not chime for CLI notifications (toast or desktop path)', () => {
+      setFocus(true)
+      const { api } = setup('other')
+      api.maybeCliNotify('s1', { text: 'waiting', priority: 'immediate', key: 'idle' })
+      expect(toastInfo).toHaveBeenCalledTimes(1)
+      expect(playNotificationSound).not.toHaveBeenCalled()
+
+      setFocus(false)
+      const { api: desktopApi } = setup('s1')
+      desktopApi.maybeCliNotify('s1', { text: 'waiting', priority: 'immediate', key: 'idle' })
+      expect(notify).toHaveBeenCalledTimes(1)
+      expect(playNotificationSound).not.toHaveBeenCalled()
+    })
+
+    it('respects the persisted preference and toggles with a preview chime', () => {
+      window.localStorage.setItem(NOTIFICATION_SOUND_ENABLED_KEY, 'false')
+      setFocus(true)
+      const { api, result } = setup('other')
+      expect(result.current.soundEnabled).toBe(false)
+      api.seedWorkingState('s1', true)
+      api.maybeNotify(makeSession({ working: false }))
+      expect(toastInfo).toHaveBeenCalledTimes(1)
+      expect(playNotificationSound).not.toHaveBeenCalled()
+
+      act(() => result.current.toggleSound())
+      expect(result.current.soundEnabled).toBe(true)
+      expect(playNotificationSound).toHaveBeenCalledWith('turn-complete')
+
+      playNotificationSound.mockClear()
+      api.seedWorkingState('s1', true)
+      api.maybeNotify(makeSession({ working: false }))
+      expect(playNotificationSound).toHaveBeenCalledWith('turn-complete')
+
+      act(() => result.current.toggleSound())
+      expect(result.current.soundEnabled).toBe(false)
+
+      playNotificationSound.mockClear()
+      api.seedWorkingState('s1', true)
+      api.maybeNotify(makeSession({ working: false }))
+      expect(toastInfo).toHaveBeenCalled()
+      expect(playNotificationSound).not.toHaveBeenCalled()
+    })
+
+    it('installs the gesture unlock listener while sound is on', () => {
+      setFocus(false)
+      setup('s1')
+      expect(installNotificationAudioUnlock).toHaveBeenCalled()
+    })
+
+    it('does not install the unlock listener when sound is off', () => {
+      window.localStorage.setItem(NOTIFICATION_SOUND_ENABLED_KEY, 'false')
+      setFocus(false)
+      setup('s1')
+      expect(installNotificationAudioUnlock).not.toHaveBeenCalled()
+    })
+
+    it('stays silent when the user is watching the notifying session (skip)', () => {
+      setFocus(true)
+      const { api } = setup('s1')
+      api.seedWorkingState('s1', true)
+      api.maybeNotify(makeSession({ working: false }))
+      api.maybePermissionNotify('s1', 'Bash')
+      expect(toastInfo).not.toHaveBeenCalled()
+      expect(notify).not.toHaveBeenCalled()
+      expect(playNotificationSound).not.toHaveBeenCalled()
     })
   })
 })

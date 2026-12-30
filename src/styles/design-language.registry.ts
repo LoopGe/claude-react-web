@@ -22,6 +22,7 @@ export const FLOATING_SURFACES = [
   'file-picker',
   'profile-switcher__menu',
   'appearance-panel',
+  'notification-menu',
   'hover-pop',
   'toast',
   'recap-window',

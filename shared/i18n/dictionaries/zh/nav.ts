@@ -298,7 +298,7 @@ export const zh = {
   'shell.showSidebar': '显示侧栏',
   'shell.hideSidebar': '隐藏侧栏',
   'shell.appActionsAria': '应用操作',
-  'shell.notificationsAria': '切换桌面通知',
+  'shell.notificationsAria': '通知设置',
   'shell.uploadedFiles': '已上传文件',
   'shell.globalSettings': '全局设置',
   'shell.noSessionOpen': '没有打开的会话',

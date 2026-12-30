@@ -29,6 +29,15 @@
 // `hasFocus()` (rather than visibilityState) catches minimised /
 // Alt-Tabbed / locked-screen cases that still report 'visible'.
 //
+// Notification sound: the toast and desktop branches both play a synthesized
+// WebAudio chime (`utils/notification-sound.ts`) — 'turn-complete' for a
+// finished turn, 'attention' for permission/question/plan-review requests —
+// gated by a localStorage preference (default on) toggled inside the bell's
+// settings popover (NotificationMenu). The desktop branch only chimes when
+// the OS notification was actually shown
+// (`notify*` returned true), so a disabled bell stays silent. CLI
+// notifications do not chime.
+//
 // The hook reads `focusedIdRef`, `sessionsRef`, `handleSelectRef` via
 // passed-in RefObjects so its callbacks stay referentially stable
 // (the WS-hub effect that calls maybeNotify lists them as deps; if they
@@ -39,17 +48,28 @@ import { useCallback, useEffect, useRef } from 'react'
 import type { RefObject } from 'react'
 import { useNotifications, type UseNotifications } from './useNotifications'
 import { useToast } from './useToast'
+import { useLocalStorage } from './useLocalStorage'
 import { useT } from '../i18n/useT'
 import type { SessionInfo } from '../types'
 import type { CliNotification } from '../ws-types.js'
 import { sessionTitleOrFallback } from '../utils/session-title'
 import { clamp } from '../utils/clamp'
 import { DEFAULT_TOAST_DURATION_MS } from '../utils/notifications'
+import {
+  installNotificationAudioUnlock,
+  playNotificationSound,
+  type NotificationSoundKind,
+} from '../utils/notification-sound'
 import { truncateTurnSummary } from '../../shared/turn-summary.js'
 
 /** OS notification bodies are short-lived, two-line surfaces — keep the
  *  summary tighter than the in-app toast's server-side budget. */
 const DESKTOP_SUMMARY_CHARS = 160
+
+/** localStorage key for the notification-sound preference. Mirrors
+ *  `useNotifications`'s ENABLED_KEY — like the bell's desktop-notification
+ *  master switch, it is a host-local (not server-backed) preference. */
+export const NOTIFICATION_SOUND_ENABLED_KEY = 'claude-react-web:notification-sound-enabled'
 
 /** How to surface an event, given window focus + which session is on
  *  screen. See the file header for the rationale behind each state. */
@@ -91,6 +111,11 @@ export interface UseSessionNotificationsResult {
   /** The underlying notifications hook — exposed so the bell button in
    *  the header can render its enable/disable / permission state. */
   notifications: UseNotifications
+  /** Whether synthesized notification sounds are enabled (localStorage). */
+  soundEnabled: boolean
+  /** Flip the notification-sound preference. Turning it ON plays a preview
+   *  chime (and doubles as the user gesture that unlocks the AudioContext). */
+  toggleSound: () => void
   /** Called from the WS `session-update` handler with the latest
    *  snapshot. Fires a toast iff working flipped true→false AND the
    *  user isn't actively watching that session. */
@@ -141,6 +166,29 @@ export function useSessionNotifications({
 }: UseSessionNotificationsArgs): UseSessionNotificationsResult {
   const notifications = useNotifications({ swRegRef })
   const tRuntime = useT('runtime')
+  const [soundEnabled, setSoundEnabled] = useLocalStorage<boolean>(NOTIFICATION_SOUND_ENABLED_KEY, true)
+  const soundEnabledRef = useRef(soundEnabled)
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled
+  })
+
+  // Unlock the shared AudioContext on the first user gesture while sound is
+  // on — browsers refuse to start/resume WebAudio without one, so a chime
+  // fired later (window unfocused) would otherwise stay silent.
+  useEffect(() => {
+    if (!soundEnabled) return
+    return installNotificationAudioUnlock()
+  }, [soundEnabled])
+
+  const maybePlaySound = useCallback((kind: NotificationSoundKind) => {
+    if (soundEnabledRef.current) playNotificationSound(kind)
+  }, [])
+
+  const toggleSound = useCallback(() => {
+    const next = !soundEnabledRef.current
+    if (next) playNotificationSound('turn-complete')
+    setSoundEnabled(next)
+  }, [setSoundEnabled])
   // Mirror notifications.notify into a ref so the maybe* callbacks
   // stay referentially stable. If they depended on `notifications.notify`
   // directly they'd rebuild every time the hook's internal state
@@ -273,6 +321,7 @@ export function useSessionNotifications({
           },
         )
         permLiveRef.current.set(sessionId, { toastId })
+        maybePlaySound('attention')
         return
       }
 
@@ -312,11 +361,12 @@ export function useSessionNotifications({
         // Fresh entry — the cross-surface teardown above already cleared
         // whatever was live, so only the OS surface is up now.
         permLiveRef.current.set(sessionId, { osShown: true })
+        maybePlaySound('attention')
       }
       // When !shown nothing is live; the teardown above already deleted
       // the old entry, so there is deliberately nothing to write.
     },
-    [focusedIdRef, sessionsRef, handleSelectRef, tRuntime],
+    [focusedIdRef, sessionsRef, handleSelectRef, tRuntime, maybePlaySound],
   )
 
   const maybeCliNotify = useCallback(
@@ -387,20 +437,21 @@ export function useSessionNotifications({
         } else {
           toastRef.current.info(tRuntime('notify.turnComplete'), { title, onClick })
         }
+        maybePlaySound('turn-complete')
         return
       }
 
       // mode === 'desktop' — window not focused, fall back to the OS toast.
-      notifyRef.current({
+      const shown = notifyRef.current({
         title: `✓ ${title}`,
         body: s.error
           ? tRuntime('notify.errored', { message: s.error })
           : truncateTurnSummary(s.lastTurnSummary, DESKTOP_SUMMARY_CHARS) ?? tRuntime('notify.turnComplete'),
         tag: s.id,
-        // Status update — quiet to avoid sound spam when several
-        // sessions complete back-to-back. Accepts the Windows-Action-
-        // -Center-silent-suppression tradeoff because the user can
-        // see completion state in the sidebar anyway.
+        // OS-level silently stays on: the chime below is the audible cue,
+        // and a non-silent status toast would double it up with the OS sound.
+        // Accepts the Windows-Action-Center-silent-suppression tradeoff
+        // because the user can see completion state in the sidebar anyway.
         silent: true,
         onClick: () => {
           // Delegate to the full sidebar-card navigation logic so notification
@@ -409,8 +460,9 @@ export function useSessionNotifications({
           handleSelectRef.current?.(s.id)
         },
       })
+      if (shown) maybePlaySound('turn-complete')
     },
-    [focusedIdRef, handleSelectRef, tRuntime],
+    [focusedIdRef, handleSelectRef, tRuntime, maybePlaySound],
   )
 
   const seedWorkingState = useCallback((sessionId: string, working: boolean) => {
@@ -440,5 +492,15 @@ export function useSessionNotifications({
     tearDownPermSurface(sessionId)
   }, [tearDownPermSurface])
 
-  return { notifications, maybeNotify, maybePermissionNotify, maybeCliNotify, seedWorkingState, pruneSession, dismissPermissionToast }
+  return {
+    notifications,
+    soundEnabled,
+    toggleSound,
+    maybeNotify,
+    maybePermissionNotify,
+    maybeCliNotify,
+    seedWorkingState,
+    pruneSession,
+    dismissPermissionToast,
+  }
 }

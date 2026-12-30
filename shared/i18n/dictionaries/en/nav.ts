@@ -312,7 +312,7 @@ export const en = {
   'shell.showSidebar': 'Show sidebar',
   'shell.hideSidebar': 'Hide sidebar',
   'shell.appActionsAria': 'App actions',
-  'shell.notificationsAria': 'Toggle desktop notifications',
+  'shell.notificationsAria': 'Notification settings',
   'shell.uploadedFiles': 'Uploaded files',
   'shell.globalSettings': 'Global Settings',
   'shell.noSessionOpen': 'No session open',

@@ -82,7 +82,8 @@ import { DevTraceButton } from './components/DevTraceButton'
 import { ProfileSwitcher } from './components/ProfileSwitcher'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { BackgroundVideo } from './components/BackgroundVideo'
-import { IconSettings, IconBell, IconBellOff, IconMenu, IconSidebar, IconFolderSearch, IconChevronDown, IconChevronRight, IconSearch } from './components/icons/ToolIcons'
+import { IconSettings, IconMenu, IconSidebar, IconFolderSearch, IconChevronDown, IconChevronRight, IconSearch } from './components/icons/ToolIcons'
+import { NotificationMenu } from './components/NotificationMenu'
 import { useUpdateInfo } from './hooks/useUpdateInfo'
 import { useUpdateNag, nagDismissValueFor, writeNagDismiss } from './hooks/useUpdateNag'
 import type { UpdateDialogMode } from './components/UpdateDialog'
@@ -155,7 +156,6 @@ import { evictFromGroups, inheritGroupId, inheritSidebarOrderId, joinGroupOfSour
 import { resetCompletion, reconcileSnapshotPending, shouldClearResetPendingOnError, isDeliberateHandoffCancel } from './utils/reset-completion'
 import { buildNewLikeThisForm, buildRestartSessionBody } from './utils/new-like-this'
 import { isPresetResolutionError, withoutPreset } from './utils/preset-fallback'
-import { notificationTooltip } from './utils/notifications'
 import { computeUnread, bumpLastSeen, pruneLastSeen } from './utils/unread'
 import { randomId } from './utils/uuid'
 import { groupNameIssue } from './utils/group-name'
@@ -949,7 +949,7 @@ export function App() {
   // The hook owns notifyRef + prevWorkingRef internally; App keeps only
   // the bell-button-facing `notifications` slice and the three
   // session-event callbacks the WS hub effect calls into.
-  const { notifications, maybeNotify, maybePermissionNotify, maybeCliNotify, seedWorkingState, pruneSession, dismissPermissionToast } =
+  const { notifications, soundEnabled, toggleSound, maybeNotify, maybePermissionNotify, maybeCliNotify, seedWorkingState, pruneSession, dismissPermissionToast } =
     useSessionNotifications({ focusedIdRef, sessionsRef, handleSelectRef, swRegRef })
 
   // Dev-only appdebug client-debug answerer: runs DOM ops (query / computed
@@ -5246,23 +5246,11 @@ export function App() {
               keyboard promise we don't keep. */}
           <div className="main-toolbar" role="group" aria-label={tNav('shell.appActionsAria')}>
             {import.meta.env.DEV && <DevTraceButton />}
-            <HoverHint
-              label={notificationTooltip(notifications.permission, notifications.enabled, tRuntime)}
-              side="bottom"
-              align="end"
-            >
-              <button
-                className={`btn btn-icon ${notifications.enabled ? 'active' : ''}`}
-                onClick={() => void notifications.toggle()}
-                disabled={notifications.permission === 'unsupported'}
-                aria-label={tNav('shell.notificationsAria')}
-              >
-                <span className={`notification-icon ${notifications.enabled ? 'enabled' : 'disabled'}`}>
-                  <IconBell size={16} className="slot-morph notification-icon-bell" />
-                  <IconBellOff size={16} className="slot-morph notification-icon-bell-off" />
-                </span>
-              </button>
-            </HoverHint>
+            <NotificationMenu
+              notifications={notifications}
+              soundEnabled={soundEnabled}
+              onToggleSound={toggleSound}
+            />
             <AppearancePanel
               skin={skin}
               mode={theme}

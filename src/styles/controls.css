@@ -244,6 +244,38 @@
 .notification-icon.disabled .notification-icon-bell {
   opacity: 0;
 }
+/* Bell settings popover (desktop notifications + notification sound). Fixed
+   and portaled by AnchoredPopover; shape follows the .project-pop recipe. */
+.notification-menu {
+  position: fixed;
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  width: 220px;
+  max-width: calc(100vw - 16px);
+  padding: var(--space-1) var(--space-3);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--card-shadow);
+  color: var(--fg);
+}
+.notification-menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+.notification-menu-row + .notification-menu-row {
+  /* Interior divider follows the glass line, not the opaque border. */
+  border-top: 1px solid color-mix(in srgb, var(--v2-glass-border) 85%, transparent);
+}
+.notification-menu-label {
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  line-height: 1.3;
+}
 /* Accent colour picker — swatch grid embedded by the AppearancePanel
    (see the .appearance-section layout override below). */
 .accent-swatch {

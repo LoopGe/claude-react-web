@@ -158,6 +158,7 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.file-picker',
       '.project-pop',
       '.monitor-detail-pop',
+      '.notification-menu',
       '.annotation-popover',
       '.plugin-popover',
       '.dev-trace-menu',

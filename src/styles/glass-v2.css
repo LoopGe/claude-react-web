@@ -1245,10 +1245,11 @@
 
 /* Popovers whose surfaces predate the V2 adoption carry their own
    classes (they never joined glass.css's top-light roster): the schedule
-   sheet, project switch, swarm monitor, context-orb
-   breakdown and the monitor/todo detail cards. They share the small
-   floating recipe and keep their own elevation token. */
+   sheet, the bell's notification settings menu, project switch, swarm
+   monitor, context-orb breakdown and the monitor/todo detail cards. They
+   share the small floating recipe and keep their own elevation token. */
 :root .schedule-picker,
+:root .notification-menu,
 :root .project-pop,
 :root .subagent-swarm-pop,
 :root .ctx-orb-pop,
@@ -1350,6 +1351,7 @@
   :root .file-picker,
   :root .profile-switcher__menu,
   :root .appearance-panel,
+  :root .notification-menu,
   :root .hover-pop,
   :root .toast,
   :root .recap-window,
