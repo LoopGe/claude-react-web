@@ -555,7 +555,7 @@ describe('native slash surface end to end through SessionManager', () => {
     const id = await createSession(fx, project)
     // Settle the construction-time discovery before mutating the commands dir.
     expect((await fx.sm.supportedCommands(id) as Array<{ name: string }>).map((row) => row.name))
-      .toEqual(['init', 'review', 'automation', 'compact', 'foo'])
+      .toEqual(['init', 'review', 'automation', 'create-plugin', 'compact', 'foo'])
     const sub = fx.sm.subscribeCommandChanges(id)!
     const seen: Array<Record<string, unknown>> = []
     void (async () => {
@@ -564,7 +564,7 @@ describe('native slash surface end to end through SessionManager', () => {
 
     await writeCommand(project, 'baz', 'BAZ BODY')
     const reloaded = await fx.sm.reloadSkills(id) as { skills: Array<{ name: string }> }
-    expect(reloaded.skills.map((row) => row.name)).toEqual(['init', 'review', 'automation', 'compact', 'baz', 'foo'])
+    expect(reloaded.skills.map((row) => row.name)).toEqual(['init', 'review', 'automation', 'create-plugin', 'compact', 'baz', 'foo'])
     await vi.waitFor(() => {
       expect(seen).toContainEqual({ commands: reloaded.skills })
     }, { timeout: 5000 })
@@ -572,7 +572,7 @@ describe('native slash surface end to end through SessionManager', () => {
     // A deleted command disappears on the next reload; builtins remain.
     await rm(join(project, '.claude', 'commands', 'foo.md'), { force: true })
     const afterDelete = await fx.sm.reloadSkills(id) as { skills: Array<{ name: string }> }
-    expect(afterDelete.skills.map((row) => row.name)).toEqual(['init', 'review', 'automation', 'compact', 'baz'])
+    expect(afterDelete.skills.map((row) => row.name)).toEqual(['init', 'review', 'automation', 'create-plugin', 'compact', 'baz'])
     await vi.waitFor(() => {
       expect(seen).toContainEqual({ commands: afterDelete.skills })
     }, { timeout: 5000 })
