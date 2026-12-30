@@ -129,6 +129,11 @@ const LEGACY_VIEW_NAMES = new Set([
  *  other core file reads the canonical neutral events (`neutralEventsOf`). */
 const LEGACY_VIEW_ALLOWLIST = new Set([
   'server/providers/native/session-log/format.ts',
+  'server/providers/native/session-log/format-model.ts',
+  'server/providers/native/session-log/format-validate.ts',
+  'server/providers/native/session-log/format-legacy-events.ts',
+  'server/providers/native/session-log/format-v3.ts',
+  'server/providers/native/session-log/format-legacy-projection.ts',
   'server/providers/native/session-log/log.ts',
   'server/providers/native/session-log/migration.ts',
   'server/providers/native/session-log/neutral-read.ts',
