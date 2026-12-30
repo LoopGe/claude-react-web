@@ -182,6 +182,7 @@ async function activatePlugin(
       },
     },
     commands: { register: () => {} },
+    rpc: { register: () => ({ dispose: () => {} }) },
   } as unknown as PluginCtx
   await memoryPlugin.activate(ctx)
   disposers.push(() => effects.splice(0).forEach((d) => d()))

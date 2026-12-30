@@ -83,6 +83,15 @@ function registerMemory(
     pluginId: 'memory.claude-react-web',
     version: '1.1.0',
     ui: panelUi,
+    rpc: (contract: { methods: Record<string, unknown> }, rpcOptions?: { sessionId?: string }) => {
+      void rpcOptions
+      const client: Record<string, unknown> = {}
+      for (const op of Object.keys(contract.methods)) {
+        client[op] = async (params?: unknown) => rpc(op, params)
+      }
+      client.events = { on: () => () => {} }
+      return client
+    },
     sessionRpc: (_sessionId: string, op: string, params?: unknown) => rpc(op, params),
     updateSessionSettings: (_sessionId: string, patch: Record<string, boolean | string | null>) =>
       opts.updateSessionSettings ? opts.updateSessionSettings(_sessionId, patch) : Promise.resolve(),
