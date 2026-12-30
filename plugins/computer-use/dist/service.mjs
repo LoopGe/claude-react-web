@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
+
 // plugins/computer-use/src/service.ts
 import { existsSync as existsSync2 } from "node:fs";
 import { sep } from "node:path";

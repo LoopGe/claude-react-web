@@ -24,7 +24,7 @@ const api = { z, defineTool: (def: unknown) => def } as never
 function call(name: string, input: unknown) {
   const def = buildMarketplaceTools(asHost, api).find((t) => t.name === name)
   if (!def) throw new Error(`no tool ${name}`)
-  return def.handler(input as never, pluginToolCtx())
+  return def.handler(input as never, pluginToolCtx() as never)
 }
 const text = (r: { content: Array<{ type: string; text?: string }> }) => r.content.find((c) => c.type === 'text')?.text ?? ''
 

@@ -1,4 +1,6 @@
-// src/adoption.ts
+import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
+
+// plugins/claude-plugins/src/adoption.ts
 var MAX_IMPORT_SOURCE_BYTES = 64 * 1024 * 1024;
 var SCAN_WINDOW_BYTES = 64 * 1024;
 var MAX_FILES = 2e3;
@@ -441,12 +443,12 @@ var handler = {
   }
 };
 
-// src/memory.ts
+// plugins/claude-plugins/src/memory.ts
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-// ../../shared/project-slug.ts
+// shared/project-slug.ts
 var SLUG_MAX_LENGTH = 200;
 function projectSlug(cwd) {
   const base = cwd.replace(/[/\\]+$/, "").replace(/[^a-zA-Z0-9]/g, "-");
@@ -458,7 +460,7 @@ function projectSlug(cwd) {
   return `${base.slice(0, SLUG_MAX_LENGTH)}-${Math.abs(h).toString(36)}`;
 }
 
-// src/memory.ts
+// plugins/claude-plugins/src/memory.ts
 var MAX_FILE_BYTES = 1048576;
 var PROJECT_CANDIDATES = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"];
 var MAX_POINTER_HOPS = 8;
@@ -616,7 +618,7 @@ function createClaudeMemoryReader(deps = {}) {
             const prior = seen.get(key);
             if (prior === "loaded") continue;
             if (prior === "unavailable") {
-              if (!unavailable.some((entry) => entry.path === path && entry.scope === scope)) {
+              if (!unavailable.some((entry2) => entry2.path === path && entry2.scope === scope)) {
                 unavailable.push({ path, scope });
               }
               continue;
@@ -658,19 +660,19 @@ function registerClaudeMemory(ctx2) {
   };
 }
 
-// src/store.ts
+// plugins/claude-plugins/src/store.ts
 import { promises as fs3, existsSync as existsSync2 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { resolve as resolvePath2, join as join5 } from "node:path";
+import { resolve as resolvePath2, join as join6 } from "node:path";
 import { createHash as createHash2 } from "node:crypto";
 
-// ../../server/json-file-store.ts
+// server/json-file-store.ts
 import { promises as fs } from "node:fs";
-import { join as join3, resolve as resolvePath } from "node:path";
+import { join as join4, resolve as resolvePath } from "node:path";
 import { homedir as homedir2 } from "node:os";
 import { randomBytes } from "node:crypto";
 
-// ../../server/log.ts
+// server/log.ts
 import { createWriteStream, mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import { join as joinPath } from "node:path";
 var LEVELS = {
@@ -803,7 +805,7 @@ function writeToRing(scope, level, args) {
   }
 }
 
-// ../../server/constants.ts
+// server/constants.ts
 var MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 var MAX_SKILL_IMPORT_TOTAL_BYTES = 16 * 1024 * 1024;
 var DEBOUNCE_MS = 500;
@@ -813,10 +815,10 @@ var LOG_PREVIEW_CAP = 200;
 var ERROR_DETAIL_CAP = 300;
 var COMMAND_PREVIEW_CAP = 80;
 
-// ../../shared/transcript-format.ts
+// shared/transcript-format.ts
 var DEFAULT_DIR_NAME = ".claude-react-web";
 
-// ../../server/file-lease.ts
+// server/file-lease.ts
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -832,21 +834,54 @@ import {
   writeFileSync,
   writeSync
 } from "node:fs";
-import { createRequire } from "node:module";
 import { hostname } from "node:os";
-import { basename as basename2, dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
-var log = createLogger("file-lease");
+import { basename as basename2, dirname as dirname3, join as join3, resolve as resolve2 } from "node:path";
+
+// server/win32-native.ts
+import { createRequire } from "node:module";
+import { dirname as dirname2, join as join2 } from "node:path";
+import { fileURLToPath } from "node:url";
+var log = createLogger("win32-native");
+function candidatePaths() {
+  const here = dirname2(fileURLToPath(import.meta.url));
+  const key = `${process.platform}-${process.arch}`;
+  const bases = [
+    join2(here, "..", "native", "prebuilds", key, "win32.node"),
+    join2(here, "..", "..", "native", "prebuilds", key, "win32.node")
+  ];
+  const out = [];
+  for (const base of bases) {
+    out.push(base);
+    if (base.includes("app.asar")) out.push(base.replace("app.asar", "app.asar.unpacked"));
+  }
+  return out;
+}
+function loadAddon() {
+  let firstError = null;
+  for (const file of candidatePaths()) {
+    try {
+      const require2 = createRequire(import.meta.url);
+      const mod = require2(file);
+      if (typeof mod?.processIdentity === "function" && typeof mod?.Win32Job === "function") return mod;
+      firstError = new Error(`unexpected native win32 exports in ${file}`);
+    } catch (err2) {
+      if (firstError === null) firstError = err2;
+    }
+  }
+  if (firstError && firstError.code !== "MODULE_NOT_FOUND") {
+    log.debug(`native win32 addon not loaded: ${firstError.message}`);
+  }
+  return null;
+}
+var nativeWin32 = loadAddon();
+
+// server/file-lease.ts
+var log2 = createLogger("file-lease");
 var GATE_VERSION = 1;
 var GATE_GRACE_MS = 5e3;
-var LOCK_EX = 2;
-var LOCK_NB = 4;
-var WAIT_OBJECT_0 = 0;
-var WAIT_TIMEOUT = 258;
 var SELF_HOSTNAME = hostname();
 var entries = /* @__PURE__ */ new Map();
 var testHooks;
-var koffiState = { status: "unknown" };
-var kernelBinding;
 function isErrno(error, code) {
   return error?.code === code;
 }
@@ -857,7 +892,7 @@ function isFresh(mtimeMs, now) {
   return now - mtimeMs < GATE_GRACE_MS;
 }
 function canonicalPath(requested) {
-  const directory = dirname2(requested);
+  const directory = dirname3(requested);
   mkdirSync2(directory, { recursive: true, mode: 448 });
   let canonicalDir;
   try {
@@ -865,7 +900,7 @@ function canonicalPath(requested) {
   } catch {
     canonicalDir = resolve2(directory);
   }
-  return join2(canonicalDir, basename2(requested));
+  return join3(canonicalDir, basename2(requested));
 }
 function leaseKey(lockPath) {
   return process.platform === "win32" ? lockPath.toLowerCase() : lockPath;
@@ -961,7 +996,7 @@ function writeGateRecord(lockPath, fd, record) {
       ftruncateSync(fd, 0);
       writeSync(fd, json2, 0);
     } catch (error) {
-      log.warn(`could not rewrite session lock gate ${lockPath}:`, error);
+      log2.warn(`could not rewrite session lock gate ${lockPath}:`, error);
     }
     return;
   }
@@ -970,7 +1005,7 @@ function writeGateRecord(lockPath, fd, record) {
     if (current.kind !== "valid" || current.record.token !== record.token) return;
     writeFileSync(lockPath, json2);
   } catch (error) {
-    log.warn(`could not rewrite session lock gate ${lockPath}:`, error);
+    log2.warn(`could not rewrite session lock gate ${lockPath}:`, error);
   }
 }
 function isPidAlive(pid) {
@@ -984,140 +1019,37 @@ function isPidAlive(pid) {
     return error.code !== "ESRCH";
   }
 }
-function koffi() {
-  if (koffiState.status === "ok") return koffiState.api;
-  if (koffiState.status === "failed") return void 0;
-  try {
-    const require2 = createRequire(import.meta.url);
-    const api = require2("koffi");
-    if (!api || typeof api.load !== "function") throw new Error("koffi has no load()");
-    koffiState = { status: "ok", api };
-    return api;
-  } catch (error) {
-    koffiState = {
-      status: "failed",
-      reason: error instanceof Error ? error.message : String(error)
-    };
-    log.warn(
-      `cross-process session locking: koffi unavailable, using the pidfile gate (${koffiState.reason})`
-    );
-    return void 0;
-  }
-}
-function win32Function(library, name, result, args) {
-  return library.func("__stdcall", name, result, [...args]);
+function win32SemaphoreName(lockPath) {
+  return `Local\\claude-react-web-session-lock-v1-${createHash("sha256").update(lockPath.toLowerCase()).digest("hex")}`;
 }
 function kernelBindingOf() {
   if (testHooks?.forcePidfile) return { kind: "unavailable", reason: "forced pidfile" };
-  if (kernelBinding) return kernelBinding;
-  const api = koffi();
-  if (!api) {
-    kernelBinding = { kind: "unavailable", reason: "koffi unavailable" };
-    return kernelBinding;
-  }
-  if (process.platform === "win32") {
-    try {
-      const kernel32 = api.load("kernel32.dll");
-      kernelBinding = {
-        kind: "win32",
-        createSemaphore: win32Function(kernel32, "CreateSemaphoreW", "intptr", ["void*", "int", "int", "str16"]),
-        wait: win32Function(kernel32, "WaitForSingleObject", "uint", ["intptr", "uint"]),
-        releaseSemaphore: win32Function(kernel32, "ReleaseSemaphore", "int", ["intptr", "int", "void*"]),
-        closeHandle: win32Function(kernel32, "CloseHandle", "int", ["intptr"])
-      };
-      return kernelBinding;
-    } catch (error) {
-      kernelBinding = {
-        kind: "unavailable",
-        reason: error instanceof Error ? error.message : String(error)
-      };
-      log.warn(`cross-process session locking: win32 kernel lock unavailable (${kernelBinding.reason})`);
-      return kernelBinding;
-    }
-  }
-  const candidates = process.platform === "darwin" ? ["libc.dylib", "/usr/lib/libSystem.B.dylib"] : ["libc.so.6", "libc.musl-x86_64.so.1", "libc.so"];
-  for (const candidate of candidates) {
-    try {
-      const libc = api.load(candidate);
-      kernelBinding = {
-        kind: "posix",
-        flock: libc.func("int", "flock", ["int", "int"])
-      };
-      return kernelBinding;
-    } catch {
-    }
-  }
-  kernelBinding = { kind: "unavailable", reason: "no libc flock binding" };
-  log.warn(`cross-process session locking: POSIX kernel lock unavailable (${kernelBinding.reason})`);
-  return kernelBinding;
+  if (!nativeWin32) return { kind: "unavailable", reason: "native win32 addon unavailable" };
+  return { kind: "native" };
 }
 function acquireKernel(lockPath) {
   if (testHooks?.forcePidfile) return { status: "unavailable" };
   if (testHooks?.kernelAcquire) return testHooks.kernelAcquire(lockPath);
   const binding = kernelBindingOf();
   if (binding.kind === "unavailable") return { status: "unavailable" };
+  const native = nativeWin32;
+  if (!native) return { status: "unavailable" };
   try {
-    if (binding.kind === "posix") {
-      let fd;
-      try {
-        fd = openSync(lockPath, "r");
-      } catch (error) {
-        if (isErrno(error, "ENOENT")) return { status: "unavailable" };
-        throw error;
-      }
-      if (binding.flock(fd, LOCK_EX | LOCK_NB) !== 0) {
-        try {
-          closeSync(fd);
-        } catch {
-        }
-        return { status: "contended" };
-      }
+    const lock = process.platform === "win32" ? native.tryAcquireWin32Semaphore(win32SemaphoreName(lockPath)) : native.tryAcquirePosixFlock(lockPath);
+    if (lock.status === "acquired") {
       let released = false;
       return {
         status: "acquired",
         release: () => {
           if (released) return;
           released = true;
-          try {
-            closeSync(fd);
-          } catch (error) {
-            log.warn("session lock fd close failed:", error);
-          }
+          lock.release();
         }
       };
     }
-    const name = `Local\\claude-react-web-session-lock-v1-${createHash("sha256").update(lockPath.toLowerCase()).digest("hex")}`;
-    const handle = Number(binding.createSemaphore(null, 1, 1, name));
-    if (handle === 0) return { status: "unavailable" };
-    const wait = Number(binding.wait(handle, 0));
-    if (wait === WAIT_OBJECT_0) {
-      let released = false;
-      return {
-        status: "acquired",
-        release: () => {
-          if (released) return;
-          released = true;
-          try {
-            binding.releaseSemaphore(handle, 1, null);
-          } catch (error) {
-            log.warn("session lock semaphore release failed:", error);
-          }
-          try {
-            binding.closeHandle(handle);
-          } catch (error) {
-            log.warn("session lock semaphore close failed:", error);
-          }
-        }
-      };
-    }
-    try {
-      binding.closeHandle(handle);
-    } catch {
-    }
-    if (wait === WAIT_TIMEOUT) return { status: "contended" };
-    return { status: "unavailable" };
+    return { status: lock.status === "contended" ? "contended" : "unavailable" };
   } catch (error) {
-    log.warn(
+    log2.warn(
       `cross-process session lock backend failed, keeping the gate only: ${error instanceof Error ? error.message : String(error)}`
     );
     return { status: "unavailable" };
@@ -1158,7 +1090,7 @@ function reapGate(lockPath) {
   try {
     rmSync(stale, { force: true });
   } catch (error) {
-    log.warn(`could not remove stale session lock ${stale}:`, error);
+    log2.warn(`could not remove stale session lock ${stale}:`, error);
   }
   return "reaped";
 }
@@ -1179,14 +1111,14 @@ var GateLease = class {
       try {
         this.releaseKernel();
       } catch (error) {
-        log.warn("session lock release failed:", error);
+        log2.warn("session lock release failed:", error);
       }
     }
     if (this.fd !== null) {
       try {
         closeSync(this.fd);
       } catch (error) {
-        log.warn("session lock gate close failed:", error);
+        log2.warn("session lock gate close failed:", error);
       }
     }
   }
@@ -1200,7 +1132,7 @@ var GateLease = class {
         ftruncateSync(this.fd, 0);
         writeSync(this.fd, JSON.stringify(record), 0);
       } catch (error) {
-        log.warn(`could not mark session lock ${this.lockPath} released:`, error);
+        log2.warn(`could not mark session lock ${this.lockPath} released:`, error);
       }
       return;
     }
@@ -1209,7 +1141,7 @@ var GateLease = class {
       if (current.kind !== "valid" || current.record.token !== this.record.token) return;
       writeFileSync(this.lockPath, JSON.stringify(record));
     } catch (error) {
-      log.warn(`could not mark session lock ${this.lockPath} released:`, error);
+      log2.warn(`could not mark session lock ${this.lockPath} released:`, error);
     }
   }
   unlinkIfOurs() {
@@ -1220,13 +1152,13 @@ var GateLease = class {
         if (held.ino !== current.ino || held.dev !== current.dev) return;
       } catch (error) {
         if (isErrno(error, "ENOENT")) return;
-        log.warn(`could not verify session lock inode ${this.lockPath}:`, error);
+        log2.warn(`could not verify session lock inode ${this.lockPath}:`, error);
         return;
       }
       try {
         rmSync(this.lockPath, { force: true });
       } catch (error) {
-        log.warn(`could not remove session lock ${this.lockPath}:`, error);
+        log2.warn(`could not remove session lock ${this.lockPath}:`, error);
       }
       return;
     }
@@ -1235,7 +1167,7 @@ var GateLease = class {
       if (current.kind !== "valid" || current.record.token !== this.record.token) return;
       rmSync(this.lockPath, { force: true });
     } catch (error) {
-      log.warn(`could not remove session lock ${this.lockPath}:`, error);
+      log2.warn(`could not remove session lock ${this.lockPath}:`, error);
     }
   }
 };
@@ -1283,12 +1215,12 @@ function handleFor(key) {
     release: () => {
       if (released) return;
       released = true;
-      const entry = entries.get(key);
-      if (!entry) return;
-      entry.refs -= 1;
-      if (entry.refs > 0) return;
+      const entry2 = entries.get(key);
+      if (!entry2) return;
+      entry2.refs -= 1;
+      if (entry2.refs > 0) return;
       entries.delete(key);
-      entry.lease.release();
+      entry2.lease.release();
     }
   };
 }
@@ -1309,7 +1241,7 @@ function acquireFileWriteLease(lockPath, onHeld) {
   return acquireLeaseAt(canonicalPath(lockPath), onHeld, false);
 }
 
-// ../../server/json-file-store.ts
+// server/json-file-store.ts
 var StoreFileLockedError = class extends Error {
   constructor(message2 = "store file is locked by another process") {
     super(message2);
@@ -1350,8 +1282,8 @@ var JsonFileStore = class {
    *  before the read-only poll sees them; this queue preserves that diff. */
   adoptedRemote = { created: [], updated: [], removed: [] };
   constructor(opts, fileName, defaultDirName = DEFAULT_DIR_NAME, label) {
-    this.dir = resolvePath(opts.stateDir ?? join3(homedir2(), defaultDirName));
-    this.file = join3(this.dir, fileName);
+    this.dir = resolvePath(opts.stateDir ?? join4(homedir2(), defaultDirName));
+    this.file = join4(this.dir, fileName);
     this.label = label ?? fileName;
     this.storeLog = createLogger(this.label);
   }
@@ -1484,11 +1416,11 @@ var JsonFileStore = class {
   }
   /** Populate the index from parsed entries. Called by subclass `load()`. */
   initEntries(entries2) {
-    for (const entry of entries2) {
-      this.index.set(this.getKey(entry), entry);
+    for (const entry2 of entries2) {
+      this.index.set(this.getKey(entry2), entry2);
     }
     if (this.sharedAcrossProcesses) {
-      this.base = new Map(entries2.map((entry) => [this.getKey(entry), entry]));
+      this.base = new Map(entries2.map((entry2) => [this.getKey(entry2), entry2]));
       this.localUpserts.clear();
       this.localRemoves.clear();
       this.clearAllRequested = false;
@@ -1590,13 +1522,13 @@ var JsonFileStore = class {
       ordered = [];
       const seen = /* @__PURE__ */ new Set();
       for (const [key] of this.index) {
-        const entry = merged.get(key);
-        if (entry === void 0) continue;
-        ordered.push([key, entry]);
+        const entry2 = merged.get(key);
+        if (entry2 === void 0) continue;
+        ordered.push([key, entry2]);
         seen.add(key);
       }
-      for (const [key, entry] of merged) {
-        if (!seen.has(key)) ordered.push([key, entry]);
+      for (const [key, entry2] of merged) {
+        if (!seen.has(key)) ordered.push([key, entry2]);
       }
     } else {
       ordered = [...merged];
@@ -1606,7 +1538,7 @@ var JsonFileStore = class {
     this.pendingRemoves = new Set(this.localRemoves);
     this.pendingOrderDirty = this.orderDirty;
     this.index.clear();
-    for (const [key, entry] of ordered) this.index.set(key, entry);
+    for (const [key, entry2] of ordered) this.index.set(key, entry2);
     if (this.tracksRemoteChanges) {
       for (const [key, next] of this.index) {
         if (this.localUpserts.has(key)) continue;
@@ -1772,10 +1704,10 @@ async function renameWithRetry(src, dest, attempts = 5) {
   throw lastErr;
 }
 
-// src/parser.ts
+// plugins/claude-plugins/src/parser.ts
 import { promises as fs2 } from "node:fs";
 import { existsSync } from "node:fs";
-import { isAbsolute, join as join4, normalize, resolve as resolve3, sep as sep2 } from "node:path";
+import { isAbsolute, join as join5, normalize, resolve as resolve3, sep as sep2 } from "node:path";
 var MANIFEST_REL_PATH = ".claude-plugin/marketplace.json";
 var PLUGIN_MANIFEST_REL_PATH = ".claude-plugin/plugin.json";
 var PLUGIN_NAME_RE = /^[a-zA-Z0-9._-]+$/;
@@ -1809,7 +1741,7 @@ function validateRelativePath(p) {
   return normalised;
 }
 async function parseMarketplace(repoRoot) {
-  const manifestPath = join4(repoRoot, MANIFEST_REL_PATH);
+  const manifestPath = join5(repoRoot, MANIFEST_REL_PATH);
   let raw;
   try {
     raw = await fs2.readFile(manifestPath, "utf8");
@@ -1844,8 +1776,8 @@ async function parseMarketplace(repoRoot) {
       warnings.push({ kind: "plugin-bad-shape", detail: "plugin entry is not an object" });
       continue;
     }
-    const entry = rawEntry;
-    const pName = typeof entry.name === "string" ? entry.name.trim() : "";
+    const entry2 = rawEntry;
+    const pName = typeof entry2.name === "string" ? entry2.name.trim() : "";
     if (!pName) {
       warnings.push({ kind: "plugin-missing-name", detail: "plugin entry missing `name` field" });
       continue;
@@ -1864,15 +1796,15 @@ async function parseMarketplace(repoRoot) {
     seenNames.add(pName);
     const meta = {
       name: pName,
-      description: typeof entry.description === "string" ? entry.description : void 0,
-      version: typeof entry.version === "string" ? entry.version : void 0,
-      author: flattenAuthor(entry.author),
-      category: typeof entry.category === "string" ? entry.category : void 0,
-      tags: Array.isArray(entry.tags) ? entry.tags.filter((t) => typeof t === "string") : void 0
+      description: typeof entry2.description === "string" ? entry2.description : void 0,
+      version: typeof entry2.version === "string" ? entry2.version : void 0,
+      author: flattenAuthor(entry2.author),
+      category: typeof entry2.category === "string" ? entry2.category : void 0,
+      tags: Array.isArray(entry2.tags) ? entry2.tags.filter((t) => typeof t === "string") : void 0
     };
-    const srcType = entry.source && typeof entry.source === "object" && !Array.isArray(entry.source) ? entry.source.source : void 0;
+    const srcType = entry2.source && typeof entry2.source === "object" && !Array.isArray(entry2.source) ? entry2.source.source : void 0;
     if (srcType === "git-subdir" || srcType === "url" || srcType === "github") {
-      const src = entry.source;
+      const src = entry2.source;
       let url;
       let subPath;
       let sha;
@@ -1930,11 +1862,11 @@ async function parseMarketplace(repoRoot) {
     }
     let relDir = pName;
     let rawSourcePath = null;
-    if (typeof entry.source === "string") {
-      const trimmed = entry.source.trim();
+    if (typeof entry2.source === "string") {
+      const trimmed = entry2.source.trim();
       if (trimmed) rawSourcePath = trimmed;
-    } else if (entry.source && typeof entry.source === "object" && !Array.isArray(entry.source)) {
-      const src = entry.source;
+    } else if (entry2.source && typeof entry2.source === "object" && !Array.isArray(entry2.source)) {
+      const src = entry2.source;
       if (typeof src.path === "string" && src.path.trim()) {
         rawSourcePath = src.path.trim();
       }
@@ -1970,7 +1902,7 @@ async function parseMarketplace(repoRoot) {
   };
 }
 async function parseSinglePlugin(repoRoot) {
-  const manifestPath = join4(repoRoot, PLUGIN_MANIFEST_REL_PATH);
+  const manifestPath = join5(repoRoot, PLUGIN_MANIFEST_REL_PATH);
   let raw;
   try {
     raw = await fs2.readFile(manifestPath, "utf8");
@@ -2025,10 +1957,10 @@ async function parseSinglePlugin(repoRoot) {
   };
 }
 async function parseRepoManifest(repoRoot) {
-  if (existsSync(join4(repoRoot, MANIFEST_REL_PATH))) {
+  if (existsSync(join5(repoRoot, MANIFEST_REL_PATH))) {
     return parseMarketplace(repoRoot);
   }
-  if (existsSync(join4(repoRoot, PLUGIN_MANIFEST_REL_PATH))) {
+  if (existsSync(join5(repoRoot, PLUGIN_MANIFEST_REL_PATH))) {
     return parseSinglePlugin(repoRoot);
   }
   throw new Error(
@@ -2042,8 +1974,8 @@ function coerceOwner(raw) {
   return Object.keys(out).length > 0 ? out : void 0;
 }
 
-// src/store.ts
-var log2 = createLogger("mp-store");
+// plugins/claude-plugins/src/store.ts
+var log3 = createLogger("mp-store");
 var MpStore = class _MpStore extends JsonFileStore {
   /** Side state: `<plugin>@<marketplace>` ?enabled. Sits alongside the
    *  `index` (which JsonFileStore manages for us). Mutations call
@@ -2076,23 +2008,23 @@ var MpStore = class _MpStore extends JsonFileStore {
   externalCacheDir;
   constructor(opts = {}) {
     super(opts, "marketplaces.json", DEFAULT_DIR_NAME, "mp-store");
-    this.cacheDir = join5(this.dir, "marketplace-cache");
-    this.externalCacheDir = join5(this.dir, "external-cache");
+    this.cacheDir = join6(this.dir, "marketplace-cache");
+    this.externalCacheDir = join6(this.dir, "external-cache");
   }
   /** Deterministic on-disk dir for an external repo pinned at `sha`. Same
    *  (url, sha) → same dir, so multiple git-subdir plugins from one repo
    *  clone it once. */
   externalCloneDir(url, sha) {
     const hash = createHash2("sha256").update(`${url}\0${sha}`).digest("hex").slice(0, 16);
-    return join5(this.externalCacheDir, hash);
+    return join6(this.externalCacheDir, hash);
   }
-  getKey(entry) {
-    return entry.id;
+  getKey(entry2) {
+    return entry2.id;
   }
   parseItems(raw) {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      log2.warn(`${this.file} is not an object; ignoring`);
+      log3.warn(`${this.file} is not an object; ignoring`);
       return [];
     }
     const obj = parsed;
@@ -2217,7 +2149,7 @@ var MpStore = class _MpStore extends JsonFileStore {
     } catch (err2) {
       const e = err2;
       if (e.code === "ENOENT") return [];
-      log2.warn(`failed to read ${this.file}: ${e.message}`);
+      log3.warn(`failed to read ${this.file}: ${e.message}`);
       return [];
     }
   }
@@ -2240,7 +2172,7 @@ var MpStore = class _MpStore extends JsonFileStore {
    *  so the cache dir is created on first write — we mkdir defensively
    *  before the clone in the route layer). */
   cloneDirFor(id) {
-    return join5(this.cacheDir, id);
+    return join6(this.cacheDir, id);
   }
   /** Remove every marketplace, all enabled-plugin flags, and the clone cache dirs. */
   async clearAll() {
@@ -2263,7 +2195,7 @@ var MpStore = class _MpStore extends JsonFileStore {
    *  Filesystem errors are swallowed — the store is still updated so a
    *  stale clone dir doesn't keep the user from re-adding. */
   async removeEntry(id) {
-    const entry = this.get(id);
+    const entry2 = this.get(id);
     this.remove(id);
     for (const key of Array.from(this.enabled.keys())) {
       if (key.endsWith(`@${id}`)) {
@@ -2272,11 +2204,11 @@ var MpStore = class _MpStore extends JsonFileStore {
       }
     }
     await this.flush();
-    if (entry?.cloneDir) {
+    if (entry2?.cloneDir) {
       try {
-        await rm(entry.cloneDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await rm(entry2.cloneDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       } catch (err2) {
-        log2.warn(`failed to remove clone dir ${entry.cloneDir}: ${err2.message}`);
+        log3.warn(`failed to remove clone dir ${entry2.cloneDir}: ${err2.message}`);
       }
     }
     await this.pruneExternalClones();
@@ -2309,10 +2241,10 @@ var MpStore = class _MpStore extends JsonFileStore {
    *  to the bare name or error). */
   resolveCompoundKey(bareName) {
     let found;
-    for (const entry of this.list()) {
-      if (entry.manifest.plugins.some((p) => p.name === bareName)) {
+    for (const entry2 of this.list()) {
+      if (entry2.manifest.plugins.some((p) => p.name === bareName)) {
         if (found) return void 0;
-        found = _MpStore.keyOf(bareName, entry.id);
+        found = _MpStore.keyOf(bareName, entry2.id);
       }
     }
     return found;
@@ -2337,9 +2269,9 @@ var MpStore = class _MpStore extends JsonFileStore {
     if (at <= 0) return null;
     const pluginName = key.slice(0, at);
     const marketplaceId = key.slice(at + 1);
-    const entry = this.get(marketplaceId);
-    if (!entry) return null;
-    const plugin = entry.manifest.plugins.find((p) => p.name === pluginName);
+    const entry2 = this.get(marketplaceId);
+    if (!entry2) return null;
+    const plugin = entry2.manifest.plugins.find((p) => p.name === pluginName);
     if (!plugin) return null;
     return { marketplaceId, plugin };
   }
@@ -2425,14 +2357,14 @@ var MpStore = class _MpStore extends JsonFileStore {
     try {
       const entries2 = await fs3.readdir(this.externalCacheDir);
       for (const name of entries2) {
-        const full = join5(this.externalCacheDir, name);
+        const full = join6(this.externalCacheDir, name);
         if (!referenced.has(full)) {
           await rm(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
           });
         }
       }
     } catch (err2) {
-      log2.warn(`pruneExternalClones failed: ${err2.message}`);
+      log3.warn(`pruneExternalClones failed: ${err2.message}`);
     }
   }
   /** Metadata for every enabled plugin across all marketplaces, for the
@@ -2529,18 +2461,18 @@ var MpStore = class _MpStore extends JsonFileStore {
    *  has disappeared. */
   async reparseCachedManifests(entries2) {
     let changed = false;
-    for (const entry of entries2) {
-      const hasMarketplace = existsSync2(join5(entry.cloneDir, MANIFEST_REL_PATH));
-      const hasPlugin = existsSync2(join5(entry.cloneDir, PLUGIN_MANIFEST_REL_PATH));
+    for (const entry2 of entries2) {
+      const hasMarketplace = existsSync2(join6(entry2.cloneDir, MANIFEST_REL_PATH));
+      const hasPlugin = existsSync2(join6(entry2.cloneDir, PLUGIN_MANIFEST_REL_PATH));
       if (!hasMarketplace && !hasPlugin) continue;
       try {
-        const { manifest } = await parseRepoManifest(entry.cloneDir);
-        const displayName = manifest.name || entry.displayName;
-        if (displayName === entry.displayName && sameManifest(entry.manifest, manifest)) continue;
-        this.upsert({ ...entry, displayName, manifest });
+        const { manifest } = await parseRepoManifest(entry2.cloneDir);
+        const displayName = manifest.name || entry2.displayName;
+        if (displayName === entry2.displayName && sameManifest(entry2.manifest, manifest)) continue;
+        this.upsert({ ...entry2, displayName, manifest });
         changed = true;
       } catch (err2) {
-        log2.warn(`failed to reparse cached marketplace ${entry.id}: ${err2.message}`);
+        log3.warn(`failed to reparse cached marketplace ${entry2.id}: ${err2.message}`);
       }
     }
     if (changed) await this.flush();
@@ -2599,15 +2531,15 @@ function sameEnabledMap(a, b) {
   return true;
 }
 
-// src/source.ts
+// plugins/claude-plugins/src/source.ts
 import { promises as fs6 } from "node:fs";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 
-// src/contributions.ts
+// plugins/claude-plugins/src/contributions.ts
 import { promises as fs4 } from "node:fs";
-import { basename as basename3, isAbsolute as isAbsolute2, join as join6, relative as relative2, resolve as resolve4, sep as sep3 } from "node:path";
+import { basename as basename3, isAbsolute as isAbsolute2, join as join7, relative as relative2, resolve as resolve4, sep as sep3 } from "node:path";
 
-// ../../shared/skills.ts
+// shared/skills.ts
 var MAX_SKILL_BYTES = 1024 * 1024;
 var VALID_SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 var CANONICAL_SKILL_NAME_SOURCE = "[A-Za-z0-9][A-Za-z0-9._-]{0,79}(?::[\\p{L}\\p{N}._-]{1,80})*";
@@ -2697,15 +2629,15 @@ function parseFrontmatterLines(lines) {
       entries2.push({ key, value: parseScalar(header) });
       continue;
     }
-    const isComment = (entry) => entry.trim().startsWith("#");
-    const firstMeaningful = block.find((entry) => entry.trim() !== "" && !isComment(entry));
+    const isComment = (entry2) => entry2.trim().startsWith("#");
+    const firstMeaningful = block.find((entry2) => entry2.trim() !== "" && !isComment(entry2));
     if (!header && firstMeaningful && FRONTMATTER_PAIR.test(firstMeaningful.trim())) {
       entries2.push({ key, value: parseScalar(header) });
       entries2.push(...parseFrontmatterLines(block));
       continue;
     }
-    const plain = block.filter((entry) => !isComment(entry));
-    if (plain.every((entry) => entry.trim() === "")) {
+    const plain = block.filter((entry2) => !isComment(entry2));
+    if (plain.every((entry2) => entry2.trim() === "")) {
       entries2.push({ key, value: parseScalar(header) });
       continue;
     }
@@ -2754,12 +2686,12 @@ function parseSkillFrontmatter(content) {
   };
 }
 
-// ../../shared/type-guards.ts
+// shared/type-guards.ts
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// ../../shared/hooks.ts
+// shared/hooks.ts
 var SUPPORTED_HOOK_EVENTS = [
   "PreToolUse",
   "PostToolUse",
@@ -2964,7 +2896,7 @@ function validateSessionHooksConfig(input) {
   return { ok: true, value };
 }
 
-// ../../shared/permission-modes.ts
+// shared/permission-modes.ts
 var SDK_PERMISSION_MODES = [
   "default",
   "acceptEdits",
@@ -2976,7 +2908,7 @@ function isAcceptedPermissionMode(value) {
   return typeof value === "string" && SDK_PERMISSION_MODES.includes(value);
 }
 
-// ../../shared/agent-definitions.ts
+// shared/agent-definitions.ts
 var LEGACY_INVALID_PERMISSION_MODE = "disabled";
 var LEGACY_PLAN_PERMISSION_MODE = "plan";
 var AGENT_FIELDS = [
@@ -2999,12 +2931,71 @@ var AGENT_FIELDS = [
   "omitClaudeMd"
 ];
 
-// ../../server/agent-definition-store.ts
-var log3 = createLogger("agent-definitions");
+// shared/model-capability.ts
+var EMPTY_REASONING = Object.freeze({
+  efforts: Object.freeze([])
+});
+var DEFAULT_MODEL_CAPABILITIES = Object.freeze({
+  thinking: false,
+  reasoning: EMPTY_REASONING,
+  fastMode: false,
+  source: "default"
+});
+var CANONICAL_EFFORT_IDS = Object.freeze([
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max"
+]);
+var CANONICAL_EFFORT_NAMES = Object.freeze({
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max"
+});
+var EFFORT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+function isValidEffortId(value) {
+  return typeof value === "string" && EFFORT_ID_PATTERN.test(value);
+}
+function identityWireMap(ids) {
+  const map = {};
+  for (const id of ids) map[id] = id;
+  return Object.freeze(map);
+}
+function entry(decl) {
+  return Object.freeze(decl);
+}
+var OPUS_EFFORTS = identityWireMap(CANONICAL_EFFORT_IDS);
+var SONNET_EFFORTS = identityWireMap(["low", "medium", "high", "max"]);
+var SHIPPED_MODEL_CAPABILITIES = Object.freeze({
+  // Opus 4.8 / Opus 5 — the only fast-mode-eligible families.
+  "claude-opus-4-8": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high", fastMode: true }),
+  "claude-opus-5": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high", fastMode: true }),
+  "claude-opus-5-5": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high", fastMode: true }),
+  "anthropic/claude-opus-5": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high", fastMode: true }),
+  "anthropic/claude-opus-4-8": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high", fastMode: true }),
+  // Other Opus ids: thinking + effort, no fast mode.
+  "claude-opus-4-1": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high" }),
+  "claude-opus-4-5": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high" }),
+  "claude-opus-4-6": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high" }),
+  "claude-opus-4-7": entry({ thinking: true, reasoningEfforts: OPUS_EFFORTS, defaultEffort: "high" }),
+  // Sonnet family: thinking + 4 effort levels (no xhigh).
+  "claude-sonnet-4-5": entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: "high" }),
+  "claude-sonnet-4-6": entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: "high" }),
+  "claude-sonnet-5": entry({ thinking: true, reasoningEfforts: SONNET_EFFORTS, defaultEffort: "high" }),
+  // Haiku: the ids this app lists are the non-thinking variants.
+  "claude-haiku-3-5": entry({ thinking: false, reasoningEfforts: false }),
+  "claude-haiku-4-5": entry({ thinking: false, reasoningEfforts: false }),
+  "claude-haiku-4-7": entry({ thinking: false, reasoningEfforts: false })
+});
+
+// server/agent-definition-store.ts
+var log4 = createLogger("agent-definitions");
 var STRING_OPTIONAL = ["model", "initialPrompt", "observer", "observerMessage", "criticalSystemReminder_EXPERIMENTAL"];
 var STRING_ARRAY_OPTIONAL = ["tools", "disallowedTools", "mcpServers", "skills"];
 var MEMORY_VALUES = ["user", "project", "local"];
-var EFFORT_VALUES = ["low", "medium", "high", "xhigh", "max"];
 var BOOKKEEPING_FIELDS = ["name", "enabled", "createdAt", "updatedAt", "hooks"];
 var KNOWN_KEYS = /* @__PURE__ */ new Set([...BOOKKEEPING_FIELDS, ...AGENT_FIELDS]);
 function coerceStoredAgentDefinition(raw) {
@@ -3021,7 +3012,7 @@ function coerceStoredAgentDefinition(raw) {
   }
   const name = out.name;
   const strip = (field, why) => {
-    log3.warn(`agent "${name}": dropping invalid ${field} ${JSON.stringify(out[field])} \u2014 ${why}`);
+    log4.warn(`agent "${name}": dropping invalid ${field} ${JSON.stringify(out[field])} \u2014 ${why}`);
     delete out[field];
   };
   for (const s of STRING_OPTIONAL) {
@@ -3036,19 +3027,19 @@ function coerceStoredAgentDefinition(raw) {
   }
   const effort = out.effort;
   if (effort !== void 0) {
-    const ok2 = typeof effort === "number" ? Number.isFinite(effort) : typeof effort === "string" && EFFORT_VALUES.includes(effort);
-    if (!ok2) strip("effort", `must be a finite number or one of ${EFFORT_VALUES.join(", ")}`);
+    const ok2 = typeof effort === "number" ? Number.isFinite(effort) : typeof effort === "string" && isValidEffortId(effort);
+    if (!ok2) strip("effort", "must be a finite number or a valid reasoning level id");
   }
   const pm = out.permissionMode;
   if (pm !== void 0 && !isAcceptedPermissionMode(pm)) {
     if (pm === LEGACY_INVALID_PERMISSION_MODE) {
-      log3.warn(
+      log4.warn(
         `agent "${name}": legacy permissionMode 'disabled' was never an SDK mode \u2014 disabling the agent (enabled: false) to preserve inert intent; re-enable and pick a real mode if you want it to run`
       );
       delete out.permissionMode;
       out.enabled = false;
     } else if (pm === LEGACY_PLAN_PERMISSION_MODE) {
-      log3.warn(
+      log4.warn(
         `agent "${name}": permissionMode 'plan' is no longer a permission mode \u2014 dropping it`
       );
       delete out.permissionMode;
@@ -3076,12 +3067,12 @@ function coerceStoredAgentDefinition(raw) {
   return out;
 }
 
-// src/contributions.ts
-var log4 = createLogger("claude-plugin-contributions");
-var MANIFEST_FILE = join6(".claude-plugin", "plugin.json");
+// plugins/claude-plugins/src/contributions.ts
+var log5 = createLogger("claude-plugin-contributions");
+var MANIFEST_FILE = join7(".claude-plugin", "plugin.json");
 var COMMANDS_DIR = "commands";
 var AGENTS_DIR = "agents";
-var HOOKS_FILE = join6("hooks", "hooks.json");
+var HOOKS_FILE = join7("hooks", "hooks.json");
 var MCP_FILE = ".mcp.json";
 var SKILL_FILE = "SKILL.md";
 var MAX_SCAN_DEPTH = 8;
@@ -3090,7 +3081,7 @@ function message(err2) {
   return err2?.message ?? String(err2);
 }
 function report(errors, kind, detail) {
-  log4.warn(`plugin contribution ${kind}: ${detail}`);
+  log5.warn(`plugin contribution ${kind}: ${detail}`);
   errors.push({ kind, detail });
 }
 function sanitizeName(name) {
@@ -3129,7 +3120,7 @@ function optionalString2(value) {
 async function readPluginManifest(dir, errors) {
   let raw;
   try {
-    raw = await fs4.readFile(join6(dir, MANIFEST_FILE), "utf8");
+    raw = await fs4.readFile(join7(dir, MANIFEST_FILE), "utf8");
   } catch (err2) {
     if (err2.code === "ENOENT") return void 0;
     throw err2;
@@ -3243,7 +3234,7 @@ async function walkMarkdown(root, pluginReal, kind, errors, stopAtSkillDir) {
         }
         return;
       }
-      const full = join6(dir, name);
+      const full = join7(dir, name);
       const real = await realInside(pluginReal, full, kind, errors);
       if (!real) continue;
       let stat2;
@@ -3348,7 +3339,7 @@ async function scanCommands(dir, pluginReal, manifest, errors) {
       files.push(...await manifestMarkdownFiles(raw, dir, pluginReal, "commands", errors, true));
     }
   } else {
-    files.push(...await walkMarkdown(join6(dir, COMMANDS_DIR), pluginReal, "commands", errors, true));
+    files.push(...await walkMarkdown(join7(dir, COMMANDS_DIR), pluginReal, "commands", errors, true));
   }
   for (const { file, name } of files) {
     const cmd = await readCommandFile(file, name, {}, errors);
@@ -3485,7 +3476,7 @@ async function scanAgents(dir, pluginReal, manifest, errors) {
       files.push(...await manifestMarkdownFiles(raw, dir, pluginReal, "agents", errors, false));
     }
   } else {
-    files.push(...await walkMarkdown(join6(dir, AGENTS_DIR), pluginReal, "agents", errors, false));
+    files.push(...await walkMarkdown(join7(dir, AGENTS_DIR), pluginReal, "agents", errors, false));
   }
   const out = [];
   const claim = nameClaimer("agents", errors);
@@ -3514,7 +3505,7 @@ async function applyHooksDocument(file, declared, pluginReal, errors, target, se
   const doc = await readJsonDocument(real, "hooks", declared, errors);
   if (!doc) return;
   if (seen.has(real)) {
-    log4.debug(`plugin hooks file already loaded, skipping duplicate: ${file}`);
+    log5.debug(`plugin hooks file already loaded, skipping duplicate: ${file}`);
     return;
   }
   seen.add(real);
@@ -3528,7 +3519,7 @@ async function applyHooksDocument(file, declared, pluginReal, errors, target, se
 async function scanHooks(dir, pluginReal, manifest, errors) {
   const hooks = {};
   const seen = /* @__PURE__ */ new Set();
-  await applyHooksDocument(join6(dir, HOOKS_FILE), false, pluginReal, errors, hooks, seen);
+  await applyHooksDocument(join7(dir, HOOKS_FILE), false, pluginReal, errors, hooks, seen);
   for (const addition of manifest?.hooks ?? []) {
     if ("inline" in addition) {
       const value = validateHooks(addition.inline, `${dir}: manifest hooks`, errors);
@@ -3547,13 +3538,13 @@ function mergeMcpServers(target, raw, source, dir, errors) {
     return;
   }
   for (const [name, config] of Object.entries(raw)) {
-    if (Object.hasOwn(target, name)) log4.warn(`plugin ${dir}: MCP server ${name} redeclared by ${source}, the later declaration wins`);
+    if (Object.hasOwn(target, name)) log5.warn(`plugin ${dir}: MCP server ${name} redeclared by ${source}, the later declaration wins`);
     target[name] = config;
   }
 }
 async function scanMcpServers(dir, pluginReal, manifest, errors) {
   const servers = /* @__PURE__ */ Object.create(null);
-  const base = await realInside(pluginReal, join6(dir, MCP_FILE), "mcp", errors);
+  const base = await realInside(pluginReal, join7(dir, MCP_FILE), "mcp", errors);
   const baseDoc = base ? await readJsonDocument(base, "mcp", false, errors) : null;
   if (baseDoc) mergeMcpServers(servers, baseDoc.mcpServers, MCP_FILE, dir, errors);
   for (const addition of manifest?.mcpServers ?? []) {
@@ -3582,36 +3573,36 @@ async function collect(kind, fallback, errors, scan) {
     return fallback;
   }
 }
-async function scanClaudePlugin(entry) {
-  const dir = entry.dir;
+async function scanClaudePlugin(entry2) {
+  const dir = entry2.dir;
   const errors = [];
   const pluginReal = await fs4.realpath(dir);
   let manifest;
   try {
     manifest = await readPluginManifest(dir, errors);
   } catch (err2) {
-    report(errors, "manifest", `${join6(dir, MANIFEST_FILE)}: ${message(err2)}`);
+    report(errors, "manifest", `${join7(dir, MANIFEST_FILE)}: ${message(err2)}`);
   }
-  const name = manifest?.name ?? entry.name;
+  const name = manifest?.name ?? entry2.name;
   const commands = await collect("commands", [], errors, () => scanCommands(dir, pluginReal, manifest, errors));
   const agents = await collect("agents", [], errors, () => scanAgents(dir, pluginReal, manifest, errors));
   const hooks = await collect("hooks", {}, errors, () => scanHooks(dir, pluginReal, manifest, errors));
   const mcpServers = await collect("mcp", {}, errors, () => scanMcpServers(dir, pluginReal, manifest, errors));
-  return { key: entry.key, name, dir, commands, agents, hooks, mcpServers, errors };
+  return { key: entry2.key, name, dir, commands, agents, hooks, mcpServers, errors };
 }
 async function listClaudePluginContributions(source, enabledPlugins) {
   const entries2 = source.getEnabledPluginEntries(enabledPlugins);
   const out = [];
-  for (const entry of entries2) {
+  for (const entry2 of entries2) {
     try {
-      out.push(await scanClaudePlugin(entry));
+      out.push(await scanClaudePlugin(entry2));
     } catch (err2) {
       const detail = message(err2);
-      log4.warn(`plugin ${entry.name} (${entry.dir}): contribution scan failed: ${detail}`);
+      log5.warn(`plugin ${entry2.name} (${entry2.dir}): contribution scan failed: ${detail}`);
       out.push({
-        key: entry.key,
-        name: entry.name,
-        dir: entry.dir,
+        key: entry2.key,
+        name: entry2.name,
+        dir: entry2.dir,
         commands: [],
         agents: [],
         hooks: {},
@@ -3623,10 +3614,10 @@ async function listClaudePluginContributions(source, enabledPlugins) {
   return out;
 }
 
-// src/skills.ts
+// plugins/claude-plugins/src/skills.ts
 import { promises as fs5, realpathSync as realpathSync2 } from "node:fs";
-import { basename as basename4, dirname as dirname3, isAbsolute as isAbsolute3, join as join7, relative as relative3, resolve as resolve5, sep as sep4 } from "node:path";
-var log5 = createLogger("claude-plugin-skills");
+import { basename as basename4, dirname as dirname4, isAbsolute as isAbsolute3, join as join8, relative as relative3, resolve as resolve5, sep as sep4 } from "node:path";
+var log6 = createLogger("claude-plugin-skills");
 var SKILL_FILE2 = "SKILL.md";
 var DEFAULT_SKILLS_DIR = "skills";
 var FRONTMATTER_NAME_ERROR = "frontmatter.name is not a valid skill name";
@@ -3641,7 +3632,7 @@ function singleDirSkillName(prefix, frontmatterName, dir) {
 async function readPluginManifest2(dir) {
   let raw;
   try {
-    raw = await fs5.readFile(join7(dir, ".claude-plugin", "plugin.json"), "utf8");
+    raw = await fs5.readFile(join8(dir, ".claude-plugin", "plugin.json"), "utf8");
   } catch (err2) {
     if (err2.code === "ENOENT") return void 0;
     throw err2;
@@ -3655,12 +3646,12 @@ async function readPluginManifest2(dir) {
   if (Array.isArray(rawSkills)) {
     const entries2 = rawSkills.filter((s) => typeof s === "string");
     if (entries2.length !== rawSkills.length) {
-      log5.warn(`plugin manifest ${dir}: non-string skills entries ignored`);
+      log6.warn(`plugin manifest ${dir}: non-string skills entries ignored`);
     }
     return { name, skillsDeclared: true, skillEntries: entries2 };
   }
   if (rawSkills !== void 0) {
-    log5.warn(`plugin manifest ${dir}: skills field must be a string or string[], ignored`);
+    log6.warn(`plugin manifest ${dir}: skills field must be a string or string[], ignored`);
   }
   return { name, skillsDeclared: false, skillEntries: [] };
 }
@@ -3684,37 +3675,37 @@ async function readPluginSkill(file, pluginDir, prefix, seen, deriveName) {
     stat2 = await fs5.stat(file);
   } catch (err2) {
     if (err2.code !== "ENOENT") {
-      log5.warn(`plugin skill stat failed ${file}: ${err2.message ?? err2}`);
+      log6.warn(`plugin skill stat failed ${file}: ${err2.message ?? err2}`);
     }
     return null;
   }
   if (!stat2.isFile()) return null;
   if (stat2.size > MAX_SKILL_BYTES) {
-    log5.warn(`plugin skill over ${MAX_SKILL_BYTES} bytes, omitting: ${file}`);
+    log6.warn(`plugin skill over ${MAX_SKILL_BYTES} bytes, omitting: ${file}`);
     return null;
   }
   let key;
   try {
     key = realpathSync2(file);
   } catch (err2) {
-    log5.warn(`plugin skill realpath failed, keeping without dedup ${file}: ${err2.message ?? err2}`);
+    log6.warn(`plugin skill realpath failed, keeping without dedup ${file}: ${err2.message ?? err2}`);
     key = file;
   }
   if (seen.has(key)) {
-    log5.debug(`skipping duplicate plugin skill (realpath already loaded): ${file}`);
+    log6.debug(`skipping duplicate plugin skill (realpath already loaded): ${file}`);
     return null;
   }
   let content;
   try {
     content = await fs5.readFile(file, "utf8");
   } catch (err2) {
-    log5.warn(`plugin skill read failed, omitting ${file}: ${err2.message ?? err2}`);
+    log6.warn(`plugin skill read failed, omitting ${file}: ${err2.message ?? err2}`);
     return null;
   }
   seen.add(key);
   const parsed = parseSkillFrontmatter(content);
   const errors = parsed.errors.filter((e) => e !== FRONTMATTER_NAME_ERROR);
-  const skillName = deriveName(parsed.name, dirname3(file));
+  const skillName = deriveName(parsed.name, dirname4(file));
   return {
     scope: "plugin",
     name: `${prefix}:${skillName}`,
@@ -3737,14 +3728,14 @@ async function scanSkillsRoot(root, pluginDir, prefix, seen) {
   try {
     entries2 = await fs5.readdir(root, { withFileTypes: true });
   } catch (err2) {
-    log5.warn(`plugin skills root readdir failed, omitting ${root}: ${err2.message ?? err2}`);
+    log6.warn(`plugin skills root readdir failed, omitting ${root}: ${err2.message ?? err2}`);
     return [];
   }
   const dirs = entries2.filter((e) => e.isDirectory() || e.isSymbolicLink()).sort((a, b) => a.name.localeCompare(b.name));
   const out = [];
-  for (const entry of dirs) {
+  for (const entry2 of dirs) {
     const record = await readPluginSkill(
-      join7(root, entry.name, SKILL_FILE2),
+      join8(root, entry2.name, SKILL_FILE2),
       pluginDir,
       prefix,
       seen,
@@ -3755,25 +3746,25 @@ async function scanSkillsRoot(root, pluginDir, prefix, seen) {
   return out;
 }
 async function scanManifestEntry(target, pluginDir, prefix, seen) {
-  const direct = join7(target, SKILL_FILE2);
+  const direct = join8(target, SKILL_FILE2);
   if (await isFile(direct)) {
     const record = await readPluginSkill(direct, pluginDir, prefix, seen, (fmName, dir) => singleDirSkillName(prefix, fmName, dir));
     return record ? [record] : [];
   }
   return scanSkillsRoot(target, pluginDir, prefix, seen);
 }
-async function scanPlugin(entry, seen) {
-  const dir = entry.dir;
+async function scanPlugin(entry2, seen) {
+  const dir = entry2.dir;
   const manifest = await readPluginManifest2(dir);
-  const prefix = manifest?.name ?? entry.name;
-  const isRoot = dir === entry.cloneDir;
+  const prefix = manifest?.name ?? entry2.name;
+  const isRoot = dir === entry2.cloneDir;
   const defaultRoot = resolve5(dir, DEFAULT_SKILLS_DIR);
   const resolvedEntries = [];
   for (const raw of manifest?.skillEntries ?? []) {
     const target = resolve5(dir, raw);
     const rel = relative3(dir, target);
     if (rel === ".." || rel.startsWith(`..${sep4}`) || isAbsolute3(rel)) {
-      log5.warn(`plugin ${prefix}: manifest skills entry escapes the plugin dir, skipping: ${raw}`);
+      log6.warn(`plugin ${prefix}: manifest skills entry escapes the plugin dir, skipping: ${raw}`);
       continue;
     }
     if (target === defaultRoot) continue;
@@ -3788,9 +3779,9 @@ async function scanPlugin(entry, seen) {
   for (const target of resolvedEntries) {
     out.push(...await scanManifestEntry(target, dir, prefix, seen));
   }
-  if (!isRoot && !defaultExists && !manifest?.skillsDeclared && await isFile(join7(dir, SKILL_FILE2))) {
+  if (!isRoot && !defaultExists && !manifest?.skillsDeclared && await isFile(join8(dir, SKILL_FILE2))) {
     const record = await readPluginSkill(
-      join7(dir, SKILL_FILE2),
+      join8(dir, SKILL_FILE2),
       dir,
       prefix,
       seen,
@@ -3804,17 +3795,17 @@ async function listClaudePluginSkills(mpStore, enabledPlugins) {
   const entries2 = mpStore.getEnabledPluginEntries(enabledPlugins);
   const out = [];
   const seen = /* @__PURE__ */ new Set();
-  for (const entry of entries2) {
+  for (const entry2 of entries2) {
     try {
-      out.push(...await scanPlugin(entry, seen));
+      out.push(...await scanPlugin(entry2, seen));
     } catch (err2) {
-      log5.warn(`plugin ${entry.name} (${entry.dir}): skill scan failed, omitting: ${err2.message ?? err2}`);
+      log6.warn(`plugin ${entry2.name} (${entry2.dir}): skill scan failed, omitting: ${err2.message ?? err2}`);
     }
   }
   return out;
 }
 
-// src/source.ts
+// plugins/claude-plugins/src/source.ts
 var MCP_NAMES_CACHE_TTL_MS = 3e4;
 var MCP_SERVER_LIMIT = 24;
 var MCP_SERVER_NAME_MAX_CHARS = 64;
@@ -3825,7 +3816,7 @@ async function mcpServerNames(dir) {
   if (hit !== void 0 && now - hit.at < MCP_NAMES_CACHE_TTL_MS) return hit.names;
   let names = [];
   try {
-    const raw = await fs6.readFile(join8(dir, ".mcp.json"), "utf8");
+    const raw = await fs6.readFile(join9(dir, ".mcp.json"), "utf8");
     const parsed = JSON.parse(raw);
     const servers = parsed?.mcpServers;
     if (servers !== null && typeof servers === "object" && !Array.isArray(servers)) {
@@ -3836,23 +3827,23 @@ async function mcpServerNames(dir) {
   mcpCache.set(dir, { at: now, names });
   return names;
 }
-function createClaudeMarketplaceSource(store2, entry, pluginId) {
+function createClaudeMarketplaceSource(store2, entry2, pluginId) {
   return {
-    id: `${pluginId}:marketplace:${entry.key}`,
-    selectionKey: entry.key,
+    id: `${pluginId}:marketplace:${entry2.key}`,
+    selectionKey: entry2.key,
     async list(query) {
-      if (query.selection !== void 0 && !query.selection.includes(entry.key)) {
-        return { namespace: entry.name };
+      if (query.selection !== void 0 && !query.selection.includes(entry2.key)) {
+        return { namespace: entry2.name };
       }
       const [contributions, skills] = await Promise.all([
-        listClaudePluginContributions(store2, [entry.key]),
-        listClaudePluginSkills(store2, [entry.key])
+        listClaudePluginContributions(store2, [entry2.key]),
+        listClaudePluginSkills(store2, [entry2.key])
       ]);
       const contribution = contributions[0];
       if (!contribution) {
         return {
-          namespace: entry.name,
-          errors: [{ kind: "scan", detail: `no contribution record for ${entry.key}` }]
+          namespace: entry2.name,
+          errors: [{ kind: "scan", detail: `no contribution record for ${entry2.key}` }]
         };
       }
       return {
@@ -3866,27 +3857,27 @@ function createClaudeMarketplaceSource(store2, entry, pluginId) {
       };
     },
     async describe() {
-      const mcpServers = await mcpServerNames(entry.dir);
+      const mcpServers = await mcpServerNames(entry2.dir);
       return {
-        name: entry.name,
-        selectionKey: entry.key,
-        ...entry.description !== void 0 ? { description: entry.description } : {},
+        name: entry2.name,
+        selectionKey: entry2.key,
+        ...entry2.description !== void 0 ? { description: entry2.description } : {},
         ...mcpServers.length > 0 ? { mcpServers } : {}
       };
     }
   };
 }
 
-// src/ops.ts
+// plugins/claude-plugins/src/ops.ts
 import { mkdir as mkdir2, rm as rm2 } from "node:fs/promises";
 import { existsSync as existsSync3 } from "node:fs";
-import { dirname as dirname5, join as join10 } from "node:path";
+import { dirname as dirname6, join as join11 } from "node:path";
 
-// ../../server/git-clone.ts
+// server/git-clone.ts
 import { execFile as execFile2 } from "node:child_process";
 import { promisify as promisify2 } from "node:util";
 
-// ../../server/errors.ts
+// server/errors.ts
 var HttpError = class extends Error {
   constructor(status, message2, body) {
     super(message2);
@@ -3900,10 +3891,10 @@ var HttpError = class extends Error {
   body;
 };
 
-// ../../server/git.ts
+// server/git.ts
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-var log6 = createLogger("git");
+var log7 = createLogger("git");
 var execFileAsync = promisify(execFile);
 var GIT_ERROR_CAP = 500;
 var ANSI_SGR_RE = new RegExp(String.fromCharCode(27, 91) + "[0-9;]*m", "g");
@@ -3931,8 +3922,8 @@ function snapUpToCodepoint(buf, offset) {
   return i;
 }
 
-// ../../server/git-clone.ts
-var log7 = createLogger("git-clone");
+// server/git-clone.ts
+var log8 = createLogger("git-clone");
 var execFileAsync2 = promisify2(execFile2);
 var CLONE_TIMEOUT_MS = 5 * 60 * 1e3;
 var FULL_CLONE_TIMEOUT_MS = 10 * 60 * 1e3;
@@ -3967,13 +3958,13 @@ async function runGitOutside(args, cwd, timeoutMs = PULL_TIMEOUT_MS) {
       windowsHide: true,
       env: { ...process.env, ...NON_INTERACTIVE_ENV }
     });
-    log7.debug(`git ${args[0]} ok in ${Date.now() - start}ms`);
+    log8.debug(`git ${args[0]} ok in ${Date.now() - start}ms`);
     return stdout;
   } catch (err2) {
     const elapsed = Date.now() - start;
     const e = err2;
     if (e.code === "ENOENT") {
-      log7.error("git executable not found in PATH");
+      log8.error("git executable not found in PATH");
       throw new HttpError(503, "git executable not found in PATH");
     }
     if (e.code === "ENOBUFS" || e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
@@ -3981,15 +3972,15 @@ async function runGitOutside(args, cwd, timeoutMs = PULL_TIMEOUT_MS) {
       throw new HttpError(500, `git output exceeded maxBuffer: ${partial}`);
     }
     if (e.killed) {
-      log7.error(`git ${args[0]} timed out after ${elapsed}ms`);
+      log8.error(`git ${args[0]} timed out after ${elapsed}ms`);
       throw new HttpError(504, "git command timed out");
     }
     if (typeof e.code === "number") {
       const detail = trimGitErrorOutput((e.stderr || e.message || "").trim());
-      log7.error(`git ${args[0]} exit=${e.code} elapsed=${elapsed}ms: ${detail.slice(0, LOG_PREVIEW_CAP)}`);
+      log8.error(`git ${args[0]} exit=${e.code} elapsed=${elapsed}ms: ${detail.slice(0, LOG_PREVIEW_CAP)}`);
       throw new HttpError(500, `git failed (exit ${e.code}): ${detail}`);
     }
-    log7.error(`git ${args[0]} failed elapsed=${elapsed}ms: ${e.message}`);
+    log8.error(`git ${args[0]} failed elapsed=${elapsed}ms: ${e.message}`);
     throw new HttpError(500, `git failed: ${e.message}`);
   }
 }
@@ -4003,7 +3994,7 @@ async function gitClone(url, dest, opts = {}) {
     args.push("--branch", opts.ref);
   }
   args.push("--", url, dest);
-  log7.info(`clone url=${url} ref=${opts.ref ?? "(default)"} dest=${dest}`);
+  log8.info(`clone url=${url} ref=${opts.ref ?? "(default)"} dest=${dest}`);
   await runGitOutside(args, void 0, CLONE_TIMEOUT_MS);
 }
 async function gitCloneAtSha(url, dest, opts) {
@@ -4011,13 +4002,13 @@ async function gitCloneAtSha(url, dest, opts) {
   if (typeof opts.sha !== "string" || !/^[0-9a-f]{7,40}$/i.test(opts.sha)) {
     throw new HttpError(400, "invalid sha");
   }
-  log7.info(`cloneAtSha url=${url} sha=${opts.sha} ref=${opts.ref ?? "(none)"}`);
+  log8.info(`cloneAtSha url=${url} sha=${opts.sha} ref=${opts.ref ?? "(none)"}`);
   await runGitOutside(["clone", "--no-checkout", "--", url, dest], void 0, FULL_CLONE_TIMEOUT_MS);
   try {
     await runGitOutside(["-C", dest, "checkout", opts.sha], void 0, CLONE_TIMEOUT_MS);
   } catch (err2) {
     if (opts.ref && typeof opts.ref === "string" && !opts.ref.includes("\0") && opts.ref.length <= 256) {
-      log7.warn(`cloneAtSha checkout failed, retrying with ref=${opts.ref}`);
+      log8.warn(`cloneAtSha checkout failed, retrying with ref=${opts.ref}`);
       await runGitOutside(["-C", dest, "fetch", "origin", opts.ref], void 0, FULL_CLONE_TIMEOUT_MS);
       await runGitOutside(["-C", dest, "checkout", opts.sha], void 0, CLONE_TIMEOUT_MS);
     } else {
@@ -4036,7 +4027,7 @@ async function gitBranchName(cwd) {
     const out = await runGitOutside(["branch", "--show-current"], cwd);
     return out.trim();
   } catch (err2) {
-    log7.warn(`branch resolve failed for ${cwd}: ${err2.message}`);
+    log8.warn(`branch resolve failed for ${cwd}: ${err2.message}`);
     return "";
   }
 }
@@ -4070,18 +4061,18 @@ async function gitLsRemoteHead(url, ref) {
   return sha;
 }
 
-// src/locks.ts
+// plugins/claude-plugins/src/locks.ts
 import { mkdir } from "node:fs/promises";
-import { dirname as dirname4, join as join9 } from "node:path";
+import { dirname as dirname5, join as join10 } from "node:path";
 var WAIT_MS = 12e4;
 var RETRY_MS = 25;
 var localQueues = /* @__PURE__ */ new Map();
 function marketplaceOpsLockPath(stateDir) {
-  return join9(stateDir, "marketplace-locks", "ops.lock");
+  return join10(stateDir, "marketplace-locks", "ops.lock");
 }
 async function withMarketplaceOpsLock(stateDir, operation) {
   const lockPath = marketplaceOpsLockPath(stateDir);
-  await mkdir(dirname4(lockPath), { recursive: true });
+  await mkdir(dirname5(lockPath), { recursive: true });
   const previous = localQueues.get(lockPath) ?? Promise.resolve();
   let releaseLocal;
   const gate = new Promise((resolve6) => {
@@ -4111,8 +4102,8 @@ async function withMarketplaceOpsLock(stateDir, operation) {
   }
 }
 
-// src/ops.ts
-var log8 = createLogger("mp-ops");
+// plugins/claude-plugins/src/ops.ts
+var log9 = createLogger("mp-ops");
 function assertSafeName(name, label) {
   if (typeof name !== "string" || !/^[a-zA-Z0-9._-]+$/.test(name) || name.startsWith(".")) {
     throw new HttpError(400, `invalid ${label}: "${name}" \u2014 must match [a-zA-Z0-9._-] and not start with a dot`);
@@ -4154,10 +4145,10 @@ function listMarketplaces(store2) {
   return items;
 }
 function listMarketplacePlugins(store2, id) {
-  const entry = store2.get(id);
-  if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
+  const entry2 = store2.get(id);
+  if (!entry2) throw new HttpError(404, `marketplace ${id} not found`);
   const enabledMap = store2.enabledMapFor(id);
-  const plugins = entry.manifest.plugins.map((p) => toPluginListItem(p, enabledMap[p.name] === true));
+  const plugins = entry2.manifest.plugins.map((p) => toPluginListItem(p, enabledMap[p.name] === true));
   plugins.sort((a, b) => a.name.localeCompare(b.name));
   return plugins;
 }
@@ -4174,7 +4165,7 @@ async function checkMarketplaceUpdates(store2) {
     if (r.status === "fulfilled") return r.value;
     const reason = r.reason;
     const msg = reason instanceof HttpError ? reason.message : reason instanceof Error ? reason.message : String(reason);
-    log8.warn(`check-updates failed for ${id}: ${msg.slice(0, LOG_PREVIEW_CAP)}`);
+    log9.warn(`check-updates failed for ${id}: ${msg.slice(0, LOG_PREVIEW_CAP)}`);
     return { id, hasUpdate: false, error: msg.slice(0, ERROR_DETAIL_CAP) };
   });
 }
@@ -4183,9 +4174,9 @@ async function setMarketplacePluginEnabled(store2, id, plugin, enabled) {
   assertSafeName(plugin, "plugin name");
   return withMarketplaceOpsLock(store2.getDir(), async () => {
     await store2.syncFromDisk();
-    const entry = store2.get(id);
-    if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
-    const pluginEntry = entry.manifest.plugins.find((p) => p.name === plugin);
+    const entry2 = store2.get(id);
+    if (!entry2) throw new HttpError(404, `marketplace ${id} not found`);
+    const pluginEntry = entry2.manifest.plugins.find((p) => p.name === plugin);
     if (!pluginEntry) {
       throw new HttpError(404, `plugin ${plugin} not in marketplace ${id}`);
     }
@@ -4211,7 +4202,7 @@ async function removeMarketplace(store2, id) {
 async function ensureExternalCloneInternal(store2, src) {
   const cloneDir = store2.externalCloneDir(src.url, src.sha);
   if (existsSync3(cloneDir)) {
-    if (existsSync3(join10(cloneDir, ".git"))) {
+    if (existsSync3(join11(cloneDir, ".git"))) {
       try {
         const head = await gitGetHeadSha(cloneDir);
         if (head === src.sha || head.startsWith(src.sha)) return;
@@ -4221,7 +4212,7 @@ async function ensureExternalCloneInternal(store2, src) {
     await rm2(cloneDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {
     });
   }
-  await mkdir2(dirname5(cloneDir), { recursive: true });
+  await mkdir2(dirname6(cloneDir), { recursive: true });
   try {
     await gitCloneAtSha(src.url, cloneDir, { sha: src.sha, ref: src.ref });
   } catch (err2) {
@@ -4237,7 +4228,7 @@ async function addMarketplaceByUrl(store2, opts) {
     await store2.syncFromDisk();
     const id = store2.generateId(url);
     const cloneDir = store2.cloneDirFor(id);
-    await mkdir2(dirname5(cloneDir), { recursive: true });
+    await mkdir2(dirname6(cloneDir), { recursive: true });
     await gitClone(url, cloneDir, { ref });
     let parseResult;
     try {
@@ -4252,7 +4243,7 @@ async function addMarketplaceByUrl(store2, opts) {
     const sha = await gitGetHeadSha(cloneDir);
     const branch = await gitBranchName(cloneDir) || ref || void 0;
     const now = Date.now();
-    const entry = {
+    const entry2 = {
       id,
       displayName: parseResult.manifest.name || id,
       source: { type: "https", url, ref },
@@ -4263,26 +4254,26 @@ async function addMarketplaceByUrl(store2, opts) {
       branch,
       manifest: parseResult.manifest
     };
-    store2.upsert(entry);
+    store2.upsert(entry2);
     await store2.flush();
-    return { entry, warnings: parseResult.warnings };
+    return { entry: entry2, warnings: parseResult.warnings };
   });
 }
 async function refreshMarketplace(store2, id) {
   assertSafeName(id, "marketplace id");
   return withMarketplaceOpsLock(store2.getDir(), async () => {
     await store2.syncFromDisk();
-    const entry = store2.get(id);
-    if (!entry) throw new HttpError(404, `marketplace ${id} not found`);
-    const { newSha, updated } = await gitPull(entry.cloneDir);
-    const parseResult = await parseRepoManifest(entry.cloneDir);
+    const entry2 = store2.get(id);
+    if (!entry2) throw new HttpError(404, `marketplace ${id} not found`);
+    const { newSha, updated } = await gitPull(entry2.cloneDir);
+    const parseResult = await parseRepoManifest(entry2.cloneDir);
     const next = {
-      ...entry,
+      ...entry2,
       lastRefreshedAt: Date.now(),
       lastSha: newSha,
       manifest: parseResult.manifest,
-      displayName: parseResult.manifest.name || entry.displayName,
-      branch: await gitBranchName(entry.cloneDir) || entry.source.ref || void 0
+      displayName: parseResult.manifest.name || entry2.displayName,
+      branch: await gitBranchName(entry2.cloneDir) || entry2.source.ref || void 0
     };
     store2.upsert(next);
     await store2.flush();
@@ -4292,7 +4283,7 @@ async function refreshMarketplace(store2, id) {
         try {
           await ensureExternalCloneInternal(store2, p.source);
         } catch (err2) {
-          log8.warn(`refresh re-clone failed for ${p.name}@${id}: ${err2.message}`);
+          log9.warn(`refresh re-clone failed for ${p.name}@${id}: ${err2.message}`);
         }
       }
     }
@@ -4301,7 +4292,7 @@ async function refreshMarketplace(store2, id) {
   });
 }
 
-// src/tools.ts
+// plugins/claude-plugins/src/tools.ts
 var MARKETPLACE_TOOLS_SERVER_NAME = "marketplace-tools";
 function ok(text) {
   return { content: [{ type: "text", text }] };
@@ -4379,8 +4370,8 @@ function buildMarketplaceTools(host, api) {
   ];
 }
 
-// src/service.ts
-var log9 = createLogger("claude-plugins");
+// plugins/claude-plugins/src/service.ts
+var log10 = createLogger("claude-plugins");
 var SYNC_INTERVAL_MS = 2e3;
 var FEATURE_CONFIG_KEYS = {
   marketplace: "claude-plugins.claude-react-web.marketplace",
@@ -4440,17 +4431,17 @@ function syncSources() {
     ctx.contributions.refresh();
     return;
   }
-  const enabled = new Map(store.getEnabledPluginEntries().map((entry) => [entry.key, entry]));
+  const enabled = new Map(store.getEnabledPluginEntries().map((entry2) => [entry2.key, entry2]));
   for (const [key, lease] of Array.from(sourceLeases)) {
     if (enabled.has(key)) continue;
     lease.dispose();
     sourceLeases.delete(key);
   }
-  for (const entry of enabled.values()) {
-    if (sourceLeases.has(entry.key)) continue;
-    sourceLeases.set(entry.key, ctx.contributions.register(
+  for (const entry2 of enabled.values()) {
+    if (sourceLeases.has(entry2.key)) continue;
+    sourceLeases.set(entry2.key, ctx.contributions.register(
       "marketplace",
-      createClaudeMarketplaceSource(store, entry, ctx.pluginId)
+      createClaudeMarketplaceSource(store, entry2, ctx.pluginId)
     ));
   }
   ctx.contributions.refresh();
@@ -4465,9 +4456,9 @@ function registerMarketplaceTools() {
       list: () => listMarketplaces(store),
       plugins: (id) => listMarketplacePlugins(store, id),
       add: async (url, ref) => {
-        const { entry, warnings } = await addMarketplaceByUrl(store, { url, ...ref !== void 0 ? { ref } : {} });
+        const { entry: entry2, warnings } = await addMarketplaceByUrl(store, { url, ...ref !== void 0 ? { ref } : {} });
         syncSources();
-        return { id: entry.id, displayName: entry.displayName, plugins: listMarketplacePlugins(store, entry.id), warnings };
+        return { id: entry2.id, displayName: entry2.displayName, plugins: listMarketplacePlugins(store, entry2.id), warnings };
       },
       checkUpdates: () => checkMarketplaceUpdates(store),
       setPluginEnabled: async (id, plugin, enabled) => {
@@ -4523,7 +4514,7 @@ async function syncFromDisk() {
   const diff = await store.syncFromDisk();
   const enabledChanged = await store.syncEnabledFromDisk();
   const changed = /* @__PURE__ */ new Set([
-    ...diff.created.map((entry) => entry.id),
+    ...diff.created.map((entry2) => entry2.id),
     ...diff.updated.map((update) => update.next.id),
     ...diff.removed
   ]);
@@ -4565,12 +4556,12 @@ var service_default = {
     }));
     ctx.commands.register("add", command(async (params) => {
       requireMarketplace();
-      const { entry, warnings } = await addMarketplaceByUrl(store, {
+      const { entry: entry2, warnings } = await addMarketplaceByUrl(store, {
         url: requireString(params, "url"),
         ...typeof params.ref === "string" && params.ref.trim() !== "" ? { ref: params.ref.trim() } : {}
       });
       syncSources();
-      return { entry: toMpListItem(entry, store), warnings };
+      return { entry: toMpListItem(entry2, store), warnings };
     }));
     ctx.commands.register("refresh", command(async (params) => {
       requireMarketplace();
@@ -4606,7 +4597,7 @@ var service_default = {
     }));
     ctx.effect(() => {
       const timer = setInterval(() => {
-        void syncTick().catch((err2) => log9.warn(`claude-plugins sync failed: ${err2.message}`));
+        void syncTick().catch((err2) => log10.warn(`claude-plugins sync failed: ${err2.message}`));
       }, SYNC_INTERVAL_MS);
       timer.unref?.();
       return () => clearInterval(timer);

@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
+
 // plugins/feishu/src/service.ts
 import { dirname as dirname2 } from "node:path";
 import { fileURLToPath } from "node:url";

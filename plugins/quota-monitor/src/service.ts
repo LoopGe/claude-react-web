@@ -490,7 +490,7 @@ export function deactivate(): void {
   ctx = null
 }
 
-export function createCheckHandler(service: ServiceCtx) {
+export function createCheckHandler(_service: ServiceCtx) {
   return async (context: { invocationId?: string }): Promise<unknown> => {
     const result = (await runCheckCommand()) as { invocationId?: string }
     result.invocationId = context?.invocationId ?? ''

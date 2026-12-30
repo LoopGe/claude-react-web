@@ -123,7 +123,7 @@ describe('memory plugin service', () => {
     expect(section).toContain('# Memory')
     expect(section).toContain('Deploy')
 
-    const aux = vi.fn(async () => JSON.stringify({ selected_memories: ['deploy.md'] }))
+    const aux = vi.fn(async (_req: unknown) => JSON.stringify({ selected_memories: ['deploy.md'] }))
     const recall = await provider.recall({
       sessionId: 's1',
       cwd,

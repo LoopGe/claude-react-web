@@ -46,7 +46,7 @@ async function convertCliTranscript(lines: readonly unknown[]) {
 async function eventsOf(lines: readonly unknown[]): Promise<NativeSessionEvent[]> {
   const r = await convertCliTranscript(lines)
   if (!r.ok) throw new Error(`unexpected refusal: ${r.reason}`)
-  return r.events
+  return r.events as NativeSessionEvent[]
 }
 
 describe('Claude adoption conversion', () => {

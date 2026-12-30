@@ -1,7 +1,7 @@
 // Typed RPC contract shared by the memory service half (ctx.rpc.register) and
 // the audit panel client half (host.rpc). Browser-safe: type-only imports only.
 
-import { defineRpc, rpcSchema } from '../../../packages/plugin-api/src/rpc.js'
+import { defineRpc, rpcSchema } from '@claude-react-web/plugin-api/rpc'
 import type { MemoryFileResponse, MemoryStoreSnapshot } from '../../../shared/memory-store.js'
 
 type Params = Record<string, unknown>

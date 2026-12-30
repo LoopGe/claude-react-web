@@ -12,7 +12,12 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@claude-react-web/plugin-api": ["packages/plugin-api/src/types.ts"],
+      "@claude-react-web/plugin-api/rpc": ["packages/plugin-api/src/rpc.ts"]
+    }
   },
   "include": ["server", "shared", "build", "vite.config.ts", "vitest.config.ts", "build.mjs"],
   "exclude": ["node_modules", "server/**/*.type-test.ts"]

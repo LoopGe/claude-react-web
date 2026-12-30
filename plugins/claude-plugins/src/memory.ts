@@ -18,7 +18,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
+import type { PluginCtx } from '@claude-react-web/plugin-api'
 import type { MemorySourceScope, PluginMemorySourceHandler } from '../../../shared/memory-sources.js'
 import { projectSlug } from '../../../shared/project-slug.js'
 

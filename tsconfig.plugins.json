@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@claude-react-web/plugin-api": ["packages/plugin-api/src/index.ts"],
+      "@claude-react-web/plugin-api/rpc": ["packages/plugin-api/src/rpc.ts"],
+      "@claude-react-web/plugin-client": ["packages/plugin-client/src/index.ts"],
+      "@claude-react-web/plugin-testkit": ["packages/plugin-testkit/src/index.ts"]
+    }
+  },
+  "include": ["plugins/*/src/**/*.ts", "plugins/*/test/**/*.ts"]
+}

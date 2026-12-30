@@ -55,13 +55,14 @@ describe('Claude adoption plugin', () => {
     expect(converted.ok).toBe(true)
     if (!converted.ok) throw new Error('fixture refused')
 
-    expect(converted.events.map((e: { type: string }) => e.type)).toEqual([
+    const events = converted.events as Array<{ type: string; data: any }>
+    expect(events.map((e) => e.type)).toEqual([
       'user/message',
       'assistant/message',
       'tool/result',
       'assistant/message',
     ])
-    const assistant = converted.events[1]
+    const assistant = events[1]
     expect(assistant.data.message).toMatchObject({
       id: 'a2',
       role: 'assistant',
@@ -70,8 +71,8 @@ describe('Claude adoption plugin', () => {
         { type: 'tool-call', id: 't1', name: 'Read', arguments: '{"path":"x"}' },
       ],
     })
-    expect(converted.events[2].data.message).toMatchObject({ toolCallId: 't1' })
-    expect(converted.events[3].data.rawStopReason).toBe('end_turn')
+    expect(events[2].data.message).toMatchObject({ toolCallId: 't1' })
+    expect(events[3].data.rawStopReason).toBe('end_turn')
   })
 
   it('looks up one session id without a full scan', async () => {
@@ -81,6 +82,7 @@ describe('Claude adoption plugin', () => {
       cwd: '/repo', message: { role: 'user', content: 'hello' },
     })}\n`
     const io = sourceIo({ head, tail: head })
+    if (!handler.lookup) throw new Error('handler has no lookup')
     const row = await handler.lookup('session-a', io)
     expect(row?.sourceId).toBe('session-a')
     expect(row?.cwd).toBe('/repo')

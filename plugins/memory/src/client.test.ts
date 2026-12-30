@@ -14,7 +14,7 @@ import type {
   PluginPanelView,
   PluginPanelViewContext,
   PluginPanelViewDefinition,
-} from '../../../packages/plugin-api/src/client.js'
+} from '@claude-react-web/plugin-api'
 
 const HOUR = 3_600_000
 const DAY = 86_400_000
@@ -239,10 +239,6 @@ function findOne(root: PluginPanelNode, type: string): PluginPanelNode {
   const found = findAll(root, type)
   if (found.length !== 1) throw new Error(`expected one ${type} node, found ${found.length}`)
   return found[0]
-}
-
-function textOfNode(node: PluginPanelNode, key = 'text'): string {
-  return String(node.props[key] ?? '')
 }
 
 function rowByTitle(root: PluginPanelNode, title: string): PluginPanelNode {
@@ -729,7 +725,7 @@ describe('memory panel tree view', () => {
     expect(findOne(tree, 'caption').props.text).toBe('只读视图 · 记忆由助手在对话中写入')
 
     // Live locale switch: switching services updates rendered copy without recreating the view.
-    services = { locale: 'en', translate: () => undefined }
+    services = { locale: 'en', translate: () => '' }
     tree = harness.view.render()
     expect(findOne(tree, 'header').props.title).toBe('Memory')
     expect(findOne(tree, 'caption').props.text).toBe(

@@ -16,7 +16,7 @@ import type {
   PluginPanelTone,
   PluginPanelView,
   PluginPanelViewContext,
-} from '../../../packages/plugin-api/src/client.js'
+} from '@claude-react-web/plugin-api'
 import type { PluginSessionSettingsContribution } from '../../../shared/app-plugins/contributions.js'
 import manifest from '../crw-plugin.json'
 import { MemoryRpc } from './rpc-contract.js'

@@ -19,7 +19,6 @@ describe('volcengine signV4', () => {
   const now = new Date('2024-06-21T00:00:00Z')
 
   it('locks the structural contract (Volcengine SigV4 variant)', () => {
-    const query = canonicalQuery('GetAFPUsage', 'cn-beijing')
     const sig = signV4('AKLTtest', 'secretkey', 'cn-beijing', 'GetAFPUsage', Buffer.alloc(0), now)
 
     // Empty body SHA-256 — proves the empty-body path.
@@ -36,7 +35,6 @@ describe('volcengine signV4', () => {
   })
 
   it('is deterministic for identical inputs', () => {
-    const query = canonicalQuery('GetAFPUsage', 'cn-beijing')
     const a = signV4('AKLTtest', 'secretkey', 'cn-beijing', 'GetAFPUsage', Buffer.alloc(0), now)
     const b = signV4('AKLTtest', 'secretkey', 'cn-beijing', 'GetAFPUsage', Buffer.alloc(0), now)
     expect(a.authorization).toBe(b.authorization)

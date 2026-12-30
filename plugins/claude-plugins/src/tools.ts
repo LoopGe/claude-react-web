@@ -4,7 +4,7 @@
 // definitions are built at activation with the host-provided zod + defineTool
 // helpers, so the plugin bundle carries no second schema library.
 
-import type { PluginToolDefinition } from '../../../packages/plugin-api/src/types.js'
+import type { PluginToolDefinition } from '@claude-react-web/plugin-api'
 import type { MpListItem, MpUpdateStatusItem, PluginListItem } from './ops.js'
 
 export const MARKETPLACE_TOOLS_SERVER_NAME = 'marketplace-tools'

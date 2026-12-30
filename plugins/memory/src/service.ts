@@ -6,8 +6,8 @@
 // `ctx.memoryProvider`; the audit panel reads through the typed `ctx.rpc` contract.
 
 import { stat } from 'node:fs/promises'
-import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
-import type { RpcCallContext } from '../../../packages/plugin-api/src/rpc.js'
+import type { PluginCtx } from '@claude-react-web/plugin-api'
+import type { RpcCallContext } from '@claude-react-web/plugin-api/rpc'
 import { MemoryRpc } from './rpc-contract.js'
 import type {
   PluginMemoryProviderExternalStore,

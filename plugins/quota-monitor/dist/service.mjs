@@ -1,9 +1,9 @@
 import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
 
-// src/volcengine.ts
+// plugins/quota-monitor/src/volcengine.ts
 import { createHmac, createHash } from "node:crypto";
 
-// src/platform.ts
+// plugins/quota-monitor/src/platform.ts
 var TIER_FIVE_HOUR = "five_hour";
 var TIER_WEEKLY = "weekly";
 var TIER_MONTHLY = "monthly";
@@ -37,7 +37,7 @@ var WINDOW_LABELS = {
   [TIER_DAILY]: "Daily"
 };
 
-// src/volcengine.ts
+// plugins/quota-monitor/src/volcengine.ts
 var OPENAPI_HOST = "open.volcengineapi.com";
 var API_VERSION = "2024-01-01";
 var SERVICE = "ark";
@@ -253,7 +253,7 @@ var volcengineAdapter = {
   query: (http, cfg) => queryVolcengine(http, deriveRegion(cfg.volcBaseUrl), cfg.volcAccessKeyId, cfg.volcSecretAccessKey)
 };
 
-// src/zhipu.ts
+// plugins/quota-monitor/src/zhipu.ts
 function quotaBase(baseUrl) {
   return baseUrl.toLowerCase().includes("bigmodel.cn") ? "https://open.bigmodel.cn" : "https://api.z.ai";
 }
@@ -363,7 +363,7 @@ var zhipuAdapter = {
   query: (http, cfg) => queryZhipu(http, cfg.zhipuBaseUrl, cfg.zhipuApiKey)
 };
 
-// src/kimi.ts
+// plugins/quota-monitor/src/kimi.ts
 var KIMI_URL = "https://api.kimi.com/coding/v1/usages";
 function tierFromLimitDetail(detail, name) {
   if (!detail || typeof detail !== "object") return null;
@@ -439,7 +439,7 @@ var kimiAdapter = {
   query: (http, cfg) => queryKimi(http, cfg.kimiApiKey)
 };
 
-// src/minimax.ts
+// plugins/quota-monitor/src/minimax.ts
 function parseMinimaxTiers(body) {
   const tiers = [];
   if (!body || typeof body !== "object") return tiers;
@@ -524,7 +524,7 @@ var minimaxAdapter = {
   query: (http, cfg) => queryMinimax(http, cfg.minimaxApiKey, cfg.minimaxRegion)
 };
 
-// src/zenmux.ts
+// plugins/quota-monitor/src/zenmux.ts
 function parseZenmuxTiers(data) {
   const tiers = [];
   if (!data || typeof data !== "object") return tiers;
@@ -611,7 +611,7 @@ var zenmuxAdapter = {
   query: (http, cfg) => queryZenmux(http, cfg.zenmuxUrl, cfg.zenmuxApiKey)
 };
 
-// src/opencodego.ts
+// plugins/quota-monitor/src/opencodego.ts
 var GO_USAGE_URL = "https://opencode.ai/zen/go/v1/usage";
 function parseOpenCodeGoTiers(body) {
   const tiers = [];
@@ -679,7 +679,7 @@ var opencodeGoAdapter = {
   query: (http, cfg) => queryOpenCodeGo(http, cfg.opencodeGoApiKey)
 };
 
-// src/generic.ts
+// plugins/quota-monitor/src/generic.ts
 var WINDOW_KEYS = {
   five_hour: TIER_FIVE_HOUR,
   fivehour: TIER_FIVE_HOUR,
@@ -814,7 +814,7 @@ var genericAdapter = {
   })
 };
 
-// src/quota.ts
+// plugins/quota-monitor/src/quota.ts
 var KEEP_LAST_GOOD_MS = 10 * 60 * 1e3;
 function authErrorSnapshot(platformId, platformLabel, message) {
   return {
@@ -872,7 +872,7 @@ function nextResetAt(tiers, now) {
   return earliest;
 }
 
-// src/service.ts
+// plugins/quota-monitor/src/service.ts
 var PLUGIN_ID = "quota-monitor.claude-react-web";
 var WIDGET_ID = `${PLUGIN_ID}.overview`;
 var ctx = null;
@@ -1220,7 +1220,7 @@ function deactivate() {
   }
   ctx = null;
 }
-function createCheckHandler(service) {
+function createCheckHandler(_service) {
   return async (context) => {
     const result = await runCheckCommand();
     result.invocationId = context?.invocationId ?? "";

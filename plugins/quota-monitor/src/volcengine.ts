@@ -27,8 +27,8 @@ import {
   epochToIso,
   num,
   type HttpClient,
+  type HttpResult,
   type PlatformAdapter,
-  type PlatformQueryData,
   type PlatformQueryResult,
   type QuotaTier,
 } from './platform.js'

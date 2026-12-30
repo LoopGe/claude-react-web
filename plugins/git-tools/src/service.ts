@@ -2,11 +2,21 @@
 // `ctx.tools.defineTool`, `ctx.git`), so this file has no bare package imports
 // and can run from dist/plugins without a plugin-local node_modules.
 
+type ToolHandler = (args: any, ctx: any) => unknown | Promise<unknown>
+
+interface ToolDef {
+  name: string
+  description: string
+  input: Record<string, unknown>
+  annotations?: Readonly<Record<string, boolean>>
+  handler: ToolHandler
+}
+
 interface ToolHost {
   tools: {
     z: any
-    defineTool: (def: any) => any
-    register(serverId: string, provider: { tools: any[] }): unknown
+    defineTool: <T extends ToolDef>(def: T) => T
+    register(serverId: string, provider: { tools: ToolDef[] }): unknown
   }
 }
 
@@ -123,9 +133,9 @@ export async function activate(ctx: ToolHost): Promise<void> {
       handler: async (a, c) => {
         const status = await c.git.status()
         if (!status.isRepo) return text('not a git repository')
-        const untracked = new Set(status.untracked.map((f) => f.path))
-        const tracked = a.paths.filter((p) => !untracked.has(p))
-        const removed = a.paths.filter((p) => untracked.has(p))
+        const untracked = new Set((status.untracked as Array<{ path: string }>).map((f) => f.path))
+        const tracked = (a.paths as string[]).filter((p) => !untracked.has(p))
+        const removed = (a.paths as string[]).filter((p) => untracked.has(p))
         let snapshot = {}
         if (tracked.length) snapshot = (await c.git.discard({ paths: tracked, confirm: true })).snapshot
         if (removed.length) snapshot = (await c.git.discard({ paths: removed, untracked: true, confirm: true })).snapshot

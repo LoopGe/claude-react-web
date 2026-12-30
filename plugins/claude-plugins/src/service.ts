@@ -8,7 +8,7 @@
 // importer; and the CLAUDE.md memory source plus the read-only Claude project
 // auto-memory store.
 
-import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
+import type { PluginCtx } from '@claude-react-web/plugin-api'
 import type { PluginCommandContext } from '../../../shared/app-plugins/command-context.js'
 import type { PluginCommandResult } from '../../../shared/app-plugins/command-result.js'
 import { claudeCliTranscriptHandler } from './adoption.js'

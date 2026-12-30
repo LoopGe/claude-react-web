@@ -1,4 +1,4 @@
-// src/client.ts
+// plugins/claude-plugins/src/client.ts
 function makeT(services) {
   return (key, fallback, params) => {
     const translated = services?.translate?.(key, params);

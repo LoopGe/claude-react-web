@@ -4,6 +4,6 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build": "esbuild src/service.ts --bundle --platform=node --format=esm --outfile=dist/service.mjs --banner:js=\"import { createRequire } from 'node:module';const require=createRequire(import.meta.url);\""
+    "build": "node ../../scripts/plugin-build.mjs ."
   }
 }

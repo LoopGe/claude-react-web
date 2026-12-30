@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
+
 // plugins/git-tools/src/service.ts
 var READ_ONLY = { readOnlyHint: true };
 var DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true };

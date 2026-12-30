@@ -102,7 +102,8 @@ skills/commands/tools. The compatibility layer is expected on both. Rejected.
   it was within one host before this change.
 - The plugin is distributed as a bundle that inlines `server/json-file-store`
   and `server/file-lease`; `dist/service.mjs` must be rebuilt
-  (`node plugins/claude-plugins/build.mjs`) when this code changes.
+  (`npm run build:plugins` / `node scripts/plugin-build.mjs plugins/claude-plugins`)
+  when this code changes.
 
 ## Testing
 

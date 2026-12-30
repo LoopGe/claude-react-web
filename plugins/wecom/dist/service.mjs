@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module';const require=createRequire(import.meta.url);
+
 // plugins/wecom/src/service.ts
 import { fileURLToPath } from "node:url";
 

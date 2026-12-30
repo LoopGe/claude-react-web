@@ -28,7 +28,7 @@ export function copyPluginsMarketplace(dest) {
     filter: (src) => {
       if (/\.test\.(ts|js|tsx|jsx)$/.test(src)) return false
       const parts = relative(pluginsRoot, src).split(sep).filter(Boolean)
-      if (parts.length >= 2 && parts[parts.length - 1] === 'package.json') return false
+      if (parts.length >= 2 && ['package.json', 'tsconfig.json', 'build.mjs'].includes(parts[parts.length - 1])) return false
       return !parts.some((part) => part === 'node_modules' || part === '.vite' || part === 'src' || part === 'test' || part === 'native')
     },
   })
