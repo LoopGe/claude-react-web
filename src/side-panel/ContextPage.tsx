@@ -8,7 +8,7 @@
 // Mount == shown; the detailed fetch fires when the tab opens (short TTL cache,
 // signature-driven debounced refresh while live, manual refresh bypasses it).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionInfo } from '../types'
 import type { ContextItem } from '../../shared/context-usage'
 import { isContextBucketId, type ContextBucketId } from '../../shared/context-usage'
@@ -24,14 +24,21 @@ import type { ContextFocusId } from './context/ContextRail'
 import { ContextMap } from './context/ContextMap'
 import { ContextTemporal } from './context/ContextTemporal'
 import { ContextLedger } from './context/ContextLedger'
-import { ContextRawModal, type RawTarget } from './context/ContextRawModal'
+import type { RawTarget } from './context/ContextRawModal'
+import { CONTEXT_VIEW_STORAGE_PREFIX } from '../storage/registry'
+
+// The raw-context drill-down is a modal opened from a single row; keep its
+// chunk (and JSON tree) out of the ContextPage chunk until then.
+const ContextRawModal = lazy(() =>
+  import('./context/ContextRawModal').then((m) => ({ default: m.ContextRawModal })),
+)
 
 interface HotState {
   selected: ContextFocusId | null
   timeMode: ContextTimeMode
 }
 
-const HOT_PREFIX = 'crw.context-view.'
+const HOT_PREFIX = CONTEXT_VIEW_STORAGE_PREFIX
 const hotFallback = new Map<string, HotState>()
 
 function loadHot(sessionId: string): HotState {
@@ -280,11 +287,13 @@ export function ContextPage({ session }: { session: SessionInfo }) {
       )}
 
       {rawState.open && (
-        <ContextRawModal
-          sessionId={session.id}
-          initialTarget={rawState.target}
-          onClose={() => setRawState({ open: false, target: null })}
-        />
+        <Suspense fallback={null}>
+          <ContextRawModal
+            sessionId={session.id}
+            initialTarget={rawState.target}
+            onClose={() => setRawState({ open: false, target: null })}
+          />
+        </Suspense>
       )}
     </div>
   )

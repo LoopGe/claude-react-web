@@ -8,7 +8,7 @@
 // one persistence key. Decision record: .agents/notes/implemented/
 // architecture/2026-12-07-single-session-group-with-side-panel.md.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { SessionInfo } from '../types'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { pageResource, parseBrowserResource, parsePageResource, parsePluginPageResource, parseUploadResource, resourceDescription, type SidePanelPage } from '../../shared/resource-address'
@@ -23,12 +23,9 @@ import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useOptionalWsHub } from '../hooks/useWsHub'
 import { terminalBindingKey } from '../constants/storageKeys'
-import { OverviewPage } from './OverviewPage'
-import { ContextPage } from './ContextPage'
+import { removeLocal } from '../storage/access'
 import { ContextTabRing } from './context/ContextTabRing'
-import { FilesPage } from './FilesPage'
-import { TeamPage } from './TeamPage'
-import { BrowserBody } from './browser/BrowserBody'
+import { BrowserBody, ContextPage, FilesPage, OverviewPage, TeamPage, prefetchBrowserBody, prefetchDockPages, prefetchSidePage } from './lazy-pages'
 import { newBrowserTabAddress } from './browser/browser-tab'
 import { useBrowserTabTitles } from './browser/tab-titles'
 import { isChatOwnedPage, pluginSlotKey, registerPageSlot, setShownDockPage, type DockSlotKey } from './page-slots'
@@ -325,7 +322,7 @@ function SidePanelTabs({
     setPendingTerminalClose(null)
     if (!tabId) return
     hub?.send({ kind: 'terminal-close', sessionId: session.id })
-    localStorage.removeItem(terminalBindingKey(session.id))
+    removeLocal(terminalBindingKey(session.id))
     closeTab(tabId)
   }
 
@@ -462,7 +459,9 @@ function SidePanelTabs({
   const openAddMenu = () => {
     const rect = addRef.current?.getBoundingClientRect()
     if (!rect) return
-    setMenu((current) => (current?.kind === 'add' ? null : { kind: 'add', x: rect.left, y: rect.bottom + 4 }))
+    const next = menu?.kind === 'add' ? null : { kind: 'add' as const, x: rect.left, y: rect.bottom + 4 }
+    if (next) prefetchDockPages()
+    setMenu(next)
   }
 
   const openTabsMenu = () => {
@@ -500,6 +499,10 @@ function SidePanelTabs({
           const pinned = Boolean(tab.pinned)
           const { label, icon: glyph } = tabView(tab.address, labels[index], viewCtx)
           const named = tabPage !== null || tab.kind === 'plugin' || tab.kind === 'browser'
+          const warmTabChunk = () => {
+            if (tabPage) prefetchSidePage(tabPage)
+            else if (parseBrowserResource(tab.address)) prefetchBrowserBody()
+          }
           return (
             <div
               key={tab.id}
@@ -519,6 +522,8 @@ function SidePanelTabs({
                 className="side-tab-label"
                 title={named ? label : resourceDescription(tab.address)}
                 onClick={() => store.focus(session.id, tab.id)}
+                onPointerEnter={warmTabChunk}
+                onFocus={warmTabChunk}
               >
                 {glyph}
                 {tabPage === 'context' && <ContextTabRing sessionId={session.id} />}
@@ -628,39 +633,45 @@ function SidePanelTabs({
                 className="side-browser-slot"
                 hidden={tab.id !== active.id || !shown}
               >
-                <BrowserBody
-                  tab={tab}
-                  session={session}
-                  initialUrl={typeof params?.url === 'string' ? params.url : undefined}
-                />
+                <Suspense fallback={null}>
+                  <BrowserBody
+                    tab={tab}
+                    session={session}
+                    initialUrl={typeof params?.url === 'string' ? params.url : undefined}
+                  />
+                </Suspense>
               </div>
             )
           })}
-        {!shown || activeSlot !== null ? null : page === 'overview' ? (
-          <OverviewPage session={session} />
-        ) : page === 'context' ? (
-          <ContextPage key={session.id} session={session} />
-        ) : page === 'files' ? (
-          <FilesPage session={session} />
-        ) : page === 'team' ? (
-          <TeamPage
-            key={session.id}
-            session={session}
-            sessions={sessions ?? [session]}
-            onSelectSession={onSelectSession}
-          />
-        ) : active.kind === 'browser' ? null : (
-          // Keyed per tab so a tab switch remounts the wrapper and replays
-          // the enter fade (the body inside is per-kind anyway).
-          <div key={active.id} className="side-resource file-viewer-body">
-            <ResourceBody
-              tab={active}
-              params={navigation?.params}
-              revision={navigation?.revision ?? 0}
-              cwd={session.cwd}
-              transcriptDetail={transcriptDetail}
-            />
-          </div>
+        {!shown || activeSlot !== null ? null : (
+          <Suspense fallback={null}>
+            {page === 'overview' ? (
+              <OverviewPage session={session} />
+            ) : page === 'context' ? (
+              <ContextPage key={session.id} session={session} />
+            ) : page === 'files' ? (
+              <FilesPage session={session} />
+            ) : page === 'team' ? (
+              <TeamPage
+                key={session.id}
+                session={session}
+                sessions={sessions ?? [session]}
+                onSelectSession={onSelectSession}
+              />
+            ) : active.kind === 'browser' ? null : (
+              // Keyed per tab so a tab switch remounts the wrapper and replays
+              // the enter fade (the body inside is per-kind anyway).
+              <div key={active.id} className="side-resource file-viewer-body">
+                <ResourceBody
+                  tab={active}
+                  params={navigation?.params}
+                  revision={navigation?.revision ?? 0}
+                  cwd={session.cwd}
+                  transcriptDetail={transcriptDetail}
+                />
+              </div>
+            )}
+          </Suspense>
         )}
       </div>
     </>

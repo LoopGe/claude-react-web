@@ -38,18 +38,20 @@ describe('GitPage', () => {
     expect(screen.queryByRole('tab', { name: 'Worktree' })).toBeNull()
   })
 
-  it('switches to the docked worktree view and back', () => {
+  it('switches to the docked worktree view and back', async () => {
     render(<Harness worktree={WORKTREE} />)
     fireEvent.click(screen.getByRole('tab', { name: 'Worktree' }))
-    expect(screen.getByTestId('worktree').dataset.docked).toBe('true')
+    // WorktreeChanges is lazy (on-demand chunk): wait for it to land.
+    const view = await screen.findByTestId('worktree', undefined, { timeout: 5000 })
+    expect(view.dataset.docked).toBe('true')
     expect(screen.queryByTestId('repo')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: 'Repository' }))
     expect(screen.getByTestId('repo')).toBeTruthy()
   })
 
-  it('renders the segment the owner requests (composer reveal)', () => {
+  it('renders the segment the owner requests (composer reveal)', async () => {
     render(<Harness worktree={WORKTREE} initial="worktree" />)
-    expect(screen.getByTestId('worktree')).toBeTruthy()
+    expect(await screen.findByTestId('worktree', undefined, { timeout: 5000 })).toBeTruthy()
     expect(screen.queryByTestId('repo')).toBeNull()
   })
 })

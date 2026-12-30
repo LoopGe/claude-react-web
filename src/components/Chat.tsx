@@ -43,14 +43,13 @@ const InputHistoryPanel = lazy(() =>
 const QuoteSelectionToolbar = lazy(() =>
   import('./QuoteSelectionToolbar').then((m) => ({ default: m.QuoteSelectionToolbar })),
 )
-import { RecapWindow } from './RecapWindow'
 import { ResourceModal } from '../resources/ResourceModal'
 import { useOptionalOpenResource } from '../resources/context'
 import { snapshotDiffResource, subagentResource, taskResource, turnDiffResource } from '../../shared/resource-address'
 import { SidePanelDockContext } from '../side-panel/dock-context'
 import { closeSidePage, useDockPageShown, usePageSlot, type ChatOwnedPage } from '../side-panel/page-slots'
 import { GitPage, type GitSegment } from '../side-panel/GitPage'
-import { GitPanel } from './GitPanel'
+import { ContextOrb, GitPanel, RecapWindow, SessionSearchPanel, SubagentOverlay, WorkflowOverlay, WorktreeChanges, prefetchContextOrb } from './lazy-overlays'
 import { PluginSidePages } from '../side-panel/PluginSidePages'
 import { ResourcePaneContext } from '../resources/context'
 import { openMentionResource } from '../utils/mention-resource'
@@ -82,7 +81,6 @@ import { useUserDialogChannel } from '../hooks/useUserDialogChannel'
 import { Composer } from './Composer'
 import { buildQuoteCandidates } from './quote-candidates'
 import { ResetOverlay } from './ResetOverlay'
-import { ContextOrb } from './ContextOrb'
 import { type ScrollNavigator } from './MessageList'
 import { SessionMessageList } from './SessionMessageList'
 import { PlanAnnotationsProvider } from '../hooks/usePlanStatus'
@@ -99,12 +97,9 @@ import { QuestionDialog, type QuestionDraft } from './QuestionDialog'
 import type { PlanReviewDraft } from '../utils/plan-annotations'
 import { ElicitationDialog } from './ElicitationDialog'
 import { UserDialog } from './UserDialog'
-import { SubagentOverlay } from './SubagentOverlay'
 import { SubagentProvider } from '../hooks/useSubagentContext'
-import { WorkflowOverlay } from './WorkflowOverlay'
 import { WorkflowProvider } from '../hooks/useWorkflowContext'
 import { SkillProvider, skillRecordAsSubagent } from '../hooks/useSkillContext'
-import { WorktreeChanges } from './WorktreeChanges'
 import { ReopenQuestionProvider } from '../hooks/useReopenQuestion'
 import { useMinimizedSet } from '../hooks/useMinimizedSet'
 // TodoChecklist and MonitorBar are now rendered via <SessionBottomCards>
@@ -114,7 +109,6 @@ import { useSessionRecap } from '../hooks/useSessionRecap'
 import { useRecapSettle } from '../hooks/useRecapSettle'
 import { useScheduledSends } from '../hooks/useScheduledSends'
 import { useTaskList } from '../hooks/useTaskList'
-import { SessionSearchPanel } from './SessionSearchPanel'
 import type { MessagePreviewTarget } from '../hooks/useMessagePreview'
 import { useSessionTaskCounts, useSessionField, useSessionSeqForUuid, useSessionSelector, getSessionStore, selectHasActivePhase, selectHasTranscriptBackground, selectHasLiveSyncSubagent } from '../session-store/selectors'
 import { isTerminalTaskStatus } from '../../shared/tasks'
@@ -2321,6 +2315,12 @@ export const Chat = memo(function Chat({
   // ContextOrb portals into the composer bar. Held outside Composer's props
   // so a new contextUsage object every WS tick does not re-render the editor.
   const [orbSlot, setOrbSlot] = useState<HTMLSpanElement | null>(null)
+  // Warm the lazy ContextOrb chunk after mount: the orb only appears once
+  // contextUsage arrives over WS, so the chunk lands well before it is needed
+  // and the first paint keeps the chunk out of the entry bundle.
+  useEffect(() => {
+    prefetchContextOrb()
+  }, [])
 
   const bottomOverlay = useMemo(
     () => (
@@ -2407,16 +2407,18 @@ export const Chat = memo(function Chat({
     />
   )
   const renderSearchPanel = (onClose: () => void) => (
-    <SessionSearchPanel
-      key={`${messageJumpTarget?.nonce ?? 'search'}:${searchSeedNonce}`}
-      sessionId={session.id}
-      initialQuery={searchSeed}
-      shown={!searchSlot || searchShown}
-      initialTarget={initialSearchTarget}
-      cwd={session.cwd}
-      transcriptDetail={effectiveTranscriptDetail}
-      onClose={onClose}
-    />
+    <Suspense fallback={null}>
+      <SessionSearchPanel
+        key={`${messageJumpTarget?.nonce ?? 'search'}:${searchSeedNonce}`}
+        sessionId={session.id}
+        initialQuery={searchSeed}
+        shown={!searchSlot || searchShown}
+        initialTarget={initialSearchTarget}
+        cwd={session.cwd}
+        transcriptDetail={effectiveTranscriptDetail}
+        onClose={onClose}
+      />
+    </Suspense>
   )
 
   return (
@@ -2971,11 +2973,13 @@ export const Chat = memo(function Chat({
       {orbSlot &&
         contextUsage != null &&
         createPortal(
-          <ContextOrb
-            usage={contextUsage}
-            sessionId={session.id}
-            disabled={session.terminated || !session.running}
-          />,
+          <Suspense fallback={null}>
+            <ContextOrb
+              usage={contextUsage}
+              sessionId={session.id}
+              disabled={session.terminated || !session.running}
+            />
+          </Suspense>,
           orbSlot,
         )}
 
@@ -3212,16 +3216,18 @@ export const Chat = memo(function Chat({
           segment={gitSegment ?? 'repo'}
           onSegmentChange={onGitSegmentChange ?? ignoreGitSegment}
         >
-          <GitPanel
-            sessionId={session.id}
-            cwd={session.cwd}
-            status={gitStatus.data}
-            loading={gitStatus.loading}
-            error={gitStatus.error}
-            onRefresh={gitStatus.refresh}
-            onClose={() => closeDockedPage('git')}
-            docked
-          />
+          <Suspense fallback={null}>
+            <GitPanel
+              sessionId={session.id}
+              cwd={session.cwd}
+              status={gitStatus.data}
+              loading={gitStatus.loading}
+              error={gitStatus.error}
+              onRefresh={gitStatus.refresh}
+              onClose={() => closeDockedPage('git')}
+              docked
+            />
+          </Suspense>
         </GitPage>,
         gitSlot,
       )}
@@ -3247,14 +3253,16 @@ export const Chat = memo(function Chat({
           overlay is the no-dock fallback for the composer shelf's worktree
           branch readout (ChatPanel -> onOpenWorktree). */}
       {worktreeOpen && worktreeView && (
-        <WorktreeChanges
-          sessionId={session.id}
-          cwd={worktreeView.cwd}
-          branchName={worktreeView.branchName}
-          baseRef={worktreeView.baseRef}
-          displayName={worktreeView.displayName}
-          onClose={() => onCloseWorktree?.()}
-        />
+        <Suspense fallback={null}>
+          <WorktreeChanges
+            sessionId={session.id}
+            cwd={worktreeView.cwd}
+            branchName={worktreeView.branchName}
+            baseRef={worktreeView.baseRef}
+            displayName={worktreeView.displayName}
+            onClose={() => onCloseWorktree?.()}
+          />
+        </Suspense>
       )}
 
       {tasksSlot ? createPortal(
@@ -3383,13 +3391,14 @@ export const Chat = memo(function Chat({
             hasOlder: hasOlder,
             hasPinnedUserMessage,
           }) && session.recap && (
-            <RecapWindow
-              key="recap"
-              recap={session.recap}
-              clearing={effectiveClearing}
-              onClose={() => onCloseRecap?.()}
-              onRetry={recap.refresh}
-            />
+            <Suspense key="recap" fallback={null}>
+              <RecapWindow
+                recap={session.recap}
+                clearing={effectiveClearing}
+                onClose={() => onCloseRecap?.()}
+                onRetry={recap.refresh}
+              />
+            </Suspense>
           )}
           {effectiveShowPinned && hasPinnedUserMessage && (
             <PinnedUserMessageHeader
@@ -3430,27 +3439,29 @@ export const Chat = memo(function Chat({
             too — otherwise a nested fork is unreachable for the same reason the
             top-level one was. `open` pushes onto this same stack. */}
         <SkillProvider value={skillCtxValue}>
-          <SubagentOverlay
-            stack={subagentStack}
-            sessionId={session.id}
-            cwd={session.cwd}
-            transcriptDetail={effectiveTranscriptDetail}
-            visible={panelVisible !== false}
-            items={items}
-            index={overlayIndex}
-            onClose={closeSubagent}
-            onPop={popSubagent}
-            onDismiss={overlayTopIsSkill ? undefined : dismissSubagent}
-            isExiting={subagentClosing}
-            transitionDirection={subagentTransitionDirection}
-            onExited={handleSubagentExited}
-            toolStatus={toolStatus}
-            toolResults={toolResults}
-            planStatus={planStatus}
-            planContent={planContent}
-            questionAnswers={questionAnswers}
-            onBackgroundTool={backgroundToolAction}
-          />
+          <Suspense fallback={null}>
+            <SubagentOverlay
+              stack={subagentStack}
+              sessionId={session.id}
+              cwd={session.cwd}
+              transcriptDetail={effectiveTranscriptDetail}
+              visible={panelVisible !== false}
+              items={items}
+              index={overlayIndex}
+              onClose={closeSubagent}
+              onPop={popSubagent}
+              onDismiss={overlayTopIsSkill ? undefined : dismissSubagent}
+              isExiting={subagentClosing}
+              transitionDirection={subagentTransitionDirection}
+              onExited={handleSubagentExited}
+              toolStatus={toolStatus}
+              toolResults={toolResults}
+              planStatus={planStatus}
+              planContent={planContent}
+              questionAnswers={questionAnswers}
+              onBackgroundTool={backgroundToolAction}
+            />
+          </Suspense>
         </SkillProvider>
         </SubagentProvider>
       )}
@@ -3463,20 +3474,22 @@ export const Chat = memo(function Chat({
         <SubagentProvider value={subagentCtxValue}>
           <WorkflowProvider value={workflowCtxValue}>
           <SkillProvider value={skillCtxValue}>
-            <WorkflowOverlay
-              sessionId={session.id}
-              record={workflowCtxValue.index.get(workflowOpenId)!}
-              items={items}
-              transcriptDetail={effectiveTranscriptDetail}
-              onClose={closeWorkflow}
-              isExiting={workflowClosing}
-              onExited={handleWorkflowExited}
-              toolStatus={toolStatus}
-              toolResults={toolResults}
-              planStatus={planStatus}
-              planContent={planContent}
-              questionAnswers={questionAnswers}
-            />
+            <Suspense fallback={null}>
+              <WorkflowOverlay
+                sessionId={session.id}
+                record={workflowCtxValue.index.get(workflowOpenId)!}
+                items={items}
+                transcriptDetail={effectiveTranscriptDetail}
+                onClose={closeWorkflow}
+                isExiting={workflowClosing}
+                onExited={handleWorkflowExited}
+                toolStatus={toolStatus}
+                toolResults={toolResults}
+                planStatus={planStatus}
+                planContent={planContent}
+                questionAnswers={questionAnswers}
+              />
+            </Suspense>
           </SkillProvider>
           </WorkflowProvider>
         </SubagentProvider>

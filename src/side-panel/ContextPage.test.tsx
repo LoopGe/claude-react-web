@@ -260,7 +260,7 @@ describe('ContextPage', () => {
     }
   })
 
-  it('expands ledger items and opens the raw inspector on an item', () => {
+  it('expands ledger items and opens the raw inspector on an item', async () => {
     render(<ContextPage session={liveSession} />)
     const filesRow = screen.getByText('Files').closest('button')!
     fireEvent.click(filesRow)
@@ -268,7 +268,8 @@ describe('ContextPage', () => {
     expect(screen.getByText('33% in')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Inspect src/a.ts' }))
-    expect(screen.getByText('Raw context')).toBeTruthy()
+    // ContextRawModal is lazy (on-demand chunk): wait for it to land.
+    expect(await screen.findByText('Raw context', undefined, { timeout: 5000 })).toBeTruthy()
     expect(screen.getByText(/messages\[2\]/)).toBeTruthy()
     expect(screen.getByText('hello from part')).toBeTruthy()
   })

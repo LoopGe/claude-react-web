@@ -4,9 +4,9 @@
 // second segment shows that worktree's own changes — the WorktreeChanges
 // view, docked.
 
-import { useRef } from 'react'
+import { Suspense, useRef } from 'react'
 import type { ReactNode } from 'react'
-import { WorktreeChanges } from '../components/WorktreeChanges'
+import { WorktreeChanges } from '../components/lazy-overlays'
 import { useT } from '../i18n/useT'
 import { useSlidingLens } from '../hooks/useSlidingLens'
 
@@ -79,15 +79,17 @@ export function GitPage({
       )}
       <div className="side-git-body" key={shown}>
         {shown === 'worktree' && worktree ? (
-          <WorktreeChanges
-            docked
-            sessionId={sessionId}
-            cwd={worktree.cwd}
-            branchName={worktree.branchName}
-            baseRef={worktree.baseRef}
-            displayName={worktree.displayName}
-            onClose={() => onSegmentChange('repo')}
-          />
+          <Suspense fallback={null}>
+            <WorktreeChanges
+              docked
+              sessionId={sessionId}
+              cwd={worktree.cwd}
+              branchName={worktree.branchName}
+              baseRef={worktree.baseRef}
+              displayName={worktree.displayName}
+              onClose={() => onSegmentChange('repo')}
+            />
+          </Suspense>
         ) : (
           children
         )}

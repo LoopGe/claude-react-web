@@ -73,12 +73,13 @@ function renderPanel(open: boolean, onOpenChange = vi.fn(), sessionInfo: Session
 }
 
 describe('SidePanel', () => {
-  it('starts on a pinned overview tab with the environment card', () => {
+  it('starts on a pinned overview tab with the environment card', async () => {
     renderPanel(true)
     const tab = screen.getByRole('tab', { name: 'Overview' })
     expect(tab.getAttribute('aria-selected')).toBe('true')
     expect(screen.queryByRole('button', { name: 'Close Overview' })).toBeNull()
-    expect(screen.getByText('Environment')).toBeTruthy()
+    // OverviewPage is lazy (on-demand chunk): wait for it to land.
+    expect(await screen.findByText('Environment', undefined, { timeout: 5000 })).toBeTruthy()
     expect(screen.getByText('/repo')).toBeTruthy()
   })
 
@@ -152,7 +153,7 @@ describe('SidePanel', () => {
     expect(container.querySelector('[data-side-page="settings"]')).toBeNull()
   })
 
-  it('keeps an open chat-owned page slot mounted while another page shows', () => {
+  it('keeps an open chat-owned page slot mounted while another page shows', async () => {
     const { container } = renderPanel(true)
     const shown = renderHook(() => useDockPageShown('settings'))
     addPage('Settings')
@@ -165,7 +166,7 @@ describe('SidePanel', () => {
     expect(container.querySelector('[data-side-page="settings"]')).toBe(slot)
     expect(slot.hidden).toBe(true)
     expect(shown.result.current).toBe(false)
-    expect(screen.getByText('Environment')).toBeTruthy()
+    expect(await screen.findByText('Environment', undefined, { timeout: 5000 })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
     expect(container.querySelector('[data-side-page="settings"]')).toBe(slot)
@@ -377,7 +378,7 @@ function addPage(name: string) {
 }
 
 describe('SidePanel browser tabs', () => {
-  it('opens a browser tab from the + menu as a keep-mounted slot', () => {
+  it('opens a browser tab from the + menu as a keep-mounted slot', async () => {
     const { container } = renderPanel(true)
     addPage('Browser')
     // The chip carries the fallback name until a page title is observed.
@@ -385,7 +386,8 @@ describe('SidePanel browser tabs', () => {
     expect(tab.getAttribute('aria-selected')).toBe('true')
     const slot = container.querySelector<HTMLElement>('.side-browser-slot')!
     expect(slot.hidden).toBe(false)
-    expect(screen.getByText('Enter an address above to start browsing.')).toBeTruthy()
+    // BrowserBody is lazy (on-demand chunk): wait for it to land.
+    expect(await screen.findByText('Enter an address above to start browsing.', undefined, { timeout: 5000 })).toBeTruthy()
     // Switching away hides but keeps the slot (and the page inside) alive.
     fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
     expect(container.querySelector('.side-browser-slot')).toBe(slot)
