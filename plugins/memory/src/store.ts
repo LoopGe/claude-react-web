@@ -9,6 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { homedir } from 'node:os'
 import { parse as parseYaml } from 'yaml'
 import { projectSlug } from '../../../shared/project-slug.js'
+import { decodeFirstZstdFrame, hasZstdMagic } from './zstd-log.js'
 import type {
   MemoryExternalStore,
   MemoryFileEntry,
@@ -27,6 +28,13 @@ export const MEMORY_AUDIT_MAX_BYTES = 65536
 
 const NATIVE_SESSIONS_DIR = 'native-sessions'
 const SESSION_LOG_FILE = 'session.v1.jsonl'
+const SESSION_LOG_ZSTD_FILE = 'session.v1.jsonl.zstd'
+export type SessionLogEncoding = 'jsonl' | 'zstd'
+export interface TouchedSession {
+  id: string
+  logPath: string
+  encoding: SessionLogEncoding
+}
 
 export type MemoryType = 'user' | 'feedback' | 'project' | 'reference'
 
@@ -402,12 +410,20 @@ export async function readAuditFile(
 }
 
 async function readHeaderLine(path: string): Promise<Record<string, unknown> | null> {
-  const HEADER_READ_BYTES = 8192
+  const HEADER_READ_BYTES = 64 * 1024
   const fh = await open(path, 'r')
   try {
     const buf = Buffer.alloc(HEADER_READ_BYTES)
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0)
-    const text = buf.subarray(0, bytesRead).toString('utf8')
+    const bytes = buf.subarray(0, bytesRead)
+    let text: string
+    if (hasZstdMagic(bytes)) {
+      const frame = decodeFirstZstdFrame(bytes)
+      if (!frame) return null
+      text = frame.toString('utf8')
+    } else {
+      text = bytes.toString('utf8')
+    }
     const nl = text.indexOf('\n')
     const line = nl === -1 ? text : text.slice(0, nl)
     const parsed = JSON.parse(line)
@@ -422,12 +438,12 @@ async function readHeaderLine(path: string): Promise<Record<string, unknown> | n
 }
 
 /** Same-cwd native sessions whose session log was modified at/after `sinceMs`.
- *  Reads only each log's first line (session/header) for its cwd. */
+ *  Reads only each log's header frame/line for its cwd. */
 export async function listSessionsTouchedSince(
   stateDir: string,
   cwd: string,
   sinceMs: number,
-): Promise<Array<{ id: string; logPath: string }>> {
+): Promise<TouchedSession[]> {
   const root = join(stateDir, NATIVE_SESSIONS_DIR)
   let entries
   try {
@@ -436,17 +452,32 @@ export async function listSessionsTouchedSince(
     if (isAbsent(err)) return []
     throw err
   }
-  const out: Array<{ id: string; logPath: string }> = []
+  const out: TouchedSession[] = []
   for (const entry of entries) {
     if (!entry.isDirectory() || !/^[A-Za-z0-9._-]+$/.test(entry.name)) continue
-    const logPath = join(root, entry.name, SESSION_LOG_FILE)
+    const dir = join(root, entry.name)
     try {
-      const st = await stat(logPath)
-      if (st.mtimeMs < sinceMs) continue
-      const header = await readHeaderLine(logPath)
+      const candidates: Array<{ path: string; encoding: SessionLogEncoding }> = [
+        { path: join(dir, SESSION_LOG_ZSTD_FILE), encoding: 'zstd' },
+        { path: join(dir, SESSION_LOG_FILE), encoding: 'jsonl' },
+      ]
+      const existing: Array<{ path: string; encoding: SessionLogEncoding; mtimeMs: number }> = []
+      for (const candidate of candidates) {
+        try {
+          const st = await stat(candidate.path)
+          existing.push({ ...candidate, mtimeMs: st.mtimeMs })
+        } catch (err) {
+          if (!isAbsent(err)) throw err
+        }
+      }
+      // Both encodings present is ambiguous/corrupt; skip it like a corrupt log.
+      if (existing.length !== 1) continue
+      const found = existing[0]!
+      if (found.mtimeMs < sinceMs) continue
+      const header = await readHeaderLine(found.path)
       if (!header || header.type !== 'session/header' || header.cwd !== cwd) continue
       const id = typeof header.id === 'string' ? header.id : entry.name
-      out.push({ id, logPath })
+      out.push({ id, logPath: found.path, encoding: found.encoding })
     } catch {
       // skip missing/corrupt log
     }

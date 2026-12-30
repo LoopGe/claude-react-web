@@ -46,7 +46,22 @@ import {
 import type { NativeEventInput, NativeLogEvent, NativeSessionHeader } from './format.js'
 import type { NativeSessionEvent, SessionEvent, SessionEventMap } from '../vocabulary/session-event.js'
 import { migrateEventToV3 } from './migration.js'
-import { nativeSessionDir, nativeSessionLogPath, nativeSessionMigrationTempPath } from './paths.js'
+import {
+  locateNativeSessionLogPath,
+  locateNativeSessionLogPathSync,
+  nativeSessionDir,
+  nativeSessionLogPath,
+  nativeSessionLogPathFor,
+  type NativeSessionLogEncoding,
+} from './paths.js'
+import {
+  ZstdFrameError,
+  decodeZstdFrames,
+  decodeZstdFramesSync,
+  encodeZstdFrame,
+  encodeZstdTextFramesSync,
+  groupLinesIntoFramePayloads,
+} from './zstd.js'
 
 const logger = createLogger('native-session-log')
 
@@ -69,7 +84,11 @@ export interface NativeSessionLogSnapshot {
    *  migration round-trip pin. */
   neutralEvents?: NativeSessionEvent[]
   path: string
-  /** Byte offset just past the last complete line; a torn tail starts here. */
+  /** Physical encoding of the log artifact. */
+  encoding: NativeSessionLogEncoding
+  /** Byte offset just past the last complete committed unit — the last
+   *  complete line (legacy) or the last complete zstd frame (compressed); a
+   *  torn tail starts here. */
   completeBytes: number
   /** Total bytes read into this snapshot (the whole file at read time).
    *  `totalBytes > completeBytes` means the read ended in a torn tail; the
@@ -97,6 +116,10 @@ export interface OpenNativeSessionLogOptions {
   cwd: string
   resume: boolean
   seed?: NativeSeed
+  /** Physical encoding for a fresh log. Defaults to zstd for v3 logs and
+   *  plaintext for an explicit legacy v1/v2 seed. A resumed log keeps the
+   *  encoding it already has on disk. */
+  encoding?: NativeSessionLogEncoding
 }
 
 const writers = new Map<string, NativeSessionLog>()
@@ -143,12 +166,49 @@ function parseLine(line: string, lineNo: number, sessionId: string, path: string
   }
 }
 
-function parseLogBuffer(buffer: Buffer, sessionId: string, path: string): NativeSessionLogSnapshot {
+function parseLogBuffer(
+  buffer: Buffer,
+  sessionId: string,
+  path: string,
+  encoding: NativeSessionLogEncoding,
+): NativeSessionLogSnapshot {
+  if (encoding === 'zstd') {
+    let decoded: ReturnType<typeof decodeZstdFramesSync>
+    try {
+      decoded = decodeZstdFramesSync(buffer)
+    } catch (err) {
+      if (err instanceof ZstdFrameError) corrupt(sessionId, path, `compressed session log is corrupt: ${err.message}`)
+      throw err
+    }
+    if (decoded.text.length > 0 && !decoded.text.endsWith('\n')) {
+      corrupt(sessionId, path, 'compressed session log complete frame does not end on a line boundary')
+    }
+    return parseCommittedLogText(decoded.text, decoded.completeBytes, buffer.length, encoding, sessionId, path)
+  }
   const lastNewline = buffer.lastIndexOf(0x0a)
   if (lastNewline < 0) corrupt(sessionId, path, 'session log has no complete header line')
   const completeBytes = lastNewline + 1
-  const lines = buffer.subarray(0, completeBytes).toString('utf8').split('\n')
+  return parseCommittedLogText(
+    buffer.subarray(0, completeBytes).toString('utf8'),
+    completeBytes,
+    buffer.length,
+    encoding,
+    sessionId,
+    path,
+  )
+}
+
+function parseCommittedLogText(
+  text: string,
+  completeBytes: number,
+  totalBytes: number,
+  encoding: NativeSessionLogEncoding,
+  sessionId: string,
+  path: string,
+): NativeSessionLogSnapshot {
+  const lines = text.split('\n')
   lines.pop() // the committed region ends with '\n', so split leaves a trailing ''
+  if (lines.length === 0) corrupt(sessionId, path, 'session log has no complete header line')
 
   const header = parseHeaderLine(parseLine(lines[0], 1, sessionId, path), sessionId, path)
   if (header.v === NATIVE_SESSION_LOG_V3) {
@@ -160,14 +220,14 @@ function parseLogBuffer(buffer: Buffer, sessionId: string, path: string): Native
     // T6 read-side shrink: a v3 log exposes NO live legacy read view. Core
     // consumers read `neutralEvents`; the legacy projection is reconstructed
     // only at the host seam / v1/v2 write-compat, never materialized here.
-    return { header, events: [], neutralEvents, path, completeBytes, totalBytes: buffer.length }
+    return { header, events: [], neutralEvents, path, encoding, completeBytes, totalBytes }
   }
   const events = lines
     .slice(1)
     .map((line, index) =>
       parseEventLine(parseLine(line, index + 2, sessionId, path), index, sessionId, path, header.v),
     )
-  return { header, events, path, completeBytes, totalBytes: buffer.length }
+  return { header, events, path, encoding, completeBytes, totalBytes }
 }
 
 function serializeLog(
@@ -189,7 +249,9 @@ async function writeAll(handle: FileHandle, chunk: Buffer, path: string): Promis
   }
 }
 
-async function syncDirectory(stateDir: string, id: string): Promise<void> {
+/** Export so the offline compression converter fsyncs the same directory the
+ *  migrations do. */
+export async function syncNativeSessionDirectory(stateDir: string, id: string): Promise<void> {
   // NTFS metadata journaling owns directory-entry durability; Windows refuses
   // fsync on a directory handle. This is the same explicit exception used by
   // the attachment object store.
@@ -202,44 +264,105 @@ async function syncDirectory(stateDir: string, id: string): Promise<void> {
   }
 }
 
+function encodeLogText(text: string, encoding: NativeSessionLogEncoding): Buffer {
+  return encoding === 'zstd'
+    ? encodeZstdTextFramesSync(text, { headerFirst: true })
+    : Buffer.from(text, 'utf8')
+}
+
 export function loadNativeSessionLogSync(
   stateDir: string,
   id: string,
 ): NativeSessionLogSnapshot | null {
-  const path = nativeSessionLogPath(stateDir, id)
+  const located = locateNativeSessionLogPathSync(stateDir, id)
+  if (!located) return null
   let buffer: Buffer
   try {
-    buffer = readFileSync(path)
+    buffer = readFileSync(located.path)
   } catch (err) {
     if (isErrno(err, 'ENOENT')) return null
     throw err
   }
-  return parseLogBuffer(buffer, id, path)
+  return parseLogBuffer(buffer, id, located.path, located.encoding)
 }
 
 export async function loadNativeSessionLog(
   stateDir: string,
   id: string,
 ): Promise<NativeSessionLogSnapshot | null> {
-  const path = nativeSessionLogPath(stateDir, id)
+  const located = await locateNativeSessionLogPath(stateDir, id)
+  if (!located) return null
   let buffer: Buffer
   try {
-    buffer = await readFile(path)
+    buffer = await readFile(located.path)
   } catch (err) {
     if (isErrno(err, 'ENOENT')) return null
     throw err
   }
-  return parseLogBuffer(buffer, id, path)
+  if (located.encoding === 'jsonl') return parseLogBuffer(buffer, id, located.path, 'jsonl')
+  let decoded: Awaited<ReturnType<typeof decodeZstdFrames>>
+  try {
+    decoded = await decodeZstdFrames(buffer)
+  } catch (err) {
+    if (err instanceof ZstdFrameError) corrupt(id, located.path, `compressed session log is corrupt: ${err.message}`)
+    throw err
+  }
+  if (decoded.text.length > 0 && !decoded.text.endsWith('\n')) {
+    corrupt(id, located.path, 'compressed session log complete frame does not end on a line boundary')
+  }
+  return parseCommittedLogText(decoded.text, decoded.completeBytes, buffer.length, 'zstd', id, located.path)
 }
 
 export async function hasNativeSessionLog(stateDir: string, id: string): Promise<boolean> {
   try {
-    await stat(nativeSessionLogPath(stateDir, id))
-    return true
+    return (await locateNativeSessionLogPath(stateDir, id)) !== null
   } catch (err) {
-    if (isErrno(err, 'ENOENT')) return false
+    if (err instanceof NativeSessionStorageError && err.kind === 'corrupt') return true
     throw err
   }
+}
+
+/** Decoded log text for read-side scans (compact verdict, torn-tail probe).
+ *  For a compressed log the text contains every complete frame; `tornTail`
+ *  reports an incomplete final frame (or an unparseable trailing line in a
+ *  legacy plaintext log). */
+export async function readNativeSessionLogScan(
+  stateDir: string,
+  id: string,
+): Promise<{ text: string; path: string; encoding: NativeSessionLogEncoding; tornTail: boolean } | null> {
+  const located = await locateNativeSessionLogPath(stateDir, id)
+  if (!located) return null
+  let buffer: Buffer
+  try {
+    buffer = await readFile(located.path)
+  } catch (err) {
+    if (isErrno(err, 'ENOENT')) return null
+    throw err
+  }
+  if (located.encoding === 'jsonl') {
+    const text = buffer.toString('utf8')
+    const lines = text.split('\n')
+    let tornTail = false
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!
+      if (!line.trim()) continue
+      try {
+        JSON.parse(line)
+      } catch {
+        tornTail = true
+      }
+      break
+    }
+    return { text, path: located.path, encoding: 'jsonl', tornTail }
+  }
+  let decoded: Awaited<ReturnType<typeof decodeZstdFrames>>
+  try {
+    decoded = await decodeZstdFrames(buffer)
+  } catch (err) {
+    if (err instanceof ZstdFrameError) corrupt(id, located.path, `compressed session log is corrupt: ${err.message}`)
+    throw err
+  }
+  return { text: decoded.text, path: located.path, encoding: 'zstd', tornTail: decoded.tornStart !== null }
 }
 
 /** Remove one session's log directory. The caller must already hold the
@@ -280,7 +403,8 @@ export async function deleteNativeSessionLog(stateDir: string, id: string): Prom
  *  (the manager's rename mirror) treats that as best-effort and keeps its own
  *  metadata title. */
 export async function appendSessionTitle(stateDir: string, id: string, title: string): Promise<void> {
-  const path = nativeSessionLogPath(stateDir, id)
+  const located = locateNativeSessionLogPathSync(stateDir, id)
+  const path = located?.path ?? nativeSessionLogPath(stateDir, id)
   const input = { type: 'session/title' as const, time: Date.now(), data: { title } }
   const current = writers.get(writersKeyFor(path))
   if (current) {
@@ -309,6 +433,7 @@ export class NativeSessionLog {
    *  eager-at-open v3 migration (a v1/v2 writer upgrades to a neutral baseline). */
   neutralEvents: NativeSessionEvent[] | null
   readonly path: string
+  readonly encoding: NativeSessionLogEncoding
 
   /** The seq authority: the neutral baseline's length once it exists (a v3 log,
    *  or a v3 migration past its reload), else the legacy list's length (a v1/v2
@@ -350,6 +475,7 @@ export class NativeSessionLog {
     events: NativeLogEvent[],
     neutralEvents: NativeSessionEvent[] | null,
     path: string,
+    encoding: NativeSessionLogEncoding,
     private readonly stateDir: string,
     registryKey: string,
     lease: NativeSessionWriteLease,
@@ -358,6 +484,7 @@ export class NativeSessionLog {
     this.events = events
     this.neutralEvents = neutralEvents
     this.path = path
+    this.encoding = encoding
     this.registryKey = registryKey
     this.lease = lease
   }
@@ -377,13 +504,16 @@ export class NativeSessionLog {
     lease: NativeSessionWriteLease,
   ): NativeSessionLog {
     const { stateDir, id, cwd, resume, seed } = opts
-    const path = nativeSessionLogPath(stateDir, id)
 
     let header: NativeSessionHeader
     let events: NativeLogEvent[]
     let neutralEvents: NativeSessionEvent[] | null
+    let path: string
+    let encoding: NativeSessionLogEncoding
 
     if (resume) {
+      const located = locateNativeSessionLogPathSync(stateDir, id)
+      path = located?.path ?? nativeSessionLogPath(stateDir, id)
       const snapshot = loadNativeSessionLogSync(stateDir, id)
       if (!snapshot) {
         throw new NativeSessionStorageError(
@@ -393,11 +523,13 @@ export class NativeSessionLog {
           path,
         )
       }
+      encoding = snapshot.encoding
+      path = snapshot.path
       // Only a torn tail this read actually saw is truncated. Re-stating the
       // file here would race the previous writer: in the same-id takeover
       // `spawn()` performs, it can flush a COMPLETE line between the read and
       // the stat, and truncating to `completeBytes` would silently destroy it.
-      if (snapshot.totalBytes > snapshot.completeBytes) truncateSync(path, snapshot.completeBytes)
+      if (snapshot.totalBytes > snapshot.completeBytes) truncateSync(snapshot.path, snapshot.completeBytes)
       header = snapshot.header
       events = snapshot.events
       neutralEvents = snapshot.neutralEvents ?? null
@@ -408,6 +540,11 @@ export class NativeSessionLog {
       // migrated in memory); an explicit legacy seed version is the writer's
       // v1/v2 compat contract (see the else branch).
     } else {
+      // Production v3 logs default to compressed frames; an explicit legacy
+      // seed version keeps the plaintext writer contract testable and
+      // backward-compatible.
+      encoding = opts.encoding ?? ((seed?.version === 1 || seed?.version === 2) ? 'jsonl' : 'zstd')
+      path = nativeSessionLogPathFor(stateDir, id, encoding)
       mkdirSync(nativeSessionDir(stateDir, id), { recursive: true })
       header = {
         type: 'session/header',
@@ -437,7 +574,7 @@ export class NativeSessionLog {
         events = (seed ? [...seed.events] : []) as NativeLogEvent[]
       }
       try {
-        writeFileSync(path, serializeLog(header, events, neutralEvents), { flag: 'wx' })
+        writeFileSync(path, encodeLogText(serializeLog(header, events, neutralEvents), encoding), { flag: 'wx' })
       } catch (err) {
         if (isErrno(err, 'EEXIST')) {
           throw new NativeSessionStorageError(
@@ -454,7 +591,7 @@ export class NativeSessionLog {
     const registryKey = writersKeyFor(path)
     const previous = writers.get(registryKey)
     if (previous) previous.markSuperseded()
-    const log = new NativeSessionLog(header, events, neutralEvents, path, stateDir, registryKey, lease)
+    const log = new NativeSessionLog(header, events, neutralEvents, path, encoding, stateDir, registryKey, lease)
     writers.set(registryKey, log)
     // Eager-at-open migration (R7): a RESUMED v1/v2 log upgrades to neutral v3
     // before the first durable append (a v3 writer cannot append neutral events
@@ -593,7 +730,7 @@ export class NativeSessionLog {
     const queued = this.migrationAppends
     const queuedNeutral = this.migrationNeutralAppends
     if (!queued || !queuedNeutral) throw new Error('v3 migration gate is not installed')
-    const temp = nativeSessionMigrationTempPath(this.stateDir, this.header.id)
+    const temp = `${this.path}.migrating`
     let renamed = false
     try {
       // Flush every pre-gate event (legacy bytes) before rewriting the file.
@@ -605,12 +742,12 @@ export class NativeSessionLog {
       // re-read and parsed with its own version validator, then each legacy
       // event is migrated losslessly (uuid/seq/parent/usage/signatures preserved).
       const original = await readFile(this.path)
-      const snapshot = parseLogBuffer(original, this.header.id, this.path)
+      const snapshot = parseLogBuffer(original, this.header.id, this.path, this.encoding)
       const neutralEvents = snapshot.events.map((event) => migrateEventToV3(event))
-      const migrated = Buffer.from(
+      const migrated = encodeLogText(
         serializeHeader({ ...snapshot.header, v: NATIVE_SESSION_LOG_V3 }) + '\n' +
         neutralEvents.map((event) => serializeEvent(event) + '\n').join(''),
-        'utf8',
+        this.encoding,
       )
       const tempHandle = await openFile(temp, 'w')
       try {
@@ -623,7 +760,7 @@ export class NativeSessionLog {
       await rename(temp, this.path)
       renamed = true
       this.header.v = NATIVE_SESSION_LOG_V3
-      await syncDirectory(this.stateDir, this.header.id)
+      await syncNativeSessionDirectory(this.stateDir, this.header.id)
 
       // Re-read the replacement with the v3 parser before accepting any queued
       // append: proves the on-disk seq chain and establishes the neutral baseline.
@@ -683,7 +820,7 @@ export class NativeSessionLog {
   private async performMigration(): Promise<void> {
     const queued = this.migrationAppends
     if (!queued) throw new Error('migration gate is not installed')
-    const temp = nativeSessionMigrationTempPath(this.stateDir, this.header.id)
+    const temp = `${this.path}.migrating`
     let renamed = false
     try {
       // Flush every event accepted before the gate. Post-gate appends live in
@@ -695,12 +832,23 @@ export class NativeSessionLog {
       // Preserve every source byte after the header, including event ordering
       // and serialization. Only header.v changes.
       const original = await readFile(this.path)
-      const snapshot = parseLogBuffer(original, this.header.id, this.path)
-      const firstNewline = original.indexOf(0x0a)
-      const migrated = Buffer.concat([
-        Buffer.from(serializeHeader({ ...snapshot.header, v: NATIVE_SESSION_LOG_V2 }), 'utf8'),
-        original.subarray(firstNewline),
-      ])
+      const snapshot = parseLogBuffer(original, this.header.id, this.path, this.encoding)
+      let migrated: Buffer
+      if (this.encoding === 'jsonl') {
+        const firstNewline = original.indexOf(0x0a)
+        migrated = Buffer.concat([
+          Buffer.from(serializeHeader({ ...snapshot.header, v: NATIVE_SESSION_LOG_V2 }), 'utf8'),
+          original.subarray(firstNewline),
+        ])
+      } else {
+        const text = decodeZstdFramesSync(original).text
+        const firstNewline = text.indexOf('\n')
+        const body = firstNewline >= 0 ? text.slice(firstNewline + 1) : ''
+        migrated = encodeLogText(
+          serializeHeader({ ...snapshot.header, v: NATIVE_SESSION_LOG_V2 }) + '\n' + body,
+          'zstd',
+        )
+      }
       const tempHandle = await openFile(temp, 'w')
       try {
         await writeAll(tempHandle, migrated, temp)
@@ -713,7 +861,7 @@ export class NativeSessionLog {
       await rename(temp, this.path)
       renamed = true
       this.header.v = NATIVE_SESSION_LOG_V2
-      await syncDirectory(this.stateDir, this.header.id)
+      await syncNativeSessionDirectory(this.stateDir, this.header.id)
 
       // Re-read the replacement with the v2 parser before accepting any queued
       // append. This proves the on-disk seq chain and drops any stale v1 cache
@@ -949,6 +1097,10 @@ export class NativeSessionLog {
     }
     if (this.closed && !allowClosed) return
     if (this.pending.length === 0) return
+    if (this.encoding === 'zstd') {
+      await this.writePendingZstd()
+      return
+    }
     // Open before taking the buffer: a rejected `open` must leave the pending
     // lines in place so a retried flush can still write them.
     const handle = await this.ensureHandle()
@@ -970,6 +1122,57 @@ export class NativeSessionLog {
       // were written, and replaying them would duplicate lines.
       const unwritten = chunk.subarray(offset)
       if (unwritten.length > 0) this.pending.unshift(unwritten)
+      throw err
+    }
+    await handle.sync()
+  }
+
+  /** Append the pending plaintext lines as one or more complete zstd frames.
+   *  A write failure rolls the partial frame back to the prior frame boundary
+   *  and restores the pending lines so a later flush retries a whole frame. */
+  private async writePendingZstd(): Promise<void> {
+    const handle = await this.ensureHandle()
+    if (this.superseded) return
+    // Capture the rollback boundary before taking the buffer: a stat failure
+    // must leave the pending lines intact.
+    const preSize = (await stat(this.path)).size
+    const lines = this.pending
+    this.pending = []
+    let chunk: Buffer
+    try {
+      const frames: Buffer[] = []
+      for (const payload of groupLinesIntoFramePayloads(lines)) frames.push(await encodeZstdFrame(payload))
+      chunk = Buffer.concat(frames)
+    } catch (err) {
+      this.pending.unshift(...lines)
+      throw err
+    }
+    let offset = 0
+    try {
+      while (offset < chunk.length) {
+        const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset)
+        if (bytesWritten === 0) throw new Error(`session log write made no progress: ${this.path}`)
+        offset += bytesWritten
+      }
+    } catch (err) {
+      let rollbackError: unknown
+      try {
+        await handle.close().catch(() => undefined)
+        this.handle = null
+        truncateSync(this.path, preSize)
+        const syncHandle = await openFile(this.path, 'r+')
+        try {
+          await syncHandle.sync()
+        } finally {
+          await syncHandle.close()
+        }
+      } catch (rollbackErr) {
+        rollbackError = rollbackErr
+      }
+      this.pending.unshift(...lines)
+      if (rollbackError !== undefined) {
+        throw new AggregateError([err, rollbackError], `failed to roll back compressed session log frame: ${this.path}`)
+      }
       throw err
     }
     await handle.sync()

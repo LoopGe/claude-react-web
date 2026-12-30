@@ -125,6 +125,9 @@ async function writeFixture(
     id,
     cwd,
     resume: false,
+    // These fixtures append raw bytes (torn tails, growth) to the legacy
+    // plaintext path; compressed-log coverage lives in dedicated tests.
+    encoding: 'jsonl',
     ...(version !== undefined ? { seed: { events: [], inheritedEventCount: 0, isSeeded: false, version } } : {}),
   })
   for (const event of events) log.append(event)

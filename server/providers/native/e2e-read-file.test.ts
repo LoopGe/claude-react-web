@@ -10,7 +10,8 @@ import { SessionManager } from '../../session-manager.js'
 import { ProviderRegistry } from '../registry.js'
 import { NativeProvider } from './native-provider.js'
 import { makeNativePorts } from '../native-host-adapters.js'
-import { nativeSessionLogPath } from './session-log/paths.js'
+import { locateNativeSessionLogPathSync } from './session-log/paths.js'
+import { decodeZstdFramesSync } from './session-log/zstd.js'
 import type { CanonicalEvent } from './canonical.js'
 import { liveSessionOf } from '../../__test-utils__/session.js'
 
@@ -315,19 +316,24 @@ describe('native readFile and read-state through SessionManager', () => {
     const frameCount = stream.frames.length
     const historyCount = live.runtime.transcript.history.length
     const usage = live.runtime.usage.lastContextUsage
-    const logPath = nativeSessionLogPath(fx.stateDir, id)
-    const before = await readFile(logPath, 'utf8')
+    const located = locateNativeSessionLogPathSync(fx.stateDir, id)
+    expect(located).toBeDefined()
+    const logPath = located!.path
+    const before = await readFile(logPath)
 
     await fx.sm.readFile(id, 'a.txt')
 
     expect(stream.frames).toHaveLength(frameCount)
     expect(live.runtime.transcript.history).toHaveLength(historyCount)
     expect(live.runtime.usage.lastContextUsage).toBe(usage)
-    const after = await readFile(logPath, 'utf8')
-    expect(after).toBe(before)
-    expect(after).not.toContain('read-state')
-    expect(after).not.toContain('git-snapshot')
-    expect(after).not.toContain('context-usage')
+    const after = await readFile(logPath)
+    expect(after.equals(before)).toBe(true)
+    const text = located!.encoding === 'zstd'
+      ? decodeZstdFramesSync(after).text
+      : after.toString('utf8')
+    expect(text).not.toContain('read-state')
+    expect(text).not.toContain('git-snapshot')
+    expect(text).not.toContain('context-usage')
   })
 
   it('advertises readFile only with working read and seed methods', async () => {

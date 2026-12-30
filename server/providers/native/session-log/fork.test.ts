@@ -54,14 +54,14 @@ function neutralSource(events: NativeSessionEvent[]): NativeSessionLogSnapshot {
     header: { type: 'session/header', v: 3, id: 'src', cwd: '/old', createdAt: 1, isSeeded: false, inheritedEventCount: 0 },
     events: events.map((event) => projectNeutralEventToLegacy(event, 'src')),
     neutralEvents: events,
-    path: '/p', completeBytes: 0, totalBytes: 0,
+    path: '/p', encoding: 'jsonl', completeBytes: 0, totalBytes: 0,
   }
 }
 /** An unmigrated v1/v2 snapshot: legacy `events`, no neutral baseline. */
 function legacySource(events: NativeLogEvent[], v: number): NativeSessionLogSnapshot {
   return {
     header: { type: 'session/header', v, id: 'src', cwd: '/old', createdAt: 1, isSeeded: false, inheritedEventCount: 0 },
-    events, path: '/p', completeBytes: 0, totalBytes: 0,
+    events, path: '/p', encoding: 'jsonl', completeBytes: 0, totalBytes: 0,
   } as NativeSessionLogSnapshot
 }
 

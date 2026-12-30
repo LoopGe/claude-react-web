@@ -11,13 +11,13 @@
 // sessionTitle is applied. No hook / continue → normal processing.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NativeProvider } from '../native-provider.js'
 import { makeNativePorts } from '../../native-host-adapters.js'
 import { nativeCoreOf } from '../../native-host-frame-adapter.js'
-import { nativeSessionLogPath } from '../session-log/paths.js'
+import { readNativeSessionLogScan } from '../session-log/log.js'
 import { config, __setConfigForTest } from '../../../config.js'
 import { UploadStore } from '../../../upload-store.js'
 import { aliasPathOf, attachmentRoot } from '../../../attachment-paths.js'
@@ -171,9 +171,10 @@ async function runPromptTurn(opts: { hooks?: SessionHooksConfig; prompt?: string
   return { dir, frames, requests, consumed, persistence, promptUuid: message.uuid }
 }
 
-/** The raw native session log text (neutral v3 JSONL on disk). */
+/** The decoded native session log text (neutral v3 JSONL, either encoding). */
 async function nativeLog(dir: string): Promise<string> {
-  return readFile(nativeSessionLogPath(dir, 'ups'), 'utf8')
+  const scan = await readNativeSessionLogScan(dir, 'ups')
+  return scan?.text ?? ''
 }
 
 describe('UserPromptSubmit exit-2 block (RS §3: erase native log, host bubble stays)', () => {

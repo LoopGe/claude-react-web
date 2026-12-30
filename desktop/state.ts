@@ -26,13 +26,13 @@ import { cp, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promise
 import { dirname, join, resolve } from 'node:path'
 import { createLogger } from '../server/log.js'
 import { defaultStateDir, SessionStore, type SessionMeta } from '../server/persistence.js'
-import { nativeSessionsDir } from '../server/providers/native/session-log/paths.js'
+import { NATIVE_SESSION_LOG_FILE, NATIVE_SESSION_LOG_ZSTD_FILE, nativeSessionsDir } from '../server/providers/native/session-log/paths.js'
 import { isSafeSessionId } from '../shared/transcript-format.js'
 
 const log = createLogger('desktop-state')
 
 const MIGRATION_MARKER = '.migrated-to-shared'
-const SESSION_LOG_FILE = 'session.v1.jsonl'
+const SESSION_LOG_FILES = [NATIVE_SESSION_LOG_FILE, NATIVE_SESSION_LOG_ZSTD_FILE] as const
 
 /** Directories merged recursively (destination files win). Per-session
  *  sidecars are keyed by session id, so copying missing files keeps the
@@ -229,7 +229,7 @@ async function copyMissingSessionLogs(legacyDir: string, sharedDir: string): Pro
   for (const entry of entries) {
     if (!entry.isDirectory() || !isSafeSessionId(entry.name)) continue
     const source = join(legacyRoot, entry.name)
-    if (!existsSync(join(source, SESSION_LOG_FILE))) continue
+    if (!SESSION_LOG_FILES.some((file) => existsSync(join(source, file)))) continue
     const target = join(sharedRoot, entry.name)
     if (existsSync(target)) continue
     await mkdir(sharedRoot, { recursive: true })

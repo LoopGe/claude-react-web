@@ -1,15 +1,16 @@
 // Dream consolidation: per-cwd threshold check, single-flight lease, state
 // persistence via plugin global storage and the background subagent launch.
 
-import { readFile, unlink } from 'node:fs/promises'
+import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type {
   PluginMemoryProviderRootsView,
   PluginMemoryProviderSubagentHandle,
   PluginMemoryProviderSubagentRequest,
 } from '../../../shared/app-plugins/memory-provider.js'
-import { isAbsent, listSessionsTouchedSince, memorySettingEnabled, readIndex } from './store.js'
+import { isAbsent, listSessionsTouchedSince, memorySettingEnabled, readIndex, type TouchedSession } from './store.js'
 import { renderAutoMemorySection } from './section.js'
+import { decodeZstdLogBuffer } from './zstd-log.js'
 
 export const DEFAULT_DREAM_AFTER_MS = 86_400_000
 export const DEFAULT_DREAM_SESSION_COUNT = 5
@@ -47,6 +48,53 @@ export const DREAM_PROMPT = (input: { ownDir: string; logPaths: string[]; index:
   + `Memory directory: ${input.ownDir}\n`
   + 'Current index:\n'
   + `${input.index ?? '(empty index)'}`
+
+let dreamLogRun = 0
+
+/** The dream subagent reads logs with the Read tool, so compressed logs are
+ *  decoded into temporary plaintext copies inside its writable ownDir (which
+ *  is also a read root) and removed once the dream settles. */
+async function prepareDreamLogs(
+  ownDir: string,
+  touched: readonly TouchedSession[],
+  log?: { warn(message: string): void },
+): Promise<{ logPaths: string[]; cleanup: () => Promise<void> }> {
+  if (!touched.some((row) => row.encoding === 'zstd')) {
+    return { logPaths: touched.map((row) => row.logPath), cleanup: async () => {} }
+  }
+  const dir = join(ownDir, '.dream-logs', `${Date.now()}-${++dreamLogRun}`)
+  await mkdir(dir, { recursive: true })
+  const cleanup = async (): Promise<void> => {
+    try {
+      await rm(dir, { recursive: true, force: true })
+    } catch (err) {
+      log?.warn(`dream temp log cleanup failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  const logPaths: string[] = []
+  try {
+    for (const row of touched) {
+      if (row.encoding !== 'zstd') {
+        logPaths.push(row.logPath)
+        continue
+      }
+      try {
+        const bytes = await readFile(row.logPath)
+        const { text } = decodeZstdLogBuffer(bytes)
+        const safeId = row.id.replace(/[^A-Za-z0-9._-]/g, '_')
+        const out = join(dir, `${safeId}.jsonl`)
+        await writeFile(out, text, 'utf8')
+        logPaths.push(out)
+      } catch (err) {
+        log?.warn(`dream skipped unreadable compressed log ${row.id}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  } catch (err) {
+    await cleanup()
+    throw err
+  }
+  return { logPaths, cleanup }
+}
 
 export interface DreamStorage {
   get(scope: 'global', key: string): Promise<{ value: unknown } | { found: false }>
@@ -112,20 +160,27 @@ export async function runDreamTurn(deps: DreamTurnDeps): Promise<void> {
     deps.claims.add(cwd)
     try {
       const index = await readIndex(roots.ownDir)
-      const handle = await deps.launchSubagent({
-        prompt: DREAM_PROMPT({ ownDir: roots.ownDir, logPaths: touched.map((row) => row.logPath), index }),
-        systemSection: renderAutoMemorySection({ ownDir: roots.ownDir, index }),
-        tools: ['Read', 'Write', 'Edit'],
-        extraRoots: {
-          write: [roots.ownDir],
-          read: [roots.ownDir, ...roots.readRoots],
-        },
-        model: 'aux',
-        label: 'Memory consolidation',
-        subagentType: 'dream',
-        silentCompletion: true,
-      })
-      await handle.settled
+      const prepared = await prepareDreamLogs(roots.ownDir, touched, deps.log)
+      try {
+        if (prepared.logPaths.length > 0) {
+          const handle = await deps.launchSubagent({
+            prompt: DREAM_PROMPT({ ownDir: roots.ownDir, logPaths: prepared.logPaths, index }),
+            systemSection: renderAutoMemorySection({ ownDir: roots.ownDir, index }),
+            tools: ['Read', 'Write', 'Edit'],
+            extraRoots: {
+              write: [roots.ownDir],
+              read: [roots.ownDir, ...roots.readRoots],
+            },
+            model: 'aux',
+            label: 'Memory consolidation',
+            subagentType: 'dream',
+            silentCompletion: true,
+          })
+          await handle.settled
+        }
+      } finally {
+        await prepared.cleanup()
+      }
     } finally {
       try {
         const res = await deps.storage.set('global', key, { lastDreamAt: now() })

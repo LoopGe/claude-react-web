@@ -518,7 +518,9 @@ async function writeDiscoveryLog(
   cwd: string,
   events: NativeNeutralEventInput[],
 ): Promise<void> {
-  const log = NativeSessionLog.open({ stateDir, id, cwd, resume: false })
+  // These fixtures compute raw-path stats/rewrites; compressed-log discovery
+  // is covered by zstd-log.test.ts.
+  const log = NativeSessionLog.open({ stateDir, id, cwd, resume: false, encoding: 'jsonl' })
   for (const event of events) log.append(event)
   await log.flush()
   await log.close()

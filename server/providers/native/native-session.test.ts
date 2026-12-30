@@ -1,6 +1,6 @@
 // server/providers/native/native-session.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -20,7 +20,8 @@ import { NativeSessionLog, appendSessionTitle, loadNativeSessionLogSync } from '
 import { createMemoryReader } from '../native-host-memory.js'
 import { createHostMemoryPort, MemorySourceRegistry } from '../../memory-sources/registry.js'
 import { resolveUserInstructionRoots } from '../../instructions/user-roots.js'
-import { nativeSessionDir, nativeSessionLogPath } from './session-log/paths.js'
+import { locateNativeSessionLogPathSync, nativeSessionDir, nativeSessionLogPath } from './session-log/paths.js'
+import { decodeZstdFramesSync, encodeZstdTextFramesSync } from './session-log/zstd.js'
 import { historyFromEvents } from './session-log/replay.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
 import type { ProviderSessionHandle } from '../types.js'
@@ -76,6 +77,25 @@ import type { SkillRecord } from '../../../shared/skills.js'
 
 /** Windows ships an extra shell tool next to Bash (see powershell.ts). */
 const SHELL_TOOLS = process.platform === 'win32' ? ['Bash', 'PowerShell'] : ['Bash']
+
+/** Decoded log text regardless of the on-disk encoding. */
+function readLogText(stateDir: string, id: string): string {
+  const located = locateNativeSessionLogPathSync(stateDir, id)!
+  const raw = readFileSync(located.path)
+  return located.encoding === 'zstd' ? decodeZstdFramesSync(raw).text : raw.toString('utf8')
+}
+
+/** Rewrite the log's header version on disk (works for both encodings). */
+function corruptLogVersion(stateDir: string, id: string, from = '"v":3', to = '"v":99'): void {
+  const located = locateNativeSessionLogPathSync(stateDir, id)!
+  const raw = readFileSync(located.path)
+  const text = located.encoding === 'zstd' ? decodeZstdFramesSync(raw).text : raw.toString('utf8')
+  const next = text.replace(from, to)
+  writeFileSync(
+    located.path,
+    located.encoding === 'zstd' ? encodeZstdTextFramesSync(next, { headerFirst: true }) : next,
+  )
+}
 
 /** A port over hand-written payloads (no disk): one source per payload. */
 function contributionPortFromPayloads(items: Array<{ key: string; payload: SourcePayload }>): NativeContributionPort {
@@ -5638,7 +5658,7 @@ describe('NativeSession', () => {
     const session = provider.createSession({ id: 'ctx', cwd: dir })
     // No turn ran and no flush was awaited: the header + context are already
     // on disk, so a crash before the first turn still leaves usable context.
-    const raw = readFileSync(nativeSessionLogPath(dir, 'ctx'), 'utf8')
+    const raw = readLogText(dir, 'ctx')
     expect(raw).toContain('"type":"session/context"')
     expect(raw).toContain('Working directory')
     await session.destroy()
@@ -6875,9 +6895,7 @@ describe('NativeSession', () => {
     const log = NativeSessionLog.open({ stateDir: dir, id: 'p2', cwd: dir, resume: false })
     log.append({ type: 'session/context', text: 'ctx' })
     await log.flush(); await log.close()
-    const path = nativeSessionLogPath(dir, 'p2')
-    const raw = await readFile(path, 'utf8')
-    await writeFile(path, raw.replace('"v":3', '"v":99'))
+    corruptLogVersion(dir, 'p2')
     expect(await provider.hasTranscript({ id: 'p2', cwd: dir } as never)).toBe(true)
     await expect(provider.readHistoryEntries!('p2')).rejects.toThrow(/unsupported|version/i)
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
@@ -6999,7 +7017,7 @@ describe('NativeSession', () => {
 
     // The persisted line itself carries the same shape (flush ran inside
     // compactInPlace; destroy flushed + closed before this read).
-    const raw = await readFile(nativeSessionLogPath(dir, 'retain-omission'), 'utf8')
+    const raw = readLogText(dir, 'retain-omission')
     const compactLine = raw.split('\n').filter(Boolean)
       .map((line) => JSON.parse(line) as { type?: string; data?: Record<string, unknown> })
       .find((event) => event.type === 'session/compact')
@@ -7501,8 +7519,7 @@ describe('NativeSession', () => {
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
     const session = provider.createSession({ id: 'corrupt', cwd: dir })
     await session.destroy()
-    const path = nativeSessionLogPath(dir, 'corrupt')
-    writeFileSync(path, readFileSync(path, 'utf8').replace('"v":3', '"v":99'))
+    corruptLogVersion(dir, 'corrupt')
     let caught: unknown
     try {
       provider.createSession({ id: 'corrupt', cwd: dir, resume: 'corrupt' })
@@ -7518,8 +7535,7 @@ describe('NativeSession', () => {
     const provider = new NativeProvider({ stateDir: dir, ports: makeNativePorts({ stateDir: dir }) })
     const seed = provider.createSession({ id: 'leak', cwd: dir })
     await seed.destroy()
-    const path = nativeSessionLogPath(dir, 'leak')
-    writeFileSync(path, readFileSync(path, 'utf8').replace('"v":3', '"v":99'))
+    corruptLogVersion(dir, 'leak')
 
     // The connect is queued by `load` before the resume throw; without the
     // provider's teardown it would run forever with no owner.
@@ -9918,7 +9934,7 @@ describe('per-turn memory + environment overlay', () => {
       expect(failed.is_error).toBe(true)
       expect(failed.result).toContain('root marker denied')
       expect(requests).toHaveLength(0)
-      expect(readFileSync(nativeSessionLogPath(dir, 'overlay-marker-error'), 'utf8'))
+      expect(readLogText(dir, 'overlay-marker-error'))
         .not.toContain('agent-instructions')
 
       fail = false

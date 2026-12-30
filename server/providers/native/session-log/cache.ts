@@ -49,7 +49,8 @@ import { isSidechainEvent, NATIVE_SESSION_LOG_V3, parseEventLine, parseEventLine
 import { migrateEventToV3 } from './migration.js'
 import type { NativeSessionEvent } from '../vocabulary/session-event.js'
 import { loadNativeSessionLog } from './log.js'
-import { nativeSessionLogPath } from './paths.js'
+import { locateNativeSessionLogPath, type NativeSessionLogEncoding } from './paths.js'
+import { ZstdFrameError, decodeZstdFrames } from './zstd.js'
 import { buildNativeSubagentCatalog, extendNativeSubagentCatalog } from './subagents.js'
 import type { NativeSubagentCatalog } from './subagents.js'
 
@@ -108,7 +109,10 @@ const CACHE_CAP = 4
 
 interface CacheEntry extends NativeHistoryLoad {
   id: string
-  /** Byte offset just past the last parsed complete line (header included). */
+  /** Physical log path + encoding this entry was parsed from. */
+  path: string
+  encoding: NativeSessionLogEncoding
+  /** File byte offset just past the last parsed complete line/frame. */
   parsedBytes: number
   /** `seq` the next appended event must carry. */
   nextSeq: number
@@ -229,6 +233,8 @@ async function fullParse(
     subagents: buildNativeSubagentCatalog(neutralEvents, id),
     compact: foldNativeCompactVerdict(neutralEvents),
     version: snapshot.header.v,
+    path: snapshot.path,
+    encoding: snapshot.encoding,
     parsedBytes: snapshot.completeBytes,
     nextSeq: neutralEvents.length,
     size,
@@ -244,7 +250,7 @@ async function appendParse(
   lease: LoadLease,
   cached: CacheEntry,
 ): Promise<NativeHistoryLoad | null> {
-  const path = nativeSessionLogPath(stateDir, id)
+  const path = cached.path
   // Read only the appended suffix — the prefix was already parsed and this
   // cache's freshness check proved the size grew. open+fstat gives the exact
   // file version these bytes came from.
@@ -257,15 +263,45 @@ async function appendParse(
   }
 
   const suffix = buffer
-  const lastNewline = suffix.lastIndexOf(0x0a)
-  if (lastNewline < 0) {
-    // Only a torn partial line was appended (or growth landed inside an
-    // earlier torn line): nothing to parse yet, but adopt the new stat so the
-    // next identical stat is a hit.
-    return touch(key, { ...cached, size: actualSize, mtimeMs: actualMtimeMs })
+  let chunk: string
+  let consumedBytes: number
+  if (cached.encoding === 'zstd') {
+    let decoded: Awaited<ReturnType<typeof decodeZstdFrames>>
+    try {
+      decoded = await decodeZstdFrames(suffix)
+    } catch (err) {
+      if (err instanceof ZstdFrameError) {
+        throw new NativeSessionStorageError('corrupt', `compressed session log is corrupt: ${err.message}`, id, path)
+      }
+      throw err
+    }
+    if (!isCurrent(lease)) return load(stateDir, id)
+    if (decoded.frames === 0) {
+      // Only a torn partial frame was appended: nothing to parse yet, but
+      // adopt the new stat so the next identical stat is a hit.
+      return touch(key, { ...cached, size: actualSize, mtimeMs: actualMtimeMs })
+    }
+    if (decoded.text.length > 0 && !decoded.text.endsWith('\n')) {
+      throw new NativeSessionStorageError(
+        'corrupt',
+        'compressed session log complete frame does not end on a line boundary',
+        id,
+        path,
+      )
+    }
+    chunk = decoded.text
+    consumedBytes = decoded.completeBytes
+  } else {
+    const lastNewline = suffix.lastIndexOf(0x0a)
+    if (lastNewline < 0) {
+      // Only a torn partial line was appended (or growth landed inside an
+      // earlier torn line): nothing to parse yet, but adopt the new stat so the
+      // next identical stat is a hit.
+      return touch(key, { ...cached, size: actualSize, mtimeMs: actualMtimeMs })
+    }
+    chunk = suffix.subarray(0, lastNewline + 1).toString('utf8')
+    consumedBytes = lastNewline + 1
   }
-
-  const chunk = suffix.subarray(0, lastNewline + 1).toString('utf8')
   const rawLines = chunk.split('\n')
   rawLines.pop() // the chunk ends with '\n', so split leaves a trailing ''
 
@@ -294,7 +330,9 @@ async function appendParse(
       ? foldNativeCompactVerdict(neutralEvents, cached.compact)
       : cached.compact,
     version: cached.version,
-    parsedBytes: cached.parsedBytes + lastNewline + 1,
+    path: cached.path,
+    encoding: cached.encoding,
+    parsedBytes: cached.parsedBytes + consumedBytes,
     nextSeq,
     size: actualSize,
     mtimeMs: actualMtimeMs,
@@ -305,10 +343,15 @@ async function load(stateDir: string, id: string): Promise<NativeHistoryLoad | n
   const key = keyOf(stateDir, id)
   const lease = acquire(key, id)
   try {
-    const path = nativeSessionLogPath(stateDir, id)
+    const located = await locateNativeSessionLogPath(stateDir, id)
+    if (!located) {
+      if (!isCurrent(lease)) return await load(stateDir, id)
+      cache.delete(key)
+      return null
+    }
     let fileStat: { size: number; mtimeMs: number }
     try {
-      fileStat = await stat(path)
+      fileStat = await stat(located.path)
     } catch (err) {
       if (!isErrno(err, 'ENOENT')) throw err
       if (!isCurrent(lease)) return await load(stateDir, id)
@@ -318,10 +361,11 @@ async function load(stateDir: string, id: string): Promise<NativeHistoryLoad | n
 
     if (!isCurrent(lease)) return await load(stateDir, id)
     const cached = cache.get(key)
-    if (cached && cached.size === fileStat.size && cached.mtimeMs === fileStat.mtimeMs) {
+    const sameLog = cached !== undefined && cached.path === located.path && cached.encoding === located.encoding
+    if (sameLog && cached.size === fileStat.size && cached.mtimeMs === fileStat.mtimeMs) {
       return touch(key, cached)
     }
-    if (cached && fileStat.size > cached.size) {
+    if (sameLog && fileStat.size > cached.size) {
       return await appendParse(stateDir, id, key, lease, cached)
     }
     return await fullParse(stateDir, id, key, lease, fileStat.size, fileStat.mtimeMs)

@@ -17,7 +17,7 @@ await Promise.all([
     entryPoints: [resolve(root, 'src/service.ts')],
     outfile: resolve(root, 'dist/service.mjs'),
     platform: 'node',
-    target: 'node20',
+    target: 'node22',
     // The bundled `yaml` CJS dependency issues `require('process')` through
     // esbuild's dynamic-require shim; ESM has no `require`, so provide one via
     // createRequire at the top of the bundle.

@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NativeSessionLog, appendSessionTitle, deleteNativeSessionLog, hasNativeSessionLog, loadNativeSessionLog, loadNativeSessionLogSync } from './log.js'
 import { brandString } from '../vocabulary/brand.js'
 import { NativeSessionStorageError } from './errors.js'
-import { nativeSessionDir, nativeSessionLogPath, nativeSessionMigrationTempPath } from './paths.js'
+import { nativeSessionDir, nativeSessionLogPath, nativeSessionLogZstdPath, nativeSessionMigrationTempPath } from './paths.js'
+import { decodeZstdFramesSync } from './zstd.js'
 import { neutralEventsOf } from './neutral-read.js'
 import { projectNeutralEventToLegacy, serializeEvent, serializeHeader } from './format.js'
 import type { NativeLogEvent, NativeSessionHeader } from './format.js'
@@ -901,8 +902,8 @@ describe('NativeSessionLog v3 (neutral writer)', () => {
     await log.flush()
     await log.close()
 
-    const path = nativeSessionLogPath(stateDir, 's1')
-    expect(await readFile(path, 'utf8')).toContain('"type":"assistant/message"')
+    const path = nativeSessionLogZstdPath(stateDir, 's1')
+    expect(decodeZstdFramesSync(await readFile(path)).text).toContain('"type":"assistant/message"')
     const snap = loadNativeSessionLogSync(stateDir, 's1')!
     expect(snap.header.v).toBe(3)
     expect(snap.neutralEvents!.map((e) => e.type)).toEqual(['user/message', 'assistant/message'])
@@ -978,7 +979,7 @@ describe('NativeSessionLog v3 (neutral writer)', () => {
   it('appendDurable rolls back a neutral v3 reservation and resequences later neutral appends', async () => {
     const stateDir = await fresh()
     const log = NativeSessionLog.open({
-      stateDir, id: 's1', cwd: '/repo', resume: false,
+      stateDir, id: 's1', cwd: '/repo', resume: false, encoding: 'jsonl',
       seed: { events: [neutralUser('committed', 0)], inheritedEventCount: 0, isSeeded: false, version: 3 },
     })
     await log.flush()
@@ -1060,7 +1061,7 @@ describe('appendSessionTitle', () => {
     expect(snap.neutralEvents!.map((e) => e.type)).toEqual(['user/message', 'session/title'])
     expect(snap.neutralEvents![1]).toMatchObject({ seq: 1, data: { title: 'Dormant title' } })
     // The temporary writer released its file handle and left the registry.
-    expect(fsMigration.closed).toContain(nativeSessionLogPath(stateDir, 's1'))
+    expect(fsMigration.closed).toContain(nativeSessionLogZstdPath(stateDir, 's1'))
     // A second dormant append still works (no stale closed writer left in the map).
     await appendSessionTitle(stateDir, 's1', 'Second')
     const after = loadNativeSessionLogSync(stateDir, 's1')!

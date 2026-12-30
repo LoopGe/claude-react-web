@@ -82,6 +82,26 @@ describe('sessions group', () => {
     await expect(sub('stats').run(ctx, parseArgs(['--top', 'abc'], { string: ['top'] }))).rejects.toThrow(/invalid --top/)
   })
 
+  it('compresses legacy logs via --all and reports totals', async () => {
+    const put = async (rel: string, content: string): Promise<void> => {
+      const full = join(dir, rel)
+      await fs.mkdir(dirname(full), { recursive: true })
+      await fs.writeFile(full, content, 'utf8')
+    }
+    const header = JSON.stringify({ type: 'session/header', v: 3, id: 's1', cwd: '/repo', createdAt: 1, isSeeded: false, inheritedEventCount: 0 }) + '\n'
+    await put('native-sessions/s1/session.v1.jsonl', header)
+    await expect(sub('compress').run(ctx, parseArgs([], { boolean: ['all'] }))).rejects.toThrow(/--all/)
+    const out = (await sub('compress').run(ctx, parseArgs(['--all'], { boolean: ['all'] }))) as {
+      results: Array<{ id: string; status: string }>
+      totals: { compressed: number; failed: number }
+    }
+    expect(out.results).toEqual([expect.objectContaining({ id: 's1', status: 'compressed' })])
+    expect(out.totals.compressed).toBe(1)
+    expect(out.totals.failed).toBe(0)
+    expect(sub('compress').render(out)).toContain('Compressed 1 log(s)')
+    await expect(fs.stat(join(dir, 'native-sessions', 's1', 'session.v1.jsonl.zstd'))).resolves.toBeTruthy()
+  })
+
   it('dispatches sessions stats --json through the generic JSON output', async () => {
     await seed()
     const full = join(dir, 'native-sessions/s1/session.v1.jsonl')

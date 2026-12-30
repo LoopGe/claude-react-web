@@ -7470,7 +7470,7 @@ var MemoryRpc = defineRpc({
 });
 
 // plugins/memory/src/dream.ts
-import { readFile, unlink } from "node:fs/promises";
+import { mkdir as mkdir2, readFile, rm, unlink, writeFile as writeFile2 } from "node:fs/promises";
 import { join as join2 } from "node:path";
 
 // plugins/memory/src/store.ts
@@ -7491,6 +7491,69 @@ function projectSlug(cwd) {
   return `${base.slice(0, SLUG_MAX_LENGTH)}-${Math.abs(h).toString(36)}`;
 }
 
+// plugins/memory/src/zstd-log.ts
+import { zstdDecompressSync } from "node:zlib";
+var FRAME_MAGIC = 4247762216;
+var BLOCK_MAX_BYTES = 128 * 1024;
+var FCS_SIZES = [0, 2, 4, 8];
+var DICT_ID_SIZES = [0, 1, 2, 4];
+function hasZstdMagic(buffer) {
+  return buffer.length >= 4 && buffer.readUInt32LE(0) === FRAME_MAGIC;
+}
+function frameEndAt(buffer, start) {
+  let offset = start;
+  if (buffer.length - offset < 4) return null;
+  if (buffer.readUInt32LE(offset) !== FRAME_MAGIC) throw new Error("invalid zstd frame magic");
+  offset += 4;
+  if (offset >= buffer.length) return null;
+  const descriptor = buffer[offset];
+  offset += 1;
+  const fcsFlag = descriptor >> 6;
+  const singleSegment = descriptor >> 5 & 1;
+  const reserved = descriptor >> 3 & 1;
+  const checksumFlag = descriptor >> 2 & 1;
+  const dictIdFlag = descriptor & 3;
+  if (reserved !== 0) throw new Error("reserved zstd frame header bit is set");
+  if (singleSegment === 0) offset += 1;
+  offset += DICT_ID_SIZES[dictIdFlag];
+  offset += fcsFlag === 0 ? singleSegment === 1 ? 1 : 0 : FCS_SIZES[fcsFlag];
+  if (offset > buffer.length) return null;
+  let last = false;
+  while (!last) {
+    if (offset + 3 > buffer.length) return null;
+    const header = buffer[offset] | buffer[offset + 1] << 8 | buffer[offset + 2] << 16;
+    offset += 3;
+    last = (header & 1) === 1;
+    const blockType = header >> 1 & 3;
+    const blockSize = header >>> 3;
+    if (blockType === 3) throw new Error("reserved zstd block type");
+    if (blockSize > BLOCK_MAX_BYTES) throw new Error("zstd block size out of range");
+    const payload = blockType === 1 ? 1 : blockSize;
+    if (offset + payload > buffer.length) return null;
+    offset += payload;
+  }
+  if (checksumFlag === 1) {
+    if (offset + 4 > buffer.length) return null;
+    offset += 4;
+  }
+  return offset;
+}
+function decodeFirstZstdFrame(buffer) {
+  const end = frameEndAt(buffer, 0);
+  return end === null ? null : zstdDecompressSync(buffer.subarray(0, end));
+}
+function decodeZstdLogBuffer(buffer) {
+  const payloads = [];
+  let offset = 0;
+  while (offset < buffer.length) {
+    const end = frameEndAt(buffer, offset);
+    if (end === null) return { text: Buffer.concat(payloads).toString("utf8"), torn: true };
+    payloads.push(zstdDecompressSync(buffer.subarray(offset, end)));
+    offset = end;
+  }
+  return { text: Buffer.concat(payloads).toString("utf8"), torn: false };
+}
+
 // plugins/memory/src/store.ts
 var INDEX_FILE = "MEMORY.md";
 var MEMORY_MAX_BYTES = 4096;
@@ -7501,6 +7564,7 @@ var FRONTMATTER_MAX_BYTES = 8192;
 var MEMORY_AUDIT_MAX_BYTES = 65536;
 var NATIVE_SESSIONS_DIR = "native-sessions";
 var SESSION_LOG_FILE = "session.v1.jsonl";
+var SESSION_LOG_ZSTD_FILE = "session.v1.jsonl.zstd";
 function isAbsent(err) {
   const code = err?.code;
   return code === "ENOENT" || code === "ENOTDIR";
@@ -7775,12 +7839,20 @@ async function readAuditFile(roots, source, rawName) {
   }
 }
 async function readHeaderLine(path) {
-  const HEADER_READ_BYTES = 8192;
+  const HEADER_READ_BYTES = 64 * 1024;
   const fh = await open(path, "r");
   try {
     const buf = Buffer.alloc(HEADER_READ_BYTES);
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    const text = buf.subarray(0, bytesRead).toString("utf8");
+    const bytes = buf.subarray(0, bytesRead);
+    let text;
+    if (hasZstdMagic(bytes)) {
+      const frame = decodeFirstZstdFrame(bytes);
+      if (!frame) return null;
+      text = frame.toString("utf8");
+    } else {
+      text = bytes.toString("utf8");
+    }
     const nl = text.indexOf("\n");
     const line = nl === -1 ? text : text.slice(0, nl);
     const parsed = JSON.parse(line);
@@ -7803,14 +7875,28 @@ async function listSessionsTouchedSince(stateDir, cwd, sinceMs) {
   const out = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || !/^[A-Za-z0-9._-]+$/.test(entry.name)) continue;
-    const logPath = join(root, entry.name, SESSION_LOG_FILE);
+    const dir = join(root, entry.name);
     try {
-      const st = await stat(logPath);
-      if (st.mtimeMs < sinceMs) continue;
-      const header = await readHeaderLine(logPath);
+      const candidates = [
+        { path: join(dir, SESSION_LOG_ZSTD_FILE), encoding: "zstd" },
+        { path: join(dir, SESSION_LOG_FILE), encoding: "jsonl" }
+      ];
+      const existing = [];
+      for (const candidate of candidates) {
+        try {
+          const st = await stat(candidate.path);
+          existing.push({ ...candidate, mtimeMs: st.mtimeMs });
+        } catch (err) {
+          if (!isAbsent(err)) throw err;
+        }
+      }
+      if (existing.length !== 1) continue;
+      const found = existing[0];
+      if (found.mtimeMs < sinceMs) continue;
+      const header = await readHeaderLine(found.path);
       if (!header || header.type !== "session/header" || header.cwd !== cwd) continue;
       const id = typeof header.id === "string" ? header.id : entry.name;
-      out.push({ id, logPath });
+      out.push({ id, logPath: found.path, encoding: found.encoding });
     } catch {
     }
   }
@@ -7859,6 +7945,45 @@ ${input.logPaths.join("\n")}
 Memory directory: ${input.ownDir}
 Current index:
 ${input.index ?? "(empty index)"}`;
+var dreamLogRun = 0;
+async function prepareDreamLogs(ownDir, touched, log) {
+  if (!touched.some((row) => row.encoding === "zstd")) {
+    return { logPaths: touched.map((row) => row.logPath), cleanup: async () => {
+    } };
+  }
+  const dir = join2(ownDir, ".dream-logs", `${Date.now()}-${++dreamLogRun}`);
+  await mkdir2(dir, { recursive: true });
+  const cleanup = async () => {
+    try {
+      await rm(dir, { recursive: true, force: true });
+    } catch (err) {
+      log?.warn(`dream temp log cleanup failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const logPaths = [];
+  try {
+    for (const row of touched) {
+      if (row.encoding !== "zstd") {
+        logPaths.push(row.logPath);
+        continue;
+      }
+      try {
+        const bytes = await readFile(row.logPath);
+        const { text } = decodeZstdLogBuffer(bytes);
+        const safeId = row.id.replace(/[^A-Za-z0-9._-]/g, "_");
+        const out = join2(dir, `${safeId}.jsonl`);
+        await writeFile2(out, text, "utf8");
+        logPaths.push(out);
+      } catch (err) {
+        log?.warn(`dream skipped unreadable compressed log ${row.id}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  } catch (err) {
+    await cleanup();
+    throw err;
+  }
+  return { logPaths, cleanup };
+}
 var dreamStateKey = (cwd) => `dream:${cwd}`;
 async function readLegacyLastDreamAt(stateDir, cwd) {
   const file = join2(stateDir, "native-memory", "dream-state.json");
@@ -7897,20 +8022,27 @@ async function runDreamTurn(deps) {
     deps.claims.add(cwd);
     try {
       const index = await readIndex(roots.ownDir);
-      const handle = await deps.launchSubagent({
-        prompt: DREAM_PROMPT({ ownDir: roots.ownDir, logPaths: touched.map((row) => row.logPath), index }),
-        systemSection: renderAutoMemorySection({ ownDir: roots.ownDir, index }),
-        tools: ["Read", "Write", "Edit"],
-        extraRoots: {
-          write: [roots.ownDir],
-          read: [roots.ownDir, ...roots.readRoots]
-        },
-        model: "aux",
-        label: "Memory consolidation",
-        subagentType: "dream",
-        silentCompletion: true
-      });
-      await handle.settled;
+      const prepared = await prepareDreamLogs(roots.ownDir, touched, deps.log);
+      try {
+        if (prepared.logPaths.length > 0) {
+          const handle = await deps.launchSubagent({
+            prompt: DREAM_PROMPT({ ownDir: roots.ownDir, logPaths: prepared.logPaths, index }),
+            systemSection: renderAutoMemorySection({ ownDir: roots.ownDir, index }),
+            tools: ["Read", "Write", "Edit"],
+            extraRoots: {
+              write: [roots.ownDir],
+              read: [roots.ownDir, ...roots.readRoots]
+            },
+            model: "aux",
+            label: "Memory consolidation",
+            subagentType: "dream",
+            silentCompletion: true
+          });
+          await handle.settled;
+        }
+      } finally {
+        await prepared.cleanup();
+      }
     } finally {
       try {
         const res = await deps.storage.set("global", key, { lastDreamAt: now() });

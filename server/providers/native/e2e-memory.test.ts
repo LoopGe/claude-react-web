@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { SessionStore } from '../../persistence.js'
 import { SessionManager } from '../../session-manager.js'
 import { ProviderRegistry } from '../registry.js'
@@ -16,7 +16,7 @@ import { MemoryStoreRegistry } from '../../memory-stores/registry.js'
 import { MemoryProviderRegistry } from '../../memory-providers/registry.js'
 import { projectSlug } from '../../../shared/project-slug.js'
 import { nativeCoreOf } from '../native-host-frame-adapter.js'
-import { nativeSessionLogPath } from './session-log/paths.js'
+import { nativeSessionLogPath, locateNativeSessionLogPathSync } from './session-log/paths.js'
 import { neutralEventsOf } from './session-log/neutral-read.js'
 import memoryPlugin from '../../../plugins/memory/src/service.js'
 import type { PluginCtx } from '../../../packages/plugin-api/src/types.js'
@@ -449,9 +449,17 @@ describe('memory plugin full chain', () => {
 
     const b = await createSession(fx)
     const cb = channel(fx.sm, b)
+    // A legacy plaintext session log in the same cwd: the dream subagent reads
+    // it directly, while the compressed session above is decoded to a temp copy.
+    const legacyLogPath = nativeSessionLogPath(fx.stateDir, 'legacy-dream')
+    await mkdir(dirname(legacyLogPath), { recursive: true })
+    await writeFile(
+      legacyLogPath,
+      JSON.stringify({ type: 'session/header', v: 3, id: 'legacy-dream', cwd: fx.project, createdAt: Date.now(), isSeeded: false, inheritedEventCount: 0 }) + '\n',
+    )
     fx.scripts.push(textTurn('second session'))
     fx.dreamScripts.push(
-      toolTurn('dream-read', 'Read', { file_path: nativeSessionLogPath(fx.stateDir, a) }),
+      toolTurn('dream-read', 'Read', { file_path: legacyLogPath }),
       toolTurn('dream-write', 'Write', { file_path: join(fx.ownDir, 'consolidated.md'), content: '---\ndescription: consolidated\n---\n\nCONSOLIDATED\n' }),
       textTurn('consolidated'),
     )
@@ -560,7 +568,9 @@ describe('memory plugin full chain', () => {
     fx.scripts.push(textTurn('first session'))
     await sendTurn(fx, a, ca.frames, 'hello from a')
     ca.unsubscribe()
-    const logPath = nativeSessionLogPath(fx.stateDir, a)
+    const located = locateNativeSessionLogPathSync(fx.stateDir, a)
+    expect(located).toBeDefined()
+    const logPath = located!.path
 
     const b = await createSession(fx, { permissionMode: 'bypassPermissions' })
     const cb = channel(fx.sm, b)

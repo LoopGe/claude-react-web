@@ -8,8 +8,9 @@ import { mkdir, open, rename, unlink } from 'node:fs/promises'
 import { hasNativeSessionLog, loadNativeSessionLog, removeNativeSessionLogDir } from '../providers/native/session-log/log.js'
 import { acquireNativeSessionExclusiveLease, type NativeSessionWriteLease } from '../providers/native/session-log/lease.js'
 import { NativeSessionStorageError } from '../providers/native/session-log/errors.js'
-import { serializeHeader, serializeEvent } from '../providers/native/session-log/format.js'
-import { nativeSessionLogPath, nativeSessionDir } from '../providers/native/session-log/paths.js'
+import { NATIVE_SESSION_LOG_V3, serializeHeader, serializeEvent } from '../providers/native/session-log/format.js'
+import { nativeSessionLogZstdPath, nativeSessionDir } from '../providers/native/session-log/paths.js'
+import { encodeZstdTextFramesSync } from '../providers/native/session-log/zstd.js'
 import type { NativeSessionEvent, NativeSessionHeader } from '../providers/native/vocabulary/session-event.js'
 import { createLogger } from '../log.js'
 
@@ -69,11 +70,11 @@ export async function publishTranscriptLog(opts: {
       replacedExisting = true
     }
 
-    const finalPath = nativeSessionLogPath(stateDir, id)
+    const finalPath = nativeSessionLogZstdPath(stateDir, id)
     const tempPath = `${finalPath}${opts.tempSuffix ?? '.importing'}`
     try {
       const header: NativeSessionHeader = {
-        type: 'session/header', v: 3, id, cwd,
+        type: 'session/header', v: NATIVE_SESSION_LOG_V3, id, cwd,
         createdAt: Date.now(), isSeeded: true, inheritedEventCount: 0,
       }
       let text = serializeHeader(header) + '\n'
@@ -87,9 +88,10 @@ export async function publishTranscriptLog(opts: {
         }
         text += line + '\n'
       }
+      const encoded = encodeZstdTextFramesSync(text, { headerFirst: true })
       await mkdir(nativeSessionDir(stateDir, id), { recursive: true })
       const fh = await open(tempPath, 'w')
-      try { await fh.writeFile(text, 'utf8'); await fh.sync() } finally { await fh.close() }
+      try { await fh.writeFile(encoded); await fh.sync() } finally { await fh.close() }
       if (await hasNativeSessionLog(stateDir, id)) {
         // A racing publisher won. Its successor stands; drop our temp.
         await unlink(tempPath)

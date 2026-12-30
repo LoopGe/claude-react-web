@@ -31,7 +31,8 @@ import type { HistoryEntry, HistoryPage, HistoryReadResult, RawLine } from '../.
 import { nativeHistoryCache, type NativeCompactVerdict } from './cache.js'
 import { isSidechainEvent } from './format.js'
 import type { NativeSessionEvent } from '../vocabulary/session-event.js'
-import { nativeSessionLogPath } from './paths.js'
+import { locateNativeSessionLogPath } from './paths.js'
+import { readNativeSessionLogScan } from './log.js'
 import { readFileRange } from '../../../read-file-range.js'
 import { repairRenderableLines } from './replay.js'
 import { publicNativeHistoryLine } from '../attachment-projection.js'
@@ -182,8 +183,16 @@ function compactBoundaryLine(event: NeutralCompactEvent): RawLine {
  *  Reads the tail in growing windows instead of the whole log: the verdict
  *  only needs the last non-empty line. */
 async function nativeLogTornTail(stateDir: string, id: string): Promise<boolean> {
-  const path = nativeSessionLogPath(stateDir, id)
   try {
+    const located = await locateNativeSessionLogPath(stateDir, id)
+    if (!located) return false
+    if (located.encoding === 'zstd') {
+      // Compressed logs are frames, not lines: the scan decodes the complete
+      // frames and reports a torn trailing frame as the tail signal.
+      const scan = await readNativeSessionLogScan(stateDir, id)
+      return scan?.tornTail ?? false
+    }
+    const path = located.path
     const { size } = await stat(path)
     if (size === 0) return false
     const WINDOW = 64 * 1024

@@ -22,8 +22,10 @@ rewritten, and no background timer is added. One scanner feeds three callers:
   with fixed-order category totals and per-session rows sorted by attributable
   bytes (top row cap `STORAGE_STATS_MAX_TOP = 200`, `sessionCount` and
   `sessionsTruncated` describe the full set).
-- **Categories**: `sessionLog` (`native-sessions/<id>/session.v1.jsonl`),
-  `hookTranscript` (other files in `native-sessions/<id>/`), `transcriptSidecar`
+- **Categories**: `sessionLog` (`native-sessions/<id>/session.v1.jsonl` and its
+  compressed `session.v1.jsonl.zstd` form; in-flight `.migrating`/`.importing`/
+  `.compressing` temp files are ignored), `hookTranscript` (other files in
+  `native-sessions/<id>/`), `transcriptSidecar`
   (`transcripts/<id>.ndjson`), `snapshots` (`snapshots/{captures,meta,odb}/`),
   `taskResults`, `taskOutputs`, `sessionSidecars` (`result-frames`,
   `turn-anchors`, `prompt-uuids`, `client-operations`, `steered`, `fork-seeds`,

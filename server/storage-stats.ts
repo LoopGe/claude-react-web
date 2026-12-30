@@ -26,6 +26,7 @@ import {
   type StorageCategoryStat,
   type StorageStatsSnapshot,
 } from '../shared/storage-stats.js'
+import { NATIVE_SESSION_LOG_FILE, NATIVE_SESSION_LOG_ZSTD_FILE } from './providers/native/session-log/paths.js'
 
 const WALK_CONCURRENCY = 16
 const SESSION_CONCURRENCY = 8
@@ -184,9 +185,15 @@ async function measureTree(
   return { bytes, files }
 }
 
-/** `native-sessions/<id>/`: `session.v1.jsonl` is the authoritative log, any
- *  other file in the directory (the hook `transcript.jsonl` projection and
- *  migration residue) is the hook-transcript bucket. */
+/** Authoritative native session log filenames (compressed and legacy
+ *  plaintext) and temp suffixes that must not be counted while a migration or
+ *  compression is in flight. */
+const SESSION_LOG_FILES = new Set([NATIVE_SESSION_LOG_FILE, NATIVE_SESSION_LOG_ZSTD_FILE])
+const SESSION_LOG_TEMP_SUFFIXES = ['.migrating', '.importing', '.compressing'] as const
+
+/** `native-sessions/<id>/`: `session.v1.jsonl` / `session.v1.jsonl.zstd` is
+ *  the authoritative log, any other file in the directory (the hook
+ *  `transcript.jsonl` projection) is the hook-transcript bucket. */
 async function scanNativeSessions(state: ScanState, stateDir: string): Promise<void> {
   const rootLabel = 'native-sessions'
   const root = join(stateDir, rootLabel)
@@ -200,11 +207,12 @@ async function scanNativeSessions(state: ScanState, stateDir: string): Promise<v
     if (!st || st.isSymbolicLink() || !st.isDirectory()) return
     const inner = await readDirSafe(full, state, label)
     await mapLimit(inner, WALK_CONCURRENCY, async (file) => {
+      if (SESSION_LOG_TEMP_SUFFIXES.some((suffix) => file.name.endsWith(suffix))) return
       const fileLabel = `${label}/${file.name}`
       const fileFull = join(full, file.name)
       const fst = await lstatSafe(fileFull, state, fileLabel)
       if (!fst || fst.isSymbolicLink() || !fst.isFile()) return
-      const key: StorageCategoryKey = file.name === 'session.v1.jsonl' ? 'sessionLog' : 'hookTranscript'
+      const key: StorageCategoryKey = SESSION_LOG_FILES.has(file.name) ? 'sessionLog' : 'hookTranscript'
       addBytes(state, key, fst.size, 1, id)
     })
   })

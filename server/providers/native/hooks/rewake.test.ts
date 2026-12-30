@@ -33,7 +33,7 @@ import type { CanonicalEvent } from '../canonical.js'
 import type { SessionHooksConfig } from '../../../../shared/hooks.js'
 import type { Frame } from '../../native-frames.js'
 import type { NativeHostPorts } from '../ports.js'
-import { nativeSessionLogPath } from '../session-log/paths.js'
+import { readNativeSessionLogScan } from '../session-log/log.js'
 
 // ── unit fixtures ────────────────────────────────────────────────────────────
 
@@ -495,7 +495,7 @@ describe('session idle wake delivery (RS §4.4)', () => {
         expect(results(h.frames)).toHaveLength(2)
       }, { timeout: 15_000 })
       expect(results(h.frames).every((r) => (r as { is_error?: boolean }).is_error)).toBe(true)
-      const logText = await readFile(nativeSessionLogPath(h.dir, 'rewake'), 'utf8')
+      const logText = (await readNativeSessionLogScan(h.dir, 'rewake'))?.text ?? ''
       const userTexts = logText.split('\n').filter((l) => l.trim() !== '')
         .map((l) => JSON.parse(l) as { type?: string; data?: { content?: Array<{ text?: string }> } })
         .filter((e) => e.type === 'user/message')

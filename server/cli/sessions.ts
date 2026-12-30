@@ -6,6 +6,11 @@ import { table } from './render.js'
 import { collectStorageStats } from '../storage-stats.js'
 import { formatBytes } from '../../shared/format.js'
 import {
+  compressNativeSessionLog,
+  listSessionLogIds,
+  type CompressSessionLogResult,
+} from '../providers/native/session-log/compress.js'
+import {
   STORAGE_STATS_MAX_TOP,
   parseStorageTop,
   type StorageCategoryKey,
@@ -67,8 +72,34 @@ const STORAGE_CATEGORY_LABELS: Record<StorageCategoryKey, string> = {
   attachments: 'attachments & uploads',
 }
 
-// CLI lists a short top-N by default (the API default is STORAGE_STATS_DEFAULT_TOP).
 const DEFAULT_STORAGE_TOP = 10
+
+interface CompressCliResult {
+  results: CompressSessionLogResult[]
+  totals: { compressed: number; skipped: number; failed: number; beforeBytes: number; afterBytes: number; savedBytes: number }
+}
+
+/** Compress legacy plaintext session logs to zstd frames (offline, under the
+ *  per-session exclusive lease; sources are kept on failure). */
+async function compress(ctx: CliContext, p: ParsedOptions): Promise<CompressCliResult> {
+  const all = p.bools.all === true
+  if (!all && p.positionals.length === 0) throw new CliError('pass one or more session ids or --all', 2)
+  if (all && p.positionals.length > 0) throw new CliError('use either session ids or --all, not both', 2)
+  const ids = all ? await listSessionLogIds(ctx.stateDir) : p.positionals
+  const results: CompressSessionLogResult[] = []
+  for (const id of ids) results.push(await compressNativeSessionLog(ctx.stateDir, id))
+  const totals = { compressed: 0, skipped: 0, failed: 0, beforeBytes: 0, afterBytes: 0, savedBytes: 0 }
+  for (const result of results) {
+    if (result.status === 'compressed') {
+      totals.compressed++
+      totals.beforeBytes += result.beforeBytes ?? 0
+      totals.afterBytes += result.afterBytes ?? 0
+      totals.savedBytes += (result.beforeBytes ?? 0) - (result.afterBytes ?? 0)
+    } else if (result.status === 'skipped') totals.skipped++
+    else totals.failed++
+  }
+  return { results, totals }
+}
 
 /** Read-only conversation storage scan (never deletes or modifies files). */
 async function storageStats(ctx: CliContext, p: ParsedOptions): Promise<StorageStatsSnapshot> {
@@ -139,6 +170,28 @@ export const sessionsGroup: CliGroup = {
         if (snap.warnings.length > 0) lines.push(`Warnings: ${snap.warnings.join(', ')}`)
         return lines.join('\n')
       },
+    },
+    {
+      name: 'compress',
+      usage: 'sessions compress <id...> | --all',
+      description: 'Compress legacy plaintext session logs to zstd frames (lossless, offline).',
+      parseSpec: { boolean: ['all'] },
+      run: (ctx, p) => compress(ctx, p),
+      render: (d) => {
+        const { results, totals } = d as CompressCliResult
+        const lines = results.map((result) => {
+          if (result.status === 'compressed') {
+            return `compressed ${result.id}: ${formatBytes(result.beforeBytes ?? 0)} → ${formatBytes(result.afterBytes ?? 0)}`
+          }
+          return `${result.status} ${result.id}${result.reason ? `: ${result.reason}` : ''}`
+        })
+        lines.push(
+          `Compressed ${totals.compressed} log(s): ${formatBytes(totals.beforeBytes)} → ${formatBytes(totals.afterBytes)} ` +
+          `(saved ${formatBytes(Math.max(0, totals.savedBytes))}); skipped ${totals.skipped}, failed ${totals.failed}`,
+        )
+        return lines.join('\n')
+      },
+      exitCode: (d) => ((d as CompressCliResult).totals.failed > 0 ? 1 : 0),
     },
     {
       name: 'delete',

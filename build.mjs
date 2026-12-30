@@ -15,7 +15,7 @@ await build({
   bundle: true,
   minify: true,
   platform: 'node',
-  target: 'node20',
+  target: 'node22',
   format: 'esm',
   outfile: 'dist/cli.mjs',
   banner: {
@@ -43,7 +43,7 @@ await build({
   bundle: true,
   minify: true,
   platform: 'node',
-  target: 'node20',
+  target: 'node22',
   format: 'esm',
   outfile: 'dist/daemon.mjs',
   banner: {

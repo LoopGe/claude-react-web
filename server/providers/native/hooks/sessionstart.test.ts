@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import { NativeProvider } from '../native-provider.js'
 import { makeNativePorts } from '../../native-host-adapters.js'
 import { nativeCoreOf } from '../../native-host-frame-adapter.js'
-import { nativeSessionLogPath } from '../session-log/paths.js'
+import { readNativeSessionLogScan } from '../session-log/log.js'
 import type { SessionHooksConfig } from '../../../../shared/hooks.js'
 import type { CanonicalEvent } from '../canonical.js'
 import type { Frame } from '../../native-frames.js'
@@ -385,7 +385,7 @@ describe('SessionStart specific output (RS §3)', () => {
     })
     try {
       await vi.waitFor(async () => {
-        expect(await readFile(nativeSessionLogPath(dir, 'ss-title'), 'utf8')).toContain('ss-hook-title')
+        expect((await readNativeSessionLogScan(dir, 'ss-title'))?.text ?? '').toContain('ss-hook-title')
       }, { timeout: 10_000 })
     } finally {
       await session.destroy()

@@ -22,7 +22,11 @@ describe('collectStorageStats', () => {
     // s2: 60 + 10 + 25 = 95 bytes
     await put('native-sessions/s1/session.v1.jsonl', 'a'.repeat(100))
     await put('native-sessions/s1/transcript.jsonl', 'b'.repeat(40))
-    await put('native-sessions/s2/session.v1.jsonl', 'c'.repeat(60))
+    // Compressed authoritative log counts in sessionLog just like legacy plaintext.
+    await put('native-sessions/s2/session.v1.jsonl.zstd', 'c'.repeat(60))
+    // In-flight migration/compression temp files are ignored.
+    await put('native-sessions/s1/session.v1.jsonl.migrating', '5'.repeat(99))
+    await put('native-sessions/s1/session.v1.jsonl.zstd.compressing', '6'.repeat(88))
     await put('transcripts/s1.ndjson', 'd'.repeat(30))
     await put('transcripts/s2.ndjson', 'e'.repeat(10))
     await put('snapshots/captures/s1/hash-1', 'f'.repeat(20))

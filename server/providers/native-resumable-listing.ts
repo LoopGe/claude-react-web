@@ -39,7 +39,8 @@ import {
   type NativeSessionHeader,
 } from './native/session-log/format.js'
 import { migrateEventToV3 } from './native/session-log/migration.js'
-import { nativeSessionLogPath } from './native/session-log/paths.js'
+import { locateNativeSessionLogPath, nativeSessionLogPath } from './native/session-log/paths.js'
+import { ZstdFrameError, iterateZstdFramePayloads } from './native/session-log/zstd.js'
 import type { NativeSessionEvent } from './native/vocabulary/session-event.js'
 
 const log = createLogger('native-resumable')
@@ -163,15 +164,11 @@ interface ScanFacts {
  *  mid-append, so the last line is processed only when the bytes actually read
  *  end with '\n' (a torn tail is dropped, never parsed, never seq-counted). */
 async function scanLog(stateDir: string, id: string): Promise<ScanFacts> {
-  const path = nativeSessionLogPath(stateDir, id)
-  const stream = createReadStream(path)
-  let lastByte = -1
-  stream.on('data', (chunk: string | Buffer) => {
-    // No encoding is set on the stream, so every chunk is a Buffer.
-    const bytes = chunk as Buffer
-    lastByte = bytes[bytes.length - 1]
-  })
-  const rl = createInterface({ input: stream, crlfDelay: Infinity })
+  const located = await locateNativeSessionLogPath(stateDir, id)
+  const path = located?.path ?? nativeSessionLogPath(stateDir, id)
+  if (!located) {
+    throw new NativeSessionStorageError('missing', `no session log at ${path}`, id, path)
+  }
 
   let header: NativeSessionHeader | undefined
   let title: string | undefined
@@ -205,17 +202,52 @@ async function scanLog(stateDir: string, id: string): Promise<ScanFacts> {
     seq++
   }
 
-  try {
-    // One-line delay: the final line's completeness is only known at EOF.
-    let pending: string | undefined
-    for await (const line of rl) {
-      if (pending !== undefined) processLine(pending)
-      pending = line
+  if (located.encoding === 'zstd') {
+    let carry = ''
+    try {
+      for await (const payload of iterateZstdFramePayloads(path)) {
+        const text = carry + payload.toString('utf8')
+        const lines = text.split('\n')
+        carry = lines.pop() ?? ''
+        for (const line of lines) processLine(line)
+      }
+      if (carry !== '') {
+        // Complete frames are written on line boundaries; leftover text means
+        // a malformed complete frame, not a torn tail (those are not yielded).
+        throw new NativeSessionStorageError(
+          'corrupt',
+          'compressed session log complete frame does not end on a line boundary',
+          id,
+          path,
+        )
+      }
+    } catch (err) {
+      if (err instanceof ZstdFrameError) {
+        throw new NativeSessionStorageError('corrupt', `compressed session log is corrupt: ${err.message}`, id, path)
+      }
+      throw err
     }
-    if (pending !== undefined && lastByte === 0x0a) processLine(pending)
-  } finally {
-    rl.close()
-    stream.destroy()
+  } else {
+    const stream = createReadStream(path)
+    let lastByte = -1
+    stream.on('data', (chunk: string | Buffer) => {
+      // No encoding is set on the stream, so every chunk is a Buffer.
+      const bytes = chunk as Buffer
+      lastByte = bytes[bytes.length - 1]
+    })
+    const rl = createInterface({ input: stream, crlfDelay: Infinity })
+    try {
+      // One-line delay: the final line's completeness is only known at EOF.
+      let pending: string | undefined
+      for await (const line of rl) {
+        if (pending !== undefined) processLine(pending)
+        pending = line
+      }
+      if (pending !== undefined && lastByte === 0x0a) processLine(pending)
+    } finally {
+      rl.close()
+      stream.destroy()
+    }
   }
   if (!header) {
     throw new NativeSessionStorageError('corrupt', 'session log has no complete header line', id, path)
@@ -267,9 +299,11 @@ export async function listNativeResumableRows(
     const chunk = ids.slice(start, start + LIST_CHUNK)
     const part = await Promise.all(chunk.map(async (id): Promise<NativeResumableRow | undefined> => {
       try {
+        const located = await locateNativeSessionLogPath(stateDir, id)
+        if (!located) return undefined
         let fileStat
         try {
-          fileStat = await stat(nativeSessionLogPath(stateDir, id))
+          fileStat = await stat(located.path)
         } catch (err) {
           // No log file (empty/junk directory) — not a failure, just no row.
           if (isErrno(err, 'ENOENT')) return undefined
@@ -295,7 +329,9 @@ export async function readNativeResumableRow(
   stateDir: string,
   id: string,
 ): Promise<NativeResumableRow | undefined> {
-  const path = nativeSessionLogPath(stateDir, id)
+  const located = await locateNativeSessionLogPath(stateDir, id)
+  if (!located) return undefined
+  const path = located.path
   let fileStat
   try {
     fileStat = await stat(path)
