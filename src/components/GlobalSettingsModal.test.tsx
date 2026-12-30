@@ -435,7 +435,7 @@ describe('GlobalSettingsModal grouped tab nav', () => {
     fireEvent.click(groupBtns().find((b) => b.textContent === 'System')!)
     await waitFor(() => expect(screen.getByText('About')).toBeTruthy())
     expect(leafBtns().map((b) => b.textContent)).toEqual([
-      'Logs', 'About', 'Performance', 'Open on phone',
+      'Logs', 'About', 'Performance', 'Storage', 'Open on phone',
     ])
     // Extensions moved to the main-column Extensions page; Settings must not
     // keep a second entry for Skills or Agents.

@@ -17,6 +17,7 @@ import { useMergedRef } from '../utils/mergedRef'
 import { useExitPresence } from '../hooks/useExitPresence'
 import { Overlay } from './Overlay'
 import { PerformancePanel } from './PerformancePanel'
+import { StoragePanel } from './StoragePanel'
 import type { PublishedVersions, UpdateActionResult, UpdateInfo } from '../../shared/update-info'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
@@ -40,7 +41,7 @@ const ShareTab = lazy(() =>
   import('./ShareTab').then((m) => ({ default: m.ShareTab })),
 )
 
-type Tab = 'profiles' | 'server' | 'appearance' | 'share' | 'logs' | 'about' | 'performance'
+type Tab = 'profiles' | 'server' | 'appearance' | 'share' | 'logs' | 'about' | 'performance' | 'storage'
 
 interface Props {
   open?: boolean
@@ -222,6 +223,9 @@ export function GlobalSettingsModal({
         // Server-wide metrics (fetches GET /metrics on mount), so it sits
         // after the free-render leaves.
         { key: 'performance', label: t('tab.performance') },
+        // Read-only conversation storage scan (fetches GET /storage-stats on
+        // mount), likewise after the free-render leaves.
+        { key: 'storage', label: t('tab.storage') },
         // "Open on phone" shares a LAN URL — meaningless on the desktop build,
         // which has no reachable HTTP origin.
         ...(caps.lanSharing ? [{ key: 'share' as const, label: t('tab.openOnPhone') }] : []),
@@ -317,6 +321,7 @@ export function GlobalSettingsModal({
               )}
               {tab === 'logs' && <LogsTab />}
               {tab === 'performance' && <PerformancePanel />}
+              {tab === 'storage' && <StoragePanel />}
               {tab === 'about' && (
                 <AboutTab
                   info={updateInfo ?? null}

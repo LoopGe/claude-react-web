@@ -146,6 +146,7 @@ export const en = {
   'tab.diagnostics': 'Diagnostics',
   'tab.usage': 'Usage',
   'tab.performance': 'Performance',
+  'tab.storage': 'Storage',
 
   // The four per-session display prefs. Owned by both surfaces — the global
   // modal sets the default, the session panel sets the override — so the copy

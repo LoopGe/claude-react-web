@@ -35,6 +35,7 @@ import { buildSearchRouter } from './search.js'
 import { buildSkillsRouter } from './skills.js'
 import { buildHooksRouter } from './hooks.js'
 import { buildDiagnosticsRouter } from './diagnostics.js'
+import { buildStorageStatsRouter } from './storage-stats.js'
 import { buildStructuredRouter } from './structured.js'
 import { buildFirstPartyRouter } from './first-party.js'
 import { buildOpenPathRouter } from './open-path.js'
@@ -176,6 +177,15 @@ export function buildApiRouter(
   app.route('/', buildHooksRouter(sm))
   app.route('/', buildSkillsRouter(sm))
   app.route('/', buildDiagnosticsRouter(sm))
+  // Read-only conversation storage statistics. Needs the state dir (what to
+  // scan) and session metadata (row labels); skipped by standalone callers
+  // without a configDir, same as the other state-dir routes.
+  if (configDir) {
+    app.route('/', buildStorageStatsRouter({
+      stateDir: configDir,
+      sessions: () => sm.list().map((s) => ({ id: s.id, title: s.title, cwd: s.cwd })),
+    }))
+  }
   app.route('/', buildUploadRouter(sm, uploadStore))
   // HTML file previews: a grant-scoped, directory-confined origin (CSP'd to
   // its own path) so a previewed prototype's sibling css/js load naturally.

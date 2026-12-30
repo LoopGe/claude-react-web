@@ -309,6 +309,43 @@ export const en = {
   'panel.hooks.status.cancelled': 'cancelled',
   'panel.hooks.inProcessInput': 'in-process hook input',
 
+  // ── Storage tab (read-only conversation storage statistics) ──
+  'panel.storage.title': 'Storage',
+  'panel.storage.refresh': 'Rescan',
+  'panel.storage.scanning': 'Scanning…',
+  'panel.storage.retry': 'Retry',
+  'panel.storage.loading': 'Scanning conversation storage…',
+  'panel.storage.overview': 'Overview',
+  'panel.storage.overviewDesc': 'Read-only total of the conversation-related folders in the state directory.',
+  'panel.storage.total': 'Total',
+  'panel.storage.sessions': 'Sessions',
+  'panel.storage.files': 'Files',
+  'panel.storage.scannedAt': 'Scanned',
+  'panel.storage.categories': 'By category',
+  'panel.storage.categoriesDesc': 'Measured from disk on each scan; the server briefly caches the result.',
+  'panel.storage.col.category': 'Category',
+  'panel.storage.col.size': 'Size',
+  'panel.storage.col.files': 'Files',
+  'panel.storage.col.session': 'Session',
+  'panel.storage.col.cwd': 'Working directory',
+  'panel.storage.topSessions': 'Largest sessions',
+  'panel.storage.topSessionsDesc':
+    'Top sessions by attributable storage: logs, sidecars, snapshots and task data.',
+  'panel.storage.empty': 'No conversation storage found in the state directory yet.',
+  'panel.storage.emptySessions': 'No session-level data to attribute.',
+  'panel.storage.truncated': 'Showing {shown} of {total} sessions.',
+  'panel.storage.note':
+    'Read-only statistics. Shared attachments and uploads count toward the total but cannot be attributed to a single session; nothing is deleted.',
+  'panel.storage.warnings': '{count} path(s) could not be read; totals may be incomplete.',
+  'panel.storage.category.sessionLog': 'Session logs',
+  'panel.storage.category.hookTranscript': 'Hook transcripts',
+  'panel.storage.category.transcriptSidecar': 'Transcript sidecars',
+  'panel.storage.category.snapshots': 'File snapshots',
+  'panel.storage.category.taskResults': 'Task results',
+  'panel.storage.category.taskOutputs': 'Task outputs',
+  'panel.storage.category.sessionSidecars': 'Session sidecars',
+  'panel.storage.category.attachments': 'Attachments & uploads',
+
 } as const
 
 export type SettingsPanelKey = keyof typeof en

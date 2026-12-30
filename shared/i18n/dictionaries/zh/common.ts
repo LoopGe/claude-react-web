@@ -116,6 +116,7 @@ export const zh = {
   'tab.diagnostics': '诊断',
   'tab.usage': '用量',
   'tab.performance': '性能',
+  'tab.storage': '存储',
 
   'display.pinnedTitle': '显示置顶的“当前问题”标题',
   'display.pinnedHint': '当回合的用户消息滚出视野时，把它固定在聊天顶部，便于边读长回复边保持上下文。',
