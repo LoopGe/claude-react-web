@@ -678,12 +678,18 @@
 :root .scheduled-chip,
 :root .queued-msg,
 :root .file-preview-card,
+:root .composer-quote-card .composer-quote-body,
 :root .transcript-recovery-waiting,
 :root .transcript-recovery-blocked {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
   box-shadow: var(--v2-control-shadow);
+}
+/* Quote cards in the composer strip: the glass control plate with the shared
+   hover fill (the base sheet's hover plate is out-specified here). */
+:root .composer-quote-card .composer-quote-body:hover {
+  background-color: var(--v2-control-hover-fill);
 }
 /* Waiting banner on the glass skins: neutral card, warn icon only (the base
    warn tier in overlays.css survives only on the excluded skins). */
@@ -1119,7 +1125,8 @@
 :root .question-inline-option.selected,
 :root .profile-create-option.selected,
 :root .appearance-mode-btn.active,
-:root .appearance-skin-card.active {
+:root .appearance-skin-card.active,
+:root .composer-quote-card-active .composer-quote-body {
   border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
   background-color: var(--v2-selected-fill);
 }

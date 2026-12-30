@@ -6,7 +6,7 @@
 // history, bare ↑/↓ walks history only at the text edge so multi-line
 // drafts stay editable.
 
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { InputHistoryApi } from '../hooks/useInputHistory'
 import { toPersistedImage, type PersistedImage } from '../state/inputHistoryImages'
 import type { HistoryImageRecallApi } from '../hooks/useHistoryImageRecall'
@@ -15,10 +15,10 @@ import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
 import { writeClipboard } from '../hooks/useCopy'
 import { usePastedTextEditing } from '../hooks/usePastedTextEditing'
-import { formatQuoteRef, substituteQuoteRefs } from '../utils/pastedText'
-import { formatQuoteText } from '../utils/quote-text'
 import { ComposerImagePreviews } from './ComposerImagePreviews'
 import { ComposerFilePreviews } from './ComposerFilePreviews'
+import { ComposerQuoteCards } from './ComposerQuoteCards'
+import type { PendingQuote } from '../utils/prompt-comments'
 import type { DraftFile } from '../hooks/useFileDrafts'
 import { selectionOffsets, placeCaretIn, pasteAtCaret } from './richPromptApi'
 import { RichPromptInput, type RichPromptHandle } from './RichPromptInput'
@@ -55,6 +55,11 @@ import { SchedulePicker } from './SchedulePicker'
 import { HoverHint } from './HoverHint'
 import { PluginContributionSlot } from '../app-plugins/PluginContributionSlot'
 import { FileInput } from './ui/FormControls'
+
+// Stable no-op handlers for an unwired quote strip (tests / hosts without the
+// quote popover): the cards still render, they just don't act.
+const NOOP_QUOTE_CLICK = () => {}
+const NOOP_QUOTE_REMOVE = () => {}
 
 // Mouse-wheel history navigation tuning. A single wheel notch fires several
 // wheel events totalling ~100px of deltaY; accumulate across events and gate
@@ -139,14 +144,15 @@ interface Props {
    *  resolves the path against the session cwd and opens the resource
    *  preview; unwired hosts keep chips inert. */
   onMentionClick?: (mention: { path: string; dir: boolean }) => void
-  /** Registers the select-to-quote insert capability with the host (Chat).
-   *  Called with a function that inserts a quoted passage as a composer chip
-   *  at the caret, and with null on unmount. The host's floating Quote toolbar
-   *  invokes it; unwired hosts simply never register. */
-  registerQuoteInsert?: (insert: ((text: string, comment?: string) => void) | null) => void
-  /** Registers the whole-chip quote removal capability (the comment popover's
-   *  Delete): removes the `[Quote #N]` chip with the given side-map id. */
-  registerQuoteRemove?: (remove: ((id: number) => void) | null) => void
+  /** Pending quote cards (the composer quote strip above the editor — quotes
+   *  are NOT tokens inside the draft text anymore). */
+  quotes?: readonly PendingQuote[]
+  /** Key of the quote card whose comment popover is currently open. */
+  activeQuoteKey?: number | null
+  /** Click on a quote card (not its ×): open the shared comment popover. */
+  onQuoteCardClick?: (key: number, trigger: HTMLElement) => void
+  /** Remove one quote card (quote + comment). */
+  onQuoteRemove?: (key: number) => void
   /** Pending pasted images to send inline. */
   pastedImages: PastedImage[]
   /** True while at least one image is still being decoded. Sending and
@@ -164,21 +170,14 @@ interface Props {
    *  `[Pasted text #N]` reference should carry. Nothing else sees the body
    *  until the message is sent, when the parent expands the reference. */
   onAddPastedText: (content: string) => number
-  /** Store a formatted blockquote run and return the id its `[Quote #N]`
-   *  reference should carry. Same send-time expansion as pastes. */
-  onAddQuote?: (content: string, comment?: string) => number
-  /** Resolve a quote id to its stored run, for the chip's excerpt display. */
-  quoteContentOf?: (id: number) => string | undefined
-  /** Resolve a quote id to its stored comment (chip indicator + copy). */
-  quoteCommentOf?: (id: number) => string | undefined
-  /** Bumped when a quote comment edit changes the side map (chip rebuild). */
-  quoteRevision?: number
-  /** Click on a composer quote chip: the host opens the comment popover. */
-  onQuoteChipClick?: (id: number, trigger: HTMLElement) => void
+  /** Add a pending quote card from the `@` menu's Quotes group (the `@query`
+   *  word is removed from the draft; the card opens in the quote strip).
+   *  Returns false when the card could not be added (e.g. the per-message
+   *  cap): the `@query` word then stays in the draft. */
+  onAddQuote?: (text: string) => boolean | void
   /** Quotable passages from this session's transcript, newest first. The host
-   *  derives them from its own store; the picker only filters and splices the
-   *  chosen one through the same quote side map select-to-quote uses (no
-   *  resolver). Omitted or empty hides the Quotes group. */
+   *  derives them from its own store; picking one adds a pending quote card.
+   *  Omitted or empty hides the Quotes group. */
   quoteCandidates?: readonly QuoteCandidate[]
   onSend: () => void
   onInterrupt: () => void
@@ -323,8 +322,10 @@ export const Composer = memo(function Composer({
   sessionId,
   session,
   onMentionClick,
-  registerQuoteInsert,
-  registerQuoteRemove,
+  quotes = [],
+  activeQuoteKey = null,
+  onQuoteCardClick,
+  onQuoteRemove,
   pastedImages,
   imagesPending,
   files,
@@ -335,10 +336,6 @@ export const Composer = memo(function Composer({
   onRemovePastedImage,
   onAddPastedText,
   onAddQuote,
-  quoteContentOf,
-  quoteCommentOf,
-  quoteRevision,
-  onQuoteChipClick,
   quoteCandidates = [],
   onSend,
   onInterrupt,
@@ -682,20 +679,20 @@ export const Composer = memo(function Composer({
 
   // Keep the highlight in range when rows shrink (a typed query narrows the
   // candidate list between keystrokes); Enter must settle what is highlighted.
-  useEffect(() => {
-    if (atIndex >= atRows.length) setAtIndex(0)
-  }, [atRows.length, atIndex])
+  // Adjusting during render (guarded) avoids a cascading effect render and
+  // resets the stored index so it cannot re-surface when the list grows again.
+  if (atIndex >= atRows.length && atIndex !== 0) setAtIndex(0)
+  const activeAtIndex = atIndex >= atRows.length ? 0 : atIndex
 
   /** Settle a candidate: splice the canonical token + a trailing space so the
    *  caret lands past its end and the chip forms immediately (Task 2 gate).
    *  Session tokens are structured (`@[Label](claude-session:…)`) and go through
    *  the same handle splice; the label is display-only.
    *
-   *  Quotes take the select-to-quote path instead of a mention token: the
-   *  passage goes into the host's quote side map, and the row's `@query` word
-   *  is replaced by the `[Quote #N]` chip label in the SAME splice (the
-   *  handle's two insert helpers each rewrite from the closure's stale `value`,
-   *  so they must not be chained). No resolver, no server round-trip.
+   *  Quotes become a pending quote CARD in the strip above the editor (the
+   *  opencode composer model): the row's `@query` word is removed from the
+   *  draft and the passage is added as a card — no inline placeholder token,
+   *  no side-map entry. No resolver, no server round-trip.
    *
    *  The link row inserts only the `@url:` prefix — the token stays plain text
    *  (no chip) and the server fetches it at send time. */
@@ -704,8 +701,8 @@ export const Composer = memo(function Composer({
     if (!h) return
     if (row.kind === 'quote') {
       if (!onAddQuote) return
-      const id = onAddQuote(formatQuoteText(row.text))
-      h.replaceAtWord(formatQuoteRef(id) + ' ')
+      if (onAddQuote(row.text) === false) return
+      h.replaceAtWord('')
     } else if (row.kind === 'url') {
       // No trailing space: the paste lands flush against the prefix, which is
       // what the token grammar needs. The at-scan then closes the menu (see
@@ -734,9 +731,9 @@ export const Composer = memo(function Composer({
   }, [onAddQuote])
 
   const confirmAtPicker = useCallback(() => {
-    const row = atRows[atIndex]
+    const row = atRows[activeAtIndex]
     if (row) settleAt(row)
-  }, [atRows, atIndex, settleAt])
+  }, [atRows, activeAtIndex, settleAt])
 
   /** Drill into a folder: splice the editable open `@dir/` form. replaceAtWord
    *  restores the caret and its onChange re-scans it, so the picker stays open
@@ -822,25 +819,6 @@ export const Composer = memo(function Composer({
     editorRef.current?.focus()
   }, [focusSignal])
 
-  // Expose the select-to-quote insert to the host's floating Quote toolbar.
-  // The closure reads editorRef live, so it always targets the current editor
-  // (the handle methods are attached by RichPromptInput's layout effect).
-  useEffect(() => {
-    if (!registerQuoteInsert) return
-    registerQuoteInsert((text, comment) => {
-      editorRef.current?.insertQuoteAtCaret(text, comment)
-    })
-    return () => registerQuoteInsert(null)
-  }, [registerQuoteInsert])
-
-  useEffect(() => {
-    if (!registerQuoteRemove) return
-    registerQuoteRemove((id) => {
-      editorRef.current?.removeQuoteAt(id)
-    })
-    return () => registerQuoteRemove(null)
-  }, [registerQuoteRemove])
-
   // ── Mouse-wheel history navigation ─────────────────────────────
   //
   // The textarea scrolls its own content once the draft overflows
@@ -858,11 +836,19 @@ export const Composer = memo(function Composer({
   // `pickerOpen` / `disabled` flip on interaction; read them through refs so
   // the native listener stays attached instead of rebinding per render.
   const latestRef = useRef({ recallHistory })
-  latestRef.current = { recallHistory }
   const pickerOpenRef = useRef(pickerOpen)
-  pickerOpenRef.current = pickerOpen
   const disabledRef = useRef(disabled)
-  disabledRef.current = disabled
+  // Layout effects (not passive) so the refs are fresh before paint and the
+  // native wheel listener never reads a previous render's callback.
+  useLayoutEffect(() => {
+    latestRef.current = { recallHistory }
+  }, [recallHistory])
+  useLayoutEffect(() => {
+    pickerOpenRef.current = pickerOpen
+  }, [pickerOpen])
+  useLayoutEffect(() => {
+    disabledRef.current = disabled
+  }, [disabled])
 
   // The editor is swapped for a preview div in preview mode and gone when
   // terminated; re-attach the listener whenever its on-screen presence
@@ -976,7 +962,7 @@ export const Composer = memo(function Composer({
   const handleCut = useCallback(async () => {
     const { start, end } = savedSelection
     if (start === end) return
-    const sel = substituteQuoteRefs(input.slice(start, end), quoteContentOf, quoteCommentOf)
+    const sel = input.slice(start, end)
     // `allowFallback: false` because this is the one path where a `true` result
     // DELETES user text. Only a resolving `writeText` promise verifies that the
     // text reached the clipboard; the legacy fallback cannot, so it is not
@@ -985,19 +971,17 @@ export const Composer = memo(function Composer({
     // which is strictly better than silently losing the draft.
     if (await writeClipboard(sel, { allowFallback: false })) insertAtSavedSelection('')
     else toast.error(tRuntime('composer.cutFailed'))
-  }, [savedSelection, input, insertAtSavedSelection, toast, quoteContentOf, quoteCommentOf, tRuntime])
+  }, [savedSelection, input, insertAtSavedSelection, toast, tRuntime])
 
   const handleCopy = useCallback(async () => {
     const { start, end } = savedSelection
     if (start === end) return
-    // Quote labels substitute to their stored runs, matching the editor's
-    // native onCopy — the clipboard gets the quoted text, not `[Quote #N]`.
-    const sel = substituteQuoteRefs(input.slice(start, end), quoteContentOf, quoteCommentOf)
     // Plain `writeClipboard`, not `useCopy`: the menu closes on click so there
     // is no element to flip, and success stays silent the way the native Ctrl+C
     // this stands in for does.
+    const sel = input.slice(start, end)
     if (!(await writeClipboard(sel))) toast.error(tRuntime('composer.copyFailed'))
-  }, [savedSelection, input, toast, quoteContentOf, quoteCommentOf, tRuntime])
+  }, [savedSelection, input, toast, tRuntime])
 
   const handlePaste = useCallback(async () => {
     try {
@@ -1057,42 +1041,41 @@ export const Composer = memo(function Composer({
 
   const menuItems = useMemo<ContextMenuItem[]>(() => {
     const hasSelection = savedSelection.start !== savedSelection.end
-    const items: ContextMenuItem[] = [
+    return [
       { label: t('composer.menu.cut'), icon: <IconScissors size={14} />, onClick: () => void handleCut(), disabled: !hasSelection || disabled },
       { label: t('composer.menu.copy'), icon: <IconCopy size={14} />, onClick: () => void handleCopy(), disabled: !hasSelection },
       { label: t('composer.menu.paste'), icon: <IconDownload size={14} />, onClick: () => void handlePaste(), disabled: disabled },
       { label: t('composer.menu.selectAll'), onClick: handleSelectAll, disabled: input.length === 0 },
-    ]
-    if (onRecap) {
-      items.push({})
-      items.push({
-        label: t('composer.menu.recap'),
-        icon: <IconPencil size={14} />,
-        onClick: onRecap,
-        disabled: !canRecap,
-      })
-    }
-    items.push({})
-    for (const s of snippets.snippets) {
-      items.push({
+      ...(onRecap
+        ? [
+            {} as ContextMenuItem,
+            {
+              label: t('composer.menu.recap'),
+              icon: <IconPencil size={14} />,
+              onClick: onRecap,
+              disabled: !canRecap,
+            },
+          ]
+        : []),
+      {} as ContextMenuItem,
+      ...snippets.snippets.map((s) => ({
         label: s.label,
         onClick: () => handleInsertSnippet(s),
         disabled,
-      })
-    }
-    if (snippets.snippets.length > 0) items.push({})
-    items.push({
-      label: t('composer.menu.saveSnippet'),
-      icon: '+',
-      onClick: handleSaveCurrentAsSnippet,
-      disabled: input.trim() === '',
-    })
-    items.push({
-      label: t('composer.menu.manageSnippets'),
-      icon: <IconSettings size={14} />,
-      onClick: onOpenSnippetsManager,
-    })
-    return items
+      })),
+      ...(snippets.snippets.length > 0 ? [{} as ContextMenuItem] : []),
+      {
+        label: t('composer.menu.saveSnippet'),
+        icon: '+',
+        onClick: handleSaveCurrentAsSnippet,
+        disabled: input.trim() === '',
+      },
+      {
+        label: t('composer.menu.manageSnippets'),
+        icon: <IconSettings size={14} />,
+        onClick: onOpenSnippetsManager,
+      },
+    ]
   }, [
     savedSelection.start,
     savedSelection.end,
@@ -1130,7 +1113,8 @@ export const Composer = memo(function Composer({
   // guard, so a failed file must not disable them.
   const commandLike = /^[!/]/.test(input.trim())
   const canSchedule =
-    !disabled && !attachmentsPending && !hasFiles && (input.trim() !== '' || pastedImages.length > 0)
+    !disabled && !attachmentsPending && !hasFiles &&
+    (input.trim() !== '' || pastedImages.length > 0 || quotes.length > 0)
 
   const confirmScheduled = useCallback((fireAtMs: number) => {
     setScheduleAnchor(null)
@@ -1153,7 +1137,7 @@ export const Composer = memo(function Composer({
 
   const canSend =
     !disabled && !sending && !attachmentsPending && (!filesFailed || commandLike)
-    && (input.trim() !== '' || pastedImages.length > 0 || files.some((file) => file.status === 'ready'))
+    && (input.trim() !== '' || pastedImages.length > 0 || quotes.length > 0 || files.some((file) => file.status === 'ready'))
   const blockedReason = canInterrupt
     ? null
     : attachmentsPending
@@ -1241,6 +1225,19 @@ export const Composer = memo(function Composer({
   // forgot one side made the wrapper either not open or never collapse. A
   // single array removes the chance to disagree.
   const composerRows: ReactNode[] = []
+  // Pending quote cards: the first row above the editor (opencode's composer
+  // order — quote cards, then image thumbnails, then file chips).
+  if (quotes.length > 0) {
+    composerRows.push(
+      <ComposerQuoteCards
+        key="quote-cards"
+        quotes={quotes}
+        activeKey={activeQuoteKey}
+        onQuoteClick={onQuoteCardClick ?? NOOP_QUOTE_CLICK}
+        onQuoteRemove={onQuoteRemove ?? NOOP_QUOTE_REMOVE}
+      />,
+    )
+  }
   // Actionable rebuild-waiting banner (spec §8.1): a pending rebuild is blocked
   // long-term, so offer task-stop / Retry / defer instead of an infinite load.
   // The editor stays rendered (the host keeps send enabled; a send while admission
@@ -1527,11 +1524,6 @@ export const Composer = memo(function Composer({
             onPasteText={pasteAtCaret(placePastedText)}
             onContextMenu={handleEditorContextMenu}
             onMentionClick={onMentionClick}
-            addQuote={onAddQuote}
-            quoteContentOf={quoteContentOf}
-            quoteCommentOf={quoteCommentOf}
-            quoteRevision={quoteRevision}
-            onQuoteChipClick={onQuoteChipClick}
             onNewline={() => {
               // Insert at the live caret (not the context-menu snapshot).
               // execCommand is a jsdom no-op (it does not exist there) but
@@ -1596,7 +1588,8 @@ export const Composer = memo(function Composer({
                   setAtIndex((i) => {
                     const n = atRows.length
                     if (n <= 1) return 0
-                    return i > 0 ? i - 1 : n - 1
+                    const cur = i >= n ? 0 : i
+                    return cur > 0 ? cur - 1 : n - 1
                   })
                   return
                 }
@@ -1605,7 +1598,8 @@ export const Composer = memo(function Composer({
                   setAtIndex((i) => {
                     const n = atRows.length
                     if (n <= 1) return 0
-                    return i < n - 1 ? i + 1 : 0
+                    const cur = i >= n ? 0 : i
+                    return cur < n - 1 ? cur + 1 : 0
                   })
                   return
                 }
@@ -1644,7 +1638,7 @@ export const Composer = memo(function Composer({
                     dismissAtPicker()
                     return
                   }
-                  const row = atRows[atIndex]
+                  const row = atRows[activeAtIndex]
                   if (row?.kind === 'file' && row.result.dir) drillAtResult(row.result)
                   else if (row) settleAt(row)
                   return
@@ -1713,7 +1707,7 @@ export const Composer = memo(function Composer({
               rows={atRows}
               loading={fileSearch.loading}
               query={atQuery}
-              selectedIndex={atIndex}
+              selectedIndex={activeAtIndex}
               anchorRef={editorRef}
               onPick={settleAt}
               onDrill={drillAtResult}

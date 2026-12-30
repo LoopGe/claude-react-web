@@ -1,16 +1,16 @@
 /**
- * Placeholder bookkeeping for long pastes and select-to-quote passages.
+ * Placeholder bookkeeping for long pastes (and the legacy quote side-map
+ * shape read by draft migration).
  *
  * A paste that exceeds the collapse threshold is replaced in the input by a
- * `[Pasted text #N +X lines]` reference; a quoted passage becomes `[Quote #N]`.
- * The real text lives in one side map keyed by N (entries tagged by kind). The
- * map is spliced back in on send, so the model receives the pasted text / the
- * exact blockquote run rather than the placeholder.
+ * `[Pasted text #N +X lines]` reference; the real text lives in a side map
+ * keyed by N and is spliced back in on send, so the model receives the pasted
+ * text rather than the placeholder.
  *
- * Both placeholder kinds are INLINE opaque tokens: the string value carries no
- * line-level constraints, so typing beside a chip never moves it. The quote's
- * Markdown line rules (line-leading marker, blank line before following prose)
- * are enforced at EXPANSION time instead — see `expandPastedTextRefs`.
+ * Quotes are NOT composer placeholders anymore: they live as cards above the
+ * editor (`PendingQuote`), outside the draft string (opencode's composer
+ * model). The legacy `[Quote #N]` labels + `kind:'quote'` side-map entries are
+ * still parsed by draft migration (`chat-drafts.ts` → `migrateLegacyQuoteDraft`).
  *
  * Ported from Claude Code's `src/history.ts`.
  */
@@ -30,12 +30,11 @@ const CLOSED_QUOTED_MENTION = /^@"[^"\n]+"$/
 export type PastedText = {
   id: number
   content: string
-  /** Which placeholder grammar resolves this entry. Absent = 'paste', so
-   *  bodies persisted before quotes joined the map keep resolving. */
+  /** Legacy entries persisted before quotes became composer cards may carry
+   *  `kind: 'quote'` (+ `comment`); draft migration converts them into pending
+   *  quote cards. New writes are always paste entries. */
   kind?: 'paste' | 'quote'
-  /** Quote-only optional comment. Travels with the side-map entry (so it rides
-   *  draft persistence for free), expands after the blockquote run at send
-   *  time, and becomes the structured QuoteComment.comment in metadata. */
+  /** Legacy quote-only comment (read by draft migration). */
   comment?: string
 }
 
@@ -127,30 +126,22 @@ export function parseReferences(input: string): PastedRef[] {
     .filter((ref) => ref.id > 0)
 }
 
-export function formatQuoteRef(id: number): string {
-  return `[Quote #${id}]`
-}
-
 /**
- * The separating space a placeholder-chip insertion appends after its label:
- * one space, unless the following text already starts with whitespace (so a
- * mid-draft insert never doubles the gap). Shared by quote AND paste chip
- * insertion so the two kinds cannot drift — they are the same component.
+ * The separating space a paste-chip insertion appends after its label: one
+ * space, unless the following text already starts with whitespace (so a
+ * mid-draft insert never doubles the gap).
  */
 export function chipTrailingSpace(after: string): string {
   return /^\s/.test(after) ? '' : ' '
 }
 
-/** Find every `[Quote #N]` reference, in document order. Same collision
- *  acceptance as paste refs: a hand-typed label with no map entry ships
- *  verbatim.
- *
- *  The numeral is CANONICAL (`0|[1-9]\d*`, no leading zeros) — exactly what
- *  `formatQuoteRef` emits. The DOM bridge re-derives a quote chip's label from
- *  its id (`formatQuoteRef(Number(id))`), so a non-canonical hand-typed label
- *  like `[Quote #01]` would serialize back shorter and silently rewrite the
- *  draft / mis-splice on removal. Matching only canonical numerals keeps such
- *  a string ordinary text, so the chip's value always equals its matched span. */
+/**
+ * Find every legacy `[Quote #N]` label, in document order. Used ONLY by draft
+ * migration (`migrateLegacyQuoteDraft`) — quotes are composer cards now and
+ * new drafts never contain these labels. The numeral is canonical
+ * (`0|[1-9]\d*`, no leading zeros), exactly what the retired placeholder
+ * writer emitted; a non-canonical hand-typed `[Quote #01]` stays ordinary text.
+ */
 export function parseQuoteReferences(input: string): PastedRef[] {
   const pattern = /\[Quote #(0|[1-9]\d*)\]/g
   return [...input.matchAll(pattern)]
@@ -160,18 +151,13 @@ export function parseQuoteReferences(input: string): PastedRef[] {
 
 /**
  * One piece of composer content: literal text, a collapsed-paste reference, an
- * `@file`/`@folder` mention, or a quote reference — the chip kinds the rich
- * editor draws as one atomic element.
+ * `@file`/`@folder` mention, or a cross-session reference — the chip kinds the
+ * rich editor draws as one atomic element.
  *
  * A mention's `text` is the exact matched substring (its serialized form), so
  * `joinTokens` stays lossless even for a hand-typed backslash path; `path`/`dir`
  * are the normalized facts parsed from it (canonicalization of the TEXT happens
  * at pick time via `formatFileMention`, never here).
- *
- * A quote is a placeholder reference (`[Quote #N]`), structurally identical to
- * a paste ref: the exact blockquote run lives in the side map, and the chip's
- * decoded-excerpt display is resolved from that map at render time. Hand-typed
- * `> …` lines are ordinary text — the composer no longer chipifies them.
  */
 export type PastedTextToken =
   | { kind: 'text'; text: string }
@@ -181,10 +167,9 @@ export type PastedTextToken =
    *  atomic: never demoted by the caret gate, never a file path. `text` is the
    *  exact serialization; `id` is the identity the server resolves. */
   | { kind: 'session'; text: string; id: string; label: string }
-  | { kind: 'quote'; id: number; label: string }
 
 /**
- * Split composer text into literal runs, paste-ref, mention and quote tokens.
+ * Split composer text into literal runs, paste-ref, mention and session tokens.
  *
  * `joinTokens` is its exact inverse, which is what lets a DOM editor round-trip
  * through markup without the canonical string ever losing information: the
@@ -198,8 +183,8 @@ export type PastedTextToken =
  * A mention or session reference that starts inside INERT material — a quoted
  * passage the user typed, or a fenced code block they pasted — is NOT a chip:
  * the send path treats it as prose (spec §13.6), and the editor must not promise
- * a reference the model will never receive. Paste/quote placeholders are left
- * alone: they are the host's own bookkeeping, always resolved at send time.
+ * a reference the model will never receive. Paste placeholders are left alone:
+ * they are the host's own bookkeeping, always resolved at send time.
  */
 export function tokenize(text: string): PastedTextToken[] {
   const hits: Array<{ index: number; length: number; token: PastedTextToken }> = []
@@ -208,13 +193,6 @@ export function tokenize(text: string): PastedTextToken[] {
       index: ref.index,
       length: ref.match.length,
       token: { kind: 'ref', id: ref.id, label: ref.match },
-    })
-  }
-  for (const ref of parseQuoteReferences(text)) {
-    hits.push({
-      index: ref.index,
-      length: ref.match.length,
-      token: { kind: 'quote', id: ref.id, label: ref.match },
     })
   }
   const inert = messageInertRegions(text)
@@ -282,28 +260,16 @@ export function tokenize(text: string): PastedTextToken[] {
   return tokens
 }
 
-/** Whether `ch` is a JS line terminator — the set a multiline `^` treats as a
- *  line boundary (LF, CR, U+2028, U+2029). The quote guards key on exactly this
- *  set, so a boundary `tokenize` recognized (a lone CR or a unicode separator
- *  included) is never "fixed" a second time. Char codes rather than a regex
- *  literal keep the U+2028/U+2029 members readable instead of invisible. */
-export function isLineTerminator(ch: string): boolean {
-  const c = ch.charCodeAt(0)
-  return c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029
-}
-
 /**
  * Inverse of `tokenize`: `joinTokens(tokenize(s)) === s` for any `s`.
  *
- * ref/quote → their label; text/mention → their `text` (each IS its serialized
- * form). Every kind concatenates verbatim — the quote's Markdown line rules are
- * enforced at expansion time (`expandPastedTextRefs`), never here, so a quote
- * placeholder abutting prose adds no separators the live DOM lacks.
+ * ref → its label; text/mention/session → their `text` (each IS its serialized
+ * form). Every kind concatenates verbatim.
  */
 export function joinTokens(tokens: PastedTextToken[]): string {
   let out = ''
   for (const t of tokens) {
-    out += t.kind === 'ref' || t.kind === 'quote' ? t.label : t.text
+    out += t.kind === 'ref' ? t.label : t.text
   }
   return out
 }
@@ -335,81 +301,25 @@ export function planPaste(raw: string): PastePlan {
 }
 
 /**
- * Substitute `[Quote #N]` labels with their stored runs, WITHOUT the send-time
- * line guards — the clipboard path: copying a quote should put the quoted
- * Markdown on the clipboard, not the placeholder label. Unresolvable ids stay
- * verbatim; an absent resolver (a host with no quote map) returns the text
- * unchanged. Reverse walk so spliced content is never re-scanned.
- */
-export function substituteQuoteRefs(
-  text: string,
-  contentOf?: (id: number) => string | undefined,
-  commentOf?: (id: number) => string | undefined,
-): string {
-  if (contentOf === undefined) return text
-  const refs = parseQuoteReferences(text)
-  let out = text
-  for (let i = refs.length - 1; i >= 0; i--) {
-    const ref = refs[i]!
-    const content = contentOf(ref.id)
-    if (content === undefined) continue
-    const comment = commentOf?.(ref.id)?.trim() ?? ''
-    const replacement = comment === '' ? content : `${content}\n\n${comment}`
-    out = out.slice(0, ref.index) + replacement + out.slice(ref.index + ref.match.length)
-  }
-  return out
-}
-
-/**
- * Splice each reference's stored content back into the text — BOTH placeholder
- * kinds (`[Pasted text #N …]` and `[Quote #N]`) in one pass.
+ * Splice each paste reference's stored content back into the text.
  *
  * Replacements walk the refs in reverse document order, using offsets computed
  * from the ORIGINAL input. That keeps earlier offsets valid after a later
  * replacement, and means a ref-shaped string *inside* spliced content is never
- * mistaken for a real reference and expanded a second time — a paste body
- * quoted verbatim keeps its literal `[Pasted text #N]`, and a pasted body
- * containing `[Quote #N]` keeps that literal too.
- *
- * A quote splice additionally enforces the Markdown line rules the placeholder
- * model defers to send time, reading the ORIGINAL input's neighbours:
- * - line-leading: a preceding character that is not a line break gets a `\n`
- *   before the run (a mid-line `>` is literal text, not a blockquote);
- * - blank-line isolation: following text that does not start with a line break
- *   gets `\n\n` after the run, and a single following break gets one more —
- *   Markdown's lazy continuation would otherwise absorb the next prose line
- *   into the quote.
- *
- * Unresolvable refs (no entry in the map, or an entry of the other kind) are
- * left verbatim.
+ * mistaken for a real reference and expanded a second time — a pasted body
+ * containing `[Pasted text #N]` keeps that literal. Unresolvable refs (no entry
+ * in the map) are left verbatim.
  */
 export function expandPastedTextRefs(input: string, texts: PastedTextMap): string {
-  const hits: Array<{ ref: PastedRef; quote: boolean }> = [
-    ...parseReferences(input).map((ref) => ({ ref, quote: false })),
-    ...parseQuoteReferences(input).map((ref) => ({ ref, quote: true })),
-  ]
-  hits.sort((a, b) => b.ref.index - a.ref.index)
+  const refs = parseReferences(input)
   let expanded = input
-  for (const { ref, quote } of hits) {
+  for (let i = refs.length - 1; i >= 0; i--) {
+    const ref = refs[i]!
     const entry = texts[ref.id]
-    if (entry === undefined || (entry.kind ?? 'paste') !== (quote ? 'quote' : 'paste')) continue
-    let replacement = entry.content
-    if (quote) {
-      const before = input.slice(0, ref.index)
-      const after = input.slice(ref.index + ref.match.length)
-      const lead =
-        before.length > 0 && !isLineTerminator(before[before.length - 1]!) ? '\n' : ''
-      const trail =
-        after.length > 0 ? (isLineTerminator(after[0]!) ? '\n' : '\n\n') : ''
-      // A comment follows the blockquote after one blank line — outside the
-      // `> ` run, so the quote stays inert and the comment reads as the user's
-      // own prose (opencode Quote::write_prompt_text parity). The comment ends
-      // on a non-newline char, so the same trail rule still isolates it from
-      // whatever follows.
-      const comment = entry.comment?.trim() ?? ''
-      const body = comment === '' ? entry.content : `${entry.content}\n\n${comment}`
-      replacement = lead + body + trail
-    }
+    // Legacy-kind entries ('quote') are migrated out of the side map, but if
+    // one still sits there it must not expand as a paste.
+    if (entry === undefined || (entry.kind ?? 'paste') !== 'paste') continue
+    const replacement = entry.content
     expanded =
       expanded.slice(0, ref.index) + replacement + expanded.slice(ref.index + ref.match.length)
   }

@@ -1,8 +1,8 @@
 // `@quote` candidates: the current transcript's own messages, offered as the
 // payload family's cheapest source (spec §11 phase 2). Picking one reuses the
-// existing select-to-quote machinery — a `[Quote #N]` chip plus the host's
-// client-side side map — so there is no server resolver and the send/render
-// pipeline is untouched.
+// existing select-to-quote destination — a pending quote card in the composer
+// strip (quotes are not tokens in the draft text) — so there is no server
+// resolver and the send/render pipeline is untouched.
 //
 // The candidate list is derived from the store's `TranscriptItem.plainText`
 // (the canonical mangled-to-plain view search already agrees on), not from

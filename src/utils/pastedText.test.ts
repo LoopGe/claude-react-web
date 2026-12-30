@@ -4,16 +4,13 @@ import {
   chipTrailingSpace,
   expandPastedTextRefs,
   formatPastedTextRef,
-  formatQuoteRef,
   getPastedTextRefNumLines,
-  isLineTerminator,
   joinTokens,
   normalizePastedText,
   parseQuoteReferences,
   parseReferences,
   planPaste,
   shouldCollapsePaste,
-  substituteQuoteRefs,
   tokenize,
   type PastedTextMap,
 } from './pastedText'
@@ -58,13 +55,6 @@ describe('formatPastedTextRef', () => {
 
   it('renders the line count for multi-line pastes', () => {
     expect(formatPastedTextRef(1, 1178)).toBe('[Pasted text #1 +1178 lines]')
-  })
-})
-
-describe('formatQuoteRef', () => {
-  it('renders the placeholder label for an id', () => {
-    expect(formatQuoteRef(1)).toBe('[Quote #1]')
-    expect(formatQuoteRef(42)).toBe('[Quote #42]')
   })
 })
 
@@ -148,6 +138,14 @@ describe('parseQuoteReferences', () => {
   })
 })
 
+describe('legacy [Quote #N] labels are ordinary text', () => {
+  it('tokenizes as a plain text run (quotes are cards, not placeholders)', () => {
+    expect(tokenize('hi [Quote #2] there')).toEqual([{ kind: 'text', text: 'hi [Quote #2] there' }])
+    expect(tokenize('> hello')).toEqual([{ kind: 'text', text: '> hello' }])
+    expect(tokenize('a[Quote #1]b')).toEqual([{ kind: 'text', text: 'a[Quote #1]b' }])
+  })
+})
+
 describe('expandPastedTextRefs', () => {
   it('replaces a pasted-text ref with its stored content', () => {
     const texts = mapOf([1, 'the real content'])
@@ -198,87 +196,6 @@ describe('expandPastedTextRefs', () => {
   })
 })
 
-describe('expandPastedTextRefs quote splices', () => {
-  const quoteMap = mapOf([1, '> q', 'quote'])
-
-  it('replaces a lone quote placeholder with its stored run', () => {
-    expect(expandPastedTextRefs('[Quote #1]', quoteMap)).toBe('> q')
-  })
-
-  it('adds a leading break and a blank line for a mid-line placeholder', () => {
-    // Neither neighbour is a line break: the run needs a line-leading marker
-    // AND blank-line isolation from the following prose. The original spaces
-    // around the placeholder are ordinary text and stay.
-    expect(expandPastedTextRefs('before [Quote #1] after', quoteMap)).toBe(
-      'before \n> q\n\n after',
-    )
-  })
-
-  it('adds no leading break at the very start, but isolates following prose', () => {
-    expect(expandPastedTextRefs('[Quote #1] after', quoteMap)).toBe('> q\n\n after')
-  })
-
-  it('adds a leading break at the end of prose, and nothing after', () => {
-    expect(expandPastedTextRefs('before [Quote #1]', quoteMap)).toBe('before \n> q')
-  })
-
-  it('adds no leading break when the preceding text already ends in a break', () => {
-    expect(expandPastedTextRefs('prose\n[Quote #1]', quoteMap)).toBe('prose\n> q')
-  })
-
-  it('adds one more break when the following text starts with a single break', () => {
-    // Markdown's lazy continuation would absorb the next prose line into the
-    // quote with only one break — the splice upgrades it to a blank line.
-    expect(expandPastedTextRefs('[Quote #1]\nprose', quoteMap)).toBe('> q\n\nprose')
-  })
-
-  it('appends one break unconditionally when the suffix starts with a break', () => {
-    // The guard keys on the FIRST suffix character only; an existing blank
-    // line still gets its one extra break (the run keeps its trailing break).
-    expect(expandPastedTextRefs('[Quote #1]\n\nprose', quoteMap)).toBe('> q\n\n\nprose')
-  })
-
-  it('treats a lone CR as a line boundary on both sides', () => {
-    expect(expandPastedTextRefs('prose\r[Quote #1]\rmore', quoteMap)).toBe(
-      'prose\r> q\n\rmore',
-    )
-  })
-
-  it('treats U+2028/U+2029 as line boundaries', () => {
-    const ls = String.fromCharCode(0x2028)
-    const ps = String.fromCharCode(0x2029)
-    expect(expandPastedTextRefs(`prose${ls}[Quote #1]${ps}more`, quoteMap)).toBe(
-      `prose${ls}> q\n${ps}more`,
-    )
-  })
-
-  it('expands several quote placeholders in one reverse pass', () => {
-    const texts = mapOf([1, '> a', 'quote'], [2, '> b', 'quote'])
-    expect(expandPastedTextRefs('[Quote #1] mid [Quote #2]', texts)).toBe(
-      '> a\n\n mid \n> b',
-    )
-  })
-
-  it('expands both placeholder kinds in one pass', () => {
-    const texts = mapOf([1, 'AAA'], [2, '> q', 'quote'])
-    expect(expandPastedTextRefs('[Pasted text #1] and [Quote #2]', texts)).toBe(
-      'AAA and \n> q',
-    )
-  })
-
-  it('reads the line guards from the ORIGINAL input neighbours, not the expanded text', () => {
-    // The paste body ends in '\n', but the quote's ORIGINAL preceding char is
-    // ']' — so the leading break is still added (guards never re-read spliced
-    // content).
-    const texts = mapOf([1, 'ends\n'], [2, '> q', 'quote'])
-    expect(expandPastedTextRefs('[Pasted text #1][Quote #2]', texts)).toBe('ends\n\n> q')
-  })
-
-  it('leaves a quote placeholder verbatim when its content is missing', () => {
-    expect(expandPastedTextRefs('x [Quote #9] y', {})).toBe('x [Quote #9] y')
-  })
-})
-
 describe('expandPastedTextRefs kind matching', () => {
   it('does not resolve a quote label against a paste entry', () => {
     const texts = mapOf([1, 'paste body', 'paste'])
@@ -296,76 +213,14 @@ describe('expandPastedTextRefs kind matching', () => {
   })
 })
 
-describe('expandPastedTextRefs opacity (both directions)', () => {
-  it('keeps a paste-ref literal inside spliced quote content', () => {
-    // A quoted `[Pasted text #N]` is quoted prose, not a live reference —
-    // expanding it would resurrect an attachment the user only quoted.
-    const texts = mapOf(
-      [1, '> see [Pasted text #2]', 'quote'],
-      [2, 'SHOULD NOT APPEAR'],
-    )
-    expect(expandPastedTextRefs('[Quote #1]', texts)).toBe('> see [Pasted text #2]')
-  })
-
-  it('keeps a quote label literal inside spliced paste content', () => {
-    const texts = mapOf(
-      [1, 'see [Quote #2] inside'],
-      [2, '> SHOULD NOT APPEAR', 'quote'],
-    )
-    expect(expandPastedTextRefs('[Pasted text #1]', texts)).toBe('see [Quote #2] inside')
-  })
-
-  it('never re-scans spliced content even when both kinds are live in the input', () => {
-    const texts = mapOf(
-      [1, '> literal [Pasted text #3]', 'quote'],
-      [2, 'body'],
-      [3, 'SHOULD NOT APPEAR'],
-    )
-    expect(expandPastedTextRefs('[Quote #1] and [Pasted text #2]', texts)).toBe(
-      '> literal [Pasted text #3]\n\n and body',
-    )
+describe('expandPastedTextRefs opacity (paste content)', () => {
+  it('never re-scans spliced paste content (a placeholder-looking string stays literal)', () => {
+    const texts = mapOf([1, 'see [Pasted text #2] inside'], [2, 'SHOULD NOT APPEAR'])
+    expect(expandPastedTextRefs('[Pasted text #1]', texts)).toBe('see [Pasted text #2] inside')
   })
 })
 
-describe('substituteQuoteRefs', () => {
-  it('replaces a quote label with its content WITHOUT line guards (clipboard path)', () => {
-    expect(substituteQuoteRefs('prose [Quote #1] more', () => '> q')).toBe(
-      'prose > q more',
-    )
-  })
-
-  it('replaces every quote label in one reverse pass', () => {
-    const bodies: Record<number, string> = { 1: '> a', 2: '> b' }
-    expect(substituteQuoteRefs('[Quote #1] and [Quote #2]', (id) => bodies[id])).toBe(
-      '> a and > b',
-    )
-  })
-
-  it('leaves an unresolvable label verbatim', () => {
-    expect(substituteQuoteRefs('x [Quote #9] y', () => undefined)).toBe('x [Quote #9] y')
-  })
-
-  it('never re-scans substituted content (opacity)', () => {
-    const bodies: Record<number, string> = { 1: '> see [Quote #2]', 2: 'NO' }
-    expect(substituteQuoteRefs('[Quote #1]', (id) => bodies[id])).toBe(
-      '> see [Quote #2]',
-    )
-  })
-
-  it('does not touch paste placeholders', () => {
-    expect(substituteQuoteRefs('[Pasted text #1]', () => 'X')).toBe('[Pasted text #1]')
-  })
-
-  it('returns plain text untouched', () => {
-    expect(substituteQuoteRefs('plain', () => 'X')).toBe('plain')
-  })
-
-  it('returns the text unchanged with no resolver (host without a quote map)', () => {
-    expect(substituteQuoteRefs('prose [Quote #1] more')).toBe('prose [Quote #1] more')
-  })
-})
-
-describe('chipTrailingSpace (shared by quote and paste chip insertion)', () => {
+describe('chipTrailingSpace', () => {
   it('appends one space at end-of-draft or before non-whitespace prose', () => {
     expect(chipTrailingSpace('')).toBe(' ')
     expect(chipTrailingSpace('prose')).toBe(' ')
@@ -375,20 +230,6 @@ describe('chipTrailingSpace (shared by quote and paste chip insertion)', () => {
     expect(chipTrailingSpace(' world')).toBe('')
     expect(chipTrailingSpace('\nmore')).toBe('')
     expect(chipTrailingSpace('\tmore')).toBe('')
-  })
-})
-
-describe('isLineTerminator', () => {
-  it('accepts exactly the JS line-terminator set', () => {
-    for (const ch of ['\n', '\r', String.fromCharCode(0x2028), String.fromCharCode(0x2029)]) {
-      expect(isLineTerminator(ch)).toBe(true)
-    }
-  })
-
-  it('rejects other whitespace and ordinary characters', () => {
-    for (const ch of [' ', '\t', '\v', '\f', 'a', '>']) {
-      expect(isLineTerminator(ch)).toBe(false)
-    }
   })
 })
 
@@ -589,124 +430,6 @@ describe('joinTokens mentions', () => {
   })
 })
 
-describe('tokenize quotes', () => {
-  it('recognizes a quote placeholder as ONE quote token carrying id + label', () => {
-    expect(tokenize('[Quote #1]')).toEqual([{ kind: 'quote', id: 1, label: '[Quote #1]' }])
-  })
-
-  it('splits literal text from a quote placeholder', () => {
-    expect(tokenize('hi [Quote #2] there')).toEqual([
-      { kind: 'text', text: 'hi ' },
-      { kind: 'quote', id: 2, label: '[Quote #2]' },
-      { kind: 'text', text: ' there' },
-    ])
-  })
-
-  it('handles adjacent quote and paste placeholders with no text between', () => {
-    expect(tokenize('[Quote #1][Pasted text #2]')).toEqual([
-      { kind: 'quote', id: 1, label: '[Quote #1]' },
-      { kind: 'ref', id: 2, label: '[Pasted text #2]' },
-    ])
-  })
-
-  it('places no line constraints on the placeholder (inline opaque token)', () => {
-    // Mid-line, abutting prose — the Markdown line rules live at expansion
-    // time, so the value carries the label verbatim wherever it sits.
-    expect(tokenize('a[Quote #1]b')).toEqual([
-      { kind: 'text', text: 'a' },
-      { kind: 'quote', id: 1, label: '[Quote #1]' },
-      { kind: 'text', text: 'b' },
-    ])
-  })
-
-  it('treats an id-0 pseudo-placeholder as plain text, matching parseQuoteReferences', () => {
-    expect(tokenize('[Quote #0]')).toEqual([{ kind: 'text', text: '[Quote #0]' }])
-  })
-
-  it('interleaves mentions and quote placeholders in document order', () => {
-    expect(tokenize('@bob [Quote #1] @src/a.ts')).toEqual([
-      { kind: 'mention', text: '@bob', path: 'bob', dir: false },
-      { kind: 'text', text: ' ' },
-      { kind: 'quote', id: 1, label: '[Quote #1]' },
-      { kind: 'text', text: ' ' },
-      { kind: 'mention', text: '@src/a.ts', path: 'src/a.ts', dir: false },
-    ])
-  })
-
-  // Hand-typed blockquote lines are ordinary text now — the composer no
-  // longer chipifies them; only the placeholder grammar produces quote tokens.
-  it('leaves a hand-typed line-leading run as ordinary text', () => {
-    expect(tokenize('> hello')).toEqual([{ kind: 'text', text: '> hello' }])
-    expect(tokenize('> a\n> b\n> c')).toEqual([{ kind: 'text', text: '> a\n> b\n> c' }])
-    expect(tokenize('prose\n> quote')).toEqual([{ kind: 'text', text: 'prose\n> quote' }])
-  })
-
-  it('leaves nested markers, missing spaces and indentation as ordinary text', () => {
-    expect(tokenize('> outer\n>> inner')).toEqual([
-      { kind: 'text', text: '> outer\n>> inner' },
-    ])
-    expect(tokenize('>hello')).toEqual([{ kind: 'text', text: '>hello' }])
-    expect(tokenize('  > hi')).toEqual([{ kind: 'text', text: '  > hi' }])
-  })
-})
-
-describe('joinTokens quotes', () => {
-  // The load-bearing invariant: placeholder tokens + faithful join reproduce
-  // the source for every shape, so the DOM editor never corrupts the composer.
-  it('round-trips every pinned quote shape exactly', () => {
-    const samples = [
-      '[Quote #1]', // lone placeholder
-      'hi [Quote #1] there', // surrounded by prose
-      'a[Quote #1]b', // mid-line, no separators
-      '[Quote #1][Quote #2]', // adjacent placeholders
-      '[Quote #1][Pasted text #2]', // mixed kinds
-      'prose\n[Quote #1]\nmore', // breaks carried by the text tokens
-      '[Quote #0]', // id-0 pseudo-placeholder stays text
-      '> hello', // hand-typed run is ordinary text
-      '> a\n> b\n> c',
-      'prose\n> quote',
-      '> a\r\n> b', // CRLF run
-      'prose' + String.fromCharCode(0x2028) + '> q', // unicode line boundary
-      '> [Pasted text #1]', // live ref inside a hand-typed run
-      '@bob\n[Quote #1]\n\ntail', // mention + placeholder + prose interleave
-    ]
-    for (const text of samples) {
-      expect(joinTokens(tokenize(text))).toBe(text)
-    }
-  })
-
-  // Every kind concatenates VERBATIM — the quote's Markdown line rules are
-  // enforced at expansion time (expandPastedTextRefs), never here, so a
-  // placeholder abutting prose adds no separators the live DOM lacks.
-  it('concatenates a composed quote placeholder verbatim (no leading break)', () => {
-    expect(
-      joinTokens([
-        { kind: 'text', text: 'prose' },
-        { kind: 'quote', id: 1, label: '[Quote #1]' },
-      ]),
-    ).toBe('prose[Quote #1]')
-  })
-
-  it('concatenates a composed quote placeholder verbatim (no trailing blank line)', () => {
-    expect(
-      joinTokens([
-        { kind: 'quote', id: 1, label: '[Quote #1]' },
-        { kind: 'text', text: 'prose' },
-      ]),
-    ).toBe('[Quote #1]prose')
-  })
-
-  it('adds no separators around a mid-line composed placeholder', () => {
-    expect(
-      joinTokens([
-        { kind: 'text', text: 'prose' },
-        { kind: 'quote', id: 1, label: '[Quote #1]' },
-        { kind: 'text', text: 'more' },
-      ]),
-    ).toBe('prose[Quote #1]more')
-  })
-})
-
 describe('shouldCollapsePaste', () => {
   it('collapses a paste that reaches the line threshold', () => {
     // The threshold is expressed in newlines — the same number the
@@ -784,10 +507,9 @@ describe('tokenize inert material (phase 7.5)', () => {
     expect(tokenize(`> see ${token}`)).toEqual([{ kind: 'text', text: `> see ${token}` }])
   })
 
-  it('still chips host placeholders inside a fence (they are not references)', () => {
-    expect(tokenize('```\n[Quote #1][Pasted text #2]\n```')).toEqual([
+  it('still chips host paste placeholders inside a fence (they are not references)', () => {
+    expect(tokenize('```\n[Pasted text #2]\n```')).toEqual([
       { kind: 'text', text: '```\n' },
-      { kind: 'quote', id: 1, label: '[Quote #1]' },
       { kind: 'ref', id: 2, label: '[Pasted text #2]' },
       { kind: 'text', text: '\n```' },
     ])
@@ -799,38 +521,3 @@ describe('tokenize inert material (phase 7.5)', () => {
   })
 })
 
-describe('quote comments (side-map comment field)', () => {
-  const withComment = (comment?: string): PastedTextMap => ({
-    1: { id: 1, content: '> q', kind: 'quote', ...(comment !== undefined ? { comment } : {}) },
-  })
-
-  it('expands a quote comment after one blank line, outside the quote run', () => {
-    expect(expandPastedTextRefs('[Quote #1]', withComment('why this?'))).toBe('> q\n\nwhy this?')
-  })
-
-  it('isolates the comment from following prose with the usual trail rule', () => {
-    expect(expandPastedTextRefs('[Quote #1] after', withComment('why'))).toBe('> q\n\nwhy\n\n after')
-    expect(expandPastedTextRefs('prose\n[Quote #1]', withComment('why'))).toBe('prose\n> q\n\nwhy')
-  })
-
-  it('ignores a whitespace-only comment and never expands refs inside it', () => {
-    expect(expandPastedTextRefs('[Quote #1]', withComment('   '))).toBe('> q')
-    const texts: PastedTextMap = {
-      1: { id: 1, content: '> q', kind: 'quote', comment: 'see [Quote #2]' },
-      2: { id: 2, content: '> SHOULD NOT APPEAR', kind: 'quote' },
-    }
-    expect(expandPastedTextRefs('[Quote #1]', texts)).toBe('> q\n\nsee [Quote #2]')
-    expect(expandPastedTextRefs('[Quote #1] and [Quote #2]', {
-      1: texts[1]!,
-      2: { id: 2, content: '> second', kind: 'quote' },
-    })).toBe('> q\n\nsee [Quote #2]\n\n and \n> second')
-  })
-
-  it('copies the comment with the quote in substituteQuoteRefs', () => {
-    const map = withComment('why')
-    expect(substituteQuoteRefs('x [Quote #1] y', (id) => map[id]?.content, (id) => map[id]?.comment)).toBe(
-      'x > q\n\nwhy y',
-    )
-    expect(substituteQuoteRefs('x [Quote #1] y', (id) => map[id]?.content)).toBe('x > q y')
-  })
-})

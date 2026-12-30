@@ -1,7 +1,7 @@
 /** Pure blockquote text utilities: format a selection as a Markdown quote,
  *  decode one quote marker per line, and locate inert spans in message text.
- *  No DOM — used at quote insertion, chip-excerpt display, and sent-message
- *  rendering (the composer draft itself carries `[Quote #N]` placeholders).
+ *  No DOM — used at send-time quote composition and sent-message rendering
+ *  (the composer keeps quotes as cards, outside the draft text).
  *
  *  Range recognition and marker decoding live in `shared/quote-run.ts` because
  *  the send path needs the same grammar: the server must treat mentions inside

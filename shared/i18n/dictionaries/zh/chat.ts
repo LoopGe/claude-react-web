@@ -954,4 +954,11 @@ export const zh = {
   'stats.dialog.noTiming': '该会话暂无计时数据',
   'stats.durationSeconds': '{seconds}秒',
   'stats.durationMinutes': '{minutes}分{seconds}秒',
+  'composer.quote.source': '引用',
+  'composer.quote.addHint': '添加评论',
+  'composer.quote.editHint': '编辑评论',
+  'composer.quote.addCommentAria': '为“{quote}”添加评论',
+  'composer.quote.editAria': '编辑对“{quote}”的评论',
+  'composer.quote.removeAria': '移除引用“{quote}”',
+  'composer.quote.limit': '每条消息最多 {max} 条引用',
 } satisfies Record<ChatKey, string>

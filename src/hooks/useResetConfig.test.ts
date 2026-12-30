@@ -25,6 +25,8 @@ describe('useResetConfig', () => {
     // Drafts live in SESSION storage (Chat.tsx writes them there) — the
     // drafts reset must clear this area, not localStorage.
     sessionStorage.setItem('claude-react-web:draft:s1', 'hi')
+    sessionStorage.setItem('claude-react-web:draft-bodies:s1', '{}')
+    sessionStorage.setItem('claude-react-web:draft-quotes:s1', '[]')
     inputHistoryStore.add('old', 's1')
     const { result } = renderHook(() => useResetConfig())
     await act(async () => {
@@ -33,6 +35,8 @@ describe('useResetConfig', () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/config/reset'), expect.objectContaining({ method: 'POST' }))
     expect(inputHistoryStore.getAll()).toEqual([])
     expect(sessionStorage.getItem('claude-react-web:draft:s1')).toBeNull()
+    expect(sessionStorage.getItem('claude-react-web:draft-bodies:s1')).toBeNull()
+    expect(sessionStorage.getItem('claude-react-web:draft-quotes:s1')).toBeNull()
   })
 
   it('deletes in-memory stores for the deleted session ids', async () => {

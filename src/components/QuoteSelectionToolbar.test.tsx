@@ -1,14 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { useRef, useState } from 'react'
 import { render, fireEvent, act } from '@testing-library/react'
 import { QuoteSelectionToolbar } from './QuoteSelectionToolbar'
-import { RichPromptInput, type RichPromptHandle } from './RichPromptInput'
-import { QUOTE_REF_ATTR,
-  QUOTE_CHIP_SELECTOR, serializeTokens } from '../utils/richPromptDom'
-import { joinTokens } from '../utils/pastedText'
-import { placeCaretAtOffset } from './richPromptCaret'
-import { usePastedTexts } from '../hooks/usePastedTexts'
 import { TEXT_INTERACTION_SOURCE } from '../utils/text-selection'
 
 // The toolbar reads the selection from a native `selectionchange` listener; the
@@ -134,64 +127,6 @@ describe('QuoteSelectionToolbar show / dismiss', () => {
       expect.objectContaining({ range: expect.any(Range), source: sources[0] }),
     )
     expect(button()).toBeNull()
-  })
-})
-
-describe('QuoteSelectionToolbar click inserts a composer quote chip', () => {
-  function Harness({ initial = '' }: { initial?: string }) {
-    const rootRef = useRef<HTMLDivElement>(null)
-    const editorRef = useRef<HTMLDivElement & RichPromptHandle>(null)
-    const [value, setValue] = useState(initial)
-    const { add, contentOf } = usePastedTexts()
-    return (
-      <div ref={rootRef}>
-        <div {...{ [TEXT_INTERACTION_SOURCE]: '' }}>
-          <p>select me</p>
-        </div>
-        <RichPromptInput
-          value={value}
-          onChange={setValue}
-          editorRef={editorRef}
-          ariaLabel="Q"
-          addQuote={(content) => add(content, 'quote')}
-          quoteContentOf={contentOf}
-        />
-        <QuoteSelectionToolbar
-          rootRef={rootRef}
-          onQuote={(text) => editorRef.current?.insertQuoteAtCaret(text)}
-        />
-      </div>
-    )
-  }
-
-  it('inserts a settled quote chip carrying the selected text', async () => {
-    const { container } = render(<Harness />)
-    const src = container.querySelector(`[${TEXT_INTERACTION_SOURCE}]`)!
-    select(src)
-    await selectionChange()
-    fireEvent.click(button()!)
-    const chip = container.querySelector(QUOTE_CHIP_SELECTOR)!
-    expect(chip).not.toBeNull()
-    expect(chip.getAttribute(QUOTE_REF_ATTR)).toBe('1')
-    expect(chip.querySelector('.quote-chip-text')!.textContent).toBe('select me')
-    expect(button()).toBeNull()
-  })
-
-  it('lands the chip at the remembered mid-draft caret, not appended at the end', async () => {
-    const { container } = render(<Harness initial="hello world" />)
-    const editorEl = container.querySelector('[role="textbox"]') as HTMLDivElement
-    // The user was typing mid-draft; the caret is remembered before they select
-    // transcript text (which blurs the editor).
-    placeCaretAtOffset(editorEl, 5)
-    document.dispatchEvent(new Event('selectionchange'))
-    const src = container.querySelector(`[${TEXT_INTERACTION_SOURCE}]`)!
-    select(src)
-    await selectionChange()
-    fireEvent.click(button()!)
-    // The label is spliced at offset 5 (after "hello"), NOT at the draft end —
-    // and with NO separators: line rules are applied at send-time expansion.
-    expect(joinTokens(serializeTokens(editorEl))).toBe('hello[Quote #1] world')
-    expect(container.querySelector(QUOTE_CHIP_SELECTOR)!.getAttribute(QUOTE_REF_ATTR)).toBe('1')
   })
 })
 

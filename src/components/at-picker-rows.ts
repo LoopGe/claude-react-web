@@ -5,9 +5,9 @@ import type { TabDotStatus } from '../utils/session-status'
  *  entry share one flat render order so the keyboard index has exactly one
  *  meaning: the Composer builds the array, the picker only draws it.
  *
- *  The quote row carries the passage itself (`text`): settling it stores the
- *  formatted run in the host's quote side map and splices the `[Quote #N]`
- *  chip — the same path select-to-quote takes, no resolver involved.
+ *  The quote row carries the passage itself (`text`): settling it removes the
+ *  `@query` word and adds a pending quote CARD to the composer quote strip —
+ *  the same destination select-to-quote uses, no resolver involved.
  *
  *  The `url` row is a typed-only source's menu affordance (spec §5): it inserts
  *  the `@url:` prefix and the user pastes the link. No chip, no candidate list;

@@ -26,6 +26,9 @@ export const TEAM_LAST_READ_SEQ_KEY = 'claude-react-web:team-last-read-seq'
 export const DRAFT_KEY_PREFIX = 'claude-react-web:draft:'
 /** sessionStorage key prefix for per-session composer attachment state. */
 export const DRAFT_BODIES_KEY_PREFIX = 'claude-react-web:draft-bodies:'
+/** sessionStorage key prefix for the composer's pending quote cards (JSON
+ *  `Array<{ text, comment? }>`, one list per session draft). */
+export const DRAFT_QUOTES_KEY_PREFIX = 'claude-react-web:draft-quotes:'
 /** sessionStorage key prefix for the composer's uploaded-file chips (ready
  *  refs only; the bytes already live in the server's upload registry). */
 export const FILE_DRAFT_KEY_PREFIX = 'claude-react-web:file-drafts:'

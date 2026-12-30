@@ -2,9 +2,9 @@
 // sides of the app.
 //
 // A quote run is a Markdown blockquote — one or more consecutive line-leading
-// `^ {0,3}>` lines — and it is *inert* material: the composer inserts it as a
-// `[Quote #N]` placeholder whose stored body is spliced back at send time, and
-// the sent bubble renders it as quoted text, never as chips. The server must
+// `^ {0,3}>` lines — and it is *inert* material: the composer's quote cards are
+// composed into `> …` blocks at send time, and the sent bubble renders those
+// runs as quoted text, never as chips. The server must
 // agree: a `@file#Lx-Ly`, `@url:`, `[Label](claude-session:…)` or `$skill` that
 // appears INSIDE a quoted passage is prose the user quoted, not a reference the
 // user asked for. Resolving it would inject a file the user never selected,

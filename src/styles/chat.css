@@ -2867,6 +2867,153 @@ button.stats-pill[aria-expanded='true'] {
   padding: var(--space-1) 0;
 }
 
+/* Composer quote cards: pending quotes (opencode composer model), rendered as
+   fixed-width two-line cards above the editor — comment (or quote excerpt) as
+   the title over the quote excerpt / source, with a hover add/edit-comment
+   hint swap and a corner remove button. */
+.composer-quote-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.composer-quote-card {
+  position: relative;
+  width: 160px;
+  max-width: 100%;
+}
+
+.composer-quote-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
+  color: var(--fg);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.composer-quote-body:hover {
+  background: var(--bg-elev-2);
+}
+
+.composer-quote-body:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.composer-quote-card-active .composer-quote-body {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background-color: color-mix(in srgb, var(--accent) 10%, var(--bg-elev));
+}
+
+.composer-quote-title {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  font-weight: var(--fw-medium);
+}
+
+.composer-quote-subtitle {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 16px;
+}
+
+.composer-quote-line {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  color: var(--fg-muted);
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.composer-quote-line-hint {
+  opacity: 0;
+  color: var(--fg);
+}
+
+.composer-quote-body:hover .composer-quote-line-quote,
+.composer-quote-body:focus-visible .composer-quote-line-quote {
+  opacity: 0;
+}
+
+.composer-quote-body:hover .composer-quote-line-hint,
+.composer-quote-body:focus-visible .composer-quote-line-hint {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .composer-quote-line-quote {
+    opacity: 0;
+  }
+  .composer-quote-line-hint {
+    opacity: 1;
+  }
+}
+
+.composer-quote-glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.composer-quote-hint-icon {
+  flex: none;
+}
+
+.composer-quote-subtitle-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-quote-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-circle);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.composer-quote-card:hover .composer-quote-remove,
+.composer-quote-card:focus-within .composer-quote-remove {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.composer-quote-remove:hover {
+  color: var(--fg);
+}
+
 /* Composer file chips: fixed-width cards with an inline progress bar. */
 .file-previews {
   display: flex;
@@ -4690,18 +4837,6 @@ button.msg-mention-chip:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* Composer chip carrying a comment: a small dot marks the attached note (the
-   comment text itself rides the chip's title). */
-.quote-chip-has-comment::after {
-  content: '';
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.7;
 }
 
 /* Full-text popover content (sent QuotePreview via HoverPopover). */

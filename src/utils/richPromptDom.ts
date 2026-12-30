@@ -1,5 +1,4 @@
-import { formatQuoteRef, type PastedTextToken } from './pastedText'
-import { quoteTextOf } from './quote-text'
+import type { PastedTextToken } from './pastedText'
 import { parseSessionMention } from '../../shared/session-mention'
 
 /**
@@ -48,17 +47,13 @@ export const MENTION_CHIP_SELECTOR = '.file-mention-chip'
 const MENTION_DIR_ATTR = 'data-dir'
 
 /**
- * Marks a quote placeholder chip. `QUOTE_REF_ATTR` carries the side-map id;
- * the chip's serialization is the placeholder label (`[Quote #N]`), while its
- * rendered text is the DECODED excerpt (`quoteTextOf`) resolved from the map —
- * display ≠ serialization, so the DOM → text walk derives the label from the
- * id, never from `textContent`.
- * `QUOTE_REMOVE_ATTR` marks the composer-only whole-chip removal button.
+ * The sent-message quote chip's classes (`.quote-chip` / `.quote-chip-*`).
+ * Quotes are composer CARDS now, so the editor no longer builds quote chips —
+ * these stay exported for the React `QuotePreview` (legacy sent messages and
+ * hand-typed `> …` runs) and the shared quote-mark icon geometry below.
  */
-export const QUOTE_REF_ATTR = 'data-quote-ref'
 export const QUOTE_CHIP_CLASS = 'chip-inline quote-chip'
 export const QUOTE_CHIP_SELECTOR = '.quote-chip'
-export const QUOTE_REMOVE_ATTR = 'data-quote-remove'
 
 /**
  * Marks a cross-session reference chip. `SESSION_CHIP_ATTR` carries the
@@ -85,8 +80,7 @@ function isChipElement(element: Element): boolean {
   return (
     element.hasAttribute(CHIP_ATTR) ||
     element.hasAttribute(MENTION_CHIP_ATTR) ||
-    element.hasAttribute(SESSION_CHIP_ATTR) ||
-    element.hasAttribute(QUOTE_REF_ATTR)
+    element.hasAttribute(SESSION_CHIP_ATTR)
   )
 }
 
@@ -214,21 +208,6 @@ export function collectSegments(root: Node, stop?: StopPoint): DomSegment[] {
         push(decodeURIComponent(sessionToken), null, element)
         return
       }
-      // Quote chip: display ≠ serialization. The value contribution is the
-      // placeholder label derived from the id, NOT the decoded excerpt the
-      // chip shows.
-      const quoteId = element.getAttribute(QUOTE_REF_ATTR)
-      if (quoteId !== null) {
-        // Atomic: a quote chip has no interior text position (its rendered
-        // excerpt does not map onto the label). A stop inside it — a
-        // double-click on the excerpt — resolves to the chip's START.
-        if (stop !== undefined && (stop.container === element || element.contains(stop.container))) {
-          reached = true
-          return
-        }
-        push(formatQuoteRef(Number(quoteId)), null, element)
-        return
-      }
       const label = element.textContent ?? ''
       // Opaque: one token (paste-ref or mention), whatever the chip renders. A
       // stop point inside it still has to be honoured — a real double-click on a
@@ -305,9 +284,9 @@ export function collectSegments(root: Node, stop?: StopPoint): DomSegment[] {
  * trailing space). With no caret (unfocused editor / draft restore) every
  * mention is settled.
  *
- * Refs and quotes are placeholders with explicit delimiters — always atomic,
- * never demoted (a quote chip cannot be entered for editing; removal is the ×
- * button or an atomic Backspace).
+ * Paste refs and session chips are placeholders with explicit delimiters —
+ * always atomic, never demoted (removal is the × button or an atomic
+ * Backspace).
  */
 function demoteCaretMentions(
   tokens: PastedTextToken[],
@@ -317,7 +296,7 @@ function demoteCaretMentions(
   let start = 0
   let demoted = false
   const out = tokens.map((token) => {
-    const length = token.kind === 'ref' || token.kind === 'quote' ? token.label.length : token.text.length
+    const length = token.kind === 'ref' ? token.label.length : token.text.length
     const end = start + length
     const spansCaret = start < caretOffset && caretOffset <= end
     start = end
@@ -344,91 +323,21 @@ function mergeAdjacentText(tokens: PastedTextToken[]): PastedTextToken[] {
   return out
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg'
-
-/** Append the shared quote-mark SVG (DSH parity) to `parent`. */
-function appendQuoteMark(doc: Document, parent: Element, className: string): void {
-  const svg = doc.createElementNS(SVG_NS, 'svg')
-  svg.setAttribute('viewBox', QUOTE_MARK_VIEWBOX)
-  svg.setAttribute('fill', 'none')
-  svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('class', className)
-  const g = doc.createElementNS(SVG_NS, 'g')
-  g.setAttribute('transform', QUOTE_MARK_TRANSFORM)
-  for (const d of QUOTE_MARK_PATHS) {
-    const path = doc.createElementNS(SVG_NS, 'path')
-    path.setAttribute('d', d)
-    path.setAttribute('fill', 'currentColor')
-    g.appendChild(path)
-  }
-  svg.appendChild(g)
-  parent.appendChild(svg)
-}
-
-/**
- * Build the composer's atomic quote chip: a `contenteditable=false` span whose
- * `data-quote-ref` is the side-map id (the serialization is the `[Quote #N]`
- * label) and whose visible text is the DECODED excerpt resolved from the map.
- * With no resolvable content (a host without a quote map)
- * the chip displays the label itself — still atomic, still round-tripping.
- * The whole-chip removal button swaps the quote mark for a × on hover (CSS).
- * The full decoded text rides a native `title`: the bridge is React-free (it
- * runs in a layout effect rebuilt per reconcile), so the chip cannot host the
- * React `HoverPopover` the sent presentation uses — not because of overflow
- * clipping (a portalled popover escapes `overflow: hidden`). The sent-message
- * presentation (`QuotePreview`) shares these classes and the mark.
- */
-function buildQuoteChip(doc: Document, id: number, content: string | undefined, comment?: string): Element {
-  const chip = doc.createElement('span')
-  chip.className = comment !== undefined && comment !== ''
-    ? `${QUOTE_CHIP_CLASS} quote-chip-has-comment`
-    : QUOTE_CHIP_CLASS
-  chip.setAttribute('contenteditable', 'false')
-  chip.setAttribute(QUOTE_REF_ATTR, String(id))
-  const excerpt = content !== undefined ? quoteTextOf(content) : formatQuoteRef(id)
-  chip.setAttribute('title', comment !== undefined && comment !== '' ? `${excerpt}\n\n${comment}` : excerpt)
-  const remove = doc.createElement('button')
-  remove.type = 'button'
-  remove.className = 'quote-chip-remove'
-  remove.setAttribute(QUOTE_REMOVE_ATTR, '')
-  remove.setAttribute('aria-label', 'Remove quote')
-  appendQuoteMark(doc, remove, 'quote-chip-mark')
-  const close = doc.createElement('span')
-  close.className = 'quote-chip-close'
-  close.setAttribute('aria-hidden', 'true')
-  close.textContent = '×'
-  remove.appendChild(close)
-  chip.appendChild(remove)
-  const text = doc.createElement('span')
-  text.className = 'quote-chip-text'
-  text.textContent = excerpt
-  chip.appendChild(text)
-  return chip
-}
-
 /**
  * Build DOM for `tokens`. The caller owns `doc` (usually `document`).
  *
  * `caretOffset` applies the same caret gate as `domRepresentsValue`: a mention
  * spanning the caret renders as editable text, every other token as a chip.
- * `quoteContentOf` resolves a quote id to its stored blockquote run for the
- * chip's excerpt display; absent, quote chips display their label.
  */
 export function renderTokens(
   doc: Document,
   tokens: PastedTextToken[],
   caretOffset?: number,
-  quoteContentOf?: (id: number) => string | undefined,
-  quoteCommentOf?: (id: number) => string | undefined,
 ): DocumentFragment {
   const fragment = doc.createDocumentFragment()
   for (const token of demoteCaretMentions(tokens, caretOffset)) {
     if (token.kind === 'text') {
       fragment.appendChild(doc.createTextNode(token.text))
-      continue
-    }
-    if (token.kind === 'quote') {
-      fragment.appendChild(buildQuoteChip(doc, token.id, quoteContentOf?.(token.id), quoteCommentOf?.(token.id)))
       continue
     }
     const chip = doc.createElement('span')
@@ -459,11 +368,7 @@ export function renderTokens(
  * Serialize an editor element's children back to tokens.
  *
  * Adjacent text is merged, so `serializeTokens` is the inverse of
- * `renderTokens` for any token list `tokenize` can produce. The quote chip keeps
- * that structural invertibility even though its display ≠ serialization: the
- * walk derives the label from `data-quote-ref`, so a quote token round-trips
- * through the chip unchanged — the decoded excerpt is never mistaken for the
- * value.
+ * `renderTokens` for any token list `tokenize` can produce.
  */
 export function serializeTokens(root: Node): PastedTextToken[] {
   return serializeSegments(collectSegments(root))
@@ -501,11 +406,6 @@ export function serializeSegments(segments: DomSegment[]): PastedTextToken[] {
         continue
       }
     }
-    const quoteId = element?.getAttribute(QUOTE_REF_ATTR)
-    if (quoteId != null) {
-      tokens.push({ kind: 'quote', id: Number(quoteId), label: segment.text })
-      continue
-    }
     const last = tokens[tokens.length - 1]
     if (last !== undefined && last.kind === 'text') last.text += segment.text
     else tokens.push({ kind: 'text', text: segment.text })
@@ -519,8 +419,6 @@ function tokensEqual(a: PastedTextToken, b: PastedTextToken): boolean {
   switch (a.kind) {
     case 'text':
       return a.text === (b as { text: string }).text
-    case 'quote':
-      return a.id === (b as { id: number }).id
     case 'ref':
       return a.id === (b as { id: number }).id
     case 'mention': {

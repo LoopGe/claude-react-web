@@ -34,16 +34,20 @@ record the transcript renders from.
   valid value: a quote-only message has an empty display body, and after its
   last card is deleted the body-only entry survives so the bubble never falls
   back to parsing the raw expanded text.
-- **Wire + send path**: `POST /sessions/:id/messages` accepts optional
+- **Wire + send path** (composer side updated by
+  [composer quote cards](2026-12-30-composer-quote-cards.md): quotes are pending
+  cards above the editor, `composePromptModelText` puts the `> …` blocks before
+  the prose, and `buildPromptMetadata(bodyExpanded, quotes)` builds the display
+  body + one quote record per card): `POST /sessions/:id/messages` accepts optional
   `metadata` alongside `text` / `content`; `validateSendBody` normalizes it (the
   scheduled-send route shares the validator). `outgoing.prepare` preserves it
   through the mention rewrite; `createScheduledSendPlan` forwards it on fire.
   `SessionManager.send/sendContent` → `SessionTurnController` attach it to the
   host user message (`userMsg.metadata`, never model input). The composer
-  builds it from the draft: `buildPromptMetadata(input, map)`
-  (`src/utils/prompt-comments.ts`) yields the display body (draft minus
-  resolvable quote labels, paste placeholders expanded) and one `QuoteComment`
-  per quote reference in document order.
+  builds it from the draft: `buildPromptMetadata(bodyExpanded, quotes)`
+  (`src/utils/prompt-comments.ts`) yields the display body (paste placeholders
+  expanded, quote cards excluded) and one `QuoteComment` per pending card in
+  card order.
 - **Persistence + replay (`SessionMeta.messageMetadata`)**: keyed by user
   message uuid, recorded at dispatch (`recordMessageMetadata` → `updateMeta`),
   projected into `SessionInfo.messageMetadata` (base field, broadcast on the
@@ -63,11 +67,12 @@ record the transcript renders from.
   `QuoteSelectionToolbar`; its action opens the shared
   `AnnotationCommentPopover` (extracted from `PlanAnnotationPopover`, same
   `AnchoredPopover` shell, `.annotation-popover` surface class) anchored to the
-  selection. Save (Ctrl/Cmd+Enter) inserts the quote chip with the comment;
+  selection. Save (Ctrl/Cmd+Enter) adds a pending quote card with the comment;
   Cancel/Esc/outside click discards. Empty comments are allowed (pure quote).
-  Composer chips show a comment dot and reopen the same popover on click
-  (quote text stays immutable); `×` still removes quote + comment. Copy/cut
-  substitutes `run + blank line + comment`.
+  Composer quote cards show the comment over the quote and reopen the same
+  popover on click (quote text stays immutable); the card's `×` removes quote +
+  comment. Quotes are not tokens in the draft text, so copy/cut is plain text
+  slicing (see [composer quote cards](2026-12-30-composer-quote-cards.md)).
 - **Sent rendering**: when a message has metadata, the bubble shows
   `metadata.body` as prose and `UserCommentCards` after it — one card per record
   (quote: muted clamp + comment; file/note: compact source row), clickable to
@@ -118,8 +123,8 @@ notes) are deliberately deferred.
 - **Bought**: quotes, comments, and future file/note annotations share one
   structured model; sent messages replay as comment cards from persisted
   metadata instead of reparsing text; composer draft persistence of the comment
-  is free (it rides `PastedTextMap`); quote/comment copy and model text stay
-  byte-compatible with the previous text-only behavior.
+  rides the pending quote card list (`DRAFT_QUOTES_KEY_PREFIX`); model text
+  stays the same `> …` + comment layout, now emitted before the prose.
 - **Interaction with plan annotations**: both now use one shared popover
   component; the `.plan-annotation-popover` surface was renamed to
   `.annotation-popover` and registered in the design-language roster and docs
@@ -129,12 +134,11 @@ notes) are deliberately deferred.
 
 - `shared/prompt-comments.test.ts` — normalizer bounds, coercion, empty-body
   survival.
-- `src/utils/pastedText.test.ts` — comment expansion, trail guards, copy
-  substitution. `src/utils/prompt-comments.test.ts` — comment collection, body
-  composition, metadata building. `src/hooks/usePastedTexts.test.tsx`.
-- `src/components/RichPromptInput.quote.test.tsx` — chip comment marker/title,
-  chip-click delegation, commented copy, insert pass-through.
-  `src/components/message-list/MessageView.comments.test.tsx` — body + cards
+- `src/utils/pastedText.test.ts` — paste-only placeholder model.
+  `src/utils/prompt-comments.test.ts` — model text composition, metadata
+  building, legacy draft migration. `src/hooks/usePendingQuotes.test.tsx`,
+  `src/components/ComposerQuoteCards.test.tsx`, `src/components/chat-drafts.test.ts`.
+- `src/components/message-list/MessageView.comments.test.tsx` — body + cards
   rendering, file/note rows, legacy fallback, edit/delete PUT calls.
 - Server: `server/send-body.test.ts`, `server/routes/sessions-messages.test.ts`,
   `server/outgoing-message.test.ts`, `server/session-meta.test.ts`,

@@ -129,6 +129,7 @@ export const SELECTED_SURFACES = [
   'appearance-mode-btn.active',
   'sidebar-action-btn.active',
   'team-filter-chip.on',
+  'composer-quote-card-active',
 ] as const
 
 /** Hover: the neutral control plate; the accent stays reserved for selection. */
@@ -146,6 +147,7 @@ export const CONTROLS = [
   'composer-card',
   'prompt-suggestion-chip',
   'attachment-chip',
+  'composer-quote-card',
   'scheduled-chip',
   'queued-msg',
   'transcript-recovery-waiting',

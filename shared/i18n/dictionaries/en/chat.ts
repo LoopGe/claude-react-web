@@ -990,6 +990,13 @@ export const en = {
   'stats.dialog.noTiming': 'No timing data recorded for this session',
   'stats.durationSeconds': '{seconds}s',
   'stats.durationMinutes': '{minutes}m{seconds}s',
+  'composer.quote.source': 'Quote',
+  'composer.quote.addHint': 'Add comment',
+  'composer.quote.editHint': 'Edit comment',
+  'composer.quote.addCommentAria': 'Add a comment on {quote}',
+  'composer.quote.editAria': 'Edit the comment on {quote}',
+  'composer.quote.removeAria': 'Remove quote {quote}',
+  'composer.quote.limit': 'At most {max} quotes per message',
 } as const
 
 export type ChatKey = keyof typeof en

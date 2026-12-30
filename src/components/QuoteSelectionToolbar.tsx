@@ -4,8 +4,8 @@
 // framework. It listens on the transcript scroll area, reads the browser
 // selection through the visible-text projection (utils/text-selection), and
 // shows a single portalled Quote button near a valid selection. Clicking it
-// hands the projected text to `onQuote` (the host inserts a composer quote chip)
-// and dismisses. Placement prefers above the selection, falls below, clamps to
+// hands the projected text to `onQuote` (the host opens the shared comment
+// popover; Save adds a pending quote card above the composer) and dismisses. Placement prefers above the selection, falls below, clamps to
 // the visible scroll bounds and avoids the composer; it repositions on
 // scroll/resize and dismisses on clear / Escape / pointerdown elsewhere / blur.
 //

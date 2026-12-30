@@ -4,7 +4,7 @@ import { inputHistoryStore } from '../state/inputHistoryStore'
 import { clearImageDecodeCache } from '../utils/imageDecodeCache'
 import { sessionStoreRegistry } from '../session-store/registry'
 import { removeLocalStorageKey } from './useLocalStorage'
-import { DRAFT_KEY_PREFIX, SIDEBAR_WIDTH_KEY, SIDEBAR_MIN_KEY, SIDEBAR_MAX_KEY, PANEL_RATIOS_KEY, PANEL_MIN_RATIO_KEY, LAST_SEEN_TURN_KEY, TEAM_LAST_READ_SEQ_KEY } from '../constants/storageKeys'
+import { DRAFT_KEY_PREFIX, DRAFT_BODIES_KEY_PREFIX, DRAFT_QUOTES_KEY_PREFIX, SIDEBAR_WIDTH_KEY, SIDEBAR_MIN_KEY, SIDEBAR_MAX_KEY, PANEL_RATIOS_KEY, PANEL_MIN_RATIO_KEY, LAST_SEEN_TURN_KEY, TEAM_LAST_READ_SEQ_KEY } from '../constants/storageKeys'
 import { RECENT_MODELS_KEY, RECENT_CWDS_KEY } from '../constants/recentKeys'
 import { CONTRAST_KEY, THEME_KEY, SKIN_KEY } from '../utils/theme'
 import { ACCENT_COLOR_KEY, RECENT_COLORS_KEY } from '../theme'
@@ -45,12 +45,17 @@ function clearBrowserItem(item: BrowserDataItem): void {
     // (with blob URLs) — a data reset must not leave them behind.
     void clearImageDecodeCache()
   } else if (item === 'drafts') {
-    // Drafts live in SESSION storage (Chat.tsx writes DRAFT_KEY_PREFIX /
-    // DRAFT_BODIES_KEY_PREFIX there), so the scan must too — scanning
-    // localStorage (the pre-fix behaviour) silently cleared nothing.
+    // Drafts live in SESSION storage (Chat.tsx writes DRAFT_KEY_PREFIX,
+    // DRAFT_BODIES_KEY_PREFIX and DRAFT_QUOTES_KEY_PREFIX there), so the scan
+    // must too — scanning localStorage (the pre-fix behaviour) silently
+    // cleared nothing.
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const k = sessionStorage.key(i)
-      if (k && k.startsWith(DRAFT_KEY_PREFIX)) sessionStorage.removeItem(k)
+      if (k && (
+        k.startsWith(DRAFT_KEY_PREFIX) ||
+        k.startsWith(DRAFT_BODIES_KEY_PREFIX) ||
+        k.startsWith(DRAFT_QUOTES_KEY_PREFIX)
+      )) sessionStorage.removeItem(k)
     }
   } else if (item === 'appearance') {
     for (const k of APPEARANCE_KEYS) localStorage.removeItem(k)

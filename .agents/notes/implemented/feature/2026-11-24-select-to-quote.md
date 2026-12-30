@@ -10,6 +10,12 @@ quote chip，以 Markdown blockquote 传输；模型当普通引用上下文读�
 
 ## Decision
 
+> **2026-12-30 部分取代**：composer 端改为 opencode 式引用卡片（输入框上方卡片条，
+> 正文纯文本，`[Quote #N]` 占位符/侧表/chip 删除），见
+> [composer quote cards](2026-12-30-composer-quote-cards.md)。本 note 中选区投影、
+> Quote 工具栏、已发送 blockquote 渲染仍有效；占位符模型、侧表 quote kind、
+> 复制/剪切替换、`[Quote #N]` 草稿迁移等描述已被取代。
+
 移植 DSH 的机制到我们的**文本字符串驱动** composer，用聚焦 Quote 工具栏而非 DSH 通用插件框架。
 **用户选定**：DSH 式原子 chip（解码 excerpt 显示）；选区源 = prose + 工具输出 + thinking；
 直接在 main 上做。

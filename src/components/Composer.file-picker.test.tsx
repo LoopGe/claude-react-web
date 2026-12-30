@@ -7,6 +7,7 @@ import { ToastProvider } from './ToastProvider'
 import type { SlashCommand } from '../types'
 import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
 import type { QuoteCandidate } from './quote-candidates'
+import type { PendingQuote } from '../utils/prompt-comments'
 
 // The search hook is mocked so the picker tests drive candidate lists directly;
 // the hook's own debounce/abort contract is pinned in useFileSearch.test.ts.
@@ -93,13 +94,13 @@ function Harness({
   onSend?: () => void
 }) {
   const [input, setInput] = useState('')
-  // Minimal stand-in for Chat's quote side map: the Composer stores the
-  // formatted run and splices `[Quote #N]`; the chip resolves its excerpt.
-  const quotes = useRef(new Map<number, string>())
-  const onAddQuote = (content: string) => {
-    const id = quotes.current.size + 1
-    quotes.current.set(id, content)
-    return id
+  // Minimal stand-in for Chat's pending-quote cards (the composer quote strip
+  // above the editor — quotes are cards, not tokens in the draft text).
+  const [quotes, setQuotes] = useState<PendingQuote[]>([])
+  const nextKey = useRef(1)
+  const onAddQuote = (text: string) => {
+    const key = nextKey.current++
+    setQuotes((prev) => [...prev, { key, text }])
   }
   return (
     <Composer
@@ -108,8 +109,9 @@ function Harness({
       setInput={setInput}
       commands={commands}
       quoteCandidates={quoteCandidates}
+      quotes={quotes}
       onAddQuote={onAddQuote}
-      quoteContentOf={(id) => quotes.current.get(id)}
+      onQuoteRemove={(key) => setQuotes((prev) => prev.filter((q) => q.key !== key))}
       onSend={onSend}
     />
   )
@@ -305,8 +307,8 @@ describe('Composer @ file picker', () => {
 })
 
 // `@quote` (spec §11 phase 2): the current transcript is the candidate source,
-// and picking one splices the SAME `[Quote #N]` chip select-to-quote uses —
-// no mention token, no server resolver.
+// and picking one adds a pending quote card (the composer quote strip) —
+// no mention token, no placeholder, no server resolver.
 describe('Composer @ quote picker', () => {
   const QUOTES: QuoteCandidate[] = [
     { id: 'm3', role: 'user', excerpt: 'the latest question', text: 'the latest question' },
@@ -326,7 +328,7 @@ describe('Composer @ quote picker', () => {
     expect(text).toContain('an earlier answer')
   })
 
-  it('picking a message stores its run and inserts a [Quote #N] chip, replacing the @query', async () => {
+  it('picking a message adds a pending quote card and removes the @query word', async () => {
     settled([])
     const { container } = render(<Harness quoteCandidates={QUOTES} />)
     const editor = getEditor(container)
@@ -338,13 +340,13 @@ describe('Composer @ quote picker', () => {
 
     fireEvent.mouseDown(document.querySelector('.file-picker-item')!)
 
-    const chip = editor.querySelector('.quote-chip')
-    expect(chip).not.toBeNull()
-    expect(chip!.getAttribute('contenteditable')).toBe('false')
-    // The chip DISPLAYS the quoted excerpt; the draft value carries the
-    // `[Quote #N]` label that expands at send time.
-    expect(chip!.textContent).toContain('an earlier answer')
-    // The forming `@EARLIER` word is gone; only the chip remains.
+    // The quote becomes a card above the editor; the draft text holds no quote
+    // token at all.
+    const card = container.querySelector('.composer-quote-card')
+    expect(card).not.toBeNull()
+    expect(card!.textContent).toContain('an earlier answer')
+    expect(container.querySelector('.quote-chip')).toBeNull()
+    // The forming `@EARLIER` word is gone from the draft.
     expect(getEditorValue(editor)).not.toContain('@EARLIER')
     expect(picker()).toBeNull()
   })
@@ -359,10 +361,10 @@ describe('Composer @ quote picker', () => {
     expect(picker()!.textContent).toContain('the latest question')
 
     fireEvent.keyDown(editor, { key: 'Enter' })
-    // Enter commits the highlighted (first) row — the quote chip — and never
-    // sends the message.
+    // Enter commits the highlighted (first) row — a pending quote card — and
+    // never sends the message.
     expect(onSend).not.toHaveBeenCalled()
-    expect(editor.querySelector('.quote-chip')!.textContent).toContain('the latest question')
+    expect(container.querySelector('.composer-quote-card')!.textContent).toContain('the latest question')
     expect(picker()).toBeNull()
   })
 

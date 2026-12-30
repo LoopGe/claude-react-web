@@ -123,9 +123,10 @@ import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction
 import { composeOutgoing } from '../utils/outgoing-text'
 import { planSubmission } from '../utils/submission'
 import type { PastedTextMap } from '../utils/pastedText'
-import { quoteTextOf } from '../utils/quote-text'
-import { buildPromptMetadata } from '../utils/prompt-comments'
-import { PROMPT_COMMENT_MAX } from '../../shared/prompt-comments'
+import { buildPromptMetadata, composePromptModelText, type PendingQuote } from '../utils/prompt-comments'
+import { PROMPT_COMMENT_MAX, PROMPT_COMMENTS_MAX } from '../../shared/prompt-comments'
+import { isSlashInvocation } from '../../shared/skills'
+import { usePendingQuotes } from '../hooks/usePendingQuotes'
 import { AnnotationCommentPopover } from './AnnotationCommentPopover'
 import type { AnchorRect } from './AnchoredPopover'
 import type { QuoteSelectionContext } from './QuoteSelectionToolbar'
@@ -161,7 +162,7 @@ import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
 import { DRAFT_WRITE_DEBOUNCE_MS } from '../constants/storageKeys'
 import { clearComposerDraftSeed, peekComposerDraftSeed } from '../utils/composer-drafts'
 
-import { pendingDrafts, isQuestion, isPlanPermission, isNonPlanPermission, readDraft, writeDraft, writeDraftBodies, buildScheduledBody } from './chat-drafts'
+import { pendingDrafts, isQuestion, isPlanPermission, isNonPlanPermission, readDraft, writeDraft, writeDraftBodies, writeDraftQuotes, buildScheduledBody } from './chat-drafts'
 
 /** Viewport rect of a DOMRect for an anchored popover fallback anchor. */
 function toAnchorRect(rect: DOMRect): AnchorRect {
@@ -451,6 +452,30 @@ export const Chat = memo(function Chat({
   useEffect(() => {
     clearComposerDraftSeed(session.id)
   }, [session.id])
+  // Pending quote cards (composer quote strip above the editor — quotes are
+  // not tokens in the draft text anymore). Restored with the draft and
+  // persisted next to the text / paste bodies.
+  const persistQuotes = useCallback(
+    (next: PendingQuote[]) => writeDraftQuotes(session.id, next),
+    [session.id],
+  )
+  const {
+    quotes,
+    add: addPendingQuote,
+    setComment: setPendingQuoteComment,
+    remove: removePendingQuote,
+    consume: consumePendingQuotes,
+  } = usePendingQuotes(restoredDraft.quotes, persistQuotes)
+  // One-time legacy draft migration (`[Quote #N]` labels → quote cards): write
+  // the cleaned draft shape back so the labels are not re-migrated on mount.
+  useEffect(() => {
+    if (!restoredDraft.migratedQuoteDraft) return
+    writeDraft(session.id, restoredDraft.text)
+    writeDraftBodies(session.id, restoredDraft.texts)
+    writeDraftQuotes(session.id, restoredDraft.quotes)
+    // Volatile app state — strictly for the restored draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [input, setInputState] = useState(restoredDraft.text)
   const [sending, setSending] = useState(false)
   // SettingsPanel is kept mounted (CSS-hidden) once shown so its internal
@@ -835,9 +860,8 @@ export const Chat = memo(function Chat({
   }, [commands, tChat])
 
   // A paste too large to sit in the textarea collapses to a `[Pasted text #N]`
-  // reference, and a select-to-quote passage becomes `[Quote #N]`; the bodies
-  // are held here and spliced back in on send — and persisted separately so
-  // both survive a reload.
+  // reference; the bodies are held here and spliced back in on send — and
+  // persisted separately so they survive a reload.
   const persistPastedBodies = useCallback(
     (texts: PastedTextMap) => writeDraftBodies(session.id, texts),
     [session.id],
@@ -845,21 +869,10 @@ export const Chat = memo(function Chat({
   const {
     add: addPastedText,
     expand: expandPastedText,
-    contentOf,
-    commentOf,
-    setComment,
-    revision: quoteRevision,
-    snapshot: snapshotPastedTexts,
   } = usePastedTexts(
     restoredDraft.texts,
     persistPastedBodies,
   )
-  const addQuote = useCallback(
-    (content: string, comment?: string) => addPastedText(content, 'quote', comment),
-    [addPastedText],
-  )
-  const quoteContentOf = useCallback((id: number) => contentOf(id, 'quote'), [contentOf])
-  const quoteCommentOf = useCallback((id: number) => commentOf(id), [commentOf])
 
   /** Write-through setter: mirror every change to sessionStorage so the
    *  draft survives a tab reload or a session switch-and-back.
@@ -1675,12 +1688,17 @@ export const Chat = memo(function Chat({
     // bodies instead of `[Pasted text #N]`. No alias rewriting — the old
     // /summarize rewrite died with the app-side compact flow (see
     // outgoing-text.ts).
-    const { text, full } = composeOutgoing(input, expandPastedText)
-    // Structured prompt comments for THIS draft: the display body (quote
-    // placeholders removed) + one QuoteComment per referenced quote chip.
-    // Built before the success path clears the composer; undefined for an
-    // ordinary draft (the legacy text path stays byte-identical).
-    const promptMetadata = buildPromptMetadata(input, snapshotPastedTexts())
+    const { text: bodyExpanded } = composeOutgoing(input, expandPastedText)
+    // A slash invocation is a command, not a prompt: send its body alone and
+    // keep the pending quote cards for the next normal message.
+    const slashCommand = isSlashInvocation(typed)
+    const sentQuotes = slashCommand ? [] : quotes
+    // Model-facing text: quote blocks first (`> …` + blank line + comment),
+    // then a blank line and the user's prose (opencode's model_text layout).
+    // Structured metadata rides alongside: the display body is the prose and
+    // the comments are the quote cards; undefined when there are no cards.
+    const full = composePromptModelText(bodyExpanded, sentQuotes)
+    const promptMetadata = buildPromptMetadata(bodyExpanded, sentQuotes)
     // Client-side local commands (e.g. /resume) are intercepted here and
     // handled in-app instead of being POSTed to the SDK. Matched strictly
     // (first token only) so real SDK/plugin commands still pass through.
@@ -1709,7 +1727,7 @@ export const Chat = memo(function Chat({
       toast.info(tRuntime('chat.attachmentsFailedSend'))
       return
     }
-    if (!text && pastedImages.images.length === 0 && fileDrafts.ready.length === 0) return
+    if (!full && pastedImages.images.length === 0 && fileDrafts.ready.length === 0) return
     sendingRef.current = true
     setSending(true)
     // Optimistically mark the turn active in the SAME commit as the message
@@ -1770,8 +1788,12 @@ export const Chat = memo(function Chat({
       // images-only send (empty text) is a legal shape and must be recallable
       // — the store ignores empty text-only adds itself. Read from
       // pastedImages BEFORE the clear() below wipes them.
-      history.add(text, pastedImages.images.map(toPersistedImage))
+      history.add(full, pastedImages.images.map(toPersistedImage))
       setInput('')
+      // A successful prompt consumes only the cards it captured; a slash
+      // command left them for the next message, and cards added while the
+      // POST was in flight survive.
+      consumePendingQuotes(sentQuotes.map((q) => q.key))
       clearPastedImages()
       fileDrafts.clearFiles()
       // Delete the draft's image record IMPERATIVELY, not via the
@@ -1795,7 +1817,7 @@ export const Chat = memo(function Chat({
       // image-plus-text turn titles as "asked about an image, none provided".
       // A failed title call must never affect message sending.
       if (isFirstUserTurn && !sessionTitleRef.current) {
-        const description = autoTitleDescription(text, full)
+        const description = autoTitleDescription(bodyExpanded, full)
         void api.post(`/sessions/${session.id}/title`, {
           description,
           ...(titleImages.length > 0 ? { images: titleImages } : {}),
@@ -1812,7 +1834,7 @@ export const Chat = memo(function Chat({
       sendingRef.current = false
       setSending(false)
     }
-  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, snapshotPastedTexts, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast, tRuntime])
+  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, quotes, consumePendingQuotes, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast, tRuntime])
 
   // The Overlay primitive owns the focus traps and presence for the settings
   // and plugin-panel overlays; its `mounted && open` active gate engages the
@@ -2044,28 +2066,17 @@ export const Chat = memo(function Chat({
   useEffect(() => () => { scrollNavDisposeRef.current?.() }, [])
 
   // Select-to-quote: the floating toolbar (mounted over the transcript area)
-  // hands a projected passage to the composer's insert capability, which the
-  // Composer registers here. Both callbacks are stable so the memoized Composer
-  // and the lazy toolbar never re-render on streaming deltas.
-  const transcriptAreaRef = useRef<HTMLDivElement>(null)
-  const quoteInsertRef = useRef<((text: string, comment?: string) => void) | null>(null)
-  const registerQuoteInsert = useCallback((insert: ((text: string, comment?: string) => void) | null) => {
-    quoteInsertRef.current = insert
-  }, [])
-  // Whole-chip quote removal (the composer chip popover's Delete), registered
-  // by Composer: splices the `[Quote #N]` label out of the draft value.
-  const quoteRemoveRef = useRef<((id: number) => void) | null>(null)
-  const registerQuoteRemove = useCallback((remove: ((id: number) => void) | null) => {
-    quoteRemoveRef.current = remove
-  }, [])
+  // hands a projected passage to the pending-quote cards (the composer quote
+  // strip above the editor — quotes are not tokens in the draft text).
   // Selection → anchored comment popover (the shared AnnotationCommentPopover
-  // the plan annotations use). Save inserts the quote chip (with the optional
-  // comment) through the registered composer insert; Cancel/Esc/outside click
-  // discards. Clicking a composer quote chip reopens the same popover to edit
-  // that comment — the quoted text itself stays immutable.
+  // the plan annotations use): Save adds a card with the optional comment;
+  // Cancel/Esc/outside click discards. Clicking a card reopens the same popover
+  // to edit its comment (quote text stays immutable); Delete removes the whole
+  // card (quote + comment); empty Save clears the comment but keeps the card.
+  const transcriptAreaRef = useRef<HTMLDivElement>(null)
   const [quotePopover, setQuotePopover] = useState<
     | { kind: 'new'; text: string; anchor: AnchorRect }
-    | { kind: 'edit'; id: number; text: string; comment: string; anchor: AnchorRect }
+    | { kind: 'edit'; key: number; text: string; comment: string; anchor: AnchorRect }
     | null
   >(null)
   const quotePopoverTriggerRef = useRef<HTMLElement | null>(null)
@@ -2074,41 +2085,70 @@ export const Chat = memo(function Chat({
     setQuotePopover(null)
   }, [])
   const handleQuoteSelection = useCallback((text: string, context: QuoteSelectionContext) => {
+    if (composerDisabled) return
     const quote = text.trim()
     if (quote === '') return
     const rects = [...context.range.getClientRects()]
     const first = rects[0] ?? context.range.getBoundingClientRect()
     quotePopoverTriggerRef.current = null
     setQuotePopover({ kind: 'new', text: quote, anchor: toAnchorRect(first) })
-  }, [])
-  const handleQuoteChipClick = useCallback((id: number, trigger: HTMLElement) => {
-    const run = contentOf(id, 'quote')
-    if (run === undefined) return
+  }, [composerDisabled])
+  // Add a pending quote card with user feedback: used by the `@` menu Quotes
+  // group (which keeps the query word when this returns false) and by the
+  // selection popover's Save.
+  const addQuoteCard = useCallback((text: string, comment?: string): boolean => {
+    if (composerDisabled || text.trim() === '') return false
+    const key = addPendingQuote(text, comment)
+    if (key === null) {
+      toast.info(tChat('composer.quote.limit', { max: PROMPT_COMMENTS_MAX }))
+      return false
+    }
+    return true
+  }, [composerDisabled, addPendingQuote, toast, tChat])
+  const handleQuoteCardRemove = useCallback((key: number) => {
+    removePendingQuote(key)
+    setQuotePopover((p) => (p?.kind === 'edit' && p.key === key ? null : p))
+  }, [removePendingQuote])
+  const handleQuoteCardClick = useCallback((key: number, trigger: HTMLElement) => {
+    const quote = quotes.find((q) => q.key === key)
+    if (quote === undefined) return
     quotePopoverTriggerRef.current = trigger
     setQuotePopover({
       kind: 'edit',
-      id,
-      text: quoteTextOf(run),
-      comment: commentOf(id) ?? '',
+      key,
+      text: quote.text,
+      comment: quote.comment ?? '',
       anchor: toAnchorRect(trigger.getBoundingClientRect()),
     })
-  }, [contentOf, commentOf])
+  }, [quotes])
+  // An edit popover whose card disappeared (strip ×, or send/schedule
+  // consuming the cards) closes itself — the card is its anchor.
+  const visibleQuotePopover =
+    quotePopover?.kind === 'edit' && !quotes.some((q) => q.key === quotePopover.key)
+      ? null
+      : quotePopover
   const handleQuotePopoverSave = useCallback((comment: string) => {
-    if (quotePopover === null) return
-    if (quotePopover.kind === 'new') quoteInsertRef.current?.(quotePopover.text, comment)
-    else setComment(quotePopover.id, comment)
-    closeQuotePopover()
-  }, [quotePopover, setComment, closeQuotePopover])
-  const handleQuotePopoverDelete = useCallback(() => {
-    if (quotePopover !== null && quotePopover.kind === 'edit') {
-      // Delete removes the WHOLE citation — the quote chip and its comment —
-      // matching the sent card's Delete and the chip's × button. Clearing the
-      // comment but keeping the quote is the Save-with-empty-text path.
-      setComment(quotePopover.id, '')
-      quoteRemoveRef.current?.(quotePopover.id)
+    if (visibleQuotePopover === null) {
+      closeQuotePopover()
+      return
+    }
+    if (visibleQuotePopover.kind === 'new') {
+      // Cap hit: keep the popover open so the typed comment is not lost.
+      if (!addQuoteCard(visibleQuotePopover.text, comment)) return
+    } else {
+      setPendingQuoteComment(visibleQuotePopover.key, comment)
     }
     closeQuotePopover()
-  }, [quotePopover, setComment, closeQuotePopover])
+  }, [visibleQuotePopover, addQuoteCard, setPendingQuoteComment, closeQuotePopover])
+  const handleQuotePopoverDelete = useCallback(() => {
+    if (visibleQuotePopover !== null && visibleQuotePopover.kind === 'edit') {
+      // Delete removes the WHOLE card (quote + comment), matching the sent
+      // card's Delete and the strip's × button. Clearing the comment but
+      // keeping the quote is the Save-with-empty-text path.
+      removePendingQuote(visibleQuotePopover.key)
+    }
+    closeQuotePopover()
+  }, [visibleQuotePopover, removePendingQuote, closeQuotePopover])
 
   // Stable wrapper so MessageList's `itemContent` useCallback (whose dep
   // array includes onSwitchModel) keeps a stable identity across streaming
@@ -2145,16 +2185,21 @@ export const Chat = memo(function Chat({
       toast.info(tRuntime('chat.attachmentsFailedSchedule'))
       return
     }
+    // Slash commands are commands, not prompts: like send(), ship the body
+    // alone and leave the pending quote cards for the next normal message.
+    const slashCommand = isSlashInvocation(input.trim())
+    const sentQuotes = slashCommand ? [] : quotes
     const built = buildScheduledBody(
       input,
       pastedImages.images,
       expandPastedText,
-      buildPromptMetadata(input, snapshotPastedTexts()),
+      sentQuotes,
     )
     if (!built) return
     try {
       await scheduled.schedule(fireAtMs, built)
       setInput('')
+      consumePendingQuotes(sentQuotes.map((q) => q.key))
       clearPastedImages()
       // Same imperative draft-record delete as send()'s success path — the
       // schedule consumed the images, and the await above can straddle a
@@ -2164,15 +2209,17 @@ export const Chat = memo(function Chat({
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
-  }, [input, scheduled, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, snapshotPastedTexts, setComposerFocusSignal, setLocalError, session.id, toast, tRuntime])
+  }, [input, scheduled, setInput, consumePendingQuotes, clearPastedImages, pastedImages, fileDrafts, expandPastedText, quotes, setComposerFocusSignal, setLocalError, session.id, toast, tRuntime])
   /** Snippets are persisted server-side and re-inserted in later sessions, so
    *  a `[Pasted text #N]` reference saved as-is would outlive the body backing
-   *  it and resolve to nothing (or to a different paste). Store the text — via
-   *  the same composeOutgoing chokepoint as send, so a quoted reference stays
-   *  literal and the saved snippet keeps its quote structure intact. */
+   *  it and resolve to nothing (or to a different paste). Store the composed
+   *  model text — expanded pastes + the quote blocks — so the snippet keeps its
+   *  quote content (as plain text; snippet recall does not rebuild cards). */
   const handleSaveCurrentAsSnippet = useCallback(
-    (content: string) => onSaveCurrentAsSnippet(composeOutgoing(content, expandPastedText).full),
-    [onSaveCurrentAsSnippet, expandPastedText],
+    (content: string) => onSaveCurrentAsSnippet(
+      composePromptModelText(composeOutgoing(content, expandPastedText).full, quotes),
+    ),
+    [onSaveCurrentAsSnippet, expandPastedText, quotes],
   )
   const handleInterrupt = useCallback(() => void interrupt(), [interrupt])
   /** Per-card queued-prompt withdrawal (the dock card's ×) — cancels exactly
@@ -2611,16 +2658,16 @@ export const Chat = memo(function Chat({
         <Suspense fallback={null}>
           <QuoteSelectionToolbar rootRef={transcriptAreaRef} onQuote={handleQuoteSelection} />
         </Suspense>
-        {quotePopover !== null && (
+        {visibleQuotePopover !== null && (
           <AnnotationCommentPopover
-            key={quotePopover.kind === 'new'
-              ? `new:${quotePopover.anchor.top}:${quotePopover.anchor.left}:${quotePopover.text.length}`
-              : `edit:${quotePopover.id}`}
-            quote={quotePopover.text}
-            initialComment={quotePopover.kind === 'edit' ? quotePopover.comment : ''}
-            anchor={quotePopover.anchor}
+            key={visibleQuotePopover.kind === 'new'
+              ? `new:${visibleQuotePopover.anchor.top}:${visibleQuotePopover.anchor.left}:${visibleQuotePopover.text.length}`
+              : `edit:${visibleQuotePopover.key}`}
+            quote={visibleQuotePopover.text}
+            initialComment={visibleQuotePopover.kind === 'edit' ? visibleQuotePopover.comment : ''}
+            anchor={visibleQuotePopover.anchor}
             triggerRef={quotePopoverTriggerRef}
-            existing={quotePopover.kind === 'edit'}
+            existing={visibleQuotePopover.kind === 'edit'}
             allowEmpty
             maxLength={PROMPT_COMMENT_MAX}
             onSave={handleQuotePopoverSave}
@@ -2873,8 +2920,10 @@ export const Chat = memo(function Chat({
               sessionId={session.id}
               session={session}
               onMentionClick={handleMentionClick}
-              registerQuoteInsert={registerQuoteInsert}
-              registerQuoteRemove={registerQuoteRemove}
+              quotes={quotes}
+              activeQuoteKey={visibleQuotePopover?.kind === 'edit' ? visibleQuotePopover.key : null}
+              onQuoteCardClick={handleQuoteCardClick}
+              onQuoteRemove={handleQuoteCardRemove}
               pastedImages={pastedImages.images}
               imagesPending={pastedImages.pending}
               files={fileDrafts.files}
@@ -2884,11 +2933,7 @@ export const Chat = memo(function Chat({
               onPasteFiles={addDraftFiles}
               onRemovePastedImage={onRemovePastedImage}
               onAddPastedText={addPastedText}
-              onAddQuote={addQuote}
-              quoteContentOf={quoteContentOf}
-              quoteCommentOf={quoteCommentOf}
-              quoteRevision={quoteRevision}
-              onQuoteChipClick={handleQuoteChipClick}
+              onAddQuote={addQuoteCard}
               quoteCandidates={quoteCandidates}
               onSend={handleSend}
               onInterrupt={handleInterrupt}

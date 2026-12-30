@@ -185,6 +185,7 @@ const ROLE_TABLE: Record<string, { token: string; selectors: string[] }> = {
       '.marketplace-card',
       '.file-preview-card',
       '.image-preview-card',
+      '.composer-quote-body',
       '.appearance-skin-card',
       '.settings-skill-mode-card',
       '.msg-file-chip',

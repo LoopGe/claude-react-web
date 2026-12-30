@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
-import { chipTrailingSpace, formatQuoteRef, joinTokens, substituteQuoteRefs, tokenize } from '../utils/pastedText'
-import { formatQuoteText } from '../utils/quote-text'
-import { renderTokens, serializeTokens, domRepresentsValue, mentionChipFacts, MENTION_CHIP_ATTR, QUOTE_REF_ATTR, QUOTE_REMOVE_ATTR } from '../utils/richPromptDom'
+import { joinTokens, tokenize } from '../utils/pastedText'
+import { renderTokens, serializeTokens, domRepresentsValue, mentionChipFacts, MENTION_CHIP_ATTR } from '../utils/richPromptDom'
 import { syncEditorHeight } from '../utils/editor-height'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
@@ -34,17 +33,6 @@ export interface RichPromptHandle {
   /** Splice the forming `@word` before the caret with `text` (a picked mention
    *  or an open-quote drill string), leaving the caret at the replacement's end. */
   replaceAtWord(text: string): void
-  /** Insert a select-to-quote passage as an atomic `[Quote #N]` placeholder
-   *  chip at the caret — the live caret, else the last caret remembered while
-   *  the editor held the selection (the toolbar click blurs it), else the draft
-   *  end — with the caret left PAST the label. `text` is the selected VISIBLE
-   *  text; it is formatted with `formatQuoteText` and stored in the quote side
-   *  map here. The Markdown line rules are applied at send-time expansion. */
-  insertQuoteAtCaret(text: string, comment?: string): void
-  /** Remove the quote chip with side-map id `id` (whole chip: quote + comment),
-   *  splicing its `[Quote #N]` label out of the value — the popover's Delete
-   *  action, identical to clicking the chip's × button. */
-  removeQuoteAt(id: number): void
   /** Offset pair for the current selection, or null when nothing is selected. */
   selectionOffsets(): { start: number; end: number } | null
   /** Focus the element and place a collapsed caret at the given character offset. */
@@ -81,21 +69,6 @@ interface Props {
    *  undo stack. A caller that spliced its own state instead would make every
    *  paste un-undoable. */
   onPasteText?: (raw: string, after: string) => string | null
-  /** Store a formatted blockquote run in the quote side map and return its id.
-   *  Required for `insertQuoteAtCaret`; hosts without it never
-   *  register a quote insert. */
-  addQuote?: (content: string, comment?: string) => number
-  /** Resolve a quote id to its stored blockquote run, for the chip's excerpt
-   *  display and copy substitution. Absent → quote chips display their label. */
-  quoteContentOf?: (id: number) => string | undefined
-  /** Resolve a quote id to its stored comment (chip indicator + copy). */
-  quoteCommentOf?: (id: number) => string | undefined
-  /** Bumped when a comment edit changes the side map without changing the
-   *  draft string, so the chip DOM rebuilds. */
-  quoteRevision?: number
-  /** Click on a composer quote chip (not its × button): the host opens the
-   *  shared comment popover anchored to the chip. */
-  onQuoteChipClick?: (id: number, trigger: HTMLElement) => void
   /** Image handler — supported `image/*` clipboard items are collected and
    *  handed over as ONE batch (each entry is the `getAsFile()` result). The
    *  editor never accepts image bytes itself; the parent attaches them as
@@ -156,11 +129,6 @@ export function RichPromptInput({
   onPasteFiles,
   onContextMenu,
   onMentionClick,
-  addQuote,
-  quoteContentOf,
-  quoteCommentOf,
-  quoteRevision,
-  onQuoteChipClick,
   onKeyDown: onKeyDownProp,
 }: Props) {
   const localRef = useRef<HTMLDivElement>(null)
@@ -179,16 +147,6 @@ export function RichPromptInput({
   // Set while an IME composition is in flight. Re-rendering the DOM from
   // `value` mid-composition moves the caret and can drop the candidate.
   const composingRef = useRef(false)
-  // Last quoteRevision the reconcile effect painted for (see below).
-  const lastQuoteRevisionRef = useRef<number | undefined>(undefined)
-  // Last caret offset seen while the selection was inside the
-  // editor. A select-to-quote insert blurs the editor — the document selection
-  // moves to the transcript — so the live caret is gone by the time the Quote
-  // button is clicked. This remembers where the user was typing so the quote
-  // lands at that caret (design §4), not appended at the draft end. null until
-  // the editor has held a caret at least once.
-  const lastCaretRef = useRef<number | null>(null)
-
   // ------------------------------------------------------------------
   // Caret queries -- bridge the pure helpers to the live DOM selection.
   // ------------------------------------------------------------------
@@ -256,78 +214,9 @@ export function RichPromptInput({
     const next = value.slice(0, at.start) + text + value.slice(off)
     const target = at.start + text.length
     const doc = el.ownerDocument
-    el.replaceChildren(renderTokens(doc, tokenize(next), target, quoteContentOf, quoteCommentOf))
+    el.replaceChildren(renderTokens(doc, tokenize(next), target))
     placeCaretAtOffset(el, target)
     onChange(next)
-  }
-
-  /** Insert a quoted passage as an atomic placeholder chip at the caret.
-   *
-   *  The formatted run goes into the quote side map; the value gains the inline
-   *  `[Quote #N]` label plus a trailing space (the mention-pick convention, so
-   *  typing continues separated from the chip) — skipped when the following
-   *  text already starts with whitespace, so a mid-draft insert never doubles
-   *  the gap. No line separators: typing beside the chip stays on the same
-   *  line. The Markdown line rules (line-leading marker, blank line before
-   *  following prose) are applied when the label is expanded at send time
-   *  (`expandPastedTextRefs`).
-   *
-   *  The insert offset is the live caret when the selection is inside the
-   *  editor; otherwise the last caret remembered while it was (the
-   *  select-to-quote toolbar click blurs the editor), clamped to the current
-   *  value length; only an editor that never held a caret falls back to the
-   *  draft end. */
-  const insertQuoteAtCaret = (text: string, comment?: string) => {
-    // A terminated session's transcript is still selectable, so a Quote click
-    // can arrive while the editor is disabled (contentEditable=false). No-op:
-    // there is no draft to mutate.
-    if (disabled || !addQuote) return
-    const el = ref.current
-    if (!el) return
-    const doc = el.ownerDocument
-    const selection = doc.getSelection()
-    const live =
-      selection !== null && selection.rangeCount > 0 && el.contains(selection.anchorNode)
-        ? offsetOf(el, selection.anchorNode!, selection.anchorOffset)
-        : null
-    const off =
-      live ?? (lastCaretRef.current === null ? value.length : Math.min(lastCaretRef.current, value.length))
-    const id = comment === undefined
-      ? addQuote(formatQuoteText(text))
-      : addQuote(formatQuoteText(text), comment)
-    const label = formatQuoteRef(id)
-    const after = value.slice(off)
-    const space = chipTrailingSpace(after)
-    const next = value.slice(0, off) + label + space + after
-    const caret = off + label.length + space.length
-    el.focus()
-    el.replaceChildren(renderTokens(doc, tokenize(next), caret, quoteContentOf, quoteCommentOf))
-    placeCaretAtOffset(el, caret)
-    lastCaretRef.current = caret
-    onChange(next)
-  }
-
-  /** Whole-chip removal: splice the chip's `[Quote #N]` label out of the value
-   *  (located by its DOM offset, never by string search — identical labels
-   *  must not be confused) and put the caret where the chip began. Shared by
-   *  the × button and `removeQuoteAt` (the comment popover's Delete). */
-  const removeQuoteChipElement = (el: HTMLDivElement, chip: Element) => {
-    const label = formatQuoteRef(Number(chip.getAttribute(QUOTE_REF_ATTR)))
-    const start = offsetOf(el, chip, 0)
-    const next = value.slice(0, start) + value.slice(start + label.length)
-    const doc = el.ownerDocument
-    el.focus()
-    el.replaceChildren(renderTokens(doc, tokenize(next), start, quoteContentOf, quoteCommentOf))
-    placeCaretAtOffset(el, start)
-    onChange(next)
-  }
-
-  const removeQuoteChipById = (id: number) => {
-    const el = ref.current
-    if (!el || disabled) return
-    const chip = el.querySelector(`[${QUOTE_REF_ATTR}="${id}"]`)
-    if (chip === null) return
-    removeQuoteChipElement(el, chip)
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -468,25 +357,18 @@ export function RichPromptInput({
       ? offsetOf(el, selection!.anchorNode!, selection!.anchorOffset)
       : null
     const tokens = tokenize(value)
-    // A quote-comment edit changes the side map only (same value string), so
-    // the structural check below cannot see it: force one rebuild when the
-    // host bumped `quoteRevision`.
-    const revisionChanged = lastQuoteRevisionRef.current !== quoteRevision
-    lastQuoteRevisionRef.current = quoteRevision
-    if (!revisionChanged && domRepresentsValue(el, tokens, caret ?? undefined)) return
+    if (domRepresentsValue(el, tokens, caret ?? undefined)) return
     // Rebuilding detaches the node the caret sits in, and a detached selection
     // collapses to the start of the editor — so the next keystroke would be
     // written in front of the whole draft. Put the caret back once the new DOM
     // exists.
-    el.replaceChildren(renderTokens(doc, tokens, caret ?? undefined, quoteContentOf, quoteCommentOf))
+    el.replaceChildren(renderTokens(doc, tokens, caret ?? undefined))
     // On an empty rebuild there are no segments for the caret to sit in, so
     // placeCaretAtOffset reports failure without placing anything — collapse
     // explicitly rather than trusting every engine to drop a detached
     // selection at the editor start.
     if (caret !== null && !placeCaretAtOffset(el, caret)) selection!.collapse(el, 0)
-    // `quoteRevision` is a rebuild trigger only (a comment edit changes the
-    // side map, not `value`).
-  }, [value, ref, quoteContentOf, quoteCommentOf, quoteRevision])
+  }, [value, ref])
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -562,29 +444,11 @@ export function RichPromptInput({
     }
   }, [onChange, ref, dropEmptyResidue])
 
-  // Remember the caret whenever the selection moves inside the editor, so an
-  // insert that arrives while the editor is blurred (select-to-quote) still
-  // lands at the caret the user chose. Read-only: it never mutates the DOM or
-  // the selection, so it cannot disturb typing or IME composition.
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const doc = el.ownerDocument
-    const onSelectionChange = () => {
-      const sel = doc.getSelection()
-      if (sel !== null && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-        lastCaretRef.current = offsetOf(el, sel.anchorNode!, sel.anchorOffset)
-      }
-    }
-    doc.addEventListener('selectionchange', onSelectionChange)
-    return () => doc.removeEventListener('selectionchange', onSelectionChange)
-  }, [ref])
-
   // Attach caret-query methods directly to the DOM element so callers holding
   // editorRef can use them (e.g. `ref.current.getSlashWordAtCaret()`).
   // The closures close over value, ref, onChange and disabled -- all present in
-  // deps (disabled included so insertQuoteAtCaret's guard re-reads a terminated
-  // session's flag even when the draft and onChange are unchanged).
+  // deps (disabled included so a guard re-reads a terminated session's flag
+  // even when the draft and onChange are unchanged).
   /* eslint-disable react-hooks/exhaustive-deps */
   useLayoutEffect(() => {
     const el = ref.current
@@ -594,14 +458,12 @@ export function RichPromptInput({
     handle.caretOnFirstLine = isCaretOnFirstLine
     handle.replaceSlashWord = replaceSlashWord
     handle.replaceAtWord = replaceAtWord
-    handle.insertQuoteAtCaret = insertQuoteAtCaret
-    handle.removeQuoteAt = removeQuoteChipById
     handle.selectionOffsets = () => selectionOffsets(el)
     handle.placeCaretIn = (offset: number) => placeCaretIn(el, offset)
     handle.selectRange = (start: number, end: number) => selectRangeIn(el, start, end)
     handle.selectAll = () => selectAll(el)
     handle.isComposing = () => composingRef.current
-  }, [value, ref, onChange, disabled, addQuote, quoteContentOf, quoteCommentOf, quoteRevision])
+  }, [value, ref, onChange, disabled])
   /* eslint-enable react-hooks/exhaustive-deps */
 
   return (
@@ -624,60 +486,10 @@ export function RichPromptInput({
       onContextMenu={onContextMenu}
       onClick={(e) => {
         const target = e.target as Element
-        // Whole-chip removal: the composer quote chip's × button. The chip is
-        // atomic, so removal splices its label out of the value (located by its
-        // serialized offset, not by string search — identical labels must not
-        // be confused) and restores the caret where the chip began.
-        const removeBtn = target.closest(`[${QUOTE_REMOVE_ATTR}]`)
-        if (removeBtn !== null) {
-          const chip = removeBtn.closest(`[${QUOTE_REF_ATTR}]`)!
-          removeQuoteChipElement(e.currentTarget, chip)
-          return
-        }
-        // Clicking a quote chip (not its ×) opens the comment editor on the
-        // host; the chip stays atomic and its value unchanged.
-        if (onQuoteChipClick) {
-          const quoteChip = target.closest(`[${QUOTE_REF_ATTR}]`)
-          if (quoteChip !== null) {
-            onQuoteChipClick(Number(quoteChip.getAttribute(QUOTE_REF_ATTR)), quoteChip as HTMLElement)
-            return
-          }
-        }
         if (!onMentionClick) return
         const chip = target.closest(`[${MENTION_CHIP_ATTR}]`)
         // closest matched the mention attr, so the facts read cannot be null.
         if (chip !== null) onMentionClick(mentionChipFacts(chip)!)
-      }}
-      onCopy={(e) => {
-        // A quote chip's rendered text is the DECODED excerpt and its value is
-        // the `[Quote #N]` label — neither is what the user wants on the
-        // clipboard. When the selection touches a quote chip, expand to whole
-        // chips (a partial chip selection still copies the complete quote) and
-        // write the value slice with each quote label substituted by its stored
-        // blockquote run. Non-quote selections keep the native copy
-        // (mentions/refs already serialize as textContent).
-        const el = e.currentTarget
-        const selection = el.ownerDocument.getSelection()
-        if (!selection || selection.rangeCount === 0) return
-        const range = selection.getRangeAt(0)
-        if (!el.contains(range.startContainer)) return
-        const offs = selectionOffsets(el)
-        if (!offs) return
-        let start = offs.start
-        let end = offs.end
-        let touched = false
-        for (const chip of el.querySelectorAll(`[${QUOTE_REF_ATTR}]`)) {
-          if (!range.intersectsNode(chip)) continue
-          touched = true
-          const chipStart = offsetOf(el, chip, 0)
-          const chipEnd = chipStart + formatQuoteRef(Number(chip.getAttribute(QUOTE_REF_ATTR))).length
-          start = Math.min(start, chipStart)
-          end = Math.max(end, chipEnd)
-        }
-        if (!touched) return
-        const copied = substituteQuoteRefs(value.slice(start, end), quoteContentOf, quoteCommentOf)
-        e.clipboardData.setData('text/plain', copied)
-        e.preventDefault()
       }}
       onInput={(e) => {
         const el = e.currentTarget
