@@ -62,7 +62,8 @@ API or runtime behavior change.
 - Root scripts:
   - `npm run build:plugins` → `node scripts/plugin-build.mjs`
   - `npm run verify:plugin-dist` → `node scripts/plugin-build.mjs --check`
-  - `verify:plugin-dist` is wired into `npm run verify`.
+  - `verify:plugin-dist` is wired into `npm run verify` and runs as the
+    `Plugin dist` step of the Ubuntu `verify` CI job.
 - `plugins/computer-use/build.mjs` and `plugins/system-stats/build.mjs` are
   now thin wrappers calling `buildPlugin(root)` and keeping their prebuilt
   native-helper warnings. `plugins/memory/build.mjs`,

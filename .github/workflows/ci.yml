@@ -47,6 +47,9 @@ jobs:
       - name: Agent notes
         run: npm run verify:agent-notes
 
+      - name: Plugin dist
+        run: npm run verify:plugin-dist
+
       - name: Test
         run: npm test -- --reporter=github-actions
 
