@@ -4692,6 +4692,18 @@ button.msg-mention-chip:hover {
   white-space: nowrap;
 }
 
+/* Composer chip carrying a comment: a small dot marks the attached note (the
+   comment text itself rides the chip's title). */
+.quote-chip-has-comment::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
+
 /* Full-text popover content (sent QuotePreview via HoverPopover). */
 .quote-chip-popover {
   display: block;

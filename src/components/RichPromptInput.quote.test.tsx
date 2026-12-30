@@ -72,10 +72,19 @@ beforeEach(() => {
  *  so a rerender always re-runs the reconcile effect. */
 function mountQuote(
   initial: string,
-  opts: { bodies?: Record<number, string>; disabled?: boolean; withAddQuote?: boolean } = {},
+  opts: {
+    bodies?: Record<number, string>
+    comments?: Record<number, string>
+    disabled?: boolean
+    withAddQuote?: boolean
+    onQuoteChipClick?: (id: number, trigger: HTMLElement) => void
+  } = {},
 ) {
   const bodies = new Map<number, string>(
     Object.entries(opts.bodies ?? {}).map(([k, v]) => [Number(k), v]),
+  )
+  const comments = new Map<number, string>(
+    Object.entries(opts.comments ?? {}).map(([k, v]) => [Number(k), v]),
   )
   let nextId = 1 + Math.max(0, ...bodies.keys())
   const addQuote = vi.fn((content: string) => {
@@ -94,6 +103,8 @@ function mountQuote(
       disabled={opts.disabled}
       addQuote={opts.withAddQuote === false ? undefined : addQuote}
       quoteContentOf={(id) => bodies.get(id)}
+      quoteCommentOf={(id) => comments.get(id)}
+      onQuoteChipClick={opts.onQuoteChipClick}
     />
   )
   const utils = render(view(initial))
@@ -509,5 +520,55 @@ describe('RichPromptInput send-time expansion (composeOutgoing + expand)', () =>
     // quote-context branch — the ref lands inline and expands to the raw body.
     expect(api.value).toBe('> [Pasted text #1 +15 lines] ')
     expect(composeOutgoing(api.value, api.expand).full).toBe(`> ${longBody}`)
+  })
+})
+describe('RichPromptInput quote chip — comments', () => {
+  it('marks a chip carrying a comment and includes the comment in its title', () => {
+    const { el } = mountQuote(LABEL1, { bodies: { 1: '> q' }, comments: { 1: 'why this' } })
+    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
+    expect(chip.className).toContain('quote-chip-has-comment')
+    expect(chip.getAttribute('title')).toBe('q\n\nwhy this')
+    expect(joinTokens(serializeTokens(el))).toBe(LABEL1)
+  })
+
+  it('does not mark a plain quote chip', () => {
+    const { el } = mountQuote(LABEL1, { bodies: { 1: '> q' } })
+    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
+    expect(chip.className).not.toContain('quote-chip-has-comment')
+    expect(chip.getAttribute('title')).toBe('q')
+  })
+
+  it('delegates a chip click (not the remove button) with its id and element', () => {
+    const clicks: Array<{ id: number; trigger: HTMLElement }> = []
+    const { el } = mountQuote(LABEL1, {
+      bodies: { 1: '> q' },
+      onQuoteChipClick: (id, trigger) => clicks.push({ id, trigger }),
+    })
+    const chip = el.querySelector(QUOTE_CHIP_SELECTOR) as HTMLElement
+    fireEvent.click(chip.querySelector('.quote-chip-text')!)
+    expect(clicks).toHaveLength(1)
+    expect(clicks[0]!.id).toBe(1)
+    expect(clicks[0]!.trigger).toBe(chip)
+  })
+
+  it('passes the optional comment through insertQuoteAtCaret to addQuote', () => {
+    const { el, handle, addQuote } = mountQuote('')
+    handle.insertQuoteAtCaret('a\nb', 'why')
+    expect(addQuote).toHaveBeenCalledWith('> a\n> b', 'why')
+    expect(joinTokens(serializeTokens(el))).toBe(`${LABEL1} `)
+  })
+
+  it('copies the quote with its comment appended', () => {
+    const { el } = mountQuote(`a ${LABEL1} z`, { bodies: { 1: '> q' }, comments: { 1: 'why' } })
+    const chip = el.querySelector(QUOTE_CHIP_SELECTOR)!
+    const range = el.ownerDocument.createRange()
+    range.setStartBefore(chip)
+    range.setEndAfter(chip)
+    const sel = el.ownerDocument.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+    const setData = vi.fn()
+    fireEvent.copy(el, { clipboardData: { setData } })
+    expect(setData).toHaveBeenCalledWith('text/plain', '> q\n\nwhy')
   })
 })

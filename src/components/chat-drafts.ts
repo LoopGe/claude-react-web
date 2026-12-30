@@ -3,6 +3,7 @@
 
 import type { PastedImage, PermissionRequest } from '../types'
 import type { ScheduledSendBody } from '../../shared/scheduled-send'
+import type { PromptCommentMetadata } from '../../shared/prompt-comments'
 import { composeOutgoing } from '../utils/outgoing-text'
 import { buildOutgoingBody } from '../utils/message-body'
 import { parseQuoteReferences, parseReferences, type PastedTextMap } from '../utils/pastedText'
@@ -107,8 +108,10 @@ export function buildScheduledBody(
   input: string,
   pastedImages: PastedImage[],
   expand: (text: string) => string,
+  metadata?: PromptCommentMetadata,
 ): ScheduledSendBody | null {
   const { full } = composeOutgoing(input, expand)
   if (!full.trim() && pastedImages.length === 0) return null
-  return buildOutgoingBody(full, pastedImages)
+  const body = buildOutgoingBody(full, pastedImages)
+  return metadata === undefined ? body : { ...body, metadata }
 }

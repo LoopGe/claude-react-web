@@ -22,6 +22,7 @@ import { imagePayloadOfContent } from '../shared/user-frames.js'
 import { fileHandleText } from '../shared/upload-handle.js'
 import { imageHandleText } from '../shared/image-handle.js'
 import { isSlashInvocation, slashInvocationName } from '../shared/skills.js'
+import type { PromptCommentMetadata } from '../shared/prompt-comments.js'
 import { retainPromptUuidEntries } from './prompt-uuid-store.js'
 import type { PromptUuidStore } from './prompt-uuid-store.js'
 import type { ClientOperationStore } from './client-operation-store.js'
@@ -74,6 +75,9 @@ export interface SessionTurnHost {
   pendingPermissionCount(s: Session): number
   touchMeta(s: Session): void
   persist(s: Session): void
+  /** Record a user message's structured prompt comments on the session meta
+   *  (keyed by the prompt uuid) so the cards replay with the session. */
+  recordMessageMetadata(s: Session, uuid: string, metadata: PromptCommentMetadata): void
   invalidateRecap(id: string): void
   resetAutoResume(s: Session): void
   schedulePendingRebuilds(id: string): void
@@ -255,7 +259,14 @@ export class SessionTurnController {
    *  it rides the message as a host annotation, so the provider that consumes
    *  this exact prompt injects the bodies instead of spending `Skill` tool
    *  rounds. */
-  async send(id: string, text: string, clientOperationId?: string, skillMentions?: SkillMentionBatch, origin?: UserTurnOrigin): Promise<SentUserMessage> {
+  async send(
+    id: string,
+    text: string,
+    clientOperationId?: string,
+    skillMentions?: SkillMentionBatch,
+    origin?: UserTurnOrigin,
+    metadata?: PromptCommentMetadata,
+  ): Promise<SentUserMessage> {
     const s = this.host.requireSendable(id)
     this.transcript.assertTranscriptMutable(id)
     this.transcript.assertRebuildAdmission(id)
@@ -287,6 +298,7 @@ export class SessionTurnController {
           session_id: s.meta.id,
           ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
           ...(origin !== undefined ? { origin } : {}),
+          ...(metadata !== undefined ? { metadata } : {}),
         }
         log.debug(
           `[session ${id}] send PRE-PUSH — ${text.length} chars, uuid=${userMsg.uuid}, ` +
@@ -372,6 +384,7 @@ export class SessionTurnController {
     content: (ProviderInputContentBlock | ImageRefBlock)[],
     clientOperationId?: string,
     skillMentions?: SkillMentionBatch,
+    metadata?: PromptCommentMetadata,
   ): Promise<SentUserMessage> {
     const s = this.host.requireSendable(id)
     this.transcript.assertTranscriptMutable(id)
@@ -426,6 +439,7 @@ export class SessionTurnController {
           uuid: randomUUID(),
           session_id: s.meta.id,
           ...(skillMentions === undefined || skillMentions.names.length === 0 ? {} : { skillMentions }),
+          ...(metadata !== undefined ? { metadata } : {}),
         }
         if (this.host.capsOf(s.meta.provider).persistentAttachmentRefs) {
           userUuid = userMsg.uuid!
@@ -656,6 +670,15 @@ export class SessionTurnController {
     providerContent?: readonly (ProviderContentBlock | ResolvedImageBlock)[],
     clientOperationId?: string,
   ): void {
+    // Structured prompt comments (quote / file / note records + display body):
+    // persist on the session meta keyed by this prompt's uuid BEFORE any
+    // delivery route, so a queued prompt still has its cards when it later
+    // materializes and replay always finds them. The live frame carries the
+    // same `metadata` (it rode the host message object), so subscribers render
+    // the cards immediately.
+    if (userMsg.metadata !== undefined && typeof userMsg.uuid === 'string') {
+      this.host.recordMessageMetadata(s, userMsg.uuid, userMsg.metadata)
+    }
     // Automation provenance: remember which prompt uuid carries it so
     // onInputConsumed can mark the turn as unattended. Covers both the idle
     // direct-hand-off and the queued-not-published route (materialization

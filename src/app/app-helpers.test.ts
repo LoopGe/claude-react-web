@@ -28,4 +28,20 @@ describe('sessionMetaEqual', () => {
     const b = { ...info(), planAnnotations: { tu1: [{ blockIndex: 1, quote: 'passage', comment: 'changed' }] } }
     expect(sessionMetaEqual(a, b)).toBe(false)
   })
+
+  it('treats messageMetadata with equal content as unchanged across fresh frame objects', () => {
+    const metadata = () => ({
+      u1: { body: 'look', comments: [{ type: 'quote' as const, text: 'passage', comment: 'why' }] },
+    })
+    const a = { ...info(), messageMetadata: metadata() }
+    const b = { ...info(), messageMetadata: metadata() }
+    expect(sessionMetaEqual(a, b)).toBe(true)
+  })
+
+  it('detects a changed or removed messageMetadata entry', () => {
+    const a = { ...info(), messageMetadata: { u1: { body: 'look', comments: [{ type: 'quote' as const, text: 'passage', comment: 'why' }] } } }
+    const b = { ...info(), messageMetadata: { u1: { body: 'look', comments: [] } } }
+    expect(sessionMetaEqual(a, b)).toBe(false)
+    expect(sessionMetaEqual(a, info())).toBe(false)
+  })
 })

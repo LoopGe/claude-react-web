@@ -356,4 +356,40 @@ describe('createScheduledSendPlan — fire-time transport', () => {
     const send = createScheduledSendPlan({ sm, prepare: async (_id, body) => body })
     await expect(send('s1', { text: 'hi' })).rejects.toThrow('session-gone')
   })
+
+  it('forwards prompt-comment metadata to the manager', async () => {
+    const metadata = { body: 'hi', comments: [{ type: 'quote' as const, text: 'quoted', comment: 'why' }] }
+    const sm = makeSm()
+    const prepare = vi.fn(async (_id: string, body: ScheduledSendBody) => body)
+    const send = createScheduledSendPlan({ sm, prepare })
+    await send('s1', { text: '> quoted\n\nwhy\n\nhi', metadata })
+    expect(sm.send).toHaveBeenCalledWith(
+      's1',
+      '> quoted\n\nwhy\n\nhi',
+      undefined,
+      undefined,
+      undefined,
+      metadata,
+    )
+  })
+})
+
+describe('prepare — prompt-comment metadata survives the rewrite', () => {
+  it('keeps metadata on the prepared text body', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const metadata = { body: 'hi', comments: [{ type: 'quote' as const, text: 'quoted', comment: 'why' }] }
+    const prepared = await outgoing.prepare('s1', { text: 'hi', metadata }, new AbortController().signal)
+    expect(prepared.metadata).toEqual(metadata)
+  })
+
+  it('keeps metadata on the prepared content body', async () => {
+    const outgoing = createOutgoingMentions({ sm: makeSm(), agentDefinitionStore: agentStore as never })
+    const metadata = { body: 'hi', comments: [{ type: 'quote' as const, text: 'quoted', comment: 'why' }] }
+    const prepared = await outgoing.prepare(
+      's1',
+      { content: [{ type: 'text', text: 'hi' }], metadata },
+      new AbortController().signal,
+    )
+    expect(prepared.metadata).toEqual(metadata)
+  })
 })

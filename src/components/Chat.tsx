@@ -86,6 +86,7 @@ import { ContextOrb } from './ContextOrb'
 import { type ScrollNavigator } from './MessageList'
 import { SessionMessageList } from './SessionMessageList'
 import { PlanAnnotationsProvider } from '../hooks/usePlanStatus'
+import { MessageMetadataProvider } from '../hooks/useMessageMetadata'
 import { TurnChangesProvider } from './message-list/turn-changes-context'
 import { TurnNavProvider, type TurnNavValue } from './message-list/turn-nav-context'
 import { SessionWorkingBubble } from './message-list/SessionWorkingBubble'
@@ -122,6 +123,12 @@ import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction
 import { composeOutgoing } from '../utils/outgoing-text'
 import { planSubmission } from '../utils/submission'
 import type { PastedTextMap } from '../utils/pastedText'
+import { quoteTextOf } from '../utils/quote-text'
+import { buildPromptMetadata } from '../utils/prompt-comments'
+import { PROMPT_COMMENT_MAX } from '../../shared/prompt-comments'
+import { AnnotationCommentPopover } from './AnnotationCommentPopover'
+import type { AnchorRect } from './AnchoredPopover'
+import type { QuoteSelectionContext } from './QuoteSelectionToolbar'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { permanentDeleteMenuItem, type SessionDeleteHandler } from './session-delete-menu'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -155,6 +162,11 @@ import { DRAFT_WRITE_DEBOUNCE_MS } from '../constants/storageKeys'
 import { clearComposerDraftSeed, peekComposerDraftSeed } from '../utils/composer-drafts'
 
 import { pendingDrafts, isQuestion, isPlanPermission, isNonPlanPermission, readDraft, writeDraft, writeDraftBodies, buildScheduledBody } from './chat-drafts'
+
+/** Viewport rect of a DOMRect for an anchored popover fallback anchor. */
+function toAnchorRect(rect: DOMRect): AnchorRect {
+  return { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height }
+}
 
 interface Props {
   session: SessionInfo
@@ -830,12 +842,24 @@ export const Chat = memo(function Chat({
     (texts: PastedTextMap) => writeDraftBodies(session.id, texts),
     [session.id],
   )
-  const { add: addPastedText, expand: expandPastedText, contentOf } = usePastedTexts(
+  const {
+    add: addPastedText,
+    expand: expandPastedText,
+    contentOf,
+    commentOf,
+    setComment,
+    revision: quoteRevision,
+    snapshot: snapshotPastedTexts,
+  } = usePastedTexts(
     restoredDraft.texts,
     persistPastedBodies,
   )
-  const addQuote = useCallback((content: string) => addPastedText(content, 'quote'), [addPastedText])
+  const addQuote = useCallback(
+    (content: string, comment?: string) => addPastedText(content, 'quote', comment),
+    [addPastedText],
+  )
   const quoteContentOf = useCallback((id: number) => contentOf(id, 'quote'), [contentOf])
+  const quoteCommentOf = useCallback((id: number) => commentOf(id), [commentOf])
 
   /** Write-through setter: mirror every change to sessionStorage so the
    *  draft survives a tab reload or a session switch-and-back.
@@ -1652,6 +1676,11 @@ export const Chat = memo(function Chat({
     // /summarize rewrite died with the app-side compact flow (see
     // outgoing-text.ts).
     const { text, full } = composeOutgoing(input, expandPastedText)
+    // Structured prompt comments for THIS draft: the display body (quote
+    // placeholders removed) + one QuoteComment per referenced quote chip.
+    // Built before the success path clears the composer; undefined for an
+    // ordinary draft (the legacy text path stays byte-identical).
+    const promptMetadata = buildPromptMetadata(input, snapshotPastedTexts())
     // Client-side local commands (e.g. /resume) are intercepted here and
     // handled in-app instead of being POSTed to the SDK. Matched strictly
     // (first token only) so real SDK/plugin commands still pass through.
@@ -1731,7 +1760,7 @@ export const Chat = memo(function Chat({
       // and the POST carry identical content.
       const res: SendMessageResponse = await api.post<SendMessageResponse>(
         `/sessions/${session.id}/messages`,
-        { ...outgoing, clientOperationId },
+        { ...outgoing, ...(promptMetadata === undefined ? {} : { metadata: promptMetadata }), clientOperationId },
       )
       if (typeof res.message?.uuid === 'string') {
         ackUserMessage(pendingId, res.message.uuid, res.message.receivedAt)
@@ -1783,7 +1812,7 @@ export const Chat = memo(function Chat({
       sendingRef.current = false
       setSending(false)
     }
-  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast, tRuntime])
+  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, snapshotPastedTexts, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast, tRuntime])
 
   // The Overlay primitive owns the focus traps and presence for the settings
   // and plugin-panel overlays; its `mounted && open` active gate engages the
@@ -2000,6 +2029,12 @@ export const Chat = memo(function Chat({
     jumpLoaded: paging.jump?.loaded ?? null,
     jumpError: outlineJumpError,
   }), [pinnedMessageRows, outline, hasOlder, handleOutlineJump, paging.jump, outlineJumpError])
+  // Structured prompt-comment metadata for the transcript comment cards
+  // (SessionInfo.messageMetadata, keyed by user message uuid).
+  const messageMetadataValue = useMemo(
+    () => ({ sessionId: session.id, metadata: session.messageMetadata }),
+    [session.id, session.messageMetadata],
+  )
   const scrollNavDisposeRef = useRef<(() => void) | null>(null)
   const registerNavigate = useCallback((nav: ScrollNavigator) => {
     scrollNavRef.current = nav
@@ -2013,13 +2048,55 @@ export const Chat = memo(function Chat({
   // Composer registers here. Both callbacks are stable so the memoized Composer
   // and the lazy toolbar never re-render on streaming deltas.
   const transcriptAreaRef = useRef<HTMLDivElement>(null)
-  const quoteInsertRef = useRef<((text: string) => void) | null>(null)
-  const registerQuoteInsert = useCallback((insert: ((text: string) => void) | null) => {
+  const quoteInsertRef = useRef<((text: string, comment?: string) => void) | null>(null)
+  const registerQuoteInsert = useCallback((insert: ((text: string, comment?: string) => void) | null) => {
     quoteInsertRef.current = insert
   }, [])
-  const handleQuoteSelection = useCallback((text: string) => {
-    quoteInsertRef.current?.(text)
+  // Selection → anchored comment popover (the shared AnnotationCommentPopover
+  // the plan annotations use). Save inserts the quote chip (with the optional
+  // comment) through the registered composer insert; Cancel/Esc/outside click
+  // discards. Clicking a composer quote chip reopens the same popover to edit
+  // that comment — the quoted text itself stays immutable.
+  const [quotePopover, setQuotePopover] = useState<
+    | { kind: 'new'; text: string; anchor: AnchorRect }
+    | { kind: 'edit'; id: number; text: string; comment: string; anchor: AnchorRect }
+    | null
+  >(null)
+  const quotePopoverTriggerRef = useRef<HTMLElement | null>(null)
+  const closeQuotePopover = useCallback(() => {
+    quotePopoverTriggerRef.current = null
+    setQuotePopover(null)
   }, [])
+  const handleQuoteSelection = useCallback((text: string, context: QuoteSelectionContext) => {
+    const quote = text.trim()
+    if (quote === '') return
+    const rects = [...context.range.getClientRects()]
+    const first = rects[0] ?? context.range.getBoundingClientRect()
+    quotePopoverTriggerRef.current = null
+    setQuotePopover({ kind: 'new', text: quote, anchor: toAnchorRect(first) })
+  }, [])
+  const handleQuoteChipClick = useCallback((id: number, trigger: HTMLElement) => {
+    const run = contentOf(id, 'quote')
+    if (run === undefined) return
+    quotePopoverTriggerRef.current = trigger
+    setQuotePopover({
+      kind: 'edit',
+      id,
+      text: quoteTextOf(run),
+      comment: commentOf(id) ?? '',
+      anchor: toAnchorRect(trigger.getBoundingClientRect()),
+    })
+  }, [contentOf, commentOf])
+  const handleQuotePopoverSave = useCallback((comment: string) => {
+    if (quotePopover === null) return
+    if (quotePopover.kind === 'new') quoteInsertRef.current?.(quotePopover.text, comment)
+    else setComment(quotePopover.id, comment)
+    closeQuotePopover()
+  }, [quotePopover, setComment, closeQuotePopover])
+  const handleQuotePopoverDelete = useCallback(() => {
+    if (quotePopover !== null && quotePopover.kind === 'edit') setComment(quotePopover.id, '')
+    closeQuotePopover()
+  }, [quotePopover, setComment, closeQuotePopover])
 
   // Stable wrapper so MessageList's `itemContent` useCallback (whose dep
   // array includes onSwitchModel) keeps a stable identity across streaming
@@ -2056,7 +2133,12 @@ export const Chat = memo(function Chat({
       toast.info(tRuntime('chat.attachmentsFailedSchedule'))
       return
     }
-    const built = buildScheduledBody(input, pastedImages.images, expandPastedText)
+    const built = buildScheduledBody(
+      input,
+      pastedImages.images,
+      expandPastedText,
+      buildPromptMetadata(input, snapshotPastedTexts()),
+    )
     if (!built) return
     try {
       await scheduled.schedule(fireAtMs, built)
@@ -2070,7 +2152,7 @@ export const Chat = memo(function Chat({
     } catch (e) {
       setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
     }
-  }, [input, scheduled, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, setComposerFocusSignal, setLocalError, session.id, toast, tRuntime])
+  }, [input, scheduled, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, snapshotPastedTexts, setComposerFocusSignal, setLocalError, session.id, toast, tRuntime])
   /** Snippets are persisted server-side and re-inserted in later sessions, so
    *  a `[Pasted text #N]` reference saved as-is would outlive the body backing
    *  it and resolve to nothing (or to a different paste). Store the text — via
@@ -2474,6 +2556,7 @@ export const Chat = memo(function Chat({
         <TurnChangesProvider value={turnChangesContext}>
         <TurnNavProvider value={turnNavValue}>
         <PlanAnnotationsProvider value={session.planAnnotations}>
+        <MessageMetadataProvider value={messageMetadataValue}>
         <SessionMessageList
           sessionId={session.id}
           transcriptDetail={effectiveTranscriptDetail}
@@ -2509,12 +2592,30 @@ export const Chat = memo(function Chat({
           bottomOverlay={bottomOverlay}
           emptyStateExtra={emptyStateExtra}
         />
+        </MessageMetadataProvider>
         </PlanAnnotationsProvider>
         </TurnNavProvider>
         </TurnChangesProvider>
         <Suspense fallback={null}>
           <QuoteSelectionToolbar rootRef={transcriptAreaRef} onQuote={handleQuoteSelection} />
         </Suspense>
+        {quotePopover !== null && (
+          <AnnotationCommentPopover
+            key={quotePopover.kind === 'new'
+              ? `new:${quotePopover.anchor.top}:${quotePopover.anchor.left}:${quotePopover.text.length}`
+              : `edit:${quotePopover.id}`}
+            quote={quotePopover.text}
+            initialComment={quotePopover.kind === 'edit' ? quotePopover.comment : ''}
+            anchor={quotePopover.anchor}
+            triggerRef={quotePopoverTriggerRef}
+            existing={quotePopover.kind === 'edit'}
+            allowEmpty
+            maxLength={PROMPT_COMMENT_MAX}
+            onSave={handleQuotePopoverSave}
+            onCancel={closeQuotePopover}
+            onDelete={handleQuotePopoverDelete}
+          />
+        )}
         {/* Reset wait pill — centered over the blurred transcript while any
             reset POST is in flight (/clear, /clear-permanent, /discard, /handoff).
             Gated on `effectiveClearing || handoffing`: App's `clearingIds` is
@@ -2772,6 +2873,9 @@ export const Chat = memo(function Chat({
               onAddPastedText={addPastedText}
               onAddQuote={addQuote}
               quoteContentOf={quoteContentOf}
+              quoteCommentOf={quoteCommentOf}
+              quoteRevision={quoteRevision}
+              onQuoteChipClick={handleQuoteChipClick}
               quoteCandidates={quoteCandidates}
               onSend={handleSend}
               onInterrupt={handleInterrupt}

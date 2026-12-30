@@ -378,13 +378,15 @@ function appendQuoteMark(doc: Document, parent: Element, className: string): voi
  * clipping (a portalled popover escapes `overflow: hidden`). The sent-message
  * presentation (`QuotePreview`) shares these classes and the mark.
  */
-function buildQuoteChip(doc: Document, id: number, content: string | undefined): Element {
+function buildQuoteChip(doc: Document, id: number, content: string | undefined, comment?: string): Element {
   const chip = doc.createElement('span')
-  chip.className = QUOTE_CHIP_CLASS
+  chip.className = comment !== undefined && comment !== ''
+    ? `${QUOTE_CHIP_CLASS} quote-chip-has-comment`
+    : QUOTE_CHIP_CLASS
   chip.setAttribute('contenteditable', 'false')
   chip.setAttribute(QUOTE_REF_ATTR, String(id))
   const excerpt = content !== undefined ? quoteTextOf(content) : formatQuoteRef(id)
-  chip.setAttribute('title', excerpt)
+  chip.setAttribute('title', comment !== undefined && comment !== '' ? `${excerpt}\n\n${comment}` : excerpt)
   const remove = doc.createElement('button')
   remove.type = 'button'
   remove.className = 'quote-chip-remove'
@@ -417,6 +419,7 @@ export function renderTokens(
   tokens: PastedTextToken[],
   caretOffset?: number,
   quoteContentOf?: (id: number) => string | undefined,
+  quoteCommentOf?: (id: number) => string | undefined,
 ): DocumentFragment {
   const fragment = doc.createDocumentFragment()
   for (const token of demoteCaretMentions(tokens, caretOffset)) {
@@ -425,7 +428,7 @@ export function renderTokens(
       continue
     }
     if (token.kind === 'quote') {
-      fragment.appendChild(buildQuoteChip(doc, token.id, quoteContentOf?.(token.id)))
+      fragment.appendChild(buildQuoteChip(doc, token.id, quoteContentOf?.(token.id), quoteCommentOf?.(token.id)))
       continue
     }
     const chip = doc.createElement('span')

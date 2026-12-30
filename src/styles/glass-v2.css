@@ -1255,7 +1255,7 @@
 :root .monitor-detail-pop,
 :root .todo-detail-pop,
 :root .stats-pop,
-:root .plan-annotation-popover {
+:root .annotation-popover {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
   border-color: var(--v2-glass-border);
@@ -1361,7 +1361,7 @@
   :root .monitor-detail-pop,
   :root .todo-detail-pop,
   :root .stats-pop,
-  :root .plan-annotation-popover,
+  :root .annotation-popover,
   :root .quote-selection-toolbar,
   :root .lightbox-toolbar,
   :root .plugin-dialog,

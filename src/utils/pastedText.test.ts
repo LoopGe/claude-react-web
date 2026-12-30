@@ -798,3 +798,39 @@ describe('tokenize inert material (phase 7.5)', () => {
     expect(joinTokens(tokenize(text))).toBe(text)
   })
 })
+
+describe('quote comments (side-map comment field)', () => {
+  const withComment = (comment?: string): PastedTextMap => ({
+    1: { id: 1, content: '> q', kind: 'quote', ...(comment !== undefined ? { comment } : {}) },
+  })
+
+  it('expands a quote comment after one blank line, outside the quote run', () => {
+    expect(expandPastedTextRefs('[Quote #1]', withComment('why this?'))).toBe('> q\n\nwhy this?')
+  })
+
+  it('isolates the comment from following prose with the usual trail rule', () => {
+    expect(expandPastedTextRefs('[Quote #1] after', withComment('why'))).toBe('> q\n\nwhy\n\n after')
+    expect(expandPastedTextRefs('prose\n[Quote #1]', withComment('why'))).toBe('prose\n> q\n\nwhy')
+  })
+
+  it('ignores a whitespace-only comment and never expands refs inside it', () => {
+    expect(expandPastedTextRefs('[Quote #1]', withComment('   '))).toBe('> q')
+    const texts: PastedTextMap = {
+      1: { id: 1, content: '> q', kind: 'quote', comment: 'see [Quote #2]' },
+      2: { id: 2, content: '> SHOULD NOT APPEAR', kind: 'quote' },
+    }
+    expect(expandPastedTextRefs('[Quote #1]', texts)).toBe('> q\n\nsee [Quote #2]')
+    expect(expandPastedTextRefs('[Quote #1] and [Quote #2]', {
+      1: texts[1]!,
+      2: { id: 2, content: '> second', kind: 'quote' },
+    })).toBe('> q\n\nsee [Quote #2]\n\n and \n> second')
+  })
+
+  it('copies the comment with the quote in substituteQuoteRefs', () => {
+    const map = withComment('why')
+    expect(substituteQuoteRefs('x [Quote #1] y', (id) => map[id]?.content, (id) => map[id]?.comment)).toBe(
+      'x > q\n\nwhy y',
+    )
+    expect(substituteQuoteRefs('x [Quote #1] y', (id) => map[id]?.content)).toBe('x > q y')
+  })
+})

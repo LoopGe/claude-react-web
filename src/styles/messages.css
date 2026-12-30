@@ -3223,7 +3223,7 @@
    is monitor-specific (status/task-id head, command block). */
 .todo-detail-pop,
 .monitor-detail-pop,
-.plan-annotation-popover {
+.annotation-popover {
   position: fixed;
   z-index: var(--z-overlay);
   width: min(360px, calc(100vw - 16px));
@@ -3675,14 +3675,14 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
    above (.todo-detail-pop / .monitor-detail-pop); only its column layout,
    width and gap are its own. The glass material comes from glass-v2.css's
    floating-surface roster. */
-.plan-annotation-popover {
+.annotation-popover {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   width: min(340px, calc(100vw - 16px));
   max-height: min(280px, calc(100vh - 16px));
 }
-.plan-annotation-popover-quote {
+.annotation-popover-quote {
   margin: 0;
   padding-left: var(--space-2);
   border-left: 2px solid color-mix(in srgb, var(--warn) 55%, transparent);
@@ -3695,11 +3695,11 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
-.plan-annotation-input {
+.annotation-comment-input {
   min-height: 60px;
   resize: vertical;
 }
-.plan-annotation-popover-comment {
+.annotation-popover-comment {
   margin: 0;
   color: var(--fg);
   font-size: var(--fs-sm);
@@ -3707,19 +3707,87 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.plan-annotation-popover-actions {
+.annotation-popover-actions {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
 }
-.plan-annotation-popover-spacer {
+.annotation-popover-spacer {
   flex: 1 1 auto;
 }
-.plan-annotation-popover .btn {
+.annotation-popover .btn {
   white-space: nowrap;
 }
-.plan-annotation-popover-delete {
+.annotation-popover-delete {
   color: var(--danger-text);
+}
+.annotation-popover-source {
+  padding-left: var(--space-2);
+  border-left: 2px solid color-mix(in srgb, var(--warn) 55%, transparent);
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Prompt-comment cards: one Quote / File / Note record + its comment under a
+   sent user message (metadata.comments). Paper surface inside the transcript —
+   no backdrop-filter. Clicking a card reopens the shared comment popover. */
+.prompt-comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+}
+.prompt-comment-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1-5) var(--space-2) var(--space-1-5) var(--space-2-5);
+  border-left: 2px solid color-mix(in srgb, var(--fg) 30%, transparent);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+  text-align: left;
+}
+.prompt-comment-card-clickable {
+  cursor: pointer;
+}
+.prompt-comment-card-clickable:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.prompt-comment-card-clickable:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+.prompt-comment-card .md,
+.prompt-comment-card .md p {
+  margin: 0;
+}
+.prompt-comment-quote {
+  max-height: 4.5em;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.prompt-comment-source {
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.prompt-comment-path {
+  font-family: var(--font-mono, monospace);
+}
+.prompt-comment-lines {
+  color: var(--fg-muted);
+}
+.prompt-comment-text {
+  color: var(--fg);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .decision-actions {
   /* Definite width, not just stretch: Chrome computes an auto-height

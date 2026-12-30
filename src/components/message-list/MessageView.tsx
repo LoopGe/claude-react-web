@@ -36,6 +36,8 @@ import { UserSessionChip } from './UserSessionChip'
 import { MentionContextCard } from './MentionContextCard'
 import { MentionCardRow, type MentionRef } from './MentionCardRow'
 import { UserProseRun, type ProseRunItem } from './UserProseRun'
+import { UserCommentCards } from './UserCommentCards'
+import { useMessageMetadata } from '../../hooks/useMessageMetadata'
 import { HoverHint } from '../HoverHint'
 import { FoldableBody } from './FoldableBody'
 import { userBodyFoldKey } from './fold-key'
@@ -187,6 +189,12 @@ export const MessageView = memo(function MessageView({
   // Stable `msg` reference (the store hands us immutable items) —  // stable `blocks` —stable `block` props —memos hit.
   const blocks = useMemo(() => getBlocks(msg), [msg])
 
+  // Structured prompt-comment metadata (SessionMeta.messageMetadata, keyed by
+  // the user message uuid; the live/echo frame may carry the same value on
+  // `msg.metadata`). Read unconditionally per rules-of-hooks even though only
+  // the user branch consumes it.
+  const metadataByUuid = useMessageMetadata(typeof msg.uuid === 'string' ? msg.uuid : undefined)
+
   // Active-match plumbing for multi-block assistant messages.
   // Each text block AND each tool_use diff runs its OWN highlighter, so we
   // rebase the message-local match index into per-block coordinates: figure
@@ -271,7 +279,21 @@ export const MessageView = memo(function MessageView({
     // references. Strip it from the prose and surface it as a collapsed card:
     // the bubble must show what the human typed, not another session's log.
     const mentionCtx = extractMentionContext(blocks)
-    const userSegments = splitUserContentSegments(mentionCtx.blocks)
+    // Sent messages carrying structured prompt comments render their human
+    // prose from metadata.body and the Quote/File/Note cards as one unit after
+    // it (see UserCommentCards) — the wire text still holds the model-facing
+    // `> …` + comment expansion for the model and for legacy messages. Messages
+    // without metadata keep the text-parsed path unchanged.
+    const promptMetadata = metadataByUuid ?? msg.metadata
+    const displayBlocks = promptMetadata?.body !== undefined
+      ? [
+          ...(promptMetadata.body !== '' || mentionCtx.blocks.some((b) => b.type === 'text')
+            ? [{ type: 'text', text: promptMetadata.body }]
+            : []),
+          ...mentionCtx.blocks.filter((b) => b.type !== 'text'),
+        ]
+      : mentionCtx.blocks
+    const userSegments = splitUserContentSegments(displayBlocks)
     // Mention and quote text stay part of the flat text view: the compact-summary,
     // bash-detection and synthetic-frame branches below render plain text, and
     // a mention is plain `@path` text / a quote plain `> …` markdown to the
@@ -293,29 +315,27 @@ export const MessageView = memo(function MessageView({
     // end to end; a query SPANNING a mention boundary counts server-side but has
     // no client mark (the same accepted exception class as searchable LaTeX).
     const userQuery = searchQuery?.trim()
+    // Per-segment match count shared by the active-hit walk below and the
+    // comment-card rebase (cards count after the body in display order).
+    // Mention/session/quote segments count their serialized/decoded text: the
+    // server index keeps a mention token in prose, a quote's decoded excerpt
+    // follows its blockquote — ordinals agree; chips draw no mark (accepted
+    // exception class).
+    const segmentMatchCount = (segment: (typeof userSegments)[number], q: string): number =>
+      segment.type === 'text'
+        ? countMatches(extractPlainText(segment.text), q)
+        : segment.type === 'file'
+          ? countMatches(segment.file.name, q)
+          : segment.type === 'mention' || segment.type === 'session'
+            ? countMatches(segment.text, q)
+            : segment.type === 'quote'
+              ? countMatches(quoteTextOf(segment.text), q)
+              : 0
     if (userQuery && activeMatchInItem != null && activeMatchInItem >= 0) {
       let remaining = activeMatchInItem
       for (let i = 0; i < userSegments.length; i++) {
         const segment = userSegments[i]
-        const count = segment.type === 'text'
-          ? countMatches(extractPlainText(segment.text), userQuery)
-          : segment.type === 'file'
-            ? countMatches(segment.file.name, userQuery)
-            : segment.type === 'mention'
-              ? countMatches(segment.text, userQuery)
-              : segment.type === 'session'
-                // Count the serialized token, not the `@label` the chip shows:
-                // the server index holds the token inside the prose segment, so
-                // ordinals agree; the chip draws no mark (same accepted
-                // exception class as a quote chip).
-                ? countMatches(segment.text, userQuery)
-                : segment.type === 'quote'
-                // Count the decoded excerpt — the visible chip text, and what
-                // the server's markdown index extracts from a blockquote. The
-                // inert chip draws no search mark (an accepted exception class
-                // like searchable LaTeX); the ordinal still advances past it.
-                ? countMatches(quoteTextOf(segment.text), userQuery)
-                : 0
+        const count = segmentMatchCount(segment, userQuery)
         if (remaining < count) {
           if (segment.type === 'text') userTextActive.set(i, remaining)
           else if (segment.type === 'file') userFileActive.add(i)
@@ -324,6 +344,20 @@ export const MessageView = memo(function MessageView({
         }
         remaining -= count
       }
+    }
+    // The active hit left over after the body's matches lands in the comment
+    // cards (their header + comment text follow the body in display order).
+    let cardsActiveMatchInCards: number | undefined
+    if (
+      promptMetadata !== undefined &&
+      promptMetadata.comments.length > 0 &&
+      userQuery &&
+      activeMatchInItem != null &&
+      activeMatchInItem >= 0
+    ) {
+      let bodyTotal = 0
+      for (const segment of userSegments) bodyTotal += segmentMatchCount(segment, userQuery)
+      if (activeMatchInItem >= bodyTotal) cardsActiveMatchInCards = activeMatchInItem - bodyTotal
     }
     const occurrenceKey = (id: string, index: number) => `${id}:${index}`
     const renderUserSegment = (segment: (typeof userSegments)[number], index: number, bash = false) => {
@@ -614,6 +648,15 @@ export const MessageView = memo(function MessageView({
             >
               {mentionCtx.context !== null && <MentionContextCard context={mentionCtx.context} />}
               {renderUserBody(userSegments)}
+              {promptMetadata !== undefined && promptMetadata.comments.length > 0 && (
+                <UserCommentCards
+                  messageUuid={msg.uuid ?? ''}
+                  comments={promptMetadata.comments}
+                  sessionId={sessionId}
+                  searchQuery={searchQuery}
+                  activeMatchInCards={cardsActiveMatchInCards}
+                />
+              )}
             </FoldableBody>
             {mentionRefs.length > 0 && <MentionCardRow mentions={mentionRefs} />}
           </div>

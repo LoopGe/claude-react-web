@@ -40,7 +40,7 @@ export interface RichPromptHandle {
    *  end — with the caret left PAST the label. `text` is the selected VISIBLE
    *  text; it is formatted with `formatQuoteText` and stored in the quote side
    *  map here. The Markdown line rules are applied at send-time expansion. */
-  insertQuoteAtCaret(text: string): void
+  insertQuoteAtCaret(text: string, comment?: string): void
   /** Offset pair for the current selection, or null when nothing is selected. */
   selectionOffsets(): { start: number; end: number } | null
   /** Focus the element and place a collapsed caret at the given character offset. */
@@ -80,10 +80,18 @@ interface Props {
   /** Store a formatted blockquote run in the quote side map and return its id.
    *  Required for `insertQuoteAtCaret`; hosts without it never
    *  register a quote insert. */
-  addQuote?: (content: string) => number
+  addQuote?: (content: string, comment?: string) => number
   /** Resolve a quote id to its stored blockquote run, for the chip's excerpt
    *  display and copy substitution. Absent → quote chips display their label. */
   quoteContentOf?: (id: number) => string | undefined
+  /** Resolve a quote id to its stored comment (chip indicator + copy). */
+  quoteCommentOf?: (id: number) => string | undefined
+  /** Bumped when a comment edit changes the side map without changing the
+   *  draft string, so the chip DOM rebuilds. */
+  quoteRevision?: number
+  /** Click on a composer quote chip (not its × button): the host opens the
+   *  shared comment popover anchored to the chip. */
+  onQuoteChipClick?: (id: number, trigger: HTMLElement) => void
   /** Image handler — supported `image/*` clipboard items are collected and
    *  handed over as ONE batch (each entry is the `getAsFile()` result). The
    *  editor never accepts image bytes itself; the parent attaches them as
@@ -146,6 +154,9 @@ export function RichPromptInput({
   onMentionClick,
   addQuote,
   quoteContentOf,
+  quoteCommentOf,
+  quoteRevision,
+  onQuoteChipClick,
   onKeyDown: onKeyDownProp,
 }: Props) {
   const localRef = useRef<HTMLDivElement>(null)
@@ -164,6 +175,8 @@ export function RichPromptInput({
   // Set while an IME composition is in flight. Re-rendering the DOM from
   // `value` mid-composition moves the caret and can drop the candidate.
   const composingRef = useRef(false)
+  // Last quoteRevision the reconcile effect painted for (see below).
+  const lastQuoteRevisionRef = useRef<number | undefined>(undefined)
   // Last caret offset seen while the selection was inside the
   // editor. A select-to-quote insert blurs the editor — the document selection
   // moves to the transcript — so the live caret is gone by the time the Quote
@@ -239,7 +252,7 @@ export function RichPromptInput({
     const next = value.slice(0, at.start) + text + value.slice(off)
     const target = at.start + text.length
     const doc = el.ownerDocument
-    el.replaceChildren(renderTokens(doc, tokenize(next), target, quoteContentOf))
+    el.replaceChildren(renderTokens(doc, tokenize(next), target, quoteContentOf, quoteCommentOf))
     placeCaretAtOffset(el, target)
     onChange(next)
   }
@@ -260,7 +273,7 @@ export function RichPromptInput({
    *  select-to-quote toolbar click blurs the editor), clamped to the current
    *  value length; only an editor that never held a caret falls back to the
    *  draft end. */
-  const insertQuoteAtCaret = (text: string) => {
+  const insertQuoteAtCaret = (text: string, comment?: string) => {
     // A terminated session's transcript is still selectable, so a Quote click
     // can arrive while the editor is disabled (contentEditable=false). No-op:
     // there is no draft to mutate.
@@ -275,14 +288,16 @@ export function RichPromptInput({
         : null
     const off =
       live ?? (lastCaretRef.current === null ? value.length : Math.min(lastCaretRef.current, value.length))
-    const id = addQuote(formatQuoteText(text))
+    const id = comment === undefined
+      ? addQuote(formatQuoteText(text))
+      : addQuote(formatQuoteText(text), comment)
     const label = formatQuoteRef(id)
     const after = value.slice(off)
     const space = chipTrailingSpace(after)
     const next = value.slice(0, off) + label + space + after
     const caret = off + label.length + space.length
     el.focus()
-    el.replaceChildren(renderTokens(doc, tokenize(next), caret, quoteContentOf))
+    el.replaceChildren(renderTokens(doc, tokenize(next), caret, quoteContentOf, quoteCommentOf))
     placeCaretAtOffset(el, caret)
     lastCaretRef.current = caret
     onChange(next)
@@ -426,18 +441,25 @@ export function RichPromptInput({
       ? offsetOf(el, selection!.anchorNode!, selection!.anchorOffset)
       : null
     const tokens = tokenize(value)
-    if (domRepresentsValue(el, tokens, caret ?? undefined)) return
+    // A quote-comment edit changes the side map only (same value string), so
+    // the structural check below cannot see it: force one rebuild when the
+    // host bumped `quoteRevision`.
+    const revisionChanged = lastQuoteRevisionRef.current !== quoteRevision
+    lastQuoteRevisionRef.current = quoteRevision
+    if (!revisionChanged && domRepresentsValue(el, tokens, caret ?? undefined)) return
     // Rebuilding detaches the node the caret sits in, and a detached selection
     // collapses to the start of the editor — so the next keystroke would be
     // written in front of the whole draft. Put the caret back once the new DOM
     // exists.
-    el.replaceChildren(renderTokens(doc, tokens, caret ?? undefined, quoteContentOf))
+    el.replaceChildren(renderTokens(doc, tokens, caret ?? undefined, quoteContentOf, quoteCommentOf))
     // On an empty rebuild there are no segments for the caret to sit in, so
     // placeCaretAtOffset reports failure without placing anything — collapse
     // explicitly rather than trusting every engine to drop a detached
     // selection at the editor start.
     if (caret !== null && !placeCaretAtOffset(el, caret)) selection!.collapse(el, 0)
-  }, [value, ref, quoteContentOf])
+    // `quoteRevision` is a rebuild trigger only (a comment edit changes the
+    // side map, not `value`).
+  }, [value, ref, quoteContentOf, quoteCommentOf, quoteRevision])
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -551,7 +573,7 @@ export function RichPromptInput({
     handle.selectRange = (start: number, end: number) => selectRangeIn(el, start, end)
     handle.selectAll = () => selectAll(el)
     handle.isComposing = () => composingRef.current
-  }, [value, ref, onChange, disabled])
+  }, [value, ref, onChange, disabled, addQuote, quoteContentOf, quoteCommentOf, quoteRevision])
   /* eslint-enable react-hooks/exhaustive-deps */
 
   return (
@@ -587,10 +609,19 @@ export function RichPromptInput({
           const next = value.slice(0, start) + value.slice(start + label.length)
           const doc = el.ownerDocument
           el.focus()
-          el.replaceChildren(renderTokens(doc, tokenize(next), start, quoteContentOf))
+          el.replaceChildren(renderTokens(doc, tokenize(next), start, quoteContentOf, quoteCommentOf))
           placeCaretAtOffset(el, start)
           onChange(next)
           return
+        }
+        // Clicking a quote chip (not its ×) opens the comment editor on the
+        // host; the chip stays atomic and its value unchanged.
+        if (onQuoteChipClick) {
+          const quoteChip = target.closest(`[${QUOTE_REF_ATTR}]`)
+          if (quoteChip !== null) {
+            onQuoteChipClick(Number(quoteChip.getAttribute(QUOTE_REF_ATTR)), quoteChip as HTMLElement)
+            return
+          }
         }
         if (!onMentionClick) return
         const chip = target.closest(`[${MENTION_CHIP_ATTR}]`)
@@ -624,7 +655,7 @@ export function RichPromptInput({
           end = Math.max(end, chipEnd)
         }
         if (!touched) return
-        const copied = substituteQuoteRefs(value.slice(start, end), quoteContentOf)
+        const copied = substituteQuoteRefs(value.slice(start, end), quoteContentOf, quoteCommentOf)
         e.clipboardData.setData('text/plain', copied)
         e.preventDefault()
       }}

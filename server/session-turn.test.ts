@@ -114,6 +114,7 @@ function setup() {
     pendingPermissionCount: () => 0,
     touchMeta: vi.fn(),
     persist: vi.fn(),
+    recordMessageMetadata: vi.fn(),
     invalidateRecap: vi.fn(),
     resetAutoResume: vi.fn(),
     schedulePendingRebuilds: vi.fn(),

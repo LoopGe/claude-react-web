@@ -11,6 +11,7 @@ import type { Options, PermissionMode } from '../shared/sdk-shapes/index.js'
 import { isValidEffortId, type ReasoningEffortId } from '../shared/model-capability.js'
 import type { SdkAgentPermissionMode } from '../shared/permission-modes.js'
 import { coercePlanAnnotationsMap, type PlanReviewAnnotation } from '../shared/permission-request.js'
+import { coerceMessageMetadataMap, type PromptCommentMetadata } from '../shared/prompt-comments.js'
 import { normalizeAdditionalDirectories } from './additional-directories.js'
 import { validateSessionHooksConfig, type SessionHooksConfig } from '../shared/hooks.js'
 import { coerceThinkingSetting, type ActiveWorktreeInfo, type ThinkingSetting, type WorktreeInfo } from '../shared/session-info.js'
@@ -169,6 +170,10 @@ export interface SessionMeta {
   /** Reviewer annotations per reviewed SubmitPlan tool_use id. Persisted so
    *  the transcript plan card keeps showing them across reload/resume. */
   planAnnotations?: Record<string, PlanReviewAnnotation[]>
+  /** Structured prompt comments (`metadata.comments` + display body) per user
+   *  message uuid. Persisted so sent messages replay as one-piece comment
+   *  cards, and edited/deleted post-send through the comments route. */
+  messageMetadata?: Record<string, PromptCommentMetadata>
 }
 
 /** Every persisted key, in one place. `toSessionMeta` copies exactly this
@@ -221,6 +226,7 @@ export const SESSION_META_KEYS = [
   'teamParentId',
   'teamMode',
   'planAnnotations',
+  'messageMetadata',
 ] as const satisfies readonly (keyof SessionMeta)[]
 
 type MetaKeyMissingFromList = Exclude<keyof SessionMeta, (typeof SESSION_META_KEYS)[number]>
@@ -347,6 +353,7 @@ export function parseSessionMeta(raw: unknown): SessionMeta | null {
     slept: typeof r.slept === 'boolean' ? r.slept : undefined,
     pinned: typeof r.pinned === 'boolean' ? r.pinned : undefined,
     planAnnotations: coercePlanAnnotationsMap(r.planAnnotations),
+    messageMetadata: coerceMessageMetadataMap(r.messageMetadata),
     ...coerceTeamBinding(id, r),
   }
 }

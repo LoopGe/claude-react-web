@@ -146,6 +146,10 @@ export const en = {
   'plan.annotate.commentPlaceholder': 'What should the assistant change here?',
   'plan.annotate.commentAria': 'Comment on {quote}',
   'plan.annotate.pinAria': 'Annotation {index}: {quote}',
+  'quote.comment.popoverAria': 'Quote comment',
+  'quote.comment.placeholder': 'Add a comment (optional)',
+  'quote.comment.commentAria': 'Comment on {quote}',
+  'quote.comment.editCardAria': 'Edit comment on {quote}',
 
   'plan.statusApproved': 'Approved',
   'plan.statusRevisionRequested': 'Revision requested',

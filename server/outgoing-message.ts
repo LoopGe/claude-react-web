@@ -401,8 +401,19 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
         describePlugins: (names) => descriptorGroupFor(sessionId, names),
         maxBytes,
       })
-      if (context === null) return { content, ...(skillMentions === undefined ? {} : { skillMentions }) }
-      return { content: withContextInContent(content, context), ...(skillMentions === undefined ? {} : { skillMentions }) }
+      const metadata = body.metadata
+      if (context === null) {
+        return {
+          content,
+          ...(skillMentions === undefined ? {} : { skillMentions }),
+          ...(metadata === undefined ? {} : { metadata }),
+        }
+      }
+      return {
+        content: withContextInContent(content, context),
+        ...(skillMentions === undefined ? {} : { skillMentions }),
+        ...(metadata === undefined ? {} : { metadata }),
+      }
     }
 
     let text = body.text
@@ -425,7 +436,12 @@ export function createOutgoingMentions(opts: OutgoingMentionOptions): OutgoingMe
       describePlugins: (names) => descriptorGroupFor(sessionId, names),
       maxBytes,
     })
-    return { text: withMentionContext(context, text), ...(skillMentions === undefined ? {} : { skillMentions }) }
+    const metadata = body.metadata
+    return {
+      text: withMentionContext(context, text),
+      ...(skillMentions === undefined ? {} : { skillMentions }),
+      ...(metadata === undefined ? {} : { metadata }),
+    }
   }
 
   return { catalogsFor, familiesFor, prepare }
@@ -453,13 +469,18 @@ export function createScheduledSendPlan(opts: {
     // The provider hint rides only when there IS one, so an ordinary fire calls
     // the manager exactly as it did before this phase.
     const hint = toSend.skillMentions
+    const metadata = toSend.metadata
     const sent = 'content' in toSend
-      ? hint === undefined
-        ? await opts.sm.sendContent(sessionId, toSend.content)
-        : await opts.sm.sendContent(sessionId, toSend.content, undefined, hint)
-      : hint === undefined
-        ? await opts.sm.send(sessionId, toSend.text)
-        : await opts.sm.send(sessionId, toSend.text, undefined, hint)
+      ? metadata === undefined
+        ? hint === undefined
+          ? await opts.sm.sendContent(sessionId, toSend.content)
+          : await opts.sm.sendContent(sessionId, toSend.content, undefined, hint)
+        : await opts.sm.sendContent(sessionId, toSend.content, undefined, hint, metadata)
+      : metadata === undefined
+        ? hint === undefined
+          ? await opts.sm.send(sessionId, toSend.text)
+          : await opts.sm.send(sessionId, toSend.text, undefined, hint)
+        : await opts.sm.send(sessionId, toSend.text, undefined, hint, undefined, metadata)
     return { uuid: sent.uuid }
   }
 }

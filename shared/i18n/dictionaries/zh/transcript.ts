@@ -145,6 +145,10 @@ export const zh = {
   'plan.annotate.commentPlaceholder': '这里希望助手怎么改？',
   'plan.annotate.commentAria': '对“{quote}”的批注',
   'plan.annotate.pinAria': '批注 {index}：{quote}',
+  'quote.comment.popoverAria': '引用评论',
+  'quote.comment.placeholder': '添加评论（可选）',
+  'quote.comment.commentAria': '对“{quote}”的评论',
+  'quote.comment.editCardAria': '编辑对“{quote}”的评论',
 
   'plan.statusApproved': '已批准',
   'plan.statusRevisionRequested': '已要求修改',

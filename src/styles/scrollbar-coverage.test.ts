@@ -133,7 +133,7 @@ const NATIVE_ACCEPTED: Record<string, string> = {
   '.monitor-detail-pop': 'anchored detail popover: native body',
   '.pdf-body': 'PDF viewport: document panning is native',
   '.perf-table-wrap': 'minor horizontal performance table',
-  '.plan-annotation-popover': 'small floating comment popover: native body',
+  '.annotation-popover': 'small floating comment popover: native body',
   '.plugin-dialog-body': 'app plugin host: plugin-owned content keeps its native bar',
   '.plugin-popover-body': 'app plugin host: plugin-owned content keeps its native bar',
   '.project-pop-path': 'minor horizontal path row in a popover',

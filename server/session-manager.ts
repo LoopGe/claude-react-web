@@ -17,6 +17,11 @@ import type { Options, SDKMessage, SDKUserMessage } from '../shared/sdk-shapes/i
 import type { AuxLlmTarget } from './anthropic-api.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
 import { coercePlanAnnotationsMap, type PlanReviewAnnotation } from '../shared/permission-request.js'
+import {
+  coerceMessageMetadataMap,
+  normalizePromptComments,
+  type PromptCommentMetadata,
+} from '../shared/prompt-comments.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
 import type { ImageAttachmentRef, ImageRefBlock } from '../shared/image-attachment.js'
 import type { ProviderInputContentBlock, SkillMentionBatch } from './agent-message.js'
@@ -784,6 +789,13 @@ export class SessionManager {
         pendingPermissionCount: (s) => this.permBroker.pendingCount(s),
         touchMeta: (s) => this.touchMeta(s),
         persist: (s) => this.persist(s),
+        recordMessageMetadata: (s, uuid, metadata) => {
+          const messageMetadata = coerceMessageMetadataMap({
+            ...(s.meta.messageMetadata ?? {}),
+            [uuid]: metadata,
+          })
+          this.updateMeta(s, { messageMetadata })
+        },
         invalidateRecap: (id) => this.recapManager.invalidate(id),
         resetAutoResume: (s) => { this.lifecycle.resetAutoResume(s) },
         schedulePendingRebuilds: (id) => this.schedulePendingRebuilds(id),
@@ -1074,8 +1086,9 @@ export class SessionManager {
     clientOperationId?: string,
     skillMentions?: SkillMentionBatch,
     origin?: UserTurnOrigin,
+    metadata?: PromptCommentMetadata,
   ): Promise<SentUserMessage> {
-    return this.turn.send(id, text, clientOperationId, skillMentions, origin)
+    return this.turn.send(id, text, clientOperationId, skillMentions, origin, metadata)
   }
 
   async sendContent(
@@ -1083,8 +1096,31 @@ export class SessionManager {
     content: (ProviderInputContentBlock | ImageRefBlock)[],
     clientOperationId?: string,
     skillMentions?: SkillMentionBatch,
+    metadata?: PromptCommentMetadata,
   ): Promise<SentUserMessage> {
-    return this.turn.sendContent(id, content, clientOperationId, skillMentions)
+    return this.turn.sendContent(id, content, clientOperationId, skillMentions, metadata)
+  }
+
+  /** Replace one sent user message's structured prompt comments (post-send
+   *  edit/delete from the transcript comment cards). The display body is kept;
+   *  an entry with neither body nor comments is dropped by the map coercion.
+   *  Throws 404 when the message never carried comment metadata. */
+  async setMessageComments(id: string, uuid: string, rawComments: unknown): Promise<PromptCommentMetadata | undefined> {
+    const s = this.requireLive(id)
+    if (typeof uuid !== 'string' || uuid === '' || uuid.length > 200) {
+      throw new HttpError(400, 'invalid message uuid')
+    }
+    const current = s.meta.messageMetadata ?? {}
+    const existing = current[uuid]
+    if (existing === undefined) throw new HttpError(404, 'no prompt comments for this message')
+    const comments = normalizePromptComments(rawComments)
+    const nextEntry: PromptCommentMetadata = {
+      ...(existing.body !== undefined ? { body: existing.body } : {}),
+      comments,
+    }
+    const coerced = coerceMessageMetadataMap({ ...current, [uuid]: nextEntry })
+    this.updateMeta(s, { messageMetadata: coerced })
+    return coerced?.[uuid]
   }
 
   async steerQueuedMessage(id: string, uuid: string): Promise<boolean> {

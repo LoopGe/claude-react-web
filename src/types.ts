@@ -8,6 +8,7 @@ import type { SupportedImageMediaType } from '../shared/image-media'
 import type { ImageAttachmentRef } from '../shared/image-attachment'
 import type { SessionHooksConfig } from '../shared/hooks'
 import type { UiStateGroup } from '../shared/ui-state'
+import type { PromptCommentMetadata } from '../shared/prompt-comments'
 import {
   PERMISSION_PRESETS,
   type SdkAgentPermissionMode,
@@ -293,6 +294,10 @@ export interface SdkMessage {
    *  Forward-compat guard alongside `origin`; absent → treat as human
    *  unless `origin.kind` or content sniffing says otherwise. */
   isSynthetic?: boolean
+  /** User frames: structured prompt comments (display body + Quote/File/Note
+   *  records). Rides the live/echo frame; the authoritative copy for replay and
+   *  post-send edits is SessionInfo.messageMetadata keyed by message uuid. */
+  metadata?: PromptCommentMetadata
   /** The CLI emits a synthetic assistant message with this flag when an
    *  upstream API error breaks the turn mid-response (e.g. "API Error:
    *  Connection closed mid-response"). The text body is the CLI's polished

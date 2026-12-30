@@ -252,3 +252,33 @@ describe('validateSendBody image reference blocks (Task 4)', () => {
       .toEqual({ ok: false, status: 400, error: 'invalid image block: missing base64 source' })
   })
 })
+
+describe('validateSendBody — prompt comment metadata', () => {
+  const comment = { type: 'quote', text: 'quoted passage', comment: 'why this?' }
+
+  it('rides normalized metadata on the text body and keeps the old shape when absent', () => {
+    expect(validateSendBody({ text: 'hello', metadata: { body: 'hello', comments: [comment] } })).toEqual({
+      ok: true,
+      body: { text: 'hello', metadata: { body: 'hello', comments: [comment] } },
+      clientOperationId: undefined,
+    })
+    expect(validateSendBody({ text: 'hello' })).toEqual({ ok: true, body: { text: 'hello' }, clientOperationId: undefined })
+  })
+
+  it('rides metadata on a content body too', () => {
+    const content = [{ type: 'text', text: 'look' }]
+    const v = validateSendBody({ content, metadata: { body: 'look', comments: [comment] } })
+    expect(v).toEqual({
+      ok: true,
+      body: { content, metadata: { body: 'look', comments: [comment] } },
+      clientOperationId: undefined,
+    })
+  })
+
+  it('drops unusable metadata (empty comments and no body) and clamps invalid entries', () => {
+    expect(validateSendBody({ text: 'hi', metadata: { comments: [{ type: 'quote', text: '  ' }] } }))
+      .toEqual({ ok: true, body: { text: 'hi' }, clientOperationId: undefined })
+    expect(validateSendBody({ text: 'hi', metadata: { body: 'hi', comments: [{ type: 'file', path: '' }] } }))
+      .toEqual({ ok: true, body: { text: 'hi', metadata: { body: 'hi', comments: [] } }, clientOperationId: undefined })
+  })
+})

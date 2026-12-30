@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { expandPastedTextRefs, type PastedTextMap } from '../utils/pastedText'
 
 /**
@@ -26,8 +26,10 @@ import { expandPastedTextRefs, type PastedTextMap } from '../utils/pastedText'
  * decoded-excerpt display.
  */
 export interface UsePastedTexts {
-  /** Store `content` and return the id to build its reference from. */
-  add: (content: string, kind?: 'paste' | 'quote') => number
+  /** Store `content` and return the id to build its reference from. `comment`
+   *  (quote entries only) rides the same entry: draft persistence is free, and
+   *  send-time expansion / metadata collection read it from here. */
+  add: (content: string, kind?: 'paste' | 'quote', comment?: string) => number
   /** Splice the stored content back in (both placeholder kinds). Stable identity. */
   expand: (text: string) => string
   /** The stored body for `id`, or undefined. With `kind`, an entry of the
@@ -36,6 +38,16 @@ export interface UsePastedTexts {
    *  copies the paste body (send already ships such a label verbatim).
    *  Stable identity. */
   contentOf: (id: number, kind?: 'paste' | 'quote') => string | undefined
+  /** The quote comment for `id` (trimmed; undefined when absent/empty). */
+  commentOf: (id: number) => string | undefined
+  /** Set or clear the quote comment on an existing quote entry (empty string
+   *  deletes the field). Bumps `revision` so the chip DOM rebuilds. */
+  setComment: (id: number, comment: string) => void
+  /** Monotonic counter bumped when a comment edits the map without changing
+   *  the draft string (the chip render layer keys its rebuild on it). */
+  revision: number
+  /** Live snapshot of the whole map (metadata building at send time). */
+  snapshot: () => PastedTextMap
 }
 
 export function usePastedTexts(
@@ -57,10 +69,23 @@ export function usePastedTexts(
   const nextIdRef = useRef(
     1 + Object.keys(initialTexts).reduce((max, k) => Math.max(max, Number(k) || 0), 0),
   )
+  // Comment edits change neither the draft string nor the entry body, so the
+  // composer's value-driven reconcile would keep drawing a stale chip. A
+  // revision counter makes the host pass a new prop and rebuild the chip.
+  const [revision, setRevision] = useState(0)
 
-  const add = useCallback((content: string, kind: 'paste' | 'quote' = 'paste'): number => {
+  const add = useCallback((content: string, kind: 'paste' | 'quote' = 'paste', comment?: string): number => {
     const id = nextIdRef.current++
-    textsRef.current = { ...textsRef.current, [id]: { id, content, kind } }
+    const trimmed = comment?.trim() ?? ''
+    textsRef.current = {
+      ...textsRef.current,
+      [id]: {
+        id,
+        content,
+        kind,
+        ...(kind === 'quote' && trimmed !== '' ? { comment: trimmed } : {}),
+      },
+    }
     onChangeRef.current?.(textsRef.current)
     return id
   }, [])
@@ -77,7 +102,35 @@ export function usePastedTexts(
     return entry.content
   }, [])
 
+  const commentOf = useCallback((id: number): string | undefined => {
+    const entry = textsRef.current[id]
+    if (entry === undefined || (entry.kind ?? 'paste') !== 'quote') return undefined
+    const trimmed = entry.comment?.trim() ?? ''
+    return trimmed === '' ? undefined : trimmed
+  }, [])
+
+  const setComment = useCallback((id: number, comment: string) => {
+    const entry = textsRef.current[id]
+    if (entry === undefined || (entry.kind ?? 'paste') !== 'quote') return
+    const trimmed = comment.trim()
+    const next: PastedTextMap = { ...textsRef.current }
+    if (trimmed === '') {
+      const { comment: _drop, ...rest } = entry
+      next[id] = rest
+    } else {
+      next[id] = { ...entry, comment: trimmed }
+    }
+    textsRef.current = next
+    onChangeRef.current?.(next)
+    setRevision((r) => r + 1)
+  }, [])
+
+  const snapshot = useCallback(() => textsRef.current, [])
+
   // All callbacks are `useCallback([])`-stable, so this object is stable for
-  // the life of the mount.
-  return useMemo(() => ({ add, expand, contentOf }), [add, expand, contentOf])
+  // the life of the mount (a comment edit bumps `revision`).
+  return useMemo(
+    () => ({ add, expand, contentOf, commentOf, setComment, revision, snapshot }),
+    [add, expand, contentOf, commentOf, setComment, revision, snapshot],
+  )
 }

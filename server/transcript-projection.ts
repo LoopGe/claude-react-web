@@ -61,6 +61,10 @@ const PROVENANCE_KEYS = new Set<string>([
   'timestamp',
   'session_id',
   'sessionId',
+  // Structured prompt-comment metadata rides the live user frame (and the
+  // persisted session meta), never the disk log line: it is transport /
+  // display provenance, not message content.
+  'metadata',
 ])
 
 type Loose = Record<string, unknown>

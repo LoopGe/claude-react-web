@@ -734,3 +734,78 @@ describe('POST /sessions/:id/messages/:messageUuid/steer', () => {
     expect(await res.json()).toEqual({ steered: false })
   })
 })
+
+describe('POST /sessions/:id/messages — prompt comment metadata', () => {
+  const metadata = {
+    body: 'hello',
+    comments: [{ type: 'quote', text: 'quoted', comment: 'why' }],
+  }
+
+  it('forwards validated metadata to sm.send for a text body', async () => {
+    const { app, sm } = makeApp()
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '> quoted\n\nwhy\n\nhello', metadata }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.send).toHaveBeenCalledWith('s1', '> quoted\n\nwhy\n\nhello', undefined, undefined, undefined, metadata)
+  })
+
+  it('forwards validated metadata to sm.sendContent for a content body', async () => {
+    const { app, sm } = makeApp()
+    const content = [{ type: 'text', text: 'hello' }]
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content, metadata }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.sendContent).toHaveBeenCalledWith('s1', content, undefined, undefined, metadata)
+  })
+
+  it('keeps the old call shape when metadata normalizes to nothing', async () => {
+    const { app, sm } = makeApp()
+    const res = await app.request('/sessions/s1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'hello', metadata: { comments: [{ type: 'quote', text: '' }] } }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.send).toHaveBeenCalledWith('s1', 'hello', undefined)
+  })
+})
+
+describe('PUT /sessions/:id/messages/:messageUuid/comments', () => {
+  function makeCommentsApp() {
+    const sm = {
+      setMessageComments: vi.fn(async () => ({ body: 'hello', comments: [] })),
+      send: vi.fn(),
+      sendContent: vi.fn(),
+    }
+    return { app: buildSessionRouter(sm as unknown as SessionManager), sm }
+  }
+
+  it('forwards the message uuid and replacement comments', async () => {
+    const { app, sm } = makeCommentsApp()
+    const res = await app.request('/sessions/s1/messages/u-1/comments', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ comments: [{ type: 'quote', text: 'quoted' }] }),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.setMessageComments).toHaveBeenCalledWith('s1', 'u-1', [{ type: 'quote', text: 'quoted' }])
+    expect(await res.json()).toEqual({ ok: true, metadata: { body: 'hello', comments: [] } })
+  })
+
+  it('defaults a missing comments field to an empty list', async () => {
+    const { app, sm } = makeCommentsApp()
+    const res = await app.request('/sessions/s1/messages/u-1/comments', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    expect(res.status).toBe(200)
+    expect(sm.setMessageComments).toHaveBeenCalledWith('s1', 'u-1', [])
+  })
+})

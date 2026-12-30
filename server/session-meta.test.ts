@@ -71,6 +71,7 @@ function fullMeta(): SessionMeta {
     teamParentId: undefined,
     teamMode: true,
     planAnnotations: { 'tu-1': [{ blockIndex: 1, quote: 'passage', comment: 'tighten it' }] },
+    messageMetadata: { 'u-1': { body: 'look at this', comments: [{ type: 'quote', text: 'passage', comment: 'tighten it' }] } },
   }
 }
 

@@ -2,6 +2,7 @@ import type { SDKMessage, SDKUserMessage } from '../shared/sdk-shapes/index.js'
 import { fileHandleText } from '../shared/upload-handle.js'
 import type { FileBlock } from '../shared/attachments.js'
 import type { ResolvedFileAttachment } from '../shared/attachment-types.js'
+import type { PromptCommentMetadata } from '../shared/prompt-comments.js'
 
 export type AgentMessage = SDKMessage
 
@@ -50,6 +51,12 @@ export type AgentUserMessage = Omit<SDKUserMessage, 'message'> & {
    *  events, and the annotation itself is persisted only as transcript
    *  metadata, like `receivedAt`). Absent for every other send. */
   skillMentions?: SkillMentionBatch
+  /** Host-only annotation: the message's structured prompt comments (quote /
+   *  file / note records + the display body). Never projected into the model
+   *  input — the message text already carries the rendered quote + comment.
+   *  Recorded on the session meta keyed by this prompt's uuid and echoed on
+   *  the live frame so subscribers can render the comment cards immediately. */
+  metadata?: PromptCommentMetadata
 }
 
 /** Public input/history form: a FileBlock has no registry path until the

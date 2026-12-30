@@ -47,6 +47,13 @@ export function sessionMetaEqual(a: SessionInfo, b: SessionInfo): boolean {
       if (!samePlanAnnotations(a.planAnnotations, b.planAnnotations)) return false
       continue
     }
+    if (k === 'messageMetadata') {
+      // Same reasoning as planAnnotations, and the value is bounded (≤200
+      // entries, capped fields): a structural compare keeps the sidebar guard
+      // intact when a session carries prompt comments.
+      if (!sameMessageMetadata(a.messageMetadata, b.messageMetadata)) return false
+      continue
+    }
     if (a[k as keyof SessionInfo] !== b[k as keyof SessionInfo]) return false
   }
   return true
@@ -72,6 +79,26 @@ function samePlanAnnotations(a: PlanAnnotationsValue, b: PlanAnnotationsValue): 
       if (x === undefined || y === undefined) return false
       if (x.blockIndex !== y.blockIndex || x.quote !== y.quote || x.comment !== y.comment) return false
     }
+  }
+  return true
+}
+
+type MessageMetadataValue = SessionInfo['messageMetadata']
+
+function sameMessageMetadata(a: MessageMetadataValue, b: MessageMetadataValue): boolean {
+  if (a === b) return true
+  if (a === undefined || b === undefined) return false
+  const aIds = Object.keys(a)
+  const bIds = Object.keys(b)
+  if (aIds.length !== bIds.length) return false
+  for (const id of aIds) {
+    const left = a[id]
+    const right = b[id]
+    if (left === right) continue
+    if (left === undefined || right === undefined) return false
+    // Entries are small and bounded; a JSON compare is the simplest exact
+    // structural equality across the Quote | File | Note union.
+    if (JSON.stringify(left) !== JSON.stringify(right)) return false
   }
   return true
 }

@@ -3,6 +3,7 @@ import { isSupportedImageMediaType } from '../shared/image-media.js'
 import { inspectImageBytes } from '../shared/image-inspect.js'
 import { isFileBlock } from '../shared/attachments.js'
 import { isImageRefBlock } from '../shared/image-attachment.js'
+import { normalizePromptCommentMetadata } from '../shared/prompt-comments.js'
 import {
   MAX_FILES_PER_MESSAGE,
   MAX_IMAGE_BYTES,
@@ -26,13 +27,21 @@ const MAX_CLIENT_OPERATION_ID = 128
  *  `POST /sessions/:id/schedules`. The two routes must stay byte-identical
  *  in accepted shapes and error strings. `clientOperationId` (spec §8.3) is
  *  optional send idempotency keying; schedules ignore it. */
-export function validateSendBody(raw: { text?: unknown; content?: unknown; clientOperationId?: unknown }): SendBodyValidation {
+export function validateSendBody(raw: {
+  text?: unknown
+  content?: unknown
+  clientOperationId?: unknown
+  metadata?: unknown
+}): SendBodyValidation {
   const clientOperationId =
     typeof raw.clientOperationId === 'string'
     && raw.clientOperationId.length > 0
     && raw.clientOperationId.length <= MAX_CLIENT_OPERATION_ID
       ? raw.clientOperationId
       : undefined
+  // Structured prompt-comment metadata (untrusted): normalized + bounded here;
+  // absent when nothing usable remains, so ordinary sends keep the old shape.
+  const metadata = normalizePromptCommentMetadata(raw.metadata)
   if (Array.isArray(raw.content) && raw.content.length > 0) {
     let totalBase64 = 0
     let fileCount = 0
@@ -104,9 +113,20 @@ export function validateSendBody(raw: { text?: unknown; content?: unknown; clien
         return { ok: false, status: 400, error: `image #${index + 1} exceeds ${MAX_IMAGE_DIMENSION} pixels per side` }
       }
     }
-    return { ok: true, body: { content: raw.content as ScheduledSendContentBlock[] }, clientOperationId }
+    return {
+      ok: true,
+      body: {
+        content: raw.content as ScheduledSendContentBlock[],
+        ...(metadata !== undefined ? { metadata } : {}),
+      },
+      clientOperationId,
+    }
   }
   const text = typeof raw.text === 'string' ? raw.text : ''
   if (!text.trim()) return { ok: false, status: 400, error: 'text is required' }
-  return { ok: true, body: { text }, clientOperationId }
+  return {
+    ok: true,
+    body: { text, ...(metadata !== undefined ? { metadata } : {}) },
+    clientOperationId,
+  }
 }

@@ -124,7 +124,7 @@ describe('PlanReviewDialog annotations', () => {
       return el
     })
     fireEvent.click(button)
-    const popover = document.querySelector('.plan-annotation-popover') as HTMLElement | null
+    const popover = document.querySelector('.annotation-popover') as HTMLElement | null
     expect(popover).not.toBeNull()
     return popover!
   }
@@ -140,7 +140,7 @@ describe('PlanReviewDialog annotations', () => {
     fireEvent.change(textarea, { target: { value: 'add tests' } })
     expect(save.disabled).toBe(false)
     fireEvent.click(save)
-    expect(document.querySelector('.plan-annotation-popover')).toBeNull()
+    expect(document.querySelector('.annotation-popover')).toBeNull()
 
     const pin = container.querySelector('.plan-annotation-pin') as HTMLButtonElement
     expect(pin).not.toBeNull()
@@ -148,7 +148,7 @@ describe('PlanReviewDialog annotations', () => {
     expect(pin.getAttribute('aria-label')).toBe('Annotation 1: simplify approval')
 
     fireEvent.click(pin)
-    const editor = document.querySelector('.plan-annotation-popover') as HTMLElement
+    const editor = document.querySelector('.annotation-popover') as HTMLElement
     // happy-dom reports a 0×0 trigger rect, so AnchoredPopover keeps the
     // popover visibility:hidden here (dropped from the a11y tree) — query the
     // DOM directly for the pin-anchored editor.
@@ -157,7 +157,7 @@ describe('PlanReviewDialog annotations', () => {
     expect(deleteButton).toBeTruthy()
     fireEvent.click(deleteButton!)
     expect(container.querySelector('.plan-annotation-pin')).toBeNull()
-    expect(document.querySelector('.plan-annotation-popover')).toBeNull()
+    expect(document.querySelector('.annotation-popover')).toBeNull()
   })
 
   it('re-selecting an annotated passage reopens its editor instead of duplicating', async () => {
@@ -209,7 +209,7 @@ describe('PlanReviewDialog annotations', () => {
     const popover = await openCommentPopover()
     const textarea = within(popover).getByRole('textbox', { name: 'Comment on simplify approval' })
     fireEvent.keyDown(textarea, { key: 'Escape' })
-    expect(document.querySelector('.plan-annotation-popover')).toBeNull()
+    expect(document.querySelector('.annotation-popover')).toBeNull()
     expect(container.querySelector('.perm-card-plan')).not.toBeNull()
     expect(onDecide).not.toHaveBeenCalled()
   })

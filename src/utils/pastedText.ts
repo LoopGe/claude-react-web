@@ -33,6 +33,10 @@ export type PastedText = {
   /** Which placeholder grammar resolves this entry. Absent = 'paste', so
    *  bodies persisted before quotes joined the map keep resolving. */
   kind?: 'paste' | 'quote'
+  /** Quote-only optional comment. Travels with the side-map entry (so it rides
+   *  draft persistence for free), expands after the blockquote run at send
+   *  time, and becomes the structured QuoteComment.comment in metadata. */
+  comment?: string
 }
 
 export type PastedTextMap = Record<number, PastedText>
@@ -340,6 +344,7 @@ export function planPaste(raw: string): PastePlan {
 export function substituteQuoteRefs(
   text: string,
   contentOf?: (id: number) => string | undefined,
+  commentOf?: (id: number) => string | undefined,
 ): string {
   if (contentOf === undefined) return text
   const refs = parseQuoteReferences(text)
@@ -348,7 +353,9 @@ export function substituteQuoteRefs(
     const ref = refs[i]!
     const content = contentOf(ref.id)
     if (content === undefined) continue
-    out = out.slice(0, ref.index) + content + out.slice(ref.index + ref.match.length)
+    const comment = commentOf?.(ref.id)?.trim() ?? ''
+    const replacement = comment === '' ? content : `${content}\n\n${comment}`
+    out = out.slice(0, ref.index) + replacement + out.slice(ref.index + ref.match.length)
   }
   return out
 }
@@ -394,7 +401,14 @@ export function expandPastedTextRefs(input: string, texts: PastedTextMap): strin
         before.length > 0 && !isLineTerminator(before[before.length - 1]!) ? '\n' : ''
       const trail =
         after.length > 0 ? (isLineTerminator(after[0]!) ? '\n' : '\n\n') : ''
-      replacement = lead + entry.content + trail
+      // A comment follows the blockquote after one blank line — outside the
+      // `> ` run, so the quote stays inert and the comment reads as the user's
+      // own prose (opencode Quote::write_prompt_text parity). The comment ends
+      // on a non-newline char, so the same trail rule still isolates it from
+      // whatever follows.
+      const comment = entry.comment?.trim() ?? ''
+      const body = comment === '' ? entry.content : `${entry.content}\n\n${comment}`
+      replacement = lead + body + trail
     }
     expanded =
       expanded.slice(0, ref.index) + replacement + expanded.slice(ref.index + ref.match.length)

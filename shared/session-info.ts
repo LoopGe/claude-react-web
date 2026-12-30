@@ -14,6 +14,7 @@ import type { SessionTeamInfo } from './team.js'
 import type { EffortOption, ReasoningEffortId } from './model-capability.js'
 import type { PluginSessionSettingsMap } from './app-plugins/session-settings.js'
 import type { PlanReviewAnnotation } from './permission-request.js'
+import type { PromptCommentMetadata } from './prompt-comments.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -189,6 +190,10 @@ export interface SessionInfoBase<PM = string> {
   /** Reviewer annotations per reviewed plan (SubmitPlan tool_use id), kept
    *  on the transcript plan card after the review settles. */
   planAnnotations?: Record<string, PlanReviewAnnotation[]>
+  /** Structured prompt comments per user message uuid (display body +
+   *  Quote/File/Note records). Persisted on the session meta and replayed with
+   *  the session so sent messages render as comment cards. */
+  messageMetadata?: Record<string, PromptCommentMetadata>
   /** YAML preset this session was composed from (label/provenance). The
    *  composition it produced was persisted at create time; resume uses those
    *  stored values rather than re-resolving this name. */

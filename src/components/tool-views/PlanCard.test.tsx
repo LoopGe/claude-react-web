@@ -122,7 +122,7 @@ describe('PlanCard', () => {
     expect(pin.textContent).toBe('1')
     expect(pin.getAttribute('aria-label')).toBe('Annotation 1: simplify approval')
     fireEvent.click(pin)
-    const popover = document.querySelector('.plan-annotation-popover') as HTMLElement | null
+    const popover = document.querySelector('.annotation-popover') as HTMLElement | null
     expect(popover).not.toBeNull()
     // happy-dom keeps the anchored popover visibility:hidden (0×0 trigger), so
     // read its DOM directly rather than through the a11y tree.

@@ -483,7 +483,7 @@ export function registerSessionCoreRoutes(app: Hono, deps: SessionCoreRouteDeps)
   // would be two SDK turns (spec §1.1).
   app.post('/sessions/:id/messages', async (c) => {
     const id = c.req.param('id')
-    const body = await safeJson<{ text?: unknown; content?: unknown; clientOperationId?: unknown }>(c.req)
+    const body = await safeJson<{ text?: unknown; content?: unknown; clientOperationId?: unknown; metadata?: unknown }>(c.req)
     const v = validateSendBody(body)
     if (!v.ok) return c.json({ error: v.error }, v.status)
     // The mention pipeline (action rewrite + envelope) lives in
@@ -493,18 +493,40 @@ export function registerSessionCoreRoutes(app: Hono, deps: SessionCoreRouteDeps)
     // The provider hint rides only when there IS one (§7.4/7.6), so an ordinary
     // send reaches the manager exactly as it always has.
     const skills = prepared.skillMentions
+    // Structured prompt comments (validated + bounded by validateSendBody)
+    // ride the prepared body through the mention pipeline untouched.
+    const metadata = prepared.metadata
     if ('content' in prepared) {
       log.info(`POST /sessions/${id}/messages — content array with ${prepared.content.length} blocks`)
-      const accepted = skills === undefined
-        ? await sm.sendContent(id, prepared.content, v.clientOperationId)
-        : await sm.sendContent(id, prepared.content, v.clientOperationId, skills)
+      const accepted = metadata === undefined
+        ? skills === undefined
+          ? await sm.sendContent(id, prepared.content, v.clientOperationId)
+          : await sm.sendContent(id, prepared.content, v.clientOperationId, skills)
+        : await sm.sendContent(id, prepared.content, v.clientOperationId, skills, metadata)
       return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
     }
     log.info(`POST /sessions/${id}/messages — ${prepared.text.length} chars`)
-    const accepted = skills === undefined
-      ? await sm.send(id, prepared.text, v.clientOperationId)
-      : await sm.send(id, prepared.text, v.clientOperationId, skills)
+    const accepted = metadata === undefined
+      ? skills === undefined
+        ? await sm.send(id, prepared.text, v.clientOperationId)
+        : await sm.send(id, prepared.text, v.clientOperationId, skills)
+      : await sm.send(id, prepared.text, v.clientOperationId, skills, undefined, metadata)
     return c.json({ ok: true, message: { uuid: accepted.uuid, receivedAt: accepted.receivedAt, clientOperationId: v.clientOperationId } })
+  })
+
+  // Replace ONE sent user message's structured prompt comments (post-send
+  // edit/delete from the transcript comment cards). The display body is kept;
+  // an empty comment list leaves a body-only entry (cards disappear, prose
+  // stays) and only a bodyless + commentless entry is dropped. 404 when the
+  // message never carried comment metadata.
+  app.put('/sessions/:id/messages/:messageUuid/comments', async (c) => {
+    const body = await safeJson<{ comments?: unknown }>(c.req)
+    const metadata = await sm.setMessageComments(
+      c.req.param('id'),
+      c.req.param('messageUuid'),
+      body.comments ?? [],
+    )
+    return c.json({ ok: true, metadata })
   })
 
   // Withdraw ONE queued user message by uuid ("cancel this queued message")
