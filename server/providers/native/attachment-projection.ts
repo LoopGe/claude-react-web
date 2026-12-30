@@ -14,6 +14,7 @@ import {
 } from './image-documents.js'
 import { isImageRefBlock } from '../../../shared/image-attachment.js'
 import type { NativeImagePort } from './ports.js'
+import { nativeFileHandleText } from './media-offload.js'
 
 const log = createLogger('attachment-projection')
 
@@ -32,21 +33,9 @@ export interface NativeProjectionOptions {
   preparedImages?: PreparedImageStore
 }
 
-/** The native handle is deliberately fixed text: changing the active tool
- * profile must not rewrite an earlier history prefix on a later API round. */
-export function nativeFileHandleText(attachment: NativeFileAttachment): string {
-  return [
-    `Name: ${attachment.name}`,
-    `Upload id: ${attachment.id}`,
-    `Size: ${attachment.size} bytes`,
-    `Digest: ${attachment.digest.slice(0, 8)}`,
-    `Read-only path: ${attachment.path}`,
-    `If AttachmentRead is available in the current turn, call it with ${JSON.stringify({ id: attachment.id })} to read text content. Otherwise, the current tool configuration cannot read the attachment content; enable AttachmentRead instead of guessing at the bytes.`,
-    'Do not pass this path to Read or use it to bypass the working-directory boundary. The path is only for host tools that explicitly support it.',
-    'When delegating attachment reading, include the upload id so the subagent can call AttachmentRead; do not delegate only this path outside the working directory.',
-    'Copy the attachment to a writable location before modifying it.',
-  ].join('\n')
-}
+/** Re-exported from media-offload.ts (the neutral, host-free home of the fixed
+ *  handle text) so existing importers keep resolving it here. */
+export { nativeFileHandleText }
 
 interface ContentBlockLike {
   type?: unknown

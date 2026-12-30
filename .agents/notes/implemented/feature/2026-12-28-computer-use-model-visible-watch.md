@@ -79,8 +79,10 @@ configuration that attaches one post-action frame to input results.
   `NO_INTERACTIVE_DESKTOP` and `monitor_changed` to `DISPLAY_CHANGED`.
 - **Host limits**: image blocks go through the same MCP result projection as
   `cua_screenshot` (≤8 images per result, ≤5 MiB and ≤8000 px per image,
-  ≤20 MiB decoded per result, shared 28M base64 request-media budget); an
-  exhausted budget surfaces the host's existing error.
+  ≤20 MiB decoded per result, shared 28M base64 request-media budget); when
+  the history exceeds the budget the host request funnel offloads the oldest
+  media occurrences to text placeholders rather than failing the call (see
+  [request media budget offload](2026-12-30-request-media-offload.md)).
 - **Optional `actionFrame` config** (`computer-use.claude-react-web.actionFrame`,
   boolean, default `false`): `cua_click`, `cua_drag`, `cua_scroll`, `cua_type`,
   and `cua_key` append one post-action frame (direct helper `screenshot`,

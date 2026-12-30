@@ -52,7 +52,7 @@ cannot drift on caps, budget messages, or content-block shape.
 and `readNativeBytes` (bounded whole-file read). `Read` peeks 16 bytes, then:
 
 - **image** → size/dimension checks, publish to the CAS via
-  `ports.image.publishImage`, claim request-media room, return a text summary
+  `ports.image.publishImage`, record its active digest, return a text summary
   plus the neutral ref block;
 - **PDF** → `attachmentPort.publish` copies the bytes into the same
   content-addressed store under a `sha256:` id, and the document block is
@@ -65,15 +65,21 @@ and seeding "read completely" for it would be a lie.
 ### PDFs and images share one request ceiling
 
 The API caps the base64 payload of one *request* at 28,000,000 characters,
-regardless of media mix. `PdfBudgetLedger` therefore grew
-`reserveImageBudget` over the same `usedBase64Chars` counter, plus a
-`recordImage` rebuild arm fed by `neutralImageOccurrences` (the neutral-log
-scanner next to `neutralFileOccurrences`). A repeated digest returns the
-`duplicate` reason and the tool answers with a short "already included above"
-note instead of re-sending bytes; `exhausted` is a phrased input error.
+regardless of media mix. `PdfBudgetLedger` tracks the per-history-partition
+active media digests (`reserveImageBudget` over `neutralImageOccurrences`,
+`reservePdfBudget`, both rebuilt from the log) and a repeated digest returns
+the `duplicate` reason so the tool answers with a short "already included
+above" note instead of re-sending bytes.
 
 That duplicate path is also this feature's "unchanged file" story: an image or
 PDF with identical bytes is never paid for twice in one history.
+
+The ceiling is no longer enforced by refusing new media: the request funnel
+offloads the oldest media occurrences to deterministic text placeholders
+(`session/media-offload` events) so a new screenshot or read always succeeds.
+See [request media budget offload](2026-12-30-request-media-offload.md); the
+ledger's `exhausted` outcome was removed there and `rebuildFromEvents` skips
+offloaded occurrences.
 
 ### A `sha256:` id is a first-class store occurrence
 
@@ -159,8 +165,10 @@ unknown) keep the structural price — a recorded, unchanged deviation.
 - A new GIT-visible surface: cwd PDFs and images become CAS objects
   (`objects/<sha256>`), so the store grows with what sessions read (images ≤5 MiB,
   PDFs ≤20 MiB each).
-- A history can now hold up to 28,000,000 base64 characters of media in
-  total; after that, reads fail with an instruction to start a new session.
+- A history holds at most 28,000,000 base64 characters of active media in a
+  request; over budget, the request funnel offloads the oldest media
+  occurrences to text placeholders instead of failing reads (see
+  [request media budget offload](2026-12-30-request-media-offload.md)).
 - No page ranges and no resizing stay open parity items. Notebooks are
   rendered, not edited contextually: a notebook read accrues Edit's read
   observation but never the complete-read dedupe proof, and a notebook read

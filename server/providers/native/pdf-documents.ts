@@ -4,6 +4,7 @@ import type { NativeFileAttachment, ResolvedFileAttachment } from '../../../shar
 import type { NativeAttachmentPort } from './ports.js'
 import type { NativeSessionEvent } from './vocabulary/session-event.js'
 import { neutralFileOccurrences, neutralImageOccurrences } from './session-log/neutral-read.js'
+import { offloadedIndexesByMessage } from './media-offload.js'
 
 export const PDF_MAX_BYTES = 20 * 1024 * 1024
 export const PDF_MAX_BASE64_CHARS = 28_000_000
@@ -42,12 +43,12 @@ export class PdfBudgetReservation {
 
 export type PdfBudgetAttempt =
   | { ok: true; reservation: PdfBudgetReservation }
-  | { ok: false; reason: 'duplicate' | 'exhausted' }
+  | { ok: false; reason: 'duplicate' }
 
 interface PdfPartition {
-  /** The shared per-history request-media ceiling: PDF document base64 and
-   *  inline image base64 both draw from this one counter, because one API
-   *  request carries both. */
+  /** Diagnostic total of active (non-offloaded) media base64 characters in
+   *  this history partition. Ingest never refuses on this counter: the request
+   *  path offloads oldest media with a `session/media-offload` event instead. */
   usedBase64Chars: number
   documentDigests: Set<string>
   imageDigests: Set<string>
@@ -60,8 +61,10 @@ function isNativeFileBlock(value: unknown): value is { type: 'file'; attachment:
     && (value as { attachment?: unknown }).attachment !== null
 }
 
-/** Per-model-history PDF allocation. Pending holds count exactly like confirmed
- * documents, so concurrent readers cannot both observe the same remaining room. */
+/** Per-model-history ACTIVE media digest index. Ingest never refuses on the
+ *  request-media ceiling: a new digest is always accepted and recorded, and
+ *  only a digest already active in the partition reports `duplicate`. Pending
+ *  holds count exactly like confirmed occurrences. */
 export class PdfBudgetLedger {
   private readonly partitions = new Map<string, PdfPartition>()
 
@@ -81,23 +84,18 @@ export class PdfBudgetLedger {
     const partition = this.partitionOf(historyKey)
     if (partition.documentDigests.has(digest)) return { ok: false, reason: 'duplicate' }
     const base64Chars = pdfBase64Length(size)
-    if (partition.usedBase64Chars + base64Chars > PDF_MAX_BASE64_CHARS) {
-      return { ok: false, reason: 'exhausted' }
-    }
     partition.usedBase64Chars += base64Chars
     partition.documentDigests.add(digest)
     return { ok: true, reservation: new PdfBudgetReservation(historyKey, size, digest, base64Chars) }
   }
 
-  /** Inline-image allocation over the same per-history request ceiling: one
-   *  API request carries PDF documents and images together. */
+  /** Inline-image allocation over the same per-history partition: PDF document
+   *  and image digests are indexed together so diagnostics can price one
+   *  request's media. */
   reserveImageBudget(historyKey: string, size: number, digest: string): PdfBudgetAttempt {
     const partition = this.partitionOf(historyKey)
     if (partition.imageDigests.has(digest)) return { ok: false, reason: 'duplicate' }
     const base64Chars = pdfBase64Length(size)
-    if (partition.usedBase64Chars + base64Chars > PDF_MAX_BASE64_CHARS) {
-      return { ok: false, reason: 'exhausted' }
-    }
     partition.usedBase64Chars += base64Chars
     partition.imageDigests.add(digest)
     return { ok: true, reservation: new PdfBudgetReservation(historyKey, size, digest, base64Chars) }
@@ -123,8 +121,11 @@ export class PdfBudgetLedger {
 
   /** Rebuild from the same compact floor as model replay. Hidden authorization
    * catalogs do not count; sidechains use their spawning agent tool-use id.
-   * Reads the canonical NEUTRAL events (callers pass `neutralEventsOf(log)`);
-   * the flat tool/result scan covers the legacy tool_result inner blocks. */
+   * Occurrences listed in a `session/media-offload` event are offloaded — they
+   * hold no active digest and no usage, so re-reading the same bytes is a fresh
+   * occurrence, not a duplicate. Reads the canonical NEUTRAL events (callers
+   * pass `neutralEventsOf(log)`); the flat tool/result scan covers the legacy
+   * tool_result inner blocks. */
   rebuildFromEvents(events: readonly NativeSessionEvent[]): void {
     this.partitions.clear()
     let floor = 0
@@ -134,14 +135,20 @@ export class PdfBudgetLedger {
         break
       }
     }
-    for (const occurrence of neutralFileOccurrences(events.slice(floor))) {
+    const scoped = events.slice(floor)
+    const offloaded = offloadedIndexesByMessage(scoped)
+    const isOffloaded = (messageUuid: string, contentIndex: number): boolean =>
+      offloaded.get(messageUuid)?.has(contentIndex) === true
+    for (const occurrence of neutralFileOccurrences(scoped)) {
       // Catalog entries (messageUuid '') authorize reads but never entered
       // model history, so they hold no budget.
       if (occurrence.messageUuid === '') continue
+      if (isOffloaded(occurrence.messageUuid, occurrence.contentIndex)) continue
       this.recordAttachment(occurrence.parentToolUseId ?? 'main', occurrence.attachment)
     }
-    for (const occurrence of neutralImageOccurrences(events.slice(floor))) {
+    for (const occurrence of neutralImageOccurrences(scoped)) {
       if (occurrence.messageUuid === '') continue
+      if (isOffloaded(occurrence.messageUuid, occurrence.contentIndex)) continue
       this.recordImage(occurrence.parentToolUseId ?? 'main', occurrence.attachment)
     }
   }
@@ -169,41 +176,31 @@ export interface AssignedPdfModelForms {
   reservations: PdfBudgetReservation[]
 }
 
-function imageBase64Chars(content: readonly unknown[]): number {
-  let total = 0
-  for (const block of content) {
-    if (typeof block !== 'object' || block === null) continue
-    const candidate = block as { type?: unknown; source?: { type?: unknown; data?: unknown } }
-    if (candidate.type !== 'image' || candidate.source?.type !== 'base64') continue
-    if (typeof candidate.source.data === 'string') total += candidate.source.data.length
-  }
-  return total
-}
-
-/** Allocate once, in original block order, before a new raw user occurrence is
- * persisted. Existing modelForm values are history and are never re-selected. */
+/** Assign once, before a new raw user occurrence is persisted. Existing
+ * modelForm values are history and are never re-selected. Every eligible PDF
+ * (document reading enabled, observed PDF media type, within the 20 MiB
+ * document limit) becomes `pdf-document` regardless of the history media
+ * total; the ledger only records the new active digest (a digest already
+ * active in the partition yields no reservation). */
 export function assignPdfModelForms(
   content: readonly unknown[],
   ledger: PdfBudgetLedger,
   nativePdfDocuments: boolean,
 ): AssignedPdfModelForms {
   const reservations: PdfBudgetReservation[] = []
-  let messagePdfBase64 = 0
-  const messageImageBase64 = imageBase64Chars(content)
   const projected = content.map((value) => {
     if (!isNativeFileBlock(value)) return value
     const attachment = value.attachment
     if (attachment.modelForm === 'handle' || attachment.modelForm === 'pdf-document') return value
-    const base64Chars = pdfBase64Length(attachment.size)
     const eligible = nativePdfDocuments
       && attachment.mediaType === 'application/pdf'
       && attachment.size <= PDF_MAX_BYTES
-      && messageImageBase64 + messagePdfBase64 + base64Chars <= PDF_MAX_BASE64_CHARS
     if (!eligible) return { ...value, attachment: { ...attachment, modelForm: 'handle' } }
     const attempt = ledger.reservePdfBudget('main', attachment.size, attachment.digest)
+    // A digest already active in the partition is deduped to a handle so the
+    // same bytes are not sent twice in one history (not a budget fallback).
     if (!attempt.ok) return { ...value, attachment: { ...attachment, modelForm: 'handle' } }
     reservations.push(attempt.reservation)
-    messagePdfBase64 += base64Chars
     return { ...value, attachment: { ...attachment, modelForm: 'pdf-document' } }
   })
   return { content: projected, reservations }
@@ -224,7 +221,9 @@ export class PreparedPdfReservation {
 }
 
 /** Session-wide backpressure for verified bytes held between AttachmentRead and
- * the immediately following projection. This is independent of history budgets. */
+ * the immediately following projection. It caps the bytes in flight and owns
+ * the reservation release lifecycle for unpersisted slots (confirm, release,
+ * retained-drop, clearHistory). */
 export class PreparedPdfStore {
   private readonly slots = new Map<string, PreparedSlot>()
   private rawBytes = 0

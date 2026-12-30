@@ -6,7 +6,7 @@
 // Scope (design resolution R6): SessionEventMap holds the durable counterparts
 // of TODAY's 11-event v1/v2 union (session-log/format.ts), with tool results
 // split out of user content into their own first-class event (12 keys), plus
-// the log-only session/title.
+// the log-only session/title and session/media-offload.
 // Live-only operational frames (init, api_retry, informational, task_*,
 // result, stream_event) are NOT durable events — they live in ./stream.ts's
 // live-frame union and are never persisted.
@@ -173,6 +173,18 @@ export interface SessionEventMap {
    *  never model history, renderable transcript, or search. Written by manual
    *  rename and auto-title; forks inherit it in their seed unchanged. */
   'session/title': { title: string }
+  /** Request media budget offload selection (v3-only). `occurrences` records
+   *  the media blocks the request path replaced with deterministic text
+   *  placeholders to keep the request's inline base64 payload under budget:
+   *  `messageId` is the durable neutral message id (user message id or
+   *  tool/result message id) and `blockIndex` is the index in that message's
+   *  neutral `content` array. Log-only — never model history as its own
+   *  message, renderable transcript, search, or SDK projection; replay applies
+   *  the placeholder replacement to the referenced messages. */
+  'session/media-offload': {
+    occurrences: { messageId: string; blockIndex: number }[]
+    timestamp: string
+  }
 }
 
 /** One durable event envelope. `time` is ms epoch; `seq` is the log position;

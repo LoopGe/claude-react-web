@@ -13,7 +13,7 @@
 //      shared helper on the same log.
 
 import { describe, expect, it } from 'vitest'
-import { neutralEventsOf, neutralFileOccurrences } from './neutral-read.js'
+import { neutralEventsOf, neutralFileOccurrences, neutralImageOccurrences } from './neutral-read.js'
 import { migrateEventToV3 } from './migration.js'
 import { nativeAttachmentOccurrences } from '../attachment-reference-index.js'
 import { brandString } from '../vocabulary/brand.js'
@@ -153,16 +153,59 @@ describe('neutralEventsOf — the single v3-vs-migration fallback decision point
 describe('neutralFileOccurrences — host SDK-transcript coordinates', () => {
   it('yields the exact tuples: user [i], tool/result [0, inner], catalog [], sidechain parent preserved', () => {
     expect(neutralFileOccurrences(neutralFixture())).toEqual([
-      { attachment: catalogA, messageUuid: '', parentToolUseId: null, blockPath: [] },
-      { attachment: fileA, messageUuid: 'u1', parentToolUseId: null, blockPath: [1] },
-      { attachment: pdfA, messageUuid: 'tr1', parentToolUseId: null, blockPath: [0, 0] },
-      { attachment: fileA, messageUuid: 'u2', parentToolUseId: 'tool-9', blockPath: [0] },
-      { attachment: pdfA, messageUuid: 'tr2', parentToolUseId: 'tool-9', blockPath: [0, 1] },
+      { attachment: catalogA, messageUuid: '', parentToolUseId: null, blockPath: [], contentIndex: -1 },
+      { attachment: fileA, messageUuid: 'u1', parentToolUseId: null, blockPath: [1], contentIndex: 1 },
+      { attachment: pdfA, messageUuid: 'tr1', parentToolUseId: null, blockPath: [0, 0], contentIndex: 0 },
+      { attachment: fileA, messageUuid: 'u2', parentToolUseId: 'tool-9', blockPath: [0], contentIndex: 0 },
+      { attachment: pdfA, messageUuid: 'tr2', parentToolUseId: 'tool-9', blockPath: [0, 1], contentIndex: 1 },
     ])
+  })
+
+  it('carries the additive contentIndex (neutral coordinate) without changing blockPath', () => {
+    // user/message: block index i; tool/result: inner index (content index in
+    // message.content); catalog entries: -1.
+    const occurrences = neutralFileOccurrences(neutralFixture())
+    expect(occurrences.find((o) => o.messageUuid === 'u1')).toMatchObject({ blockPath: [1], contentIndex: 1 })
+    expect(occurrences.find((o) => o.messageUuid === 'tr2')).toMatchObject({ blockPath: [0, 1], contentIndex: 1 })
+    expect(occurrences.find((o) => o.messageUuid === '')).toMatchObject({ blockPath: [], contentIndex: -1 })
   })
 
   it('yields nothing for an empty event list', () => {
     expect(neutralFileOccurrences([])).toEqual([])
+  })
+})
+
+describe('neutralImageOccurrences — additive contentIndex', () => {
+  const ref = {
+    id: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png' as const, bytes: 3, width: 10, height: 20,
+  }
+  it('reports the neutral content index for user blocks and tool/result inner blocks', () => {
+    const events: NativeSessionEvent[] = [
+      {
+        type: 'user/message', seq: 0, time: TS, parentToolUseId: null,
+        data: {
+          role: 'user', id: brandString<'MessageId'>('u-img'),
+          content: [{ type: 'text', text: 'look' }, { type: 'image', attachment: ref }],
+          source: { kind: 'user' },
+        },
+      },
+      {
+        type: 'tool/result', seq: 1, time: TS, parentToolUseId: null,
+        data: {
+          message: {
+            role: 'tool', id: brandString<'MessageId'>('t-img'),
+            source: { kind: 'tool', callId: brandString<'ToolCallId'>('call-img') },
+            toolCallId: brandString<'ToolCallId'>('call-img'),
+            content: [{ type: 'text', text: 'Image' }, { type: 'image', attachment: ref }],
+            isError: false,
+          },
+        },
+      },
+    ]
+    expect(neutralImageOccurrences(events)).toEqual([
+      { attachment: ref, messageUuid: 'u-img', parentToolUseId: null, blockPath: [1], contentIndex: 1 },
+      { attachment: ref, messageUuid: 't-img', parentToolUseId: null, blockPath: [0, 1], contentIndex: 1 },
+    ])
   })
 })
 

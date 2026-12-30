@@ -454,6 +454,7 @@ export function projectNativeEventToSdk(event: NativeSessionEvent | OperationalF
     case 'session/attachments':
     case 'session/agent':
     case 'session/title':
+    case 'session/media-offload':
       return null
     default:
       return assertNever(event, 'projectNativeEventToSdk')
@@ -514,6 +515,10 @@ export function projectNativeEventToSdkLine(event: NativeSessionEvent, sessionId
         timestamp: new Date(event.time).toISOString(),
       }
     }
+    case 'session/media-offload':
+      // Log-only request-budget bookkeeping: replay applies the recorded block
+      // placeholders to model history; it is never a transcript row.
+      return null
     default:
       return null
   }

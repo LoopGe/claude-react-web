@@ -544,6 +544,52 @@ describe('session log format v3 (neutral)', () => {
     expectCorruptV3({ ...base, data: {} })
   })
 
+  it('round-trips a session/media-offload event losslessly', () => {
+    const event: NativeSessionEvent = {
+      type: 'session/media-offload', seq: 0, time: 1000,
+      data: {
+        occurrences: [
+          { messageId: 'u1', blockIndex: 1 },
+          { messageId: 't1', blockIndex: 0 },
+        ],
+        timestamp: '2026-11-09T00:00:00.000Z',
+      },
+    }
+    expect(parseEventLineV3(JSON.parse(serializeEvent(event)), 0, 's1', 'p')).toEqual(event)
+  })
+
+  it('rejects malformed session/media-offload data and occurrences', () => {
+    const base = {
+      seq: 0, type: 'session/media-offload', time: 1000,
+      data: { occurrences: [{ messageId: 'u1', blockIndex: 0 }], timestamp: '2026-11-09T00:00:00.000Z' },
+    }
+    // occurrences must be a non-empty array.
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: [] } })
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: 'nope' } })
+    expectCorruptV3({ seq: 0, type: 'session/media-offload', time: 1000, data: { timestamp: 't' } })
+    // each occurrence: object with a non-empty messageId and an integer blockIndex >= 0.
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: [null] } })
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: [{ messageId: '', blockIndex: 0 }] } })
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: [{ blockIndex: 0 }] } })
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: [{ messageId: 'u1', blockIndex: -1 }] } })
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: [{ messageId: 'u1', blockIndex: 1.5 }] } })
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: [{ messageId: 'u1', blockIndex: '0' }] } })
+    // unknown keys (data and occurrence) and a missing/empty timestamp are corruption.
+    expectCorruptV3({ ...base, data: { ...base.data, extra: true } })
+    expectCorruptV3({ ...base, data: { ...base.data, occurrences: [{ messageId: 'u1', blockIndex: 0, extra: 1 }] } })
+    expectCorruptV3({ ...base, data: { occurrences: base.data.occurrences } })
+    expectCorruptV3({ ...base, data: { ...base.data, timestamp: '' } })
+    expectCorruptV3({ seq: 0, type: 'session/media-offload', time: 1000 })
+  })
+
+  it('throws when projecting session/media-offload to the legacy shape (v3-only)', () => {
+    const event: NativeSessionEvent = {
+      type: 'session/media-offload', seq: 0, time: 0,
+      data: { occurrences: [{ messageId: 'u1', blockIndex: 0 }], timestamp: 't' },
+    }
+    expect(() => projectNeutralEventToLegacy(event, 's1')).toThrow(/v3-only/)
+  })
+
   it('parseEventLineV3 preserves session/compact retainHistory + summaryUuid', () => {
     const raw = {
       type: 'session/compact', seq: 5, time: 1795661986714,
@@ -616,6 +662,11 @@ describe('session log format v3 (neutral)', () => {
     expect(eventRequiresV3(toolError)).toBe(true)
     const title: NativeSessionEvent = { type: 'session/title', seq: 0, time: 1000, data: { title: 'T' } }
     expect(eventRequiresV3(title)).toBe(true) // log-only title has no legacy projection
+    const mediaOffload: NativeSessionEvent = {
+      type: 'session/media-offload', seq: 0, time: 0,
+      data: { occurrences: [{ messageId: 'u1', blockIndex: 0 }], timestamp: 't' },
+    }
+    expect(eventRequiresV3(mediaOffload)).toBe(true) // log-only media-offload has no legacy projection
     const compactRecent: NativeSessionEvent = {
       type: 'session/compact', seq: 0, time: 0,
       data: { text: 'S', context: 'C', recent: '<recent-context>x</recent-context>', uuid: 'c1', timestamp: 't' },

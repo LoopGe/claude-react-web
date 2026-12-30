@@ -263,6 +263,10 @@ export class NativeProvider implements AgentProvider {
    *  (fidelity flags, profile resolution, model list) go through ports.config.
    *  The real adapters live host-side in ../native-host-adapters.ts. */
   readonly ports: NativeHostPorts
+  /** Internal request-media inline base64 budget (characters) threaded into
+   *  every session this provider creates. Not user config: tests inject a tiny
+   *  budget to exercise request-funnel offload; undefined = PDF_MAX_BASE64_CHARS. */
+  private readonly mediaBudgetChars: number | undefined
   private readonly modelContext: NativeModelContextResolver
   /** One host-global shared MCP registry per provider (the provider is
    *  one-per-host). Every session's connection view delegates its external
@@ -279,8 +283,11 @@ export class NativeProvider implements AgentProvider {
     ports: NativeHostPorts
     /** Host-owned spool of background shell output (server/task-output-store). */
     taskOutputStore?: TaskOutputStore
+    /** Internal test seam: override the request-media inline base64 budget. */
+    mediaBudgetChars?: number
   }) {
     this.taskOutputStore = opts.taskOutputStore
+    this.mediaBudgetChars = opts.mediaBudgetChars
     this.stateDir = resolveNativeStateDir(opts.stateDir)
     this.authFor = opts.authFor
     this.mcpRegistry = new SharedRegistry({ transportPort: opts.ports.mcpTransport })
@@ -453,6 +460,7 @@ export class NativeProvider implements AgentProvider {
         pdfBudgets,
         preparedPdfs,
         preparedImages,
+        ...(this.mediaBudgetChars !== undefined ? { mediaBudgetChars: this.mediaBudgetChars } : {}),
         resume: opts.resume,
         forkSession: opts.forkSession,
         forkFreshAgentSelection: opts.forkFreshAgentSelection,

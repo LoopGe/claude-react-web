@@ -202,6 +202,7 @@ describe('projectMcpToolResult', () => {
       { imagePort, pdfBudgets: ledger },
       ctx({ toolUseId: undefined }),
     )).rejects.toThrow('image 2 (content index 1)')
+    // The earlier image's digest was released, so a re-read is a fresh occurrence.
     expect(ledger.reserveImageBudget('main', valid.length, digestOf(valid)).ok).toBe(true)
   })
 
@@ -220,6 +221,19 @@ describe('projectMcpToolResult', () => {
     // The first image's ledger room and prepared slot were released.
     expect(ledger.reserveImageBudget('main', valid.length, digestOf(valid)).ok).toBe(true)
     expect(preparedImages.consume('partial', { id: `sha256:${digestOf(valid)}` } as never)).toBeUndefined()
+  })
+
+  it('still projects images after the history media total is exceeded', async () => {
+    const { deps, ledger } = makeDeps()
+    // Fill the partition far past the former 28M base64-character ceiling.
+    expect(ledger.reserveImageBudget('main', 30_000_000, 'f'.repeat(64)).ok).toBe(true)
+    const bytes = png(20, 30)
+    const outcome = await projectMcpToolResult(
+      { content: [imageBlock(bytes)], text: '(no output)' },
+      deps,
+      ctx({ toolUseId: 'over-budget' }),
+    )
+    expect((outcome.content ?? []).some((block) => block.type === 'image')).toBe(true)
   })
 
   it('caps the number of images per result', async () => {

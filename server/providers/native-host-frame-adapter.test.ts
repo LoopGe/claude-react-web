@@ -610,6 +610,11 @@ describe('projectNativeEventToSdk — operational reconstruction (R6)', () => {
     expect(projectNativeEventToSdk(event)).toBeNull()
     const title: NativeSessionEvent = { type: 'session/title', seq: 0, time: 0, data: { title: 'T' } }
     expect(projectNativeEventToSdk(title)).toBeNull()
+    const mediaOffload: NativeSessionEvent = {
+      type: 'session/media-offload', seq: 0, time: 0,
+      data: { occurrences: [{ messageId: 'u1', blockIndex: 0 }], timestamp: 't' },
+    }
+    expect(projectNativeEventToSdk(mediaOffload)).toBeNull()
   })
 })
 
@@ -763,6 +768,14 @@ describe('projectNativeEventToSdkLine — history read seam (T13)', () => {
   it('returns null for a session/title event (log-only, never a transcript row)', () => {
     const titleEvent: NativeSessionEvent = { type: 'session/title', seq: 0, time: TIME, data: { title: 'T' } }
     expect(projectNativeEventToSdkLine(titleEvent, SESSION)).toBeNull()
+  })
+
+  it('returns null for a session/media-offload event (log-only, never a transcript row)', () => {
+    const mediaOffload: NativeSessionEvent = {
+      type: 'session/media-offload', seq: 0, time: TIME,
+      data: { occurrences: [{ messageId: 'u1', blockIndex: 0 }], timestamp: TS },
+    }
+    expect(projectNativeEventToSdkLine(mediaOffload, SESSION)).toBeNull()
   })
 
   it('returns null for an ordinary turn/end, and projects a repaired close as an interrupted result', () => {

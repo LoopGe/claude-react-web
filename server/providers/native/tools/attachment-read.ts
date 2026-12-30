@@ -13,7 +13,6 @@ import { IMAGE_MAX_BYTES, type PreparedImageStore } from '../image-documents.js'
 import type { NativeAttachmentPort, NativeImagePort } from '../ports.js'
 import { imageOutcomeFromBytes, safeMediaReadReason } from './media-read.js'
 import {
-  PDF_MAX_BASE64_CHARS,
   PDF_MAX_BYTES,
   PdfReadError,
   readAuthorizedPdfDocument,
@@ -224,8 +223,9 @@ async function readPdf(
 ): Promise<ToolOutcome> {
   // Both holds are synchronous and adjacent: after authorization, no byte-read
   // await can let another reader claim either the partition or session capacity.
+  // A duplicate digest is not re-read: it stays a handle occurrence.
   const attempt = deps.pdfBudgets.reservePdfBudget(historyKey, resolved.size, resolved.digest)
-  if (!attempt.ok && attempt.reason === 'duplicate') {
+  if (!attempt.ok) {
     const text = `Read PDF ${resolved.name}`
     return {
       text,
@@ -234,11 +234,6 @@ async function readPdf(
         { type: 'file', attachment: { ...resolved, modelForm: 'handle' } },
       ],
     }
-  }
-  if (!attempt.ok) {
-    throw new PdfBudgetError(
-      `the history PDF budget of ${PDF_MAX_BASE64_CHARS.toLocaleString('en-US')} base64 characters is exhausted`,
-    )
   }
   let prepared: ReturnType<PreparedPdfStore['reserve']>
   try {

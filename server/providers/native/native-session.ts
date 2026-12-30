@@ -175,11 +175,13 @@ import type { UploadStore } from '../../upload-store.js'
 import type { NativeAttachmentReferenceIndex } from './attachment-reference-index.js'
 import {
   assignPdfModelForms,
+  PDF_MAX_BASE64_CHARS,
   PdfBudgetLedger,
   PreparedPdfStore,
   type PdfBudgetReservation,
 } from './pdf-documents.js'
 import { PreparedImageStore, imageModelBlockOf } from './image-documents.js'
+import { planMediaOffload, withOffloadedBlocks, type MediaOffloadOccurrence } from './media-offload.js'
 import type { NativeProjectionOptions } from './attachment-projection.js'
 import type { NativeModelContextResolver } from './model-context.js'
 import type { FileReadResult } from '../../../shared/read-file.js'
@@ -527,6 +529,10 @@ export interface NativeSessionOptions {
   /** Shared with Read / AttachmentRead for the image handoff. Optional for
    * direct unit sessions; projection then re-reads from the store every round. */
   preparedImages?: PreparedImageStore
+  /** Internal request-media inline base64 budget (characters): the request
+   *  funnel offloads the oldest media blocks above it. Not user config — tests
+   *  inject a tiny budget; defaults to PDF_MAX_BASE64_CHARS. */
+  mediaBudgetChars?: number
   /** Resume this session's own log (non-fork), or the source log id for a fork. */
   resume?: string
   /** Fork from `resume`'s log into `id` instead of resuming it. */
@@ -737,6 +743,14 @@ export class NativeSession implements NativeSessionCore {
   private readonly pdfBudgets: PdfBudgetLedger
   private readonly preparedPdfs: PreparedPdfStore
   private readonly preparedImages: PreparedImageStore
+  /** Inline base64 character budget the request funnel reconciles against. */
+  private readonly mediaBudgetChars: number
+  /** Live-history message id → durable log event message id. Live history mints
+   *  fresh ids for host prompts and tool results while the v3 log keys them by
+   *  the host prompt uuid / live frame uuid; media-offload occurrences are
+   *  durable coordinates (replay matches them against log event message ids).
+   *  Identity for every message whose live id is already durable. */
+  private readonly durableMessageIds = new Map<string, string>()
   /** Spawn-time environment facts for the single `# Environment` section (the
    *  overlay re-reads only the date per turn). Lazy: a session destroyed before
    *  its first prompt never pays the git/OS probe. */
@@ -1077,6 +1091,7 @@ export class NativeSession implements NativeSessionCore {
     this.pdfBudgets = opts.pdfBudgets ?? new PdfBudgetLedger()
     this.preparedPdfs = opts.preparedPdfs ?? new PreparedPdfStore(this.pdfBudgets)
     this.preparedImages = opts.preparedImages ?? new PreparedImageStore(this.pdfBudgets)
+    this.mediaBudgetChars = opts.mediaBudgetChars ?? PDF_MAX_BASE64_CHARS
     this.hooksConfig = opts.hooks ?? {}
     // The flag source reads the LIVE config field per collection, and the
     // engine re-invokes sources() on every dispatch, so a live
@@ -2502,6 +2517,102 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     }
   }
 
+  /** Request-funnel media budget reconcile. Runs BEFORE the protocol projection
+   *  (and before the suggestion snapshot) so offloaded blocks never reach the
+   *  attachment projection and are never resolved from the image/attachment
+   *  stores. Oldest media blocks are selected until the request's inline base64
+   *  payload fits `mediaBudgetChars`.
+   *
+   *  - MAIN durable history (`req.messages === this.history`): persist the
+   *    selection as a `session/media-offload` event, flush, rebuild the budget
+   *    ledger from the log, then splice the shared history from replay so the
+   *    in-memory conversation is exactly what resume/fork/context-usage rebuild.
+   *    A defensive re-check guarantees the request can no longer be over budget.
+   *  - EPHEMERAL histories (nested subagent/background/hook requests): replace
+   *    the message elements in place without touching the log. The loop holds
+   *    the same array and reuses the replaced messages on later rounds.
+   *  A within-budget request is a no-op (no log write, no splice). */
+  private async reconcileMediaBudget(req: NativeStreamRequest): Promise<void> {
+    const append = req.appendMessages
+    const hasAppend = append !== undefined && append.length > 0
+    const combined: RequestMessage[] = hasAppend ? [...req.messages, ...append] : req.messages
+    const plan = planMediaOffload(combined, this.mediaBudgetChars)
+    if (plan.length === 0) return
+
+    const indexesByMessage = new Map<string, Set<number>>()
+    for (const occurrence of plan) {
+      let indexes = indexesByMessage.get(occurrence.messageId)
+      if (!indexes) {
+        indexes = new Set<number>()
+        indexesByMessage.set(occurrence.messageId, indexes)
+      }
+      indexes.add(occurrence.blockIndex)
+    }
+    // Messages are frozen; replace array elements in place so every holder of
+    // the array (the loop's history / a hook transcript copy) sees the swap.
+    const replaceInPlace = (messages: RequestMessage[]): void => {
+      for (let index = 0; index < messages.length; index++) {
+        const message = messages[index]!
+        const id = (message as { id?: unknown }).id
+        if (typeof id !== 'string') continue
+        const indexes = indexesByMessage.get(id)
+        if (indexes === undefined || indexes.size === 0) continue
+        messages[index] = withOffloadedBlocks(message, indexes)
+      }
+    }
+    const remainingPlanOf = (): MediaOffloadOccurrence[] => planMediaOffload(
+      hasAppend ? [...req.messages, ...append!] : req.messages,
+      this.mediaBudgetChars,
+    )
+
+    if (req.messages !== this.history) {
+      // Ephemeral nested history: in-memory replacement only, never logged.
+      replaceInPlace(req.messages)
+      if (hasAppend) replaceInPlace(append!)
+      const remaining = remainingPlanOf()
+      if (remaining.length > 0) {
+        throw new Error(`native media offload did not converge for an ephemeral request: ${remaining.length} media block(s) remain over budget`)
+      }
+      return
+    }
+
+    // Main durable history: occurrences are logged in durable log coordinates
+    // (the live history's minted ids may differ from the persisted event ids).
+    const historyIds = new Set<string>()
+    for (const message of req.messages) {
+      const id = (message as { id?: unknown }).id
+      if (typeof id === 'string' && id.length > 0) historyIds.add(id)
+    }
+    const durablePlan: MediaOffloadOccurrence[] = plan
+      .filter((occurrence) => historyIds.has(occurrence.messageId))
+      .map((occurrence) => ({
+        messageId: this.durableMessageIds.get(occurrence.messageId) ?? occurrence.messageId,
+        blockIndex: occurrence.blockIndex,
+      }))
+    if (durablePlan.length > 0) {
+      this.log.append({
+        type: 'session/media-offload',
+        time: Date.now(),
+        data: { occurrences: durablePlan, timestamp: new Date().toISOString() },
+      })
+      await this.log.flush()
+      this.pdfBudgets.rebuildFromEvents(neutralEventsOf(this.log))
+      // History is a readonly array mutated in place; splice keeps every holder
+      // of the reference (the pump loop, the suggestion snapshot) looking at the
+      // offloaded conversation. Replay applies the recorded placeholders.
+      this.history.splice(0, this.history.length, ...historyFromEvents(neutralEventsOf(this.log)))
+      this.historyRevision++
+      // Every surviving history message now carries its durable id.
+      this.durableMessageIds.clear()
+    }
+    // An ephemeral tail (when present) is still replaced in memory, never logged.
+    if (hasAppend) replaceInPlace(append!)
+    const remaining = planMediaOffload(this.history, this.mediaBudgetChars)
+    if (remaining.length > 0) {
+      throw new Error(`native media offload did not converge: ${remaining.length} media block(s) remain over budget after history splice`)
+    }
+  }
+
   /** The single request funnel every native round passes through (main round,
    *  subagent, fork, hook). The route's declared capabilities are attached
    *  HERE — the seam caller never re-derives them, and the wire gate reads
@@ -2520,6 +2631,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
       forSuggestion?: boolean
     },
   ): AsyncIterable<CanonicalEvent> {
+    // Media budget reconcile runs BEFORE projection and the suggestion snapshot:
+    // offloaded blocks are placeholders by the time either sees the request.
+    await this.reconcileMediaBudget(req)
     const protocol = this.wireProtocol()
     const capabilities = this.capabilitiesFor(req.model)
     const prepared = await protocol.prepare(req, { capabilities, projection: this.attachmentProjection })
@@ -2713,6 +2827,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     // files) is persisted while the live UI frame carries only text plus image
     // refs (no internal file blocks).
     const message = freezeMessage({ ...record.message, id: brandString<'MessageId'>(record.uuid) })
+    // The loop's history message keeps its own minted id; remember the durable
+    // coordinate so a main-history media offload can name the persisted result.
+    if (parentToolUseId === null) this.durableMessageIds.set(record.message.id, record.uuid)
     this.log.append({
       type: 'tool/result',
       time: Date.now(),
@@ -3338,6 +3455,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
             // the turn loop — no SDK→neutral bridge (T13).
             const promptSource: MessageSource = (effectiveMessage as { source?: MessageSource }).source ?? { kind: 'user' }
             const turnUserMessage = createUserMessage({ content: persisted.content as ContentBlock[], source: promptSource })
+            // The v3 log keys the user event by the host prompt uuid (next.id);
+            // remember the durable coordinate for the freshly minted live id.
+            this.durableMessageIds.set(turnUserMessage.id, String(next.id!))
             initialMessages = [turnUserMessage]
             if (compactControl) controlPromptMessage = turnUserMessage
             this.log.append({
@@ -3904,10 +4024,12 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
     })
     this.syncAttachmentReferences()
     flushInBackground(this.log, this.opts.id, 'compact summary')
-    this.appendModelHistory(createUserMessage({
+    const summaryMessage = createUserMessage({
       content: message.content,
       source: { kind: 'compaction-checkpoint', part: 'summary' },
-    }))
+    })
+    this.durableMessageIds.set(summaryMessage.id, String(message.id!))
+    this.appendModelHistory(summaryMessage)
   }
 
   getAttachmentOccurrences(): readonly NativeAttachmentOccurrence[] {
@@ -4126,6 +4248,9 @@ Process sandbox: ${status.mode} (${detail}). ${platform} ${policy}`
           })]
         : []),
     )
+    // Every message in the spliced history is durable-derived; drop stale live
+    // → durable id mappings from the replaced conversation.
+    this.durableMessageIds.clear()
     this.historyRevision++
     // The old sample indexed the pre-splice history; drop it until the next
     // completed round provides a fresh API-measured reading.

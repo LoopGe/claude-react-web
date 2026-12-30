@@ -199,6 +199,22 @@ describe('readTool media files', () => {
     const res = await tool.run({ file_path: 'fake.pdf' }, ctx(dir))
     expect(res.text).toContain('plain text, no magic')
   })
+
+  it('still ingests images and PDFs after the history media total is exceeded', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'native-read-media-'))
+    await writeFile(join(dir, 'shot.png'), png(640, 480))
+    await writeFile(join(dir, 'doc.pdf'), Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n', 'latin1'))
+    const { tool, ledger } = mediaTool()
+    // Over the former 28M base64-character ceiling in the main partition.
+    expect(ledger.reserveImageBudget('main', 30_000_000, 'f'.repeat(64)).ok).toBe(true)
+
+    const image = await tool.run({ file_path: 'shot.png' }, ctx(dir))
+    expect(image.content?.some((block) => block.type === 'image')).toBe(true)
+
+    const pdf = await tool.run({ file_path: 'doc.pdf' }, ctx(dir))
+    expect(pdf.text).toBe('Read PDF doc.pdf')
+    expect(pdf.content?.some((block) => block.type === 'file')).toBe(true)
+  })
 })
 
 describe('readTool unchanged files', () => {

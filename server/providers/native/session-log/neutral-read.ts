@@ -40,12 +40,16 @@ export function neutralEventsOf(snapshot: {
 
 /** One structured file occurrence in the neutral log, addressed by the host
  *  SDK-transcript coordinates (module header). Catalog entries carry no message
- *  identity: messageUuid '' and blockPath []. */
+ *  identity: messageUuid '', blockPath [] and contentIndex -1. `contentIndex`
+ *  is the additive NEUTRAL coordinate — the block index in the message's
+ *  neutral `content` array (user/message: block index i; tool/result: inner
+ *  index), the same coordinate a `session/media-offload` occurrence addresses. */
 export interface NeutralFileOccurrence {
   attachment: NativeFileAttachment
   messageUuid: string
   parentToolUseId: string | null
   blockPath: readonly number[]
+  contentIndex: number
 }
 
 /** Every structured file occurrence that authorizes attachment reads: direct
@@ -60,7 +64,7 @@ export function neutralFileOccurrences(events: readonly NativeSessionEvent[]): N
   for (const event of events) {
     if (event.type === 'session/attachments') {
       for (const attachment of event.data.attachments) {
-        occurrences.push({ attachment, messageUuid: '', parentToolUseId: null, blockPath: [] })
+        occurrences.push({ attachment, messageUuid: '', parentToolUseId: null, blockPath: [], contentIndex: -1 })
       }
       continue
     }
@@ -73,6 +77,7 @@ export function neutralFileOccurrences(events: readonly NativeSessionEvent[]): N
           messageUuid: event.data.id,
           parentToolUseId,
           blockPath: [i],
+          contentIndex: i,
         })
       }
       continue
@@ -86,6 +91,7 @@ export function neutralFileOccurrences(events: readonly NativeSessionEvent[]): N
           messageUuid: event.data.message.id,
           parentToolUseId,
           blockPath: [0, inner],
+          contentIndex: inner,
         })
       }
     }
@@ -101,6 +107,9 @@ export interface NeutralImageOccurrence {
   messageUuid: string
   parentToolUseId: string | null
   blockPath: readonly number[]
+  /** Additive neutral coordinate: block index in the message's neutral
+   *  `content` array (user/message: i; tool/result: inner index). */
+  contentIndex: number
 }
 
 export function neutralImageOccurrences(events: readonly NativeSessionEvent[]): NeutralImageOccurrence[] {
@@ -115,7 +124,13 @@ export function neutralImageOccurrences(events: readonly NativeSessionEvent[]): 
       const parentToolUseId = event.parentToolUseId ?? null
       for (const [i, block] of event.data.content.entries()) {
         if (!isImageRef(block)) continue
-        occurrences.push({ attachment: block.attachment, messageUuid: event.data.id, parentToolUseId, blockPath: [i] })
+        occurrences.push({
+          attachment: block.attachment,
+          messageUuid: event.data.id,
+          parentToolUseId,
+          blockPath: [i],
+          contentIndex: i,
+        })
       }
       continue
     }
@@ -128,6 +143,7 @@ export function neutralImageOccurrences(events: readonly NativeSessionEvent[]): 
           messageUuid: event.data.message.id,
           parentToolUseId,
           blockPath: [0, inner],
+          contentIndex: inner,
         })
       }
     }

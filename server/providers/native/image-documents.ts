@@ -145,9 +145,11 @@ function imageSlotKey(toolUseId: string, attachmentId: string): string {
 
 /** Session-wide backpressure for verified image bytes held between a read and
  *  the immediately following projection. Mirrors PreparedPdfStore: the caller
- *  reserves, completes with the API block, confirms at persistence, and the
- *  projection consumes exactly once. One tool call may carry multiple images;
- *  each (toolUseId, attachment.id) pair owns its own slot. */
+ *  reserves with the ledger hold, completes with the API block, confirms at
+ *  persistence, and the projection consumes exactly once; release /
+ *  retained-drop / clearHistory release an unpersisted hold back to the
+ *  ledger. One tool call may carry multiple images; each
+ *  (toolUseId, attachment.id) pair owns its own slot. */
 export class PreparedImageStore {
   private readonly slots = new Map<string, PreparedImageSlot>()
   private rawBytes = 0

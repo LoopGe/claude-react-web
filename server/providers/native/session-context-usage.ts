@@ -22,6 +22,7 @@ import { AUTOCOMPACT_MAX_OUTPUT_FLOOR } from '../../../shared/auto-compact.js'
 import { resolveOutputCap, type OutputCapResolution } from '../../../shared/model-output.js'
 import { digestOfImageRef } from '../../../shared/image-attachment.js'
 import { estimateMessage, estimateText, estimateToolSchema, ROLE_OVERHEAD } from './estimate.js'
+import { offloadReplacementFor, offloadedIndexesByMessage } from './media-offload.js'
 import type { NativeAgentProfile } from './agent-profile.js'
 import type { NativeMcpConnections } from './mcp/connections.js'
 import type { NativeSkillCatalog } from './skills.js'
@@ -147,23 +148,50 @@ function contextPartImageOf(block: ContentBlock): ContextPartImage | null {
   }
 }
 
+/** Media blocks offloaded by the request funnel in the active epoch: every
+ *  `session/media-offload` selection AFTER the last compact floor (selections
+ *  before the floor are superseded along with the rest of the pre-compact
+ *  conversation — the same scope replay and the budget ledger use). */
+function offloadedAfterFloor(events: readonly NativeSessionEvent[]): Map<string, Set<number>> {
+  let floor = 0
+  for (let index = events.length - 1; index >= 0; index--) {
+    if (events[index]!.type === 'session/compact') {
+      floor = index + 1
+      break
+    }
+  }
+  return offloadedIndexesByMessage(events.slice(floor))
+}
+
 /** Input/Output/Error sections for one tool call paired with its result. */
 function toolPartSections(
   call: Extract<ContentBlock, { type: 'tool-call' }> | undefined,
   result: ToolResultMessage | undefined,
   resultError: { name: string; code: string; reason?: string } | undefined,
+  offloaded?: ReadonlySet<number>,
 ): { sections: ContextPartSection[]; images: ContextPartImage[]; truncated: boolean; chars: number; text: string } {
   const images: ContextPartImage[] = []
   let output = ''
   let error = ''
   if (result) {
     const texts: string[] = []
-    for (const block of result.content) {
-      if (block.type === 'text') texts.push(block.text)
-      else {
-        const preview = contextPartImageOf(block)
-        if (preview) images.push(preview)
+    for (let index = 0; index < result.content.length; index++) {
+      const block = result.content[index]!
+      if (block.type === 'text') {
+        texts.push(block.text)
+        continue
       }
+      // An offloaded result block reached the model as its deterministic text
+      // placeholder, not as image bytes — render the same text here.
+      if (offloaded?.has(index) === true) {
+        const replacement = offloadReplacementFor(block)
+        if (replacement && replacement.type === 'text') {
+          texts.push(replacement.text)
+          continue
+        }
+      }
+      const preview = contextPartImageOf(block)
+      if (preview) images.push(preview)
     }
     if (result.isError) error = texts.join('\n')
     else output = texts.join('\n')
@@ -550,6 +578,7 @@ export class NativeContextUsageService {
     const notFound = (error = 'Preview unavailable for this item.'): ContextPartText => ({ ok: false, error })
     if (!ref || typeof ref !== 'object' || typeof ref.kind !== 'string') return notFound('Invalid context reference.')
     const events = neutralEventsOf(this.host.log())
+    const offloaded = offloadedAfterFloor(events)
     const textResult = (value: string, meta?: string, extra: Partial<ContextPartText> = {}): ContextPartText => {
       const capped = truncateRawText(value)
       return {
@@ -587,7 +616,10 @@ export class NativeContextUsageService {
         (event): event is Extract<NativeSessionEvent, { type: 'tool/result' }> =>
           event.type === 'tool/result' && event.data.message.toolCallId === toolCallId,
       )
-    const renderBlock = (block: ContentBlock | undefined): ContextPartText => {
+    const renderBlock = (
+      block: ContentBlock | undefined,
+      coords?: { messageId: string; blockIndex: number },
+    ): ContextPartText => {
       if (!block) return notFound()
       if (block.type === 'text') return textResult(block.text, 'text')
       if (block.type === 'reasoning') {
@@ -601,7 +633,8 @@ export class NativeContextUsageService {
       }
       if (block.type === 'tool-call') {
         const result = findToolResult(block.id)
-        const built = toolPartSections(block, result?.data.message, result?.data.error)
+        const offloadedResult = result ? offloaded.get(result.data.message.id) : undefined
+        const built = toolPartSections(block, result?.data.message, result?.data.error, offloadedResult)
         return {
           ok: true,
           meta: block.name,
@@ -613,6 +646,12 @@ export class NativeContextUsageService {
         }
       }
       if (block.type === 'image' || block.type === 'file') {
+        // Request-funnel offload: the model received the deterministic text
+        // placeholder, so the preview must not expose the original media bytes.
+        if (coords && offloaded.get(coords.messageId)?.has(coords.blockIndex) === true) {
+          const replacement = offloadReplacementFor(block)
+          if (replacement && replacement.type === 'text') return textResult(replacement.text, 'text')
+        }
         const preview = contextPartImageOf(block)
         return preview ? { ok: true, meta: preview.mime, text: '', chars: 0, images: [preview] } : notFound()
       }
@@ -746,7 +785,12 @@ export class NativeContextUsageService {
         if (!toolCallId) return notFound()
         const result = findToolResult(toolCallId)
         if (!callInfo && !result) return notFound()
-        const built = toolPartSections(callInfo?.block, result?.data.message, result?.data.error)
+        const built = toolPartSections(
+          callInfo?.block,
+          result?.data.message,
+          result?.data.error,
+          result ? offloaded.get(result.data.message.id) : undefined,
+        )
         return {
           ok: true,
           meta: ref.toolName ?? callInfo?.block.name ?? 'Tool',
@@ -774,10 +818,13 @@ export class NativeContextUsageService {
             const section = source.sections.find((entry) => entry.name === ref.name)
             if (section) return textResult(section.text, 'connector-context')
           }
-          const block = typeof ref.blockIndex === 'number'
-            ? event.data.content[ref.blockIndex]
-            : event.data.content.find((entry) => entry.type === 'text') ?? event.data.content[0]
-          return renderBlock(block)
+          const blockIndex = typeof ref.blockIndex === 'number'
+            ? ref.blockIndex
+            : (() => {
+                const found = event.data.content.findIndex((entry) => entry.type === 'text')
+                return found >= 0 ? found : 0
+              })()
+          return renderBlock(event.data.content[blockIndex], { messageId: event.data.id, blockIndex })
         }
         if (event.type === 'assistant/message') {
           // ContextRef.blockIndex indexes the retained model-history view (the
@@ -793,10 +840,11 @@ export class NativeContextUsageService {
           return renderBlock(block)
         }
         if (event.type !== 'tool/result') return notFound()
-        const block = typeof ref.blockIndex === 'number'
-          ? event.data.message.content[ref.blockIndex]
-          : event.data.message.content[0]
-        return renderBlock(block)
+        const blockIndex = typeof ref.blockIndex === 'number' ? ref.blockIndex : 0
+        return renderBlock(event.data.message.content[blockIndex], {
+          messageId: event.data.message.id,
+          blockIndex,
+        })
       }
       default:
         return notFound()

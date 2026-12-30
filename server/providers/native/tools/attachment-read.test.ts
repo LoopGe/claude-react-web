@@ -431,6 +431,20 @@ describe('AttachmentRead', () => {
     }
     expect(completed.isError).not.toBe(true)
   })
+
+  it('reads a PDF after the history media total is exceeded', async () => {
+    const bytes = Buffer.from('%PDF-1.4\nover budget body')
+    const fx = await fixture({ bytes, name: 'document.pdf', mediaType: 'application/pdf' })
+    // Over the former 28M base64-character ceiling in the main partition.
+    expect(fx.pdfBudgets.reservePdfBudget('main', 30_000_000, 'f'.repeat(64)).ok).toBe(true)
+    const outcome = await run(fx, { id: 'upload-1' })
+    expect(outcome.isError).not.toBe(true)
+    expect(outcome.text).toBe('Read PDF document.pdf')
+    expect(outcome.content?.[1]).toMatchObject({
+      type: 'file',
+      attachment: { id: 'upload-1', modelForm: 'pdf-document' },
+    })
+  })
 })
 
 describe('AttachmentRead images', () => {

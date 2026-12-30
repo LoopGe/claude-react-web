@@ -40,6 +40,7 @@ import {
 import { brandString } from '../vocabulary/brand.js'
 import type { MessageSource } from '../vocabulary/source.js'
 import { isSidechainEvent as isSidechainLine } from './format.js'
+import { offloadedIndexesByMessage, withOffloadedBlocks } from '../media-offload.js'
 
 /** The error text a repaired tool result carries — mirrors the live loop's
  *  synthetic abort result, worded for a crash rather than a user interrupt. */
@@ -208,6 +209,29 @@ export function activeEpochEntries(events: readonly NativeSessionEvent[]): Activ
         break
       default:
         break
+    }
+  }
+
+  // Request media budget offload: a `session/media-offload` event after the
+  // compact floor records which media blocks the request path replaced with
+  // deterministic text placeholders. Apply the same placeholder replacement to
+  // the active epoch's user/tool messages so history replay, context
+  // accounting and compaction input all see the blocks the model received.
+  // (Selections before the compact floor are superseded along with the rest of
+  // the pre-compact conversation.)
+  const offloaded = offloadedIndexesByMessage(events.slice(start))
+  if (offloaded.size > 0) {
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]
+      if (entry.kind === 'user') {
+        const indexes = offloaded.get(entry.message.id)
+        if (indexes === undefined || indexes.size === 0) continue
+        entries[i] = { kind: 'user', seq: entry.seq, message: withOffloadedBlocks(entry.message, indexes) }
+      } else if (entry.kind === 'tool') {
+        const indexes = offloaded.get(entry.message.id)
+        if (indexes === undefined || indexes.size === 0) continue
+        entries[i] = { kind: 'tool', seq: entry.seq, message: withOffloadedBlocks(entry.message, indexes) }
+      }
     }
   }
   return entries

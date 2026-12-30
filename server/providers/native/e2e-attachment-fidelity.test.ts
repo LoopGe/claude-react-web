@@ -722,36 +722,59 @@ describe('native attachment fidelity end to end', () => {
     seen.unsubscribe()
   }, 30000)
 
-  it('allocates the 20 MiB and 28,000,000-character PDF budgets without rewriting the history prefix', async () => {
+  it('offloads the oldest eligible PDFs in the request funnel while keeping every persisted PDF a document', async () => {
     const { cwd, stateDir } = await makeEnv('pdf-budget')
     const fx = await makeFixture(stateDir)
     const id = await createSession(fx, cwd)
     const seen = collect(fx.sm, id)
+    // Distinct PDFs: the dedupe rule turns a repeated digest into a handle, so
+    // the two large uploads use distinct bytes of the same length.
     const largeBytes = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(20 * 1024 * 1024 - 5, 'a')])
+    const large2Bytes = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(20 * 1024 * 1024 - 5, 'c')])
     const smallBytes = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(100_000, 'b')])
     const large = await postUpload(fx, id, largeBytes, 'large.pdf')
     const small = await postUpload(fx, id, smallBytes, 'small.pdf')
+    const large2 = await postUpload(fx, id, large2Bytes, 'large2.pdf')
 
     fx.scripts.push(textTurn('PDF BUDGET DONE'))
     const sent = await sendContentAndWait(fx, id, seen.frames, [
       fileBlock(large),
       fileBlock(small),
-      fileBlock(large),
+      fileBlock(large2),
     ])
     expect(sent.result.is_error).not.toBe(true)
     const firstRequest = fx.requests[0]
     const projected = contentBlocks(nonCatalogMessages(firstRequest.messages).at(-1))
-    expect(projected.map((block) => block.type)).toEqual(['document', 'text', 'text'])
-    expect(projected[0].source.data).toHaveLength(4 * Math.ceil(largeBytes.length / 3))
+    // Ingest accepts every distinct PDF as a document occurrence; the request
+    // funnel then offloads the oldest media blocks until the inline base64
+    // payload fits the 28,000,000-char budget: large (~27.96M) + small (~0.13M)
+    // + large2 (~27.96M) drops the oldest large and the small, leaving the
+    // newest large2 inline.
+    expect(projected.map((block) => block.type)).toEqual(['text', 'text', 'document'])
+    expect(projected[0].text).toContain('Name: large.pdf')
+    expect(projected[0].text).toContain(`Upload id: ${large.id}`)
+    expect(projected[0].text).toContain('If AttachmentRead is available')
+    expect(projected[1].text).toContain('Name: small.pdf')
     expect(projected[1].text).toContain(`Upload id: ${small.id}`)
-    expect(projected[2].text).toContain(`Upload id: ${large.id}`)
+    expect(projected[2].title).toBe('large2.pdf')
+    expect(projected[2].source.data).toHaveLength(4 * Math.ceil(large2Bytes.length / 3))
     const log = loadNativeSessionLogSync(stateDir, id)!
-    const raw = legacyEventsOf(log).find((event) => event.type === 'user' && event.uuid === sent.uuid)
+    const neutral = log.neutralEvents!
+    const raw = neutral.find((event) => event.type === 'user/message' && event.data.id === sent.uuid)
     expect(raw).toBeDefined()
-    const forms = (raw!.type === 'user' ? (raw!.message.content as Frame[]) : []).map(
+    const forms = (raw!.type === 'user/message' ? (raw!.data.content as unknown as Frame[]) : []).map(
       (block) => block.attachment.modelForm,
     )
-    expect(forms).toEqual(['pdf-document', 'handle', 'handle'])
+    expect(forms).toEqual(['pdf-document', 'pdf-document', 'pdf-document'])
+    const offloadEvents = neutral.filter(
+      (event): event is Extract<NativeSessionEvent, { type: 'session/media-offload' }> =>
+        event.type === 'session/media-offload',
+    )
+    expect(offloadEvents).toHaveLength(1)
+    expect(offloadEvents[0]!.data.occurrences).toEqual([
+      { messageId: sent.uuid, blockIndex: 0 },
+      { messageId: sent.uuid, blockIndex: 1 },
+    ])
 
     fx.scripts.push(textTurn('PDF PREFIX DONE'))
     await sendAndWait(fx, id, seen.frames, 'next PDF turn')

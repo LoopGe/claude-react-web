@@ -876,7 +876,7 @@ export type { NativeSessionHeader as NativeSessionHeaderV3 } from '../vocabulary
 // v3 stores the vocabulary's NativeSessionEvent (envelope: seq/time/data, plus
 // the sidechain parentToolUseId axis and an optional ignorable flag). The
 // SessionEventMap keys are the durable counterparts of the v1/v2 union plus
-// the log-only `session/title`, with tool results split into a first-class
+// the log-only `session/title` and `session/media-offload`, with tool results split into a first-class
 // `tool/result` event. Live-only frames (init / api_retry / informational /
 // task_* / result / stream_event) are NOT durable and never appear here
 // (design R6).
@@ -891,8 +891,27 @@ const V3_EVENT_TYPES = new Set<keyof SessionEventMap>([
   'user/message', 'assistant/message', 'tool/result', 'session/context', 'turn/end',
   'session/end-seed', 'session/compact', 'session/supplement', 'session/skill',
   'subagent/descriptor', 'session/attachments', 'session/agent', 'session/title',
+  'session/media-offload',
 ])
 const V3_TITLE_DATA_KEYS = new Set(['title'])
+const V3_MEDIA_OFFLOAD_DATA_KEYS = new Set(['occurrences', 'timestamp'])
+const V3_MEDIA_OFFLOAD_OCCURRENCE_KEYS = new Set(['messageId', 'blockIndex'])
+
+function parseV3MediaOffloadOccurrence(
+  raw: unknown,
+  sessionId: string,
+  path: string,
+): { messageId: string; blockIndex: number } {
+  if (!isObject(raw)) corrupt(sessionId, path, 'session/media-offload occurrence must be an object')
+  requireKnownKeys(raw, V3_MEDIA_OFFLOAD_OCCURRENCE_KEYS, 'session/media-offload occurrence', sessionId, path)
+  if (typeof raw.messageId !== 'string' || raw.messageId.length === 0) {
+    corrupt(sessionId, path, 'session/media-offload occurrence messageId must be a non-empty string')
+  }
+  if (typeof raw.blockIndex !== 'number' || !Number.isInteger(raw.blockIndex) || raw.blockIndex < 0) {
+    corrupt(sessionId, path, 'session/media-offload occurrence blockIndex must be an integer >= 0')
+  }
+  return { messageId: raw.messageId, blockIndex: raw.blockIndex }
+}
 
 function requireV3Parent(raw: JsonObject, type: keyof SessionEventMap, sessionId: string, path: string): string | null | undefined {
   const value = raw.parentToolUseId
@@ -1173,6 +1192,19 @@ export function parseEventLineV3(
     case 'session/title':
       requireKnownKeys(data, V3_TITLE_DATA_KEYS, 'session/title data', sessionId, path)
       return { type, ...envelope, data: { title: requireV3NonEmptyString(data, 'title', type, sessionId, path) } } as NativeSessionEvent
+    case 'session/media-offload': {
+      requireKnownKeys(data, V3_MEDIA_OFFLOAD_DATA_KEYS, 'session/media-offload data', sessionId, path)
+      if (!Array.isArray(data.occurrences) || data.occurrences.length === 0) {
+        corrupt(sessionId, path, 'session/media-offload data.occurrences must be a non-empty array')
+      }
+      return {
+        type, ...envelope,
+        data: {
+          occurrences: data.occurrences.map((occurrence) => parseV3MediaOffloadOccurrence(occurrence, sessionId, path)),
+          timestamp: requireV3NonEmptyString(data, 'timestamp', type, sessionId, path),
+        },
+      } as NativeSessionEvent
+    }
     default:
       return corrupt(sessionId, path, `unknown event type '${String(type)}'`)
   }
@@ -1180,10 +1212,11 @@ export function parseEventLineV3(
 
 /** True when a neutral event carries facts only v3 can store losslessly (packed
  *  assistant stream records, a structured tool error / opaque meta, the
- *  inherited end-seed marker, an ignorable flag, or the log-only session/title).
- *  The v1/v2 compat projection drops the lossy facts and has no legacy shape for
- *  session/title (it throws); T12's eager-at-open migrateToV3 uses this detector
- *  to upgrade a log before such an event is appended. */
+ *  inherited end-seed marker, an ignorable flag, or the log-only session/title
+ *  and session/media-offload). The v1/v2 compat projection drops the lossy
+ *  facts and has no legacy shape for session/title or session/media-offload
+ *  (it throws); T12's eager-at-open migrateToV3 uses this detector to upgrade
+ *  a log before such an event is appended. */
 export function eventRequiresV3(event: NativeSessionEvent): boolean {
   if (event.ignorable === true) return true
   switch (event.type) {
@@ -1202,6 +1235,7 @@ export function eventRequiresV3(event: NativeSessionEvent): boolean {
     case 'session/end-seed': return event.data.inherited === true
     case 'session/compact': return event.data.recent !== undefined
     case 'session/title': return true
+    case 'session/media-offload': return true
     default: return false
   }
 }
@@ -1368,6 +1402,8 @@ export function projectNeutralEventToLegacy(event: NativeSessionEvent, sessionId
       return { seq, type: 'session/attachments', ...event.data }
     case 'session/agent':
       return { seq, type: 'session/agent', ...event.data }
+    case 'session/media-offload':
+      throw new Error('native v3 compat: session/media-offload is v3-only and has no legacy projection')
     default:
       throw new Error(`native v3 compat: unknown neutral event type '${(event as { type: string }).type}'`)
   }

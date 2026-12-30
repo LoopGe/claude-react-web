@@ -78,78 +78,67 @@ describe('image request-media accounting', () => {
     expect(estimateImageTokens(1, 1)).toBe(1)
   })
 
-  it('dedupes the same digest and never exceeds the shared ceiling', () => {
+  it('dedupes the same digest and never refuses on the shared ceiling', () => {
     const ledger = new PdfBudgetLedger()
     const digest = digestOf('dedupe')
     expect(ledger.reserveImageBudget('main', 10, digest).ok).toBe(true)
     expect(ledger.reserveImageBudget('main', 10, digest)).toMatchObject({ ok: false, reason: 'duplicate' })
-    // PDF and images draw from the same per-history request ceiling.
+    // PDF and images share one per-history partition.
     expect(ledger.reservePdfBudget('main', 10, digestOf('pdf')).ok).toBe(true)
-    // Any size whose base64 exceeds the ceiling is refused on the main
-    // partition, while a fresh sidechain partition still has room.
-    // Just under the ceiling on a fresh partition, but over it once the main
-    // partition already holds the PDF and image above.
+    // Any size is accepted regardless of the history media total.
     const huge = 20_999_991
-    expect(ledger.reserveImageBudget('main', huge, digestOf('huge'))).toMatchObject({ ok: false, reason: 'exhausted' })
+    expect(ledger.reserveImageBudget('main', huge, digestOf('huge')).ok).toBe(true)
     expect(ledger.reserveImageBudget('agent-1', huge, digestOf('huge')).ok).toBe(true)
   })
 })
 
 describe('PreparedImageStore', () => {
   const meta = { mediaType: 'image/png' as const, width: 4, height: 4 }
-
-  it('holds one verified image per tool_use and consumes it exactly once', () => {
+  const attachmentOf = (label: string, bytes: number) =>
+    imageRefBlockOf(digestOf(label), { ...meta, bytes }).attachment
+  const setup = () => {
     const ledger = new PdfBudgetLedger()
     const store = new PreparedImageStore(ledger)
-    const attempt = ledger.reserveImageBudget('main', 10, digestOf('img'))
-    if (!attempt.ok) throw new Error('expected reservation')
-    const reservation = store.reserve('t1', imageRefBlockOf(digestOf('img'), { ...meta, bytes: 10 }).attachment, attempt.reservation)
+    const reserve = (toolUseId: string, attachment: ReturnType<typeof attachmentOf>, historyKey = 'main') => {
+      const digest = attachment.id.slice('sha256:'.length)
+      const attempt = ledger.reserveImageBudget(historyKey, attachment.bytes, digest)
+      if (!attempt.ok) throw new Error('expected reservation')
+      return store.reserve(toolUseId, attachment, attempt.reservation)
+    }
+    return { ledger, store, reserve }
+  }
+
+  it('holds one verified image per tool_use and consumes it exactly once', () => {
+    const { store, reserve } = setup()
+    const attachment = attachmentOf('img', 10)
+    const reservation = reserve('t1', attachment)
     store.complete(reservation, { type: 'image', source: { type: 'base64', data: 'AAAAAAAAAAAAAA==', media_type: 'image/png' } })
-    expect(() => store.consume('t1', imageRefBlockOf(digestOf('img'), { ...meta, bytes: 10 }).attachment))
-      .toThrow(/not ready/)
+    expect(() => store.consume('t1', attachment)).toThrow(/not ready/)
     store.confirmPersisted('t1')
-    const block = store.consume('t1', imageRefBlockOf(digestOf('img'), { ...meta, bytes: 10 }).attachment)
+    const block = store.consume('t1', attachment)
     expect(block?.source.data).toBe('AAAAAAAAAAAAAA==')
-    expect(store.consume('t1', imageRefBlockOf(digestOf('img'), { ...meta, bytes: 10 }).attachment)).toBeUndefined()
+    expect(store.consume('t1', attachment)).toBeUndefined()
   })
 
   it('refuses a base64 payload that does not match the declared byte length', () => {
-    const ledger = new PdfBudgetLedger()
-    const store = new PreparedImageStore(ledger)
+    const { store, reserve } = setup()
     // 4 bytes encode to 8 base64 characters; a 4-character payload is short.
-    const attempt = ledger.reserveImageBudget('main', 4, digestOf('img2'))
-    if (!attempt.ok) throw new Error('expected reservation')
-    const reservation = store.reserve('t2', imageRefBlockOf(digestOf('img2'), { ...meta, bytes: 4 }).attachment, attempt.reservation)
+    const reservation = reserve('t2', attachmentOf('img2', 4))
     expect(() => store.complete(reservation, { type: 'image', source: { type: 'base64', data: 'AA==', media_type: 'image/png' } }))
       .toThrow(/length mismatch/)
   })
 
-  it('bounds the session-wide prepared raw bytes', () => {
-    const ledger = new PdfBudgetLedger()
-    const store = new PreparedImageStore(ledger)
-    const attempt = ledger.reserveImageBudget('main', 1, digestOf('small'))
-    if (!attempt.ok) throw new Error('expected reservation')
-    // The request ledger's ceiling is larger than the store's session cap;
-    // reserve directly to pin the store's own bound.
-    expect(() => store.reserve(
-      't3',
-      imageRefBlockOf(digestOf('big'), { ...meta, bytes: PREPARED_IMAGE_MAX_BYTES + 1 }).attachment,
-      attempt.reservation,
-    )).toThrow(/session budget exceeded/)
+  it('bounds the session-wide prepared raw bytes before buffering', () => {
+    const { reserve } = setup()
+    expect(() => reserve('t3', attachmentOf('big', PREPARED_IMAGE_MAX_BYTES + 1))).toThrow(/session budget exceeded/)
   })
 
   it('holds several distinct images for one tool_use and consumes each once', () => {
-    const ledger = new PdfBudgetLedger()
-    const store = new PreparedImageStore(ledger)
-    const firstMeta = { ...meta, bytes: 10 }
-    const secondMeta = { ...meta, bytes: 20 }
-    const firstAttempt = ledger.reserveImageBudget('main', 10, digestOf('multi-1'))
-    const secondAttempt = ledger.reserveImageBudget('main', 20, digestOf('multi-2'))
-    if (!firstAttempt.ok || !secondAttempt.ok) throw new Error('expected reservations')
-    const firstAttachment = imageRefBlockOf(digestOf('multi-1'), firstMeta).attachment
-    const secondAttachment = imageRefBlockOf(digestOf('multi-2'), secondMeta).attachment
-    const first = store.reserve('multi', firstAttachment, firstAttempt.reservation)
-    const second = store.reserve('multi', secondAttachment, secondAttempt.reservation)
+    const { store, reserve } = setup()
+    const firstAttachment = attachmentOf('multi-1', 10)
+    const secondAttachment = attachmentOf('multi-2', 20)
+    const first = reserve('multi', firstAttachment)
+    const second = reserve('multi', secondAttachment)
     store.complete(first, { type: 'image', source: { type: 'base64', data: 'A'.repeat(16), media_type: 'image/png' } })
     store.complete(second, { type: 'image', source: { type: 'base64', data: 'B'.repeat(28), media_type: 'image/png' } })
     store.confirmPersisted('multi')
@@ -158,24 +147,39 @@ describe('PreparedImageStore', () => {
     expect(store.consume('multi', firstAttachment)).toBeUndefined()
   })
 
-  it('releases slots whose attachments are absent when confirming retained images', () => {
-    const ledger = new PdfBudgetLedger()
-    const store = new PreparedImageStore(ledger)
-    const keptMeta = { ...meta, bytes: 10 }
-    const droppedMeta = { ...meta, bytes: 20 }
-    const keptAttempt = ledger.reserveImageBudget('main', 10, digestOf('kept'))
-    const droppedAttempt = ledger.reserveImageBudget('main', 20, digestOf('dropped'))
-    if (!keptAttempt.ok || !droppedAttempt.ok) throw new Error('expected reservations')
-    const keptAttachment = imageRefBlockOf(digestOf('kept'), keptMeta).attachment
-    const droppedAttachment = imageRefBlockOf(digestOf('dropped'), droppedMeta).attachment
-    const kept = store.reserve('rewrite', keptAttachment, keptAttempt.reservation)
-    const dropped = store.reserve('rewrite', droppedAttachment, droppedAttempt.reservation)
+  it('releases the ledger digest of slots whose attachments are absent when confirming retained images', () => {
+    const { ledger, store, reserve } = setup()
+    const keptAttachment = attachmentOf('kept', 10)
+    const droppedAttachment = attachmentOf('dropped', 20)
+    const kept = reserve('rewrite', keptAttachment)
+    const dropped = reserve('rewrite', droppedAttachment)
     store.complete(kept, { type: 'image', source: { type: 'base64', data: 'A'.repeat(16), media_type: 'image/png' } })
     store.complete(dropped, { type: 'image', source: { type: 'base64', data: 'B'.repeat(28), media_type: 'image/png' } })
     store.confirmPersisted('rewrite', new Set([keptAttachment.id]))
     expect(store.consume('rewrite', droppedAttachment)).toBeUndefined()
-    // The dropped image's request-media room was returned to the ledger.
+    expect(() => store.complete(dropped, { type: 'image', source: { type: 'base64', data: 'B'.repeat(28), media_type: 'image/png' } }))
+      .toThrow(/no longer active/)
+    // The kept image's hold was confirmed; the dropped image's digest was released.
+    expect(ledger.reserveImageBudget('main', 10, digestOf('kept'))).toMatchObject({ ok: false, reason: 'duplicate' })
     expect(ledger.reserveImageBudget('main', 20, digestOf('dropped')).ok).toBe(true)
+    expect(store.consume('rewrite', keptAttachment)?.source.data).toBe('A'.repeat(16))
+  })
+
+  it('clears one finished history and releases its unpersisted holds only', () => {
+    const { ledger, store, reserve } = setup()
+    const mainAttachment = attachmentOf('main', 4)
+    const agentAttachment = attachmentOf('agent', 4)
+    const mainReservation = reserve('main-read', mainAttachment, 'main')
+    const agentReservation = reserve('agent-read', agentAttachment, 'agent-1')
+    store.clearHistory('main')
+    expect(() => store.complete(mainReservation, { type: 'image', source: { type: 'base64', data: 'AAAAAAAA', media_type: 'image/png' } }))
+      .toThrow(/no longer active/)
+    // The main digest is free again; the active sidechain digest stays held.
+    expect(ledger.reserveImageBudget('main', 4, digestOf('main')).ok).toBe(true)
+    expect(ledger.reserveImageBudget('agent-1', 4, digestOf('agent'))).toMatchObject({ ok: false, reason: 'duplicate' })
+    store.complete(agentReservation, { type: 'image', source: { type: 'base64', data: 'AAAAAAAA', media_type: 'image/png' } })
+    store.confirmPersisted('agent-read')
+    expect(store.consume('agent-read', agentAttachment)?.source.data).toBe('AAAAAAAA')
   })
 
   it('counts a single image at exactly the API per-image byte cap', () => {
@@ -235,5 +239,21 @@ describe('image occurrences in the neutral log', () => {
     // The pre-compact occurrence fell below the floor; the sidechain one holds.
     expect(ledger.reserveImageBudget('main', 40, digest)).toMatchObject({ ok: true })
     expect(ledger.reserveImageBudget('agent-1', 40, digest)).toMatchObject({ ok: false, reason: 'duplicate' })
+  })
+
+  it('skips offloaded image occurrences on rebuild so a re-read is not a duplicate', () => {
+    const digest = digestOf('persisted')
+    const events = [
+      userEvent(0, null, [{ type: 'text', text: 'look' }, ref]),
+      {
+        seq: 1,
+        type: 'session/media-offload',
+        time: 1,
+        data: { occurrences: [{ messageId: 'm0', blockIndex: 1 }], timestamp: '2026-11-28T00:00:00.000Z' },
+      },
+    ]
+    const ledger = new PdfBudgetLedger()
+    ledger.rebuildFromEvents(events as never)
+    expect(ledger.reserveImageBudget('main', 40, digest)).toMatchObject({ ok: true })
   })
 })

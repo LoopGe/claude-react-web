@@ -2,9 +2,10 @@
 //
 // Project one MCP tool call result into the native tool outcome. Text-only
 // results keep the existing `{ text }` shape; results carrying image blocks
-// are ingested through the same image store, request-media budget and
-// immediate-projection handoff as Read/AttachmentRead, preserving the MCP
-// content order as text + store-backed image refs.
+// are ingested through the same image store and immediate-projection handoff
+// as Read/AttachmentRead, preserving the MCP content order as text +
+// store-backed image refs. Per-result image limits still apply; the history
+// media total never refuses ingest.
 
 import { imageBase64Length, IMAGE_MAX_BYTES } from '../image-documents.js'
 import type { PdfBudgetReservation } from '../pdf-documents.js'

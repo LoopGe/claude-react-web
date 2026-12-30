@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { contextSnapshot, historyFromEvents, repairInterruptedTurn, repairRenderableLines } from './replay.js'
+import { activeEpochEntries, contextSnapshot, historyFromEvents, repairInterruptedTurn, repairRenderableLines } from './replay.js'
 import { projectNativeHistoryToWire } from '../wire/wire-projection.js'
 import { brandString } from '../vocabulary/brand.js'
+import { imageOffloadedText, nativeFileHandleText } from '../media-offload.js'
 import type { ContentBlock } from '../vocabulary/types.js'
 import type { NativeSessionEvent } from '../vocabulary/session-event.js'
 import type { RequestMessage } from '../vocabulary/message.js'
@@ -365,6 +366,123 @@ describe('neutral replay', () => {
     expect(roles(history)).toEqual(['user', 'assistant', 'tool', 'tool'])
     const messages = (await wire(history)) as Array<{ content: Array<{ tool_use_id?: string }> }>
     expect(messages[2].content.map((b) => b.tool_use_id)).toEqual(['t1', 't2'])
+  })
+})
+
+describe('neutral replay — request media offload', () => {
+  const imageRef = {
+    id: `sha256:${'a'.repeat(64)}`, mediaType: 'image/png' as const, bytes: 4096, width: 800, height: 600,
+  }
+  const imageBlock: ContentBlock = { type: 'image', attachment: imageRef }
+  const pdfAttachment = {
+    id: 'up-pdf', name: 'spec.pdf', size: 2048, digest: 'c'.repeat(64),
+    path: '/registry/spec.pdf', mediaType: 'application/pdf', modelForm: 'pdf-document' as const,
+  }
+  const pdfBlock: ContentBlock = { type: 'file', attachment: pdfAttachment }
+  const mediaOffload = (
+    seq: number,
+    occurrences: { messageId: string; blockIndex: number }[],
+  ): NativeSessionEvent => ({
+    type: 'session/media-offload', seq, time: TIME, data: { occurrences, timestamp: TS },
+  })
+  const userWith = (
+    seq: number, uuid: string, content: ContentBlock[], parent: string | null = null,
+  ): Extract<NativeSessionEvent, { type: 'user/message' }> => ({
+    type: 'user/message', seq, time: TIME, parentToolUseId: parent,
+    data: { role: 'user', id: msgId(uuid), content, source: { kind: 'user' } },
+  })
+  const toolResultWith = (
+    seq: number, uuid: string, content: ContentBlock[], parent: string | null = null,
+  ): NativeSessionEvent => ({
+    type: 'tool/result', seq, time: TIME, parentToolUseId: parent,
+    data: {
+      message: {
+        role: 'tool', id: msgId(uuid), source: { kind: 'tool', callId: callId('call-1') },
+        toolCallId: callId('call-1'), content, isError: false,
+      },
+    },
+  })
+
+  it('replaces an offloaded user image block with the deterministic placeholder', () => {
+    const userEvent = userWith(0, 'u-img', [text('look at this'), imageBlock])
+    const events: NativeSessionEvent[] = [
+      userEvent,
+      assistant(1, [text('seen')]),
+      mediaOffload(2, [{ messageId: 'u-img', blockIndex: 1 }]),
+    ]
+    const history = historyFromEvents(events)
+    expect(roles(history)).toEqual(['user', 'assistant'])
+    const content = (history[0] as { content: readonly ContentBlock[] }).content
+    expect(content[0]).toEqual(text('look at this'))
+    expect(content[1]).toEqual({ type: 'text', text: imageOffloadedText(imageBlock) })
+    // The log event itself is untouched (offload is a replay-time view).
+    expect(userEvent.data.content[1]).toEqual(imageBlock)
+    // activeEpochEntries (shared with context accounting) sees the same block.
+    const entries = activeEpochEntries(events)
+    expect(entries[0]).toMatchObject({ kind: 'user' })
+    expect((entries[0] as { message: { content: readonly ContentBlock[] } }).message.content[1])
+      .toEqual({ type: 'text', text: imageOffloadedText(imageBlock) })
+  })
+
+  it('replaces an offloaded tool/result PDF block with the native handle text', () => {
+    const events = [
+      user(0, 'read the pdf'),
+      assistant(1, [toolCall('call-1', 'Read')]),
+      toolResultWith(2, 'r-pdf', [text('File: spec.pdf'), pdfBlock]),
+      mediaOffload(3, [{ messageId: 'r-pdf', blockIndex: 1 }]),
+    ]
+    const history = historyFromEvents(events)
+    expect(roles(history)).toEqual(['user', 'assistant', 'tool'])
+    const content = (history[2] as { content: readonly ContentBlock[] }).content
+    expect(content[0]).toEqual(text('File: spec.pdf'))
+    expect(content[1]).toEqual({ type: 'text', text: nativeFileHandleText(pdfAttachment) })
+    const toolEntry = activeEpochEntries(events).find((entry) => entry.kind === 'tool')
+    expect((toolEntry as { message: { content: readonly ContentBlock[] } }).message.content[1])
+      .toEqual({ type: 'text', text: nativeFileHandleText(pdfAttachment) })
+  })
+
+  it('applies only offload selections recorded after the last compact floor', () => {
+    // The selection event sits BEFORE the compact floor: it is superseded and
+    // must not touch a post-floor message that happens to share the id.
+    const preFloor = [
+      mediaOffload(0, [{ messageId: 'u-after', blockIndex: 1 }]),
+      compact(1, 'SUMMARY'),
+      userWith(2, 'u-after', [text('hi'), imageBlock]),
+    ]
+    expect((historyFromEvents(preFloor)[2] as { content: readonly ContentBlock[] }).content[1]).toEqual(imageBlock)
+    // The same selection AFTER the floor is applied.
+    const postFloor = [
+      compact(0, 'SUMMARY'),
+      userWith(1, 'u-after', [text('hi'), imageBlock]),
+      mediaOffload(2, [{ messageId: 'u-after', blockIndex: 1 }]),
+    ]
+    expect((historyFromEvents(postFloor)[2] as { content: readonly ContentBlock[] }).content[1])
+      .toEqual({ type: 'text', text: imageOffloadedText(imageBlock) })
+  })
+
+  it('keeps the original block for an unselectable or out-of-range index', () => {
+    const events = [
+      userWith(0, 'u-odd', [text('plain'), imageBlock]),
+      mediaOffload(1, [
+        { messageId: 'u-odd', blockIndex: 0 }, // text block: not offloadable
+        { messageId: 'u-odd', blockIndex: 9 }, // out of range
+        { messageId: 'missing-message', blockIndex: 1 },
+      ]),
+    ]
+    const history = historyFromEvents(events)
+    expect((history[0] as { content: readonly ContentBlock[] }).content).toEqual([text('plain'), imageBlock])
+  })
+
+  it('never applies an offload occurrence to a sidechain message in the main history', () => {
+    const events = [
+      user(0, 'go'),
+      userWith(1, 'side-img', [imageBlock], 'tool-parent'),
+      mediaOffload(2, [{ messageId: 'side-img', blockIndex: 0 }]),
+      assistant(3, [text('done')]),
+    ]
+    const history = historyFromEvents(events)
+    expect(roles(history)).toEqual(['user', 'assistant'])
+    expect(JSON.stringify(history)).not.toContain('omitted to save request budget')
   })
 })
 

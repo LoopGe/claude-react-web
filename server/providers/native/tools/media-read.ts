@@ -1,11 +1,12 @@
 // server/providers/native/tools/media-read.ts
 // Model-facing results for binary media the two read entry points can return:
 // Read (a file inside the session working directory) and AttachmentRead (an
-// uploaded registry occurrence). Validation, publication, budget and the
-// prepared handoff live here once, so both entry points share one contract:
+// uploaded registry occurrence). Validation, publication, digest indexing and
+// the prepared handoff live here once, so both entry points share one contract:
 // the tool result carries a store-backed REF block; attachment-projection
 // turns it into the verified base64/document block for the request that
-// follows.
+// follows. Ingest never refuses on the request-media total: the request path
+// offloads oldest media to stay within budget.
 
 import { basename } from 'node:path'
 import { AttachmentStoreError } from '../../../../shared/attachment-store-error.js'
@@ -20,7 +21,6 @@ import {
 } from '../image-documents.js'
 import {
   PDF_MAX_BYTES,
-  PDF_MAX_BASE64_CHARS,
   PdfReadError,
   pdfDocumentBlockOf,
   safePdfReadReason,
@@ -73,10 +73,10 @@ export type IngestImageOutcome =
   | { readonly kind: 'duplicate'; readonly meta: ImageMeta }
 
 /** Validate one image occurrence, publish it to the content-addressed store,
- *  claim request-media room and (when a tool_use id and prepared store exist)
- *  prepare the immediate-projection handoff. Shared by Read/AttachmentRead and
- *  the MCP tool-result projector so every image entry point enforces the same
- *  caps, dedupe and budget rules. */
+ *  record its active digest and (when a tool_use id and prepared store exist)
+ *  prepare the immediate-projection handoff. Ingest never refuses on the
+ *  request-media total. Shared by Read/AttachmentRead and the MCP tool-result
+ *  projector so every image entry point enforces the same caps and dedupe. */
 export async function ingestImageBytes(
   deps: NativeMediaReadDeps,
   ctx: ToolContext,
@@ -94,12 +94,7 @@ export async function ingestImageBytes(
   const published = await imagePort.publishImage(input.bytes, meta, ctx.signal)
   const attachment = imageRefBlockOf(published.digest, { ...meta, bytes: published.bytes }).attachment
   const attempt = ledger.reserveImageBudget(historyKeyOf(ctx), published.bytes, published.digest)
-  if (!attempt.ok) {
-    if (attempt.reason === 'duplicate') return { kind: 'duplicate', meta }
-    throw new ToolInputError(
-      `the request media budget of ${PDF_MAX_BASE64_CHARS.toLocaleString('en-US')} base64 characters is exhausted; images and PDF documents share it, so start a new session or remove earlier media`,
-    )
-  }
+  if (!attempt.ok) return { kind: 'duplicate', meta }
   const ref = imageRefBlockOf(published.digest, { ...meta, bytes: published.bytes })
   const toolUseId = ctx.toolUseId
   if (!toolUseId || !deps.preparedImages) {
@@ -158,9 +153,10 @@ export async function imageOutcomeFromBytes(
   }
 }
 
-/** A new PDF occurrence: gate, cap, magic, request-media room, then the
- *  prepared document handoff. `context` is the model-visible provenance line
- *  the document block carries (upload id vs working-directory file). */
+/** A new PDF occurrence: gate, cap, magic, active-digest index, then the
+ *  prepared document handoff. Ingest never refuses on the request-media
+ *  total. `context` is the model-visible provenance line the document block
+ *  carries (upload id vs working-directory file). */
 export async function pdfOutcomeFromBytes(
   deps: NativeMediaReadDeps,
   ctx: ToolContext,
@@ -182,14 +178,9 @@ export async function pdfOutcomeFromBytes(
   const attachment = input.attachment
   const attempt = ledger.reservePdfBudget(historyKeyOf(ctx), attachment.size, attachment.digest)
   if (!attempt.ok) {
-    if (attempt.reason === 'duplicate') {
-      return {
-        text: `PDF ${attachment.name} is already included in the conversation above (same bytes); refer to it there instead of re-reading it.`,
-      }
+    return {
+      text: `PDF ${attachment.name} is already included in the conversation above (same bytes); refer to it there instead of re-reading it.`,
     }
-    throw new ToolInputError(
-      `the request media budget of ${PDF_MAX_BASE64_CHARS.toLocaleString('en-US')} base64 characters is exhausted; start a new session or remove earlier media`,
-    )
   }
   const text = `Read PDF ${attachment.name}`
   const content: ToolOutcome['content'] = [

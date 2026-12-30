@@ -162,6 +162,12 @@ const fixtures: NativeSessionEvent[] = [
   { type: 'session/attachments', seq: 10, time: 2000, data: { attachments: [handleAttachment, pdfAttachment], timestamp } },
   { type: 'session/agent', seq: 11, time: 2100, data: { name: 'reviewer', definition, base, timestamp } },
   { type: 'session/title', seq: 12, time: 2200, data: { title: 'My session' } },
+  {
+    type: 'session/media-offload',
+    seq: 13,
+    time: 2300,
+    data: { occurrences: [{ messageId: 'u1', blockIndex: 1 }], timestamp },
+  },
 ]
 
 /** Optional-field-free variants: every optional absent, sidechain parents,
@@ -224,6 +230,12 @@ function _narrowingPin(event: NativeSessionEvent): void {
   if (event.type === 'session/title') {
     expectTypeOf(event.data).toEqualTypeOf<{ title: string }>()
   }
+  if (event.type === 'session/media-offload') {
+    expectTypeOf(event.data).toEqualTypeOf<{
+      occurrences: { messageId: string; blockIndex: number }[]
+      timestamp: string
+    }>()
+  }
 }
 
 /** Exhaustive fold — the default arm is a compile-time leak detector: a new
@@ -243,6 +255,7 @@ function eventLabel(event: NativeSessionEvent): string {
     case 'session/attachments': return `attachments:${event.data.attachments.length}`
     case 'session/agent': return `agent:${event.data.name ?? '(none)'}`
     case 'session/title': return `title:${event.data.title}`
+    case 'session/media-offload': return `media-offload:${event.data.occurrences.length}`
     default: return assertNever(event)
   }
 }
@@ -254,8 +267,8 @@ describe('SessionEvent discrimination', () => {
 
   it('every durable key folds exhaustively at runtime', () => {
     const labels = fixtures.map(eventLabel)
-    expect(labels).toHaveLength(13)
-    expect(new Set(labels.map((l) => l.split(':')[0])).size).toBe(13)
+    expect(labels).toHaveLength(14)
+    expect(new Set(labels.map((l) => l.split(':')[0])).size).toBe(14)
     expect(() => eventLabel({ type: 'bogus' } as unknown as NativeSessionEvent)).toThrow()
   })
 

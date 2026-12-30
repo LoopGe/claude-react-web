@@ -159,34 +159,45 @@ describe('PDF model-form assignment', () => {
     expect(result.reservations).toHaveLength(0)
   })
 
-  it('allocates in original block order within the shared image+PDF message budget', () => {
+  it('assigns pdf-document to every eligible PDF regardless of the history media total', () => {
+    const ledger = new PdfBudgetLedger()
+    // Fill the partition far past the former 28,000,000-character ceiling.
+    for (let index = 0; index < 3; index++) {
+      expect(ledger.reservePdfBudget('main', PDF_MAX_BYTES, digestOf(`prior-${index}`)).ok).toBe(true)
+    }
     const first = rawPdf({ id: 'first', digest: digestOf('first'), size: 6 })
     const second = rawPdf({ id: 'second', digest: digestOf('second'), size: 9 })
     const image = {
       type: 'image',
-      source: { type: 'base64', media_type: 'image/png', data: 'i'.repeat(PDF_MAX_BASE64_CHARS - 8) },
+      source: { type: 'base64', media_type: 'image/png', data: 'i'.repeat(PDF_MAX_BASE64_CHARS) },
     }
-    const result = assignPdfModelForms([fileBlock(second), image, fileBlock(first)], new PdfBudgetLedger(), true)
+    const result = assignPdfModelForms([fileBlock(second), image, fileBlock(first)], ledger, true)
     const blocks = result.content as Array<ReturnType<typeof fileBlock>>
-    // 6 raw bytes encode to 8 chars; 9 raw bytes encode to 12. Original order
-    // matters: the later 6-byte PDF fits the remaining 8, the earlier 9 does not.
-    expect(blocks[0].attachment.modelForm).toBe('handle')
+    expect(blocks[0].attachment.modelForm).toBe('pdf-document')
     expect(blocks[2].attachment.modelForm).toBe('pdf-document')
+    expect(result.reservations).toHaveLength(2)
+  })
 
-    const reversed = assignPdfModelForms([fileBlock(first), image, fileBlock(second)], new PdfBudgetLedger(), true)
-    const reversedBlocks = reversed.content as Array<ReturnType<typeof fileBlock>>
-    expect(reversedBlocks[0].attachment.modelForm).toBe('pdf-document')
-    expect(reversedBlocks[2].attachment.modelForm).toBe('handle')
+  it('dedupes an already-active digest to handle (not a budget fallback) with one reservation', () => {
+    const ledger = new PdfBudgetLedger()
+    const repeated = rawPdf({ id: 'repeated', digest: digestOf('repeated'), size: 6 })
+    const result = assignPdfModelForms([fileBlock(repeated), fileBlock(repeated)], ledger, true)
+    const blocks = result.content as Array<ReturnType<typeof fileBlock>>
+    // The first occurrence owns the new digest; the repeat is a handle so the
+    // same bytes are not sent twice in one history.
+    expect(blocks.map((block) => block.attachment.modelForm)).toEqual(['pdf-document', 'handle'])
+    expect(result.reservations).toHaveLength(1)
   })
 })
 
 describe('PdfBudgetLedger', () => {
-  it('synchronously partitions dedup and capacity, with confirm and release', () => {
+  it('never refuses on the ceiling, dedupes per partition, and keeps confirm/release', () => {
     const ledger = new PdfBudgetLedger()
     const digest = digestOf('same')
     const main = ledger.reservePdfBudget('main', PDF_MAX_BYTES, digest)
     expect(main.ok).toBe(true)
-    expect(ledger.reservePdfBudget('main', PDF_MAX_BYTES, digestOf('other')).ok).toBe(false)
+    // A second distinct digest over the old 28M ceiling is still accepted.
+    expect(ledger.reservePdfBudget('main', PDF_MAX_BYTES, digestOf('other')).ok).toBe(true)
     expect(ledger.reservePdfBudget('main', PDF_MAX_BYTES, digest)).toMatchObject({ ok: false, reason: 'duplicate' })
 
     const agent = ledger.reservePdfBudget('agent-1', PDF_MAX_BYTES, digest)
@@ -199,7 +210,16 @@ describe('PdfBudgetLedger', () => {
     if (replacement.ok) ledger.confirm(replacement.reservation)
     // Releasing a confirmed reservation must not erase persisted history.
     if (replacement.ok) ledger.release(replacement.reservation)
-    expect(ledger.reservePdfBudget('main', PDF_MAX_BYTES, digestOf('third')).ok).toBe(false)
+    expect(ledger.reservePdfBudget('main', PDF_MAX_BYTES, digest)).toMatchObject({ ok: false, reason: 'duplicate' })
+    expect(ledger.reservePdfBudget('main', PDF_MAX_BYTES, digestOf('third')).ok).toBe(true)
+  })
+
+  it('accepts an over-budget reservation and records its usage', () => {
+    const ledger = new PdfBudgetLedger()
+    const attempt = ledger.reserveImageBudget('main', 30_000_000, digestOf('huge'))
+    expect(attempt.ok).toBe(true)
+    expect(partitionsOf(ledger).get('main')?.usedBase64Chars).toBe(pdfBase64Length(30_000_000))
+    expect(partitionsOf(ledger).get('main')?.usedBase64Chars).toBeGreaterThan(PDF_MAX_BASE64_CHARS)
   })
 
   it('counts a repeated persisted digest once per partition when rebuilding', () => {
@@ -276,17 +296,49 @@ describe('PdfBudgetLedger', () => {
     expect(ledger.reservePdfBudget('agent-1', 3, sideDigest)).toMatchObject({ ok: false, reason: 'duplicate' })
     expect(ledger.reservePdfBudget('main', 3, catalogDigest).ok).toBe(true)
   })
+
+  it('skips offloaded occurrences on rebuild so their digest leaves the active set', () => {
+    const offloadedDigest = digestOf('offloaded')
+    const keptDigest = digestOf('kept')
+    const events: NativeSessionEvent[] = [
+      neutralUser(0, 'u-off', null, [
+        { type: 'text', text: 'see pdf' },
+        fileBlock(pdf({ digest: offloadedDigest, size: 30, modelForm: 'pdf-document' })),
+      ]),
+      neutralToolResult(1, 't-keep', 'call-1', null, [
+        fileBlock(pdf({ digest: keptDigest, size: 30, modelForm: 'pdf-document' })),
+      ]),
+      {
+        type: 'session/media-offload',
+        seq: 2,
+        time: TS,
+        data: { occurrences: [{ messageId: 'u-off', blockIndex: 1 }], timestamp: TS_ISO },
+      },
+    ]
+    const ledger = new PdfBudgetLedger()
+    ledger.rebuildFromEvents(events)
+    const main = partitionsOf(ledger).get('main')
+    expect(main?.documentDigests.has(offloadedDigest)).toBe(false)
+    expect(main?.documentDigests.has(keptDigest)).toBe(true)
+    // Only the kept occurrence counts toward usage.
+    expect(main?.usedBase64Chars).toBe(pdfBase64Length(30))
+    // Re-reading the offloaded bytes is a fresh occurrence, not a duplicate.
+    expect(ledger.reservePdfBudget('main', 30, offloadedDigest).ok).toBe(true)
+    expect(ledger.reservePdfBudget('main', 30, keptDigest)).toMatchObject({ ok: false, reason: 'duplicate' })
+  })
 })
 
 describe('PreparedPdfStore', () => {
+  const documentFor = (attachment: NativeFileAttachment, data = 'AAAA'): PdfDocumentBlock => ({
+    type: 'document',
+    source: { type: 'base64', media_type: 'application/pdf', data },
+    title: attachment.name,
+    context: `Upload id: ${attachment.id}`,
+  })
+
   it('consumes a completed prepared document once and retains confirmed budget', () => {
     const attachment = pdf({ size: 3 })
-    const document: PdfDocumentBlock = {
-      type: 'document',
-      source: { type: 'base64', media_type: 'application/pdf', data: 'AAAA' },
-      title: attachment.name,
-      context: `Upload id: ${attachment.id}`,
-    }
+    const document = documentFor(attachment)
     const ledger = new PdfBudgetLedger()
     const store = new PreparedPdfStore(ledger)
     const budget = ledger.reservePdfBudget('main', attachment.size, attachment.digest)
@@ -300,7 +352,7 @@ describe('PreparedPdfStore', () => {
     expect(ledger.reservePdfBudget('main', 3, attachment.digest)).toMatchObject({ ok: false, reason: 'duplicate' })
   })
 
-  it('releases unconfirmed budget on clear and caps twenty simultaneous reads before buffering', () => {
+  it('caps in-flight raw bytes before buffering and releases unconfirmed holds on clearHistory', () => {
     const ledger = new PdfBudgetLedger()
     const store = new PreparedPdfStore(ledger)
     const first = pdf({ id: 'max-0', digest: digestOf('max-0'), size: PDF_MAX_BYTES })
@@ -325,8 +377,9 @@ describe('PreparedPdfStore', () => {
       }
     }
     expect(rejected).toBe(19)
+    // clearHistory releases the unconfirmed hold's digest and raw bytes.
     store.clearHistory('agent-0')
-    expect(ledger.reservePdfBudget('agent-0', 3, digestOf('after-clear')).ok).toBe(true)
+    expect(ledger.reservePdfBudget('agent-0', first.size, first.digest).ok).toBe(true)
   })
 
   it('clears one finished history without releasing an active sidechain read', () => {
@@ -342,7 +395,8 @@ describe('PreparedPdfStore', () => {
     store.reserve('agent-read', agent, agentBudget.reservation)
 
     store.clearHistory('main')
-    expect(ledger.reservePdfBudget('main', 3, digestOf('next-main')).ok).toBe(true)
+    // The main unpersisted hold was released; the sidechain hold stays active.
+    expect(ledger.reservePdfBudget('main', 3, main.digest).ok).toBe(true)
     expect(ledger.reservePdfBudget('agent-1', 3, agent.digest)).toMatchObject({ ok: false, reason: 'duplicate' })
     store.clearHistory('agent-1')
     expect(ledger.reservePdfBudget('agent-1', 3, agent.digest).ok).toBe(true)
