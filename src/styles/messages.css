@@ -3699,6 +3699,14 @@ details.bash-tool-collapsible > summary::-webkit-details-marker { display: none;
   min-height: 60px;
   resize: vertical;
 }
+.plan-annotation-popover-comment {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .plan-annotation-popover-actions {
   display: flex;
   align-items: center;
@@ -3814,6 +3822,22 @@ details.decision-card[data-state="closed"] .decision-card-chevron {
 }
 .plan-card-body > :first-child { margin-top: var(--space-2); }
 .plan-card-body > :last-child { margin-bottom: var(--space-2-5); }
+/* Transcript plan card carrying persisted reviewer annotations: the right
+   gutter holds the numbered pins (shared .plan-annotation-pin styles). */
+.plan-card-body.plan-card-annotatable {
+  position: relative;
+  padding-right: 34px;
+}
+/* The absolute markers layer is now the last child; keep the plan markdown's
+   bottom spacing that `> :last-child` gave it before. */
+.plan-card-body.plan-card-annotatable > .md {
+  margin-bottom: var(--space-2-5);
+}
+/* The absolute markers layer is now the last child; keep the plan markdown's
+   bottom spacing that `> :last-child` gave it before. */
+.plan-card-body.plan-card-annotatable > .md {
+  margin-bottom: var(--space-2-5);
+}
 .plan-card-empty {
   padding: var(--space-2) 0;
   color: var(--fg-muted);

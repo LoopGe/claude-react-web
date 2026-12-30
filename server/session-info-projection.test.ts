@@ -76,6 +76,7 @@ function fullMeta(overrides: Partial<SessionMeta> = {}): SessionMeta {
     teamName: 'lead',
     teamParentId: undefined,
     teamMode: true,
+    planAnnotations: { 'tu-1': [{ blockIndex: 1, quote: 'passage', comment: 'tighten it' }] },
     ...overrides,
   }
 }
@@ -112,8 +113,8 @@ describe('SessionInfo projection', () => {
   it('classifies every SessionInfo key and keeps base fields identical live vs dormant', () => {
     const declared: Record<SessionInfoSource, number> = { base: 0, live: 0 }
     for (const source of Object.values(SESSION_INFO_SOURCE)) declared[source]++
-    expect(declared.base + declared.live).toBe(66)
-    expect(Object.keys(SESSION_INFO_SOURCE)).toHaveLength(66)
+    expect(declared.base + declared.live).toBe(67)
+    expect(Object.keys(SESSION_INFO_SOURCE)).toHaveLength(67)
 
     const ctx = makeContext()
     const meta = fullMeta()

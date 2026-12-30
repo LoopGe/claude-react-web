@@ -52,7 +52,11 @@ import {
   isReadOnlyAutoApprovedTool,
   validateSubmitPlanInput,
 } from './permission-policy.js'
-import type { PermissionApproval } from '../shared/permission-request.js'
+import {
+  planReviewNotes,
+  type PermissionApproval,
+  type PlanReviewAnnotation,
+} from '../shared/permission-request.js'
 import type { PluginApprovalResult } from '../shared/app-plugins/plugin-approval.js'
 import { recordAutomationDenial } from './automation-turn-events.js'
 
@@ -923,8 +927,12 @@ export class PermissionBroker {
   resolvePlanReview(
     session: Session,
     pid: string,
-    decision: { action: 'approve' | 'revise' | 'dismiss'; feedback?: string },
-  ): void {
+    decision: {
+      action: 'approve' | 'revise' | 'dismiss'
+      feedback?: string
+      annotations?: PlanReviewAnnotation[]
+    },
+  ): { toolUseID: string } {
     const p = this.pendingOf(session).get(pid)
     if (!p) throw new HttpError(404, `pending plan review ${pid} not found`)
     if (p.kind !== 'plan-review') {
@@ -935,9 +943,13 @@ export class PermissionBroker {
     this.pendingOf(session).delete(pid)
 
     if (decision.action === 'approve') {
+      // Reviewer annotations ride the allow as implementation notes: the tool
+      // body reads `reviewAnnotations` from the resolved input and echoes them
+      // into its approved result, so the model sees them while executing.
+      const notes = planReviewNotes(decision.annotations)
       p.resolve({
         behavior: 'allow',
-        updatedInput: { plan: p.plan },
+        updatedInput: notes.length > 0 ? { plan: p.plan, reviewAnnotations: notes } : { plan: p.plan },
         toolUseID: p.toolUseID,
       })
       this.broadcastPermissionResolved(session, pid, {
@@ -945,7 +957,7 @@ export class PermissionBroker {
         persisted: false,
         planReview: 'approve',
       })
-      return
+      return { toolUseID: p.toolUseID }
     }
 
     const feedback = decision.feedback?.trim()
@@ -964,6 +976,7 @@ export class PermissionBroker {
       message,
       planReview: decision.action,
     })
+    return { toolUseID: p.toolUseID }
   }
 
   /** Resolve a pending AskUserQuestion with user-selected answers.

@@ -2,10 +2,12 @@
 // the proposed plan inside PlanReviewDialog, plus the structured feedback
 // string they compose into when the review is sent back to the model.
 //
-// Annotations are ephemeral: they exist only while the plan-review pending is
-// open (surviving minimize through Chat's draft map), ride the existing
-// `revise` feedback string, and are never persisted server-side — the broker
-// wraps the string in "Plan revision requested: …".
+// While the review is pending they are dialog drafts (surviving minimize
+// through Chat's draft map). On decision they are sent with the plan-review
+// request and persisted on the session meta under the reviewed SubmitPlan's
+// tool_use id; the transcript PlanCard renders them read-only. Revise still
+// composes them into the `revise` feedback string ("Plan revision requested:
+// …"), approve hands them to the model as notes on the approved tool result.
 
 import { PROJECTED_BLOCK_TAGS, PROJECTED_CELL_TAGS } from './text-selection'
 
@@ -199,6 +201,25 @@ export function findQuoteRange(block: HTMLElement, quote: string): Range | null 
   range.setStart(start.node, start.offset)
   range.setEnd(end.node, end.offset + 1)
   return range
+}
+
+// Every mounted annotated surface (the review dialog + any transcript plan
+// card) publishes its highlight ranges under the one shared registry name;
+// this map unions them so one surface mounting/unmounting never clobbers the
+// other's highlights.
+const highlightOwners = new Map<string, Range[]>()
+
+/** Publish one surface's highlight ranges (owner = a stable per-surface key,
+ *  e.g. React useId). Empty ranges remove the owner. No-op where the CSS
+ *  Custom Highlight API is unavailable. */
+export function setPlanHighlightRanges(owner: string, ranges: readonly Range[]): void {
+  const support = resolveHighlightSupport()
+  if (support === null) return
+  if (ranges.length === 0) highlightOwners.delete(owner)
+  else highlightOwners.set(owner, [...ranges])
+  const all = [...highlightOwners.values()].flat()
+  if (all.length === 0) support.registry.delete(PLAN_HIGHLIGHT_NAME)
+  else support.registry.set(PLAN_HIGHLIGHT_NAME, new support.HighlightCtor(...all))
 }
 
 /** Highlight registry surface we use (CSS Custom Highlight API — unavailable

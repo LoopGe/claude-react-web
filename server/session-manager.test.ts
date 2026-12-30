@@ -8889,6 +8889,56 @@ describe('SessionManager', () => {
     expect(mockHandles[0].setPermissionMode).not.toHaveBeenCalled()
   })
 
+  it('records reviewer annotations on the session meta under the reviewed plan', async () => {
+    const info = await sm.create({})
+    const canUseTool = mockHandles[0].options.canUseTool as (
+      tool: string,
+      input: unknown,
+      ctx: { signal: AbortSignal; toolUseID: string },
+    ) => Promise<unknown>
+    const ctrl = new AbortController()
+    const decision = canUseTool(
+      'SubmitPlan',
+      { plan: ['# Plan', '', '1. Do the thing'].join('\n') },
+      { signal: ctrl.signal, toolUseID: 'tu-annotated' },
+    )
+    await tick()
+    const pid = sm.listPending(info.id)[0].id
+    await sm.resolvePlanReview(info.id, pid, {
+      action: 'approve',
+      annotations: [{ blockIndex: 1, quote: 'Do the thing', comment: 'keep it small' }],
+    })
+    await expect(decision).resolves.toMatchObject({
+      behavior: 'allow',
+      updatedInput: { reviewAnnotations: [{ quote: 'Do the thing', comment: 'keep it small' }] },
+    })
+    expect(sm.get(info.id).planAnnotations).toEqual({
+      'tu-annotated': [{ blockIndex: 1, quote: 'Do the thing', comment: 'keep it small' }],
+    })
+  })
+
+  it('records reviewer annotations on a revise decision too', async () => {
+    const info = await sm.create({})
+    const canUseTool = mockHandles[0].options.canUseTool as (
+      tool: string,
+      input: unknown,
+      ctx: { signal: AbortSignal; toolUseID: string },
+    ) => Promise<unknown>
+    const ctrl = new AbortController()
+    const decision = canUseTool('SubmitPlan', { plan: '# Plan' }, { signal: ctrl.signal, toolUseID: 'tu-revise' })
+    await tick()
+    const pid = sm.listPending(info.id)[0].id
+    await sm.resolvePlanReview(info.id, pid, {
+      action: 'revise',
+      feedback: 'tighten it',
+      annotations: [{ blockIndex: 0, quote: 'Plan', comment: 'tighten it' }],
+    })
+    await expect(decision).resolves.toMatchObject({ behavior: 'deny', interrupt: false })
+    expect(sm.get(info.id).planAnnotations).toEqual({
+      'tu-revise': [{ blockIndex: 0, quote: 'Plan', comment: 'tighten it' }],
+    })
+  })
+
   it('dismissing a plan review denies and interrupts the turn', async () => {
     const info = await sm.create({})
     const canUseTool = mockHandles[0].options.canUseTool as (

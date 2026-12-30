@@ -91,6 +91,7 @@ export const SESSION_INFO_SOURCE: Record<keyof SessionInfo, SessionInfoSource> =
   firstPartyTools: 'base',
   slept: 'base',
   pinned: 'base',
+  planAnnotations: 'base',
   // Live: runtime-only or computed from the live handle/rings/manager state.
   subscribers: 'live',
   messageCount: 'live',
@@ -244,6 +245,7 @@ function baseSessionInfo(
     firstPartyTools: meta.firstPartyTools,
     slept: meta.slept,
     pinned: meta.pinned,
+    planAnnotations: meta.planAnnotations,
   }
 }
 

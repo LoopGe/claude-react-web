@@ -13,6 +13,7 @@ import type { SandboxStatus } from './sandbox.js'
 import type { SessionTeamInfo } from './team.js'
 import type { EffortOption, ReasoningEffortId } from './model-capability.js'
 import type { PluginSessionSettingsMap } from './app-plugins/session-settings.js'
+import type { PlanReviewAnnotation } from './permission-request.js'
 import { GIT_TOOLS_SERVER_NAME, migrateLegacyGitToolsKey } from './first-party.js'
 
 /** Coarse-grained session lifecycle. The server is the single source of
@@ -185,6 +186,9 @@ export interface SessionInfoBase<PM = string> {
    *  system prompt, tool restrictions and model. Persisted; survives
    *  resume/restart/fork; runtime-switchable via POST /sessions/:id/agent. */
   agent?: string
+  /** Reviewer annotations per reviewed plan (SubmitPlan tool_use id), kept
+   *  on the transcript plan card after the review settles. */
+  planAnnotations?: Record<string, PlanReviewAnnotation[]>
   /** YAML preset this session was composed from (label/provenance). The
    *  composition it produced was persisted at create time; resume uses those
    *  stored values rather than re-resolving this name. */

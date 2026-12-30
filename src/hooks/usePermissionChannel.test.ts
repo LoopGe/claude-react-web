@@ -180,6 +180,22 @@ describe('usePermissionChannel', () => {
     )
   })
 
+  it('posts reviewer annotations with an approve decision', async () => {
+    mockPost.mockResolvedValueOnce({ ok: true })
+    const { result } = renderHook(() => usePermissionChannel('s1'))
+    act(() => {
+      result.current.onRequest(makePermissionRequest('p1'))
+    })
+    const annotations = [{ blockIndex: 1, quote: 'passage', comment: 'keep it small' }]
+    await act(async () => {
+      await result.current.reviewPlan('p1', { action: 'approve', annotations })
+    })
+    expect(mockPost).toHaveBeenCalledWith(
+      '/sessions/s1/plan-reviews/p1',
+      { action: 'approve', annotations },
+    )
+  })
+
   it('shows error and re-fetches pending on decide failure', async () => {
     mockPost.mockRejectedValueOnce(new Error('server down'))
     // Re-fetch after failure returns the original request.

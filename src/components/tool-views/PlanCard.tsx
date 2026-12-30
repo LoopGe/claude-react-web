@@ -6,9 +6,13 @@
 //
 // Extracted from ToolUseBlock.tsx for modularity.
 
-import { memo } from 'react'
+import { memo, useCallback, useMemo, useRef, useState } from 'react'
 import { Markdown } from '../Markdown'
-import { usePlanStatus, usePlanContent } from '../../hooks/usePlanStatus'
+import { usePlanStatus, usePlanContent, usePlanAnnotations } from '../../hooks/usePlanStatus'
+import { PlanAnnotationPins } from '../PlanAnnotations'
+import { usePlanAnnotationPins, type PlanAnnotationMark } from '../../hooks/usePlanAnnotationPins'
+import { PlanAnnotationViewPopover } from '../PlanAnnotationPopover'
+import type { AnchorRect } from '../AnchoredPopover'
 import { useReopenQuestion } from '../../hooks/useReopenQuestion'
 import { AnimatedDetails } from '../AnimatedCollapse'
 import { ToolTile } from '../ToolCard'
@@ -57,6 +61,41 @@ export const PlanCard = memo(function PlanCard({
   const status = usePlanStatus(toolUseId)
   const t = useT('transcript')
   const { minimizedPlanToolUseIds, onReopenPlan } = useReopenQuestion()
+
+  // Reviewer annotations saved with this plan's decision (session meta):
+  // numbered gutter pins + quote highlights, read-only comment popover.
+  const reviewAnnotations = usePlanAnnotations(toolUseId)
+  const annotations = useMemo<PlanAnnotationMark[]>(
+    () =>
+      (reviewAnnotations ?? []).map((a, i) => ({
+        id: `${toolUseId ?? 'plan'}:${i}`,
+        blockIndex: a.blockIndex,
+        quote: a.quote,
+      })),
+    [reviewAnnotations, toolUseId],
+  )
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const pins = usePlanAnnotationPins(bodyRef, body ?? '', annotations)
+  const popoverTriggerRef = useRef<HTMLElement | null>(null)
+  const [openAnnotation, setOpenAnnotation] = useState<
+    { id: string; quote: string; comment: string; anchor: AnchorRect } | null
+  >(null)
+  const openPin = useCallback((id: string, anchor: AnchorRect, trigger: HTMLElement) => {
+    const index = annotations.findIndex((a) => a.id === id)
+    const saved = index >= 0 ? reviewAnnotations?.[index] : undefined
+    if (saved === undefined) return
+    if (openAnnotation?.id === id) {
+      popoverTriggerRef.current = null
+      setOpenAnnotation(null)
+      return
+    }
+    popoverTriggerRef.current = trigger
+    setOpenAnnotation({ id, quote: saved.quote, comment: saved.comment, anchor })
+  }, [annotations, openAnnotation, reviewAnnotations])
+  const closeAnnotation = useCallback(() => {
+    popoverTriggerRef.current = null
+    setOpenAnnotation(null)
+  }, [])
   const isMinimized = status === 'pending' && !!toolUseId && minimizedPlanToolUseIds.has(toolUseId)
   const statusLabel =
     status === 'approved'
@@ -123,7 +162,10 @@ export const PlanCard = memo(function PlanCard({
         </div>
       )}
     >
-      <div className="plan-card-body">
+      <div
+        className={`plan-card-body${annotations.length > 0 ? ' plan-card-annotatable' : ''}`}
+        ref={bodyRef}
+      >
         {body ? <Markdown text={body} /> : (
           <div className="plan-card-empty">
             {status === 'pending'
@@ -131,6 +173,7 @@ export const PlanCard = memo(function PlanCard({
               : t('plan.notEchoed')}
           </div>
         )}
+        {annotations.length > 0 && <PlanAnnotationPins pins={pins} onActivate={openPin} />}
       </div>
       {allowedPrompts.length > 0 && (
         <div className="plan-card-allowed">
@@ -145,6 +188,16 @@ export const PlanCard = memo(function PlanCard({
             ))}
           </ul>
         </div>
+      )}
+      {openAnnotation !== null && (
+        <PlanAnnotationViewPopover
+          key={openAnnotation.id}
+          quote={openAnnotation.quote}
+          comment={openAnnotation.comment}
+          anchor={openAnnotation.anchor}
+          triggerRef={popoverTriggerRef}
+          onClose={closeAnnotation}
+        />
       )}
     </AnimatedDetails>
   )

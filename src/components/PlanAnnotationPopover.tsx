@@ -1,22 +1,58 @@
-// Floating comment popover for plan-review annotations.
+// Floating comment popovers for plan-review annotations.
 //
-// Opens anchored to the selected passage (new annotation) or to the numbered
-// pin in the plan's right gutter (existing annotation), via the shared
-// AnchoredPopover shell: `position: fixed` portal, viewport clamping,
-// re-measure on scroll/resize, Escape + outside-mousedown dismissal through
-// the floating-surface registry.
+// PlanAnnotationPopover (editable) opens anchored to the selected passage (new
+// annotation) or to a numbered pin in the review dialog (edit/delete):
+// quote, auto-focused textarea, Cancel / Save, Delete when editing.
+// PlanAnnotationViewPopover (read-only) opens from the transcript PlanCard's
+// pins: quote + saved comment + Close.
 //
-// Save requires a non-empty comment; editing also offers Delete. The parent
-// (PlanReviewDialog) owns the annotation list and the draft persistence.
+// Both share the AnchoredPopover shell: `position: fixed` portal, viewport
+// clamping, re-measure on scroll/resize, Escape + outside-mousedown dismissal
+// through the floating-surface registry, and an in-dialog right-aligned
+// placement for gutter pins (`align="end"`).
 
 import { memo, useEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { AnchoredPopover, type AnchorAlign, type AnchorRect } from './AnchoredPopover'
+import { PLAN_REVIEW_ANNOTATION_COMMENT_MAX } from '../../shared/permission-request'
 import { useT } from '../i18n/useT'
 import { truncate } from '../utils/text'
 import { normalizeAnnotationQuote } from '../utils/plan-annotations'
 
-interface Props {
+interface FrameProps {
+  quote: string
+  anchor: AnchorRect
+  triggerRef: RefObject<HTMLElement | null>
+  align: AnchorAlign
+  onClose: () => void
+  children: ReactNode
+  actions: ReactNode
+}
+
+/** Shared popover frame: anchored shell + quote block + action row. */
+function AnnotationPopoverFrame({ quote, anchor, triggerRef, align, onClose, children, actions }: FrameProps) {
+  const t = useT('transcript')
+  const flatQuote = normalizeAnnotationQuote(quote)
+  return (
+    <AnchoredPopover
+      className="plan-annotation-popover"
+      ariaLabel={t('plan.annotate.popoverAria')}
+      anchor={anchor}
+      triggerRef={triggerRef}
+      placement="below"
+      align={align}
+      onClose={onClose}
+    >
+      <blockquote className="plan-annotation-popover-quote" title={flatQuote}>
+        {flatQuote}
+      </blockquote>
+      {children}
+      <div className="plan-annotation-popover-actions">{actions}</div>
+    </AnchoredPopover>
+  )
+}
+
+interface EditProps {
   /** The passage this comment is pinned to. */
   quote: string
   /** Existing comment when editing; empty for a new annotation. */
@@ -50,7 +86,7 @@ export const PlanAnnotationPopover = memo(function PlanAnnotationPopover({
   onSave,
   onCancel,
   onDelete,
-}: Props) {
+}: EditProps) {
   const t = useT('transcript')
   const [comment, setComment] = useState(initialComment)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -80,8 +116,7 @@ export const PlanAnnotationPopover = memo(function PlanAnnotationPopover({
     return () => cancelAnimationFrame(raf)
   }, [])
 
-  const flatQuote = normalizeAnnotationQuote(quote)
-  const shortQuote = truncate(flatQuote, 60)
+  const shortQuote = truncate(normalizeAnnotationQuote(quote), 60)
   const trimmed = comment.trim()
   const canSave = trimmed !== '' && !disabled
   const save = () => {
@@ -89,18 +124,34 @@ export const PlanAnnotationPopover = memo(function PlanAnnotationPopover({
   }
 
   return (
-    <AnchoredPopover
-      className="plan-annotation-popover"
-      ariaLabel={t('plan.annotate.popoverAria')}
+    <AnnotationPopoverFrame
+      quote={quote}
       anchor={anchor}
       triggerRef={triggerRef}
-      placement="below"
       align={align}
       onClose={onCancel}
+      actions={(
+        <>
+          {existing && (
+            <button
+              type="button"
+              className="btn plan-annotation-popover-delete"
+              onClick={onDelete}
+              disabled={disabled}
+            >
+              {t('action.delete')}
+            </button>
+          )}
+          <span className="plan-annotation-popover-spacer" />
+          <button type="button" className="btn" onClick={onCancel} disabled={disabled}>
+            {t('action.cancel')}
+          </button>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={!canSave}>
+            {t('action.save')}
+          </button>
+        </>
+      )}
     >
-      <blockquote className="plan-annotation-popover-quote" title={flatQuote}>
-        {flatQuote}
-      </blockquote>
       <textarea
         ref={inputRef}
         className="perm-feedback-input plan-annotation-input"
@@ -108,6 +159,7 @@ export const PlanAnnotationPopover = memo(function PlanAnnotationPopover({
         placeholder={t('plan.annotate.commentPlaceholder')}
         aria-label={t('plan.annotate.commentAria', { quote: shortQuote })}
         rows={3}
+        maxLength={PLAN_REVIEW_ANNOTATION_COMMENT_MAX}
         disabled={disabled}
         onChange={(e) => setComment(e.target.value)}
         onKeyDown={(e) => {
@@ -117,25 +169,45 @@ export const PlanAnnotationPopover = memo(function PlanAnnotationPopover({
           }
         }}
       />
-      <div className="plan-annotation-popover-actions">
-        {existing && (
-          <button
-            type="button"
-            className="btn plan-annotation-popover-delete"
-            onClick={onDelete}
-            disabled={disabled}
-          >
-            {t('action.delete')}
+    </AnnotationPopoverFrame>
+  )
+})
+
+interface ViewProps {
+  quote: string
+  comment: string
+  anchor: AnchorRect
+  triggerRef: RefObject<HTMLElement | null>
+  onClose: () => void
+}
+
+/** Read-only view of a persisted annotation, opened from the transcript plan
+ *  card's numbered pins (clicking a pin toggles it). */
+export const PlanAnnotationViewPopover = memo(function PlanAnnotationViewPopover({
+  quote,
+  comment,
+  anchor,
+  triggerRef,
+  onClose,
+}: ViewProps) {
+  const t = useT('transcript')
+  return (
+    <AnnotationPopoverFrame
+      quote={quote}
+      anchor={anchor}
+      triggerRef={triggerRef}
+      align="end"
+      onClose={onClose}
+      actions={(
+        <>
+          <span className="plan-annotation-popover-spacer" />
+          <button type="button" className="btn" onClick={onClose}>
+            {t('action.close')}
           </button>
-        )}
-        <span className="plan-annotation-popover-spacer" />
-        <button type="button" className="btn" onClick={onCancel} disabled={disabled}>
-          {t('action.cancel')}
-        </button>
-        <button type="button" className="btn btn-primary" onClick={save} disabled={!canSave}>
-          {t('action.save')}
-        </button>
-      </div>
-    </AnchoredPopover>
+        </>
+      )}
+    >
+      <p className="plan-annotation-popover-comment">{comment}</p>
+    </AnnotationPopoverFrame>
   )
 })

@@ -238,6 +238,24 @@ add tests
 
 Overall feedback:
 also the docs`,
+      [{ blockIndex: 1, quote: 'simplify approval', comment: 'add tests' }],
+    )
+  })
+
+  it('approve with annotations forwards them as decision annotations (not feedback)', async () => {
+    const onDecide = vi.fn()
+    const { container } = render(<PlanReviewDialog request={planReview()} onDecide={onDecide} />)
+    await selectInPlan(container, 'simplify approval')
+    const popover = await openCommentPopover()
+    fireEvent.change(within(popover).getByRole('textbox', { name: 'Comment on simplify approval' }), {
+      target: { value: 'add tests' },
+    })
+    fireEvent.click(within(popover).getByRole('button', { name: 'Save' }))
+    fireEvent.click(within(container).getByRole('button', { name: 'Approve plan' }))
+    expect(onDecide).toHaveBeenCalledWith(
+      'approve',
+      undefined,
+      [{ blockIndex: 1, quote: 'simplify approval', comment: 'add tests' }],
     )
   })
 })

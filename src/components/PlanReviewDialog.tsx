@@ -14,6 +14,11 @@ import { Markdown } from './Markdown'
 import { AnnotatablePlan, type PlanAnnotationSelection } from './PlanAnnotations'
 import { PlanAnnotationPopover } from './PlanAnnotationPopover'
 import type { AnchorAlign, AnchorRect } from './AnchoredPopover'
+import {
+  PLAN_REVIEW_ANNOTATIONS_MAX,
+  PLAN_REVIEW_ANNOTATION_QUOTE_MAX,
+  type PlanReviewAnnotation,
+} from '../../shared/permission-request'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { measureCappedContentHeight } from '../utils/capped-height-measure'
@@ -52,7 +57,10 @@ export function PlanPreview({ plan }: { plan: string }) {
 interface Props {
   open?: boolean
   request: PlanReviewRequest
-  onDecide: (action: PlanReviewAction, feedback?: string) => void
+  /** `annotations` (when any were written) are the persisted reviewer inline
+   *  comments: the server records them on the session meta and, for approve,
+   *  hands them to the model as notes. */
+  onDecide: (action: PlanReviewAction, feedback?: string, annotations?: PlanReviewAnnotation[]) => void
   /** Hide the overlay so the user can read the transcript; the inline plan
    *  card provides a reopen affordance. */
   onMinimize?: () => void
@@ -121,8 +129,15 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({
       (a) => a.blockIndex === selection.blockIndex && normalizeAnnotationQuote(a.quote) === quote,
     )
     popoverTriggerRef.current = null
-    if (existing) setEditor({ kind: 'edit', id: existing.id, anchor: selection.anchor, align: 'start' })
-    else setEditor({ kind: 'new', quote: selection.quote, blockIndex: selection.blockIndex, anchor: selection.anchor, align: 'start' })
+    if (existing) {
+      setEditor({ kind: 'edit', id: existing.id, anchor: selection.anchor, align: 'start' })
+      return
+    }
+    // The server keeps at most PLAN_REVIEW_ANNOTATIONS_MAX per plan; stop
+    // adding beyond the cap rather than silently dropping the extras later.
+    if (annotations.length >= PLAN_REVIEW_ANNOTATIONS_MAX) return
+    const stored = selection.quote.slice(0, PLAN_REVIEW_ANNOTATION_QUOTE_MAX)
+    setEditor({ kind: 'new', quote: stored, blockIndex: selection.blockIndex, anchor: selection.anchor, align: 'start' })
   }, [annotations])
 
   // A pin click toggles its annotation's popover (the same trigger click is
@@ -168,7 +183,12 @@ export const PlanReviewDialog = memo(function PlanReviewDialog({
     if (busyRef.current) return
     busyRef.current = true
     setBusy(true)
-    onDecide(action, action === 'revise' ? composePlanReviewFeedback(annotations, text ?? '') : text)
+    const persisted = annotations
+      .map((a) => ({ blockIndex: a.blockIndex, quote: a.quote, comment: a.comment.trim() }))
+      .filter((a) => a.comment !== '')
+    const feedback = action === 'revise' ? composePlanReviewFeedback(annotations, text ?? '') : text
+    if (persisted.length > 0) onDecide(action, feedback, persisted)
+    else onDecide(action, feedback)
   }
 
   // Escape inside a text field (comment or overall feedback) must not

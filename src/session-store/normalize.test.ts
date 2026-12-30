@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { shouldHideByDefault, isLocalCommandLogUserMessage, isHumanUserMessage, computeWaiting, computeTurnActive, countTaskActivity, countQueuedUserTurns, subagentChildArgSummary, getSubagentChildStarts, toTranscriptItem, autoTitleDescription, autoTitleImages, titleRegenerationInput, parseTaskNotification } from './normalize'
+import { classifyPlanResult, shouldHideByDefault, isLocalCommandLogUserMessage, isHumanUserMessage, computeWaiting, computeTurnActive, countTaskActivity, countQueuedUserTurns, subagentChildArgSummary, getSubagentChildStarts, toTranscriptItem, autoTitleDescription, autoTitleImages, titleRegenerationInput, parseTaskNotification } from './normalize'
 import type { SdkMessage, TaskRecordUi } from '../types'
 import type { ImageAttachmentRef } from '../../shared/image-attachment'
 import { TERMINAL_TASK_STATUSES } from '../../shared/tasks.js'
@@ -724,5 +724,15 @@ describe('titleRegenerationInput', () => {
       parent_tool_use_id: null,
     } as unknown as SdkMessage
     expect(titleRegenerationInput([legacy])).toEqual({ description: 'see image', images: [] })
+  })
+})
+
+describe('classifyPlanResult with reviewer annotations', () => {
+  it('treats an approved result carrying annotations as approved', () => {
+    const content = JSON.stringify({
+      approved: true,
+      annotations: [{ quote: 'rejected by user?', comment: 'keep planning wording in prose' }],
+    })
+    expect(classifyPlanResult(content)).toBe('approved')
   })
 })

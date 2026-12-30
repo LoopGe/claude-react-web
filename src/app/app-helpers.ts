@@ -40,7 +40,38 @@ export function sessionMetaEqual(a: SessionInfo, b: SessionInfo): boolean {
   const bKeys = Object.keys(b)
   if (aKeys.length !== bKeys.length) return false
   for (const k of aKeys) {
+    if (k === 'planAnnotations') {
+      // A nested object rebuilt by every WS frame's JSON parse (and replaced
+      // only when a review records annotations): compare structurally so a
+      // session with annotations keeps the sidebar render guard intact.
+      if (!samePlanAnnotations(a.planAnnotations, b.planAnnotations)) return false
+      continue
+    }
     if (a[k as keyof SessionInfo] !== b[k as keyof SessionInfo]) return false
+  }
+  return true
+}
+
+type PlanAnnotationsValue = SessionInfo['planAnnotations']
+
+function samePlanAnnotations(a: PlanAnnotationsValue, b: PlanAnnotationsValue): boolean {
+  if (a === b) return true
+  if (a === undefined || b === undefined) return false
+  const aIds = Object.keys(a)
+  const bIds = Object.keys(b)
+  if (aIds.length !== bIds.length) return false
+  for (const id of aIds) {
+    const left = a[id]
+    const right = b[id]
+    if (left === right) continue
+    if (left === undefined || right === undefined || left.length !== right.length) return false
+    for (let i = 0; i < left.length; i++) {
+      const x = left[i]
+      const y = right[i]
+      if (x === y) continue
+      if (x === undefined || y === undefined) return false
+      if (x.blockIndex !== y.blockIndex || x.quote !== y.quote || x.comment !== y.comment) return false
+    }
   }
   return true
 }

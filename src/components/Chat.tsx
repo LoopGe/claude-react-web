@@ -85,6 +85,7 @@ import { ResetOverlay } from './ResetOverlay'
 import { ContextOrb } from './ContextOrb'
 import { type ScrollNavigator } from './MessageList'
 import { SessionMessageList } from './SessionMessageList'
+import { PlanAnnotationsProvider } from '../hooks/usePlanStatus'
 import { TurnChangesProvider } from './message-list/turn-changes-context'
 import { TurnNavProvider, type TurnNavValue } from './message-list/turn-nav-context'
 import { SessionWorkingBubble } from './message-list/SessionWorkingBubble'
@@ -2472,6 +2473,7 @@ export const Chat = memo(function Chat({
         >
         <TurnChangesProvider value={turnChangesContext}>
         <TurnNavProvider value={turnNavValue}>
+        <PlanAnnotationsProvider value={session.planAnnotations}>
         <SessionMessageList
           sessionId={session.id}
           transcriptDetail={effectiveTranscriptDetail}
@@ -2507,6 +2509,7 @@ export const Chat = memo(function Chat({
           bottomOverlay={bottomOverlay}
           emptyStateExtra={emptyStateExtra}
         />
+        </PlanAnnotationsProvider>
         </TurnNavProvider>
         </TurnChangesProvider>
         <Suspense fallback={null}>
@@ -2883,8 +2886,11 @@ export const Chat = memo(function Chat({
               onDraftChange={(draft) => {
                 planDrafts.set(pendingHead.id, draft)
               }}
-              onDecide={(action, feedback) => {
-                void permissions.reviewPlan(pendingHead.id, { action, feedback })
+              onDecide={(action, feedback, annotations) => {
+                void permissions.reviewPlan(
+                  pendingHead.id,
+                  annotations ? { action, feedback, annotations } : { action, feedback },
+                )
               }}
               onMinimize={() => minimizePlan(pendingHead.id)}
             />

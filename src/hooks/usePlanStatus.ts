@@ -10,14 +10,18 @@
 // via createElement to keep this file in the hooks/ directory (which
 // the project's eslint react-refresh rule treats as non-component).
 
-import { createContext, createElement, useContext, type ReactNode } from 'react'
+import { createContext, createElement, useContext, useMemo, type ReactNode } from 'react'
 import type { PlanStatusMap } from '../utils/plan-status'
 import type { ToolResultEntry, ToolStatus } from '../session-store/types'
+import type { PlanReviewAnnotation } from '../../shared/permission-request'
 
 const Ctx = createContext<PlanStatusMap>(new Map())
 const ContentCtx = createContext<ReadonlyMap<string, string>>(new Map())
 const ToolStatusCtx = createContext<ReadonlyMap<string, ToolStatus>>(new Map())
 const ToolResultCtx = createContext<ReadonlyMap<string, ToolResultEntry>>(new Map())
+type PlanAnnotationsMap = Readonly<Record<string, readonly PlanReviewAnnotation[]>>
+const EMPTY_PLAN_ANNOTATIONS: PlanAnnotationsMap = {}
+const PlanAnnotationsCtx = createContext<PlanAnnotationsMap>(EMPTY_PLAN_ANNOTATIONS)
 
 export function PlanStatusProvider({
   value,
@@ -27,6 +31,33 @@ export function PlanStatusProvider({
   children: ReactNode
 }) {
   return createElement(Ctx.Provider, { value }, children)
+}
+
+/** Reviewer annotations recorded per reviewed SubmitPlan tool_use id (from the
+ *  session meta's `planAnnotations` map, provided by Chat). */
+export function PlanAnnotationsProvider({
+  value,
+  children,
+}: {
+  value: PlanAnnotationsMap | undefined
+  children: ReactNode
+}) {
+  // Every WS session-update rebuilds SessionInfo (and thus this map) from
+  // fresh JSON; keep the context value referentially stable by content so
+  // transcript plan cards do not re-render / re-measure on unrelated updates.
+  const signature = value === undefined ? '' : JSON.stringify(value)
+  const stable = useMemo(
+    () => (value === undefined ? EMPTY_PLAN_ANNOTATIONS : value),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `signature` captures value's content
+    [signature],
+  )
+  return createElement(PlanAnnotationsCtx.Provider, { value: stable }, children)
+}
+
+export function usePlanAnnotations(toolUseId: string | undefined): readonly PlanReviewAnnotation[] | undefined {
+  const map = useContext(PlanAnnotationsCtx)
+  if (!toolUseId) return undefined
+  return map[toolUseId]
 }
 
 export function PlanContentProvider({

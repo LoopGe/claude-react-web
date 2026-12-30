@@ -82,11 +82,98 @@ export type PermissionRequestBase<S> =
       createdAt: number
     }
 
+/** One reviewer annotation recorded with a plan-review decision. Persisted
+ *  on the session meta under the reviewed SubmitPlan's tool_use id, rendered
+ *  read-only on the transcript plan card, and (on approve) delivered to the
+ *  model as implementation notes in the tool result. */
+export interface PlanReviewAnnotation {
+  /** Top-level markdown block ordinal the passage starts in (for the card's
+   *  pin + highlight anchor). */
+  blockIndex: number
+  quote: string
+  comment: string
+}
+
+/** Bounds for persisted plan-review annotations (untrusted input). */
+export const PLAN_REVIEW_ANNOTATIONS_MAX = 20
+export const PLAN_REVIEW_ANNOTATION_QUOTE_MAX = 2000
+export const PLAN_REVIEW_ANNOTATION_COMMENT_MAX = 4000
+/** Maximum reviewed plans kept per session (oldest dropped on write). */
+export const PLAN_REVIEW_ANNOTATIONS_PER_SESSION_MAX = 64
+
+/** A model-facing reviewer note (quote + comment) extracted from annotations. */
+export interface PlanReviewNote {
+  quote: string
+  comment: string
+}
+
+/** Narrow one untrusted annotation entry into a trimmed note, or undefined. */
+function normalizeNote(raw: unknown): PlanReviewNote | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const r = raw as Record<string, unknown>
+  const quote = typeof r.quote === 'string' ? r.quote.trim() : ''
+  const comment = typeof r.comment === 'string' ? r.comment.trim() : ''
+  if (quote === '' || comment === '') return undefined
+  return {
+    quote: quote.slice(0, PLAN_REVIEW_ANNOTATION_QUOTE_MAX),
+    comment: comment.slice(0, PLAN_REVIEW_ANNOTATION_COMMENT_MAX),
+  }
+}
+
+/** Narrow untrusted JSON into the bounded quote+comment notes handed to the
+ *  model on approve (`[]` when nothing usable). */
+export function planReviewNotes(raw: unknown): PlanReviewNote[] {
+  if (!Array.isArray(raw)) return []
+  const out: PlanReviewNote[] = []
+  for (const item of raw) {
+    if (out.length >= PLAN_REVIEW_ANNOTATIONS_MAX) break
+    const note = normalizeNote(item)
+    if (note) out.push(note)
+  }
+  return out
+}
+
+/** Narrow untrusted JSON into a bounded annotation list, or undefined when
+ *  nothing usable remains. Shared by the plan-review route and the
+ *  session-meta parser. Entries without a valid blockIndex drop (a record
+ *  that cannot anchor to the plan would be unshowable). */
+export function coercePlanReviewAnnotations(raw: unknown): PlanReviewAnnotation[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: PlanReviewAnnotation[] = []
+  for (const item of raw) {
+    if (out.length >= PLAN_REVIEW_ANNOTATIONS_MAX) break
+    const note = normalizeNote(item)
+    if (note === undefined) continue
+    const blockIndex = (item as Record<string, unknown>).blockIndex
+    if (typeof blockIndex !== 'number' || !Number.isInteger(blockIndex) || blockIndex < 0) continue
+    out.push({ blockIndex, ...note })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+/** Narrow the persisted per-session map (tool_use id → annotations). Invalid
+ *  entries drop; the last `PLAN_REVIEW_ANNOTATIONS_PER_SESSION_MAX` records in
+ *  key order (writes append, so the newest) survive. */
+export function coercePlanAnnotationsMap(
+  raw: unknown,
+): Record<string, PlanReviewAnnotation[]> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const entries = Object.entries(raw as Record<string, unknown>)
+  const kept = entries.slice(-PLAN_REVIEW_ANNOTATIONS_PER_SESSION_MAX)
+  const out: Record<string, PlanReviewAnnotation[]> = {}
+  for (const [toolUseId, value] of kept) {
+    if (!toolUseId) continue
+    const annotations = coercePlanReviewAnnotations(value)
+    if (annotations) out[toolUseId] = annotations
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 /** Longest `feedback` string the plan-review route accepts. Inline plan
- *  annotations compose into one structured string, so the cap leaves room for
- *  several quoted passages plus the overall feedback (the pre-annotation
- *  free-text box capped out at 4000). */
-export const PLAN_REVIEW_FEEDBACK_MAX_CHARS = 16000
+ *  annotations compose into one structured string, so the cap covers the worst
+ *  case of 20 annotations (4k comment + 600-char quote each, ~93k) plus the
+ *  free-form overall feedback (the pre-annotation box capped at 4000). */
+export const PLAN_REVIEW_FEEDBACK_MAX_CHARS = 120000
 
 /** True when a permission ask may offer a session-wide "always allow": it
  *  carries a non-empty suggestion list and the SDK did not suppress the rule

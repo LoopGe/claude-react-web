@@ -16,6 +16,7 @@
 import type { Options, SDKMessage, SDKUserMessage } from '../shared/sdk-shapes/index.js'
 import type { AuxLlmTarget } from './anthropic-api.js'
 import type { TranscriptDetailMode } from '../shared/transcript-detail.js'
+import { coercePlanAnnotationsMap, type PlanReviewAnnotation } from '../shared/permission-request.js'
 import { sanitizeGeneratedTitle } from '../shared/auto-title.js'
 import type { ImageAttachmentRef, ImageRefBlock } from '../shared/image-attachment.js'
 import type { ProviderInputContentBlock, SkillMentionBatch } from './agent-message.js'
@@ -2946,16 +2947,32 @@ export class SessionManager {
 
   /** Resolve a pending plan review with one of the three outcomes. A plan
    *  review carries no session state: approve allows the SubmitPlan call,
-   *  revise returns feedback for the same turn, and dismiss interrupts it. */
+   *  revise returns feedback for the same turn, and dismiss interrupts it.
+   *  Reviewer annotations (when present) are recorded on the session meta
+   *  under the reviewed tool_use id so the transcript plan card can show them
+   *  after the review settles. */
   async resolvePlanReview(
     sid: string,
     pid: string,
-    decision: { action: 'approve' | 'revise' | 'dismiss'; feedback?: string },
+    decision: {
+      action: 'approve' | 'revise' | 'dismiss'
+      feedback?: string
+      annotations?: PlanReviewAnnotation[]
+    },
   ): Promise<void> {
     const s = this.requireLiveApprovalSession(sid)
-    this.permBroker.resolvePlanReview(s, pid, decision)
-    this.touchMeta(s)
-    this.persist(s)
+    const annotations = decision.annotations && decision.annotations.length > 0 ? decision.annotations : undefined
+    const resolved = this.permBroker.resolvePlanReview(s, pid, decision)
+    if (annotations) {
+      const planAnnotations = coercePlanAnnotationsMap({
+        ...(s.meta.planAnnotations ?? {}),
+        [resolved.toolUseID]: annotations,
+      })
+      this.updateMeta(s, { planAnnotations })
+    } else {
+      this.touchMeta(s)
+      this.persist(s)
+    }
   }
 
   /**

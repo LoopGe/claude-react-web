@@ -17,6 +17,7 @@ import { useCallback, useMemo } from 'react'
 import { useT } from '../i18n/useT'
 import { usePendingRequestChannel } from './usePendingRequestChannel'
 import type { PermissionRequest, PermissionResolved } from '../types'
+import type { PlanReviewAnnotation } from '../../shared/permission-request'
 
 export type PermissionDecision =
   | { behavior: 'allow'; persistForSession: boolean }
@@ -25,10 +26,13 @@ export type PermissionDecision =
   | { behavior: 'deny'; message?: string; interrupt?: boolean }
 
 /** The three plan-review outcomes. Deliberately carries no permission mode:
- *  approving a plan leaves the execution permissions untouched. */
+ *  approving a plan leaves the execution permissions untouched. `annotations`
+ *  are the reviewer's inline comments (persisted on the session meta and, on
+ *  approve, delivered to the model as notes). */
 export interface PlanReviewDecision {
   action: 'approve' | 'revise' | 'dismiss'
   feedback?: string
+  annotations?: PlanReviewAnnotation[]
 }
 
 export type QuestionAnswer = string | string[] | null

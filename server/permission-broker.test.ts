@@ -1084,6 +1084,28 @@ describe('PermissionBroker', () => {
       expect(broker.pendingOf(session).size).toBe(0)
     })
 
+    it('approve attaches reviewer annotations to the resolved tool input', async () => {
+      const session = makeFakeSession()
+      const canUseTool = broker.buildCanUseTool(session, vi.fn())
+      let result: BrokerPermissionResult | null = null
+      const promise = canUseTool('SubmitPlan', { plan: '# Plan' }, ctx())
+      void promise.then((r) => { result = r })
+      await Promise.resolve()
+      const pid = Array.from(broker.pendingOf(session).keys())[0]
+      broker.resolvePlanReview(session, pid, {
+        action: 'approve',
+        annotations: [{ blockIndex: 1, quote: 'tighten approval', comment: 'add tests first' }],
+      })
+      await promise
+      expect(result).toMatchObject({
+        behavior: 'allow',
+        updatedInput: {
+          plan: '# Plan',
+          reviewAnnotations: [{ quote: 'tighten approval', comment: 'add tests first' }],
+        },
+      })
+    })
+
     it('revise with empty feedback sends a generic revision message without interrupting', async () => {
       const session = makeFakeSession()
       const canUseTool = broker.buildCanUseTool(session, vi.fn())

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render } from '@testing-library/react'
 import { PlanCard } from './PlanCard'
-import { PlanContentProvider, PlanStatusProvider } from '../../hooks/usePlanStatus'
+import { PlanAnnotationsProvider, PlanContentProvider, PlanStatusProvider } from '../../hooks/usePlanStatus'
 import { ReopenQuestionProvider } from '../../hooks/useReopenQuestion'
 import type { ReopenQuestionValue } from '../../hooks/useReopenQuestion'
 import type { PlanStatus } from '../../session-store/types'
@@ -97,5 +97,36 @@ describe('PlanCard', () => {
   it('does not offer Review plan after the plan is resolved', () => {
     const { container } = renderPlan('approved', { minimized: true })
     expect(container.querySelector('.plan-card-reopen')).toBeNull()
+  })
+
+  it('shows saved reviewer annotations as pins with a read-only comment popover', () => {
+    const value = providers('approved')
+    const { container } = render(
+      <PlanStatusProvider value={value.status}>
+        <PlanContentProvider value={value.content}>
+          <ReopenQuestionProvider value={value.reopen}>
+            <PlanAnnotationsProvider
+              value={{
+                tu1: [{ blockIndex: 1, quote: 'simplify approval', comment: 'add tests first' }],
+              }}
+            >
+              <PlanCard input={{ plan: ['# Refactor', '- simplify approval'].join('\n') }} toolUseId="tu1" />
+            </PlanAnnotationsProvider>
+          </ReopenQuestionProvider>
+        </PlanContentProvider>
+      </PlanStatusProvider>,
+    )
+    expect(container.querySelector('.plan-card-body')?.classList).toContain('plan-card-annotatable')
+    const pin = container.querySelector('.plan-annotation-pin') as HTMLButtonElement
+    expect(pin).not.toBeNull()
+    expect(pin.textContent).toBe('1')
+    expect(pin.getAttribute('aria-label')).toBe('Annotation 1: simplify approval')
+    fireEvent.click(pin)
+    const popover = document.querySelector('.plan-annotation-popover') as HTMLElement | null
+    expect(popover).not.toBeNull()
+    // happy-dom keeps the anchored popover visibility:hidden (0×0 trigger), so
+    // read its DOM directly rather than through the a11y tree.
+    expect(popover!.textContent).toContain('simplify approval')
+    expect(popover!.textContent).toContain('add tests first')
   })
 })

@@ -5,12 +5,16 @@
 // pin reopens its popover for edit/delete — and their quoted text is painted
 // via the CSS Custom Highlight API.
 //
+// The read-only half is shared: `usePlanAnnotationPins` + `PlanAnnotationPins`
+// render the same pins/highlights on the transcript PlanCard, where the saved
+// annotations come from the session meta (see PlanCard).
+//
 // Anchoring is DOM-local: each top-level markdown block is stamped with a
 // `data-plan-block` ordinal after render, an annotation is recorded as
 // (blockIndex, quote), and the highlight is re-derived from that pair so it
-// survives the dialog unmounting on minimize → reopen. Nothing is persisted.
+// survives unmounting (dialog minimize → reopen, transcript scroll-out).
 
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useRef } from 'react'
 import { Markdown } from './Markdown'
 import type { QuoteSelectionContext } from './QuoteSelectionToolbar'
 import type { AnchorRect } from './AnchoredPopover'
@@ -19,14 +23,14 @@ import { useT } from '../i18n/useT'
 import { truncate } from '../utils/text'
 import { TEXT_INTERACTION_EXCLUDE, TEXT_INTERACTION_SOURCE } from '../utils/text-selection'
 import {
-  PLAN_BLOCK_ATTR,
-  PLAN_HIGHLIGHT_NAME,
-  findQuoteRange,
   normalizeAnnotationQuote,
   planBlockIndexOfRange,
-  resolveHighlightSupport,
   type PlanAnnotation,
 } from '../utils/plan-annotations'
+import {
+  usePlanAnnotationPins,
+  type PlanAnnotationPin,
+} from '../hooks/usePlanAnnotationPins'
 
 // Lazy like the transcript's toolbar (Chat.tsx): this module is reachable
 // from the eagerly-loaded PlanReviewDialog, and the select-to-quote contract
@@ -47,27 +51,41 @@ function toAnchorRect(rect: DOMRect): AnchorRect {
   return { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height }
 }
 
-/** Top-level rendered markdown blocks of the plan body, in render order. */
-function planBlocks(body: HTMLElement | null): HTMLElement[] {
-  const md = body?.querySelector('.md')
-  if (!md) return []
-  return Array.from(md.children).filter((child): child is HTMLElement => child instanceof HTMLElement)
-}
-
-interface PlanAnnotationPin {
-  id: string
-  index: number
-  top: number
-  quote: string
-}
-
-function samePins(a: readonly PlanAnnotationPin[], b: readonly PlanAnnotationPin[]): boolean {
-  if (a.length !== b.length) return false
-  return a.every((pin, i) => {
-    const other = b[i]
-    return pin.id === other.id && pin.index === other.index && pin.top === other.top && pin.quote === other.quote
-  })
-}
+/** Numbered gutter pins for an annotated plan body, rendered inside the
+ *  `.plan-card-body` element passed to `usePlanAnnotationPins`. */
+export const PlanAnnotationPins = memo(function PlanAnnotationPins({
+  pins,
+  onActivate,
+}: {
+  pins: readonly PlanAnnotationPin[]
+  onActivate: (id: string, anchor: AnchorRect, trigger: HTMLElement) => void
+}) {
+  const t = useT('transcript')
+  return (
+    <div className="plan-annotation-markers" {...{ [TEXT_INTERACTION_EXCLUDE]: '' }}>
+      {pins.map((pin) => {
+        const flatQuote = normalizeAnnotationQuote(pin.quote)
+        return (
+          <button
+            key={pin.id}
+            type="button"
+            className="plan-annotation-pin"
+            data-annotation-id={pin.id}
+            style={{ top: pin.top }}
+            title={flatQuote}
+            aria-label={t('plan.annotate.pinAria', { index: pin.index, quote: truncate(flatQuote, 60) })}
+            onClick={(e) => {
+              const trigger = e.currentTarget
+              onActivate(pin.id, toAnchorRect(trigger.getBoundingClientRect()), trigger)
+            }}
+          >
+            {pin.index}
+          </button>
+        )
+      })}
+    </div>
+  )
+})
 
 interface AnnotatablePlanProps {
   plan: string
@@ -87,72 +105,7 @@ export const AnnotatablePlan = memo(function AnnotatablePlan({
 }: AnnotatablePlanProps) {
   const t = useT('transcript')
   const bodyRef = useRef<HTMLDivElement>(null)
-  const [pins, setPins] = useState<PlanAnnotationPin[]>([])
-
-  // Stamp each top-level rendered markdown block with its ordinal so a
-  // selection can be anchored to the block it starts in and the pins can be
-  // positioned against the block they annotate.
-  useLayoutEffect(() => {
-    planBlocks(bodyRef.current).forEach((block, index) => {
-      block.setAttribute(PLAN_BLOCK_ATTR, String(index))
-    })
-  }, [plan])
-
-  // Measure each annotation pin's offset from the plan body (its positioned
-  // ancestor). Re-measure when the plan body resizes (width change → reflow,
-  // font load → height change).
-  useLayoutEffect(() => {
-    const body = bodyRef.current
-    if (!body) return
-    const measure = () => {
-      const blocks = planBlocks(body)
-      const next: PlanAnnotationPin[] = []
-      const slots = new Map<number, number>()
-      annotations.forEach((annotation, index) => {
-        const block = blocks[annotation.blockIndex]
-        if (!block) return
-        const slot = slots.get(annotation.blockIndex) ?? 0
-        slots.set(annotation.blockIndex, slot + 1)
-        next.push({
-          id: annotation.id,
-          index: index + 1,
-          top: block.offsetTop + slot * 22,
-          quote: annotation.quote,
-        })
-      })
-      setPins((prev) => (samePins(prev, next) ? prev : next))
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(body)
-    return () => observer.disconnect()
-  }, [plan, annotations])
-
-  // Paint the annotated passages with the CSS Custom Highlight API (no-op
-  // where unsupported). Re-derived from (block, quote) on every change.
-  useEffect(() => {
-    const support = resolveHighlightSupport()
-    if (support === null) return
-    const blocks = planBlocks(bodyRef.current)
-    const ranges: Range[] = []
-    for (const annotation of annotations) {
-      const block = blocks[annotation.blockIndex]
-      if (!block) continue
-      const range = findQuoteRange(block, annotation.quote)
-      if (range !== null) ranges.push(range)
-    }
-    if (ranges.length === 0) {
-      support.registry.delete(PLAN_HIGHLIGHT_NAME)
-    } else {
-      support.registry.set(PLAN_HIGHLIGHT_NAME, new support.HighlightCtor(...ranges))
-    }
-  }, [plan, annotations])
-
-  // Drop our highlight when the dialog unmounts (minimize/reopen or resolve).
-  useEffect(() => () => {
-    resolveHighlightSupport()?.registry.delete(PLAN_HIGHLIGHT_NAME)
-  }, [])
+  const pins = usePlanAnnotationPins(bodyRef, plan, annotations)
 
   const handleQuote = useCallback(
     (text: string, context: QuoteSelectionContext) => {
@@ -173,28 +126,7 @@ export const AnnotatablePlan = memo(function AnnotatablePlan({
     <div className="perm-plan-content plan-annotatable">
       <div className="plan-card-body" ref={bodyRef} {...{ [TEXT_INTERACTION_SOURCE]: '' }}>
         <Markdown text={plan} />
-        <div className="plan-annotation-markers" {...{ [TEXT_INTERACTION_EXCLUDE]: '' }}>
-          {pins.map((pin) => {
-            const flatQuote = normalizeAnnotationQuote(pin.quote)
-            return (
-              <button
-                key={pin.id}
-                type="button"
-                className="plan-annotation-pin"
-                data-annotation-id={pin.id}
-                style={{ top: pin.top }}
-                title={flatQuote}
-                aria-label={t('plan.annotate.pinAria', { index: pin.index, quote: truncate(flatQuote, 60) })}
-                onClick={(e) => {
-                  const trigger = e.currentTarget
-                  onOpenAnnotation(pin.id, toAnchorRect(trigger.getBoundingClientRect()), trigger)
-                }}
-              >
-                {pin.index}
-              </button>
-            )
-          })}
-        </div>
+        <PlanAnnotationPins pins={pins} onActivate={onOpenAnnotation} />
       </div>
       <div className="plan-annotate-hint">{t('plan.annotate.hint')}</div>
       <Suspense fallback={null}>

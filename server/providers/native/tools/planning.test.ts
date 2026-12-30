@@ -16,6 +16,23 @@ describe('createSubmitPlanTool', () => {
     expect(out.isError).toBeFalsy()
     expect(out.text).toBe('{"approved":true}')
   })
+  it('echoes host-attached reviewer annotations in the approved result', async () => {
+    const out = await createSubmitPlanTool().run(
+      {
+        plan: ['# Title', '', '- step'].join('\n'),
+        reviewAnnotations: [
+          { quote: 'step', comment: 'keep it small' },
+          { quote: '', comment: 'dropped' },
+        ],
+      },
+      ctx,
+    )
+    expect(out.isError).toBeFalsy()
+    expect(JSON.parse(out.text)).toEqual({
+      approved: true,
+      annotations: [{ quote: 'step', comment: 'keep it small' }],
+    })
+  })
   it('rejects a plan without a leading # heading', async () => {
     const out = await createSubmitPlanTool().run({ plan: 'no heading here' }, ctx)
     expect(out.isError).toBe(true)

@@ -70,6 +70,7 @@ function fullMeta(): SessionMeta {
     teamName: 'lead',
     teamParentId: undefined,
     teamMode: true,
+    planAnnotations: { 'tu-1': [{ blockIndex: 1, quote: 'passage', comment: 'tighten it' }] },
   }
 }
 
