@@ -30,7 +30,7 @@ import { SessionConnection } from '../server/frame-bridge.js'
 import { PortFrameSink } from './frame-sink-ipc.js'
 import { installAppMenu, nativeMenuLocale } from './menu.js'
 import { attachExternalLinkPolicy, attachMaximizeMirror, wireWindowControls } from './window-controls.js'
-import { DESKTOP_BROWSER_ACQUIRE_CHANNEL, DESKTOP_BROWSER_RELEASE_CHANNEL, DESKTOP_MENU_LOCALE_CHANNEL, DESKTOP_UPDATE_ACTION_CHANNEL, DESKTOP_UPDATE_GET_STATE_CHANNEL, DESKTOP_UPDATE_STATE_CHANNEL, TITLEBAR_HEIGHT_PX, type DesktopUpdateState } from '../shared/desktop-bridge.js'
+import { DESKTOP_BROWSER_ACQUIRE_CHANNEL, DESKTOP_BROWSER_RELEASE_CHANNEL, DESKTOP_MENU_LOCALE_CHANNEL, DESKTOP_SHOW_WINDOW_CHANNEL, DESKTOP_UPDATE_ACTION_CHANNEL, DESKTOP_UPDATE_GET_STATE_CHANNEL, DESKTOP_UPDATE_STATE_CHANNEL, TITLEBAR_HEIGHT_PX, type DesktopUpdateState } from '../shared/desktop-bridge.js'
 import { setupAutoUpdate, type DesktopUpdateController } from './updater.js'
 import { prepareDesktopStateDir } from './state.js'
 import { DesktopTray } from './tray.js'
@@ -461,6 +461,12 @@ function wireIpc(): void {
     evt.sender.postMessage('crw:port', null, [port2])
     conn.start()
   })
+
+  // --- Notification click: restore the primary window ---------------------
+  // Renderer-side window.focus() cannot show a hidden (close-to-background)
+  // or minimized BrowserWindow, so the notification click asks main for the
+  // same restore path the tray and second-instance activation use.
+  ipcMain.on(DESKTOP_SHOW_WINDOW_CHANNEL, () => { showPrimaryWindow() })
 
   // --- Auto-update: state seed + the update button's click ----------------
   ipcMain.handle(DESKTOP_UPDATE_GET_STATE_CHANNEL, () => updateState)

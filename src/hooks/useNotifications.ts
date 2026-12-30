@@ -243,7 +243,7 @@ export function useNotifications(options?: UseNotificationsOptions): UseNotifica
         }
         if (payload.onClick) {
           n.onclick = () => {
-            window.focus()
+            focusAppWindow()
             payload.onClick?.()
             n.close()
           }
@@ -372,6 +372,16 @@ export function useNotifications(options?: UseNotificationsOptions): UseNotifica
   }, [swRegRef])
 
   return { enabled, permission, toggle, notify, notifyWithActions, closeByTag }
+}
+
+/** Bring the app to the front on a notification click. The desktop host's
+ *  renderer `window.focus()` cannot show/restore a hidden (close-to-background)
+ *  or minimized BrowserWindow, so route through the preload bridge's main
+ *  `showPrimaryWindow()` path when present; web keeps plain window.focus(). */
+function focusAppWindow(): void {
+  const bridge = window.__CRW_DESKTOP__
+  if (bridge?.showWindow) bridge.showWindow()
+  else window.focus()
 }
 
 function currentPermission(): NotificationPermission {

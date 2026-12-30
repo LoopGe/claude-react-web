@@ -376,3 +376,54 @@ describe('useNotifications.closeByTag', () => {
     expect(staleSw.close).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('useNotifications click focus', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    stubNotification('granted')
+    delete (window as { __CRW_DESKTOP__?: unknown }).__CRW_DESKTOP__
+  })
+  afterEach(() => {
+    delete (window as { __CRW_DESKTOP__?: unknown }).__CRW_DESKTOP__
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  async function clickNotification(desktopBridge?: unknown) {
+    if (desktopBridge !== undefined) {
+      ;(window as { __CRW_DESKTOP__?: unknown }).__CRW_DESKTOP__ = desktopBridge
+    }
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => {})
+    const onClick = vi.fn()
+    const { result } = renderHook(() => useNotifications())
+    await act(async () => {
+      await result.current.toggle(true)
+    })
+    act(() => {
+      result.current.notify({ title: 'turn complete', tag: 's1', onClick })
+    })
+    const n = FakeNotification.instances[1]!
+    act(() => {
+      n.onclick?.()
+    })
+    return { focus, onClick, n }
+  }
+
+  it('asks the desktop host to show the window on click', async () => {
+    const showWindow = vi.fn()
+    const { focus, onClick, n } = await clickNotification({ showWindow })
+    // Renderer window.focus() cannot show a hidden/minimized BrowserWindow —
+    // the click must go through the desktop bridge's main-process restore path.
+    expect(showWindow).toHaveBeenCalledTimes(1)
+    expect(focus).not.toHaveBeenCalled()
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(n.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to window.focus() on the web host', async () => {
+    const { focus, onClick, n } = await clickNotification()
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(n.close).toHaveBeenCalledTimes(1)
+  })
+})

@@ -23,6 +23,7 @@ import {
   DESKTOP_EDIT_ACTION_CHANNEL,
   DESKTOP_GET_MAXIMIZE_CHANNEL,
   DESKTOP_OPEN_EXTERNAL_CHANNEL,
+  DESKTOP_SHOW_WINDOW_CHANNEL,
   DESKTOP_MENU_LOCALE_CHANNEL,
   DESKTOP_TITLEBAR_THEME_CHANNEL,
   DESKTOP_UPDATE_ACTION_CHANNEL,
@@ -61,6 +62,8 @@ interface DesktopBridge {
   platform: DesktopPlatform
   /** Drive the chrome window (custom titlebar buttons / ☰ menu). */
   windowAction(action: DesktopWindowAction): void
+  /** Bring the primary window back to the foreground (notification click). */
+  showWindow(): void
   /** Forward an edit-menu action to the focused webContents. */
   editAction(action: DesktopEditAction): void
   /** View-menu actions (reload / devtools / zoom / fullscreen). */
@@ -138,6 +141,10 @@ const bridge: DesktopBridge = {
 
   windowAction(action: DesktopWindowAction) {
     ipcRenderer.send(DESKTOP_WINDOW_ACTION_CHANNEL, action)
+  },
+
+  showWindow() {
+    ipcRenderer.send(DESKTOP_SHOW_WINDOW_CHANNEL)
   },
 
   editAction(action: DesktopEditAction) {

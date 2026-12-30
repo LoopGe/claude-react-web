@@ -32,6 +32,11 @@ export interface TitlebarThemePayload {
 }
 
 export const DESKTOP_WINDOW_ACTION_CHANNEL = 'crw:window-action'
+/** Renderer → main: bring the primary window back to the foreground. Used by
+ *  desktop notification clicks (renderer-side `window.focus()` does not show
+ *  or restore a hidden/minimized BrowserWindow). Main runs the same
+ *  `showPrimaryWindow()` path as the tray and second-instance activation. */
+export const DESKTOP_SHOW_WINDOW_CHANNEL = 'crw:show-window'
 export const DESKTOP_EDIT_ACTION_CHANNEL = 'crw:edit-action'
 export const DESKTOP_TITLEBAR_THEME_CHANNEL = 'crw:titlebar-theme'
 /** main → renderer: maximize state changed (for ☰ Window menu labels). */

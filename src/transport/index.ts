@@ -48,6 +48,8 @@ export interface DesktopBridge extends DesktopRealtimeBridge {
   onMenu?(handler: (command: DesktopMenuCommand) => void): () => void
   platform?: DesktopPlatform
   windowAction?(action: DesktopWindowAction): void
+  /** Bring the primary window back to the foreground (notification click). */
+  showWindow?(): void
   editAction?(action: DesktopEditAction): void
   viewAction?(action: DesktopViewAction): void
   openExternal?(url: string): void

@@ -10,7 +10,7 @@ The desktop host kept the server context in the Electron main process, but closi
 
 Closing the main window never quits unless a real quit is in progress or the OS is ending the session. The window is hidden, the renderer and its MessagePort stay alive, and the in-process `ServerContext` keeps pumping sessions and background tasks. The behavior is uniform on every platform; there is no close-behavior setting.
 
-A single-instance lock owns the app. A second launch (Start menu, shortcut, `npm run desktop`) reveals the hidden window instead of starting a second host over the same state directory. `showPrimaryWindow()` is the one restore path used by the tray, macOS `activate`, and `second-instance`; it recreates the window only when it was really destroyed.
+A single-instance lock owns the app. A second launch (Start menu, shortcut, `npm run desktop`) reveals the hidden window instead of starting a second host over the same state directory. `showPrimaryWindow()` is the one restore path used by the tray, macOS `activate`, `second-instance`, and desktop notification clicks (`crw:show-window`, sent from the renderer's notification `onclick`); it recreates the window only when it was really destroyed.
 
 Windows keeps a tray icon for the whole run. A single click shows/focuses the window; its menu offers Open window and Quit. The Windows ☰ menu also gains File → Quit (a `window` action `quit` that calls `app.quit()`); Window → Close still hides. macOS ships no menu-bar icon (Dock/relaunch are the way back), and Linux relies on a second launch.
 
@@ -33,6 +33,8 @@ OS shutdown/restart/log-off skips the confirmation: Windows sets a flag on the w
 **Keep `app.exit(0)` after shutdown.** Rejected: it suppresses `will-quit`/`quit`, which electron-updater's `autoInstallOnAppQuit` depends on. `app.quit()` behind the `shutdownReady` gate keeps the update path working.
 
 **A macOS menu-bar icon.** Rejected: DSH does not ship one, the Dock icon is already the macOS restore affordance, and a second always-present icon adds localization and packaging surface.
+
+**Move desktop notifications to a main-process Electron `Notification`.** Rejected: the renderer-side `window.focus()` in the notification click cannot show or restore a hidden/minimized `BrowserWindow`, but moving the whole notification pipeline into main would duplicate the notification state machine, tag coalescing, and session-selection flow that already live in `useNotifications` / `useSessionNotifications`. Routing the click through a preload `showWindow()` bridge to `showPrimaryWindow()` fixes the restore with far less surface; revisit only if Windows-native toast actions or timeout control are needed.
 
 ## Consequences
 
