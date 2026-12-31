@@ -2482,7 +2482,17 @@ button.stats-pill[aria-expanded='true'] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.thinking-details[data-state='open'] .thinking-preview {
+.thinking-heading {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.thinking-details[data-state='open'] .thinking-preview,
+.thinking-details[data-state='open'] .thinking-heading {
   display: none;
 }
 /* Thinking-text body. One viewport serves the live streaming row and the
@@ -2574,6 +2584,7 @@ button.stats-pill[aria-expanded='true'] {
   align-self: flex-end;
   width: auto;
   max-width: min(640px, 85%);
+  padding: var(--space-2) var(--space-3-5);
   background: var(--msg-user-bg);
   border-color: var(--msg-user-border);
   color: var(--msg-user-fg);
@@ -2711,6 +2722,14 @@ button.stats-pill[aria-expanded='true'] {
   align-self: flex-start;
   width: auto;
   max-width: min(var(--chat-reading-max-width), 100%);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* The assistant bubble no longer carries a lifted ground, so a bare tool card
+   inside it takes the lift itself (body stays the --bg hole). */
+.msg.assistant .tool-card {
   background: var(--bg-elev);
 }
 /* Inline-size containers contribute zero intrinsic width, so a tool-bearing
@@ -3674,52 +3693,22 @@ button.msg-mention-chip:hover {
 .working-bar {
   position: relative;
   pointer-events: auto;
-  /* Never shrink: it is a status card, not a scroll region. Under the
-     stack's 45% cap flexbox would otherwise squeeze it (the dock is
-     flex:0 0 auto) and spill the swarm pill past the rounded border. */
   flex: 0 0 auto;
   min-height: 0;
   margin: 0 var(--chat-reading-inset) var(--chat-row-gap);
-  padding: var(--space-1-5) var(--space-3);
+  padding: 2px 0;
   background: transparent;
-  border: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
-  border-radius: var(--radius-xl);
-  box-shadow: var(--drawer-shadow);
+  border: 0;
+  box-shadow: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--fs-sm);
-  font-family: var(--mono);
+  font-size: var(--fs-base);
+  font-family: var(--sans);
   color: var(--fg-muted);
-  /* The pulse is the ONLY animation on the bubble. The rise-in / sink-out live
-     on the shared `.bottom-card-motion` wrapper (messages.css, rendered by
-     BottomCardMotion) — NOT keyframes in this list, because a one-shot keyframe
-     here gets RESTARTED whenever a state class re-declares the shorthand
-     (`-idle` sets `animation: none`; the exit runs on the WRAPPER, so a
-     bar-level exit class must never be reintroduced here), which replayed the
-     entrance and read as a flicker. */
-  animation: working-bubble-pulse 1.8s ease-in-out infinite;
-  /* No max-height. There used to be one (120px) paired with the overflow
-     clip, but the bar's own content is what has to stay short — a hard clip
-     silently ate whatever landed past it, and because the "+N more" badge
-     rendered LAST it was the first thing to disappear. Height is now bounded
-     at the source: the subagent group is ALWAYS a single constant-height pill
-     (SubagentSwarmPill), so no fan-out width can grow the bar. */
 }
-/* Static glass plate. Owns fill + blur; never animates. */
-.working-bar::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--bg-elev) 48%, transparent);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  z-index: 0;
-}
-/* Keep status content above the glass plate. */
+/* Keep status content above any future plate. */
 .working-bar > * {
   position: relative;
   z-index: 1;
@@ -3730,9 +3719,9 @@ button.msg-mention-chip:hover {
   row-gap: var(--space-1-5);
 }
 .working-bar-label {
-  color: var(--accent-text);
-  font-weight: var(--fw-semibold);
-  letter-spacing: 0.02em;
+  color: var(--fg-muted);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.01em;
   /* Soft crossfade on phase change: MessageList keys this span by the
      active phase, so it remounts (and replays this entrance) each time the
      SDK crosses thinking/writing/tool_use — a tiny rise + fade instead of a
@@ -3740,13 +3729,45 @@ button.msg-mention-chip:hover {
      if a caller sets it; idles at the final state otherwise. */
   animation: item-enter var(--motion-duration-base) var(--motion-ease-enter) both;
 }
+/* Thinking phase: opencode-style text shimmer — a highlight sweeps across
+   the "思考中" word instead of a spinner. Reduced motion renders plain muted
+   text (no clipped transparent fill). */
+.working-bar-thinking .working-bar-label {
+  background-image: linear-gradient(
+    90deg,
+    var(--fg-muted) 0%,
+    var(--fg-muted) 35%,
+    var(--fg) 50%,
+    var(--fg-muted) 65%,
+    var(--fg-muted) 100%
+  );
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: working-label-shimmer 2.2s linear infinite;
+}
+@keyframes working-label-shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+.working-bar-heading {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
+  opacity: 0.85;
+}
 /* Working-bar pills (timer / token rate / retry / swarm) share the
    .pill--bar anatomy from messages.css (mono, tabular digits, tight
    borderless pill). tabular-nums keeps digits from jumping around as
    seconds tick over — the badge width stays constant. */
 .working-timer {
-  color: var(--accent-text);
-  background: color-mix(in srgb, var(--accent) var(--pill-tint), var(--bg-elev));
+  color: var(--fg-muted);
+  background: transparent;
   text-transform: none;
 }
 /* Live thinking-token estimate badge, shown next to the working timer.
@@ -3770,7 +3791,7 @@ button.msg-mention-chip:hover {
   width: var(--size-6px);
   height: var(--size-6px);
   border-radius: var(--radius-circle);
-  background: var(--accent);
+  background: var(--fg-muted);
   opacity: 0.35;
   animation: working-dot-bounce 1.2s ease-in-out infinite;
 }
@@ -3853,21 +3874,8 @@ button.msg-mention-chip:hover {
    kill the pulse halo + accent rim; keep the glass lift. */
 .working-bar-idle {
   animation: none;
-  border-color: var(--border);
-  box-shadow: var(--drawer-shadow);
-}
-
-/* Reduced-motion: drop the decorative rise-in but KEEP the load-bearing pulse
-   (the global policy in utilities.css deliberately leaves it running). The
-   compound idle selector must out-specify the pulse rule above it so an idle
-   remnant stays still. */
-@media (prefers-reduced-motion: reduce) {
-  .working-bar {
-    animation: working-bubble-pulse 1.8s ease-in-out infinite;
-  }
-  .working-bar.working-bar-idle {
-    animation: none;
-  }
+  border-color: transparent;
+  box-shadow: none;
 }
 
 /* ?? Subagent swarm pill ????????????????????????????????????????????????
@@ -4099,6 +4107,10 @@ button.msg-mention-chip:hover {
   .working-bar-label,
   .subagent-swarm {
     animation: none;
+  }
+  .working-bar-thinking .working-bar-label {
+    background-image: none;
+    color: var(--fg-muted);
   }
 }
 

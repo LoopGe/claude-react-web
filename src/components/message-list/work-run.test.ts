@@ -118,13 +118,11 @@ const ids = (value: readonly TranscriptRow[]) => value.map(row => row.id)
 const visibleStandard: WorkRunPresentation = {
   workRun: 'collapsed',
   intermediateReplies: 'visible',
-  liveTailRows: 3,
 }
 
 const foldCompact: WorkRunPresentation = {
   workRun: 'collapsed',
   intermediateReplies: 'fold',
-  liveTailRows: 3,
 }
 
 function longTurn(): TranscriptItem[] {
@@ -190,7 +188,6 @@ describe('foldTurnWorkRows: completed turn', () => {
     const run = folded.rows.find(r => r.workRun)!.workRun!
     expect(run.state).toBe('stopped')
     expect(run.open).toBe(false)
-    expect(run.liveTail).toBe(0)
   })
 
   it('folds intermediate replies into one run when compact asks for it', () => {
@@ -299,9 +296,9 @@ describe('foldTurnWorkRows: running turn', () => {
     toolOnly('b1', 'Bash'),
   ]
 
-  it('shows only the live tail while running', () => {
+  it('keeps a running run collapsed with no live tail', () => {
     const folded = foldTurnWorkRows(rows(runningItems()), {
-      presentation: { workRun: 'auto', intermediateReplies: 'visible', liveTailRows: 2 },
+      presentation: { workRun: 'auto', intermediateReplies: 'visible' },
       workRunOverrides: new Map(),
       working: true,
     })
@@ -311,27 +308,26 @@ describe('foldTurnWorkRows: running turn', () => {
     expect(folded.rows[1]!.workRun).toMatchObject({
       state: 'running',
       open: false,
-      liveTail: 2,
-      hiddenCount: 2,
+      hiddenCount: 4,
     })
   })
 
-  it('keeps the live tail visible after an explicit close while running', () => {
+  it('keeps an explicitly closed running run closed', () => {
     const running = foldTurnWorkRows(rows(runningItems()), {
-      presentation: { workRun: 'auto', intermediateReplies: 'visible', liveTailRows: 2 },
+      presentation: { workRun: 'auto', intermediateReplies: 'visible' },
       workRunOverrides: new Map(),
       working: true,
     })
     const runId = running.rows.find(r => r.workRun)!.workRun!.id
     const closed = foldTurnWorkRows(rows(runningItems()), {
-      presentation: { workRun: 'auto', intermediateReplies: 'visible', liveTailRows: 2 },
+      presentation: { workRun: 'auto', intermediateReplies: 'visible' },
       workRunOverrides: new Map([[runId, false]]),
       working: true,
     })
     expect(closed.rows.find(r => r.workRun)!.workRun).toMatchObject({
       state: 'running',
       open: false,
-      liveTail: 2,
+      hiddenCount: 4,
     })
   })
 
@@ -367,7 +363,7 @@ describe('foldTurnWorkRows: running turn', () => {
       thinking('t2'),
       toolOnly('b1', 'Bash'),
     ]), {
-      presentation: { workRun: 'auto', intermediateReplies: 'visible', liveTailRows: 3 },
+      presentation: { workRun: 'auto', intermediateReplies: 'visible' },
       workRunOverrides: new Map(),
       working: true,
     })
@@ -490,7 +486,6 @@ describe('foldTurnWorkRows: single turn (drill-ins)', () => {
   const presentation: WorkRunPresentation = {
     workRun: 'auto',
     intermediateReplies: 'visible',
-    liveTailRows: 5,
   }
 
   function drillInRows(): TranscriptRow[] {
@@ -531,7 +526,7 @@ describe('foldTurnWorkRows: single turn (drill-ins)', () => {
     expect(first.workRun!.summary.thoughts).toBe(1)
   })
 
-  it('keeps a running single turn live with a live tail', () => {
+  it('keeps a running single turn collapsed without a live tail', () => {
     const folded = foldTurnWorkRows(drillInRows().filter((r) => r.id !== 'f1' && r.id !== 'e1' && r.id !== 'g1'), {
       presentation,
       workRunOverrides: new Map(),
@@ -541,7 +536,7 @@ describe('foldTurnWorkRows: single turn (drill-ins)', () => {
     const head = folded.rows.find((r) => r.workRun)!
     expect(folded.rows.find(r => r.workRun)?.workRun?.state).toBe('running')
     expect(head.workRun?.open).toBe(false)
-    expect(head.workRun?.liveTail).toBe(3)
+    expect(head.workRun?.hiddenCount).toBe(3)
   })
 
   it('keeps a lone tool row verbatim (single-row guard)', () => {
@@ -817,7 +812,7 @@ describe('foldTurnWorkRows: compact intermediate replies', () => {
       thinking('t2'),
       assistant('m2', 'latest narration'),
     ]), {
-      presentation: { ...foldCompact, liveTailRows: 0 },
+      presentation: foldCompact,
       workRunOverrides: new Map(),
       working: true,
     })
@@ -982,6 +977,6 @@ describe('foldTurnWorkRows: work after the answer', () => {
 
     expect(ids(folded.rows)).toEqual(['u1', 'work:u1:start', 'm1', 'work:u1:m1'])
     expect(ids(folded.rows[3]!.workRun!.memberRows)).toEqual(['t2', 'b1'])
-    expect(folded.rows[3]!.workRun).toMatchObject({ state: 'running', open: false, liveTail: 2 })
+    expect(folded.rows[3]!.workRun).toMatchObject({ state: 'running', open: false, hiddenCount: 2 })
   })
 })

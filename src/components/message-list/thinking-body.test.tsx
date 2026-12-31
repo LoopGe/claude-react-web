@@ -63,17 +63,16 @@ describe('ThinkingBody', () => {
     await sessionStoreRegistry.clear()
   })
 
-  it('live streaming renders expanded in the dedicated stream body with growing text', () => {
+  it('streaming thinking renders nothing in the transcript (Working status line owns it)', () => {
     dispatchStart()
     dispatchThinking('ponder')
     const { container } = render(<ThinkingBody storeId={SID} scope={MAIN_LIVE_SCOPE} />)
-    expect(container.querySelector('details')?.getAttribute('data-state')).toBe('open')
-    // The capped scroll viewport wrapping the SAME markdown pipeline as the
-    // text draft: .thinking-body > .md.
-    const streamBody = container.querySelector('.thinking-body .md')
-    expect(streamBody?.textContent).toBe('ponder')
-    act(() => { dispatchThinking(' more') })
-    expect(container.querySelector('.thinking-body .md')?.textContent).toBe('ponder more')
+    expect(container.querySelector('details')).toBeNull()
+    // Once the block stops, the timeline row enters collapsed.
+    act(() => { dispatchStop() })
+    expect(container.querySelector('details')?.getAttribute('data-state')).toBe('closed')
+    fireEvent.click(container.querySelector('summary')!)
+    expect(container.querySelector('.thinking-body .md')?.textContent).toBe('ponder')
   })
 
   it('opens settled reasoning when the policy sets thinking open', () => {
@@ -104,12 +103,14 @@ describe('ThinkingBody', () => {
     expect(container.querySelectorAll('.thinking-body .md li')).toHaveLength(2)
   })
 
-  it('summary click during streaming stays open (controlled swallow)', () => {
+  it('shows the latest reasoning heading in the settled summary', () => {
     dispatchStart()
-    dispatchThinking('ponder')
+    dispatchThinking('# Investigate cache\nbody')
+    act(() => { dispatchStop() })
     const { container } = render(<ThinkingBody storeId={SID} scope={MAIN_LIVE_SCOPE} />)
-    fireEvent.click(container.querySelector('summary')!)
-    expect(container.querySelector('details')?.getAttribute('data-state')).toBe('open')
+    expect(container.querySelector('.thinking-label')?.textContent).toBe('Thought')
+    expect(container.querySelector('.thinking-heading')?.textContent).toBe('Investigate cache')
+    expect(container.querySelector('.thinking-preview')).toBeNull()
   })
 
   it('done flips closed; user can expand manually', () => {
@@ -123,23 +124,20 @@ describe('ThinkingBody', () => {
     expect(container.querySelector('.thinking-body')?.textContent).toBe('ponder')
   })
 
-  it('finalize hand-off keeps the SAME details instance and folds it closed', () => {
-    // Real frame order (measured): the finalized assistant frame arrives
-    // BEFORE content_block_stop, so the live draft is superseded while done is
-    // still false. The settled props are what flip `open`; the instance must
-    // survive so AnimatedCollapse can animate the fold instead of mounting a
-    // fresh closed details (which pins height 0 instantly).
+  it('finalize hand-off keeps the SAME details instance', () => {
     dispatchStart()
     dispatchThinking('ponder')
+    act(() => { dispatchStop() })
     const view = render(<ThinkingBody storeId={SID} scope={MAIN_LIVE_SCOPE} />)
     const detailsBefore = view.container.querySelector('details')
-    expect(detailsBefore?.getAttribute('data-state')).toBe('open')
+    expect(detailsBefore?.getAttribute('data-state')).toBe('closed')
     act(() => {
       view.rerender(<ThinkingBody text="ponder" />)
     })
     const detailsAfter = view.container.querySelector('details')
     expect(detailsAfter).toBe(detailsBefore)
     expect(detailsAfter?.getAttribute('data-state')).toBe('closed')
+    fireEvent.click(detailsAfter!.querySelector('summary')!)
     expect(view.container.querySelector('.thinking-body')?.textContent).toBe('ponder')
   })
 

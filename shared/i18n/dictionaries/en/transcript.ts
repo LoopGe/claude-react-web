@@ -47,9 +47,18 @@ export const en = {
   'workRun.replies.other': '{count} replies',
   'workRun.more': '+{count} more',
   'workRun.separator': '·',
+  'workRun.group.commands': 'Commands',
+  'workRun.group.reads': 'Read',
+  'workRun.group.edits': 'Edit',
+  'workRun.group.subagents': 'Subagents',
+  'workRun.group.thoughts': 'Thinking',
+  'workRun.group.replies': 'Replies',
+  'workRun.group.monitors': 'Events',
+  'workRun.group.other': 'Other',
 
   // ── Thinking / subagent swarms ──
   'msg.thinking': 'thinking',
+  'msg.thought': 'Thought',
   'msg.quotedText': '“{text}”',
   'msg.waiting': '{count} waiting',
 
@@ -85,6 +94,7 @@ export const en = {
   'tool.onlySuffix': 'only: {domains}',
   'tool.blockSuffix': 'block: {domains}',
   'copy.command': 'Copy command',
+  'copy.output': 'Copy output',
   'copy.pattern': 'Copy pattern',
   'copy.query': 'Copy query',
 

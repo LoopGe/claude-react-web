@@ -102,7 +102,7 @@ export const zh = {
 
   'working.waiting': '等待中...',
   'working.recap': '摘要中...',
-  'working.thinking': '思考中...',
+  'working.thinking': '思考中',
   'working.writing': '撰写中...',
   'working.callingMcp': '正在调用 MCP...',
   'working.calling': '正在调用 {tool}...',

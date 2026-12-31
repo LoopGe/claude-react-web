@@ -24,17 +24,31 @@ text renders in the transcript while it streams) had three defects:
 
 ## Decision
 
+**2026-12-31 update — running thinking lives in the Working status line, not the
+transcript.** While a thinking block streams, `ThinkingBody` renders nothing and
+`MessageList` builds no thinking draft row (`thinkingDraftSettledKey` only
+becomes non-null on `content_block_stop`). The live "思考中 / Thinking" word,
+its text-shimmer sweep, and the latest reasoning heading/topic live in the
+Working status line (`WorkingBubble`, `thinking-heading.ts`). When the block
+stops (or the finalized frame wins the race), a collapsed "思考 / Thought"
+row enters the timeline — heading (or preview when no heading exists) in the
+summary, markdown body on expand. Per-thinking elapsed time is not carried by
+our message data, so the row shows no duration. This supersedes the parts of
+this note that described an expanded live streaming row in the transcript; the
+shared `ThinkingBody` / hand-off instance contract below still governs the
+done → settled transition.
+
 One `ThinkingBody` component (`src/components/message-list/thinking-body.tsx`,
 renamed from `thinking-draft-body.tsx`) serves three states — live (store
 subscription), settled (static text), frozen (static partial) — and is
-rendered at the SAME `.msg-body` child slot for the live draft row and the
+rendered at the SAME `.msg-body` child slot for the finished draft row and the
 settled single-thinking-block row (`MessageView` renders it directly, not
 through `BlockView`, and **not inside a Fragment**). Tree-slot type continuity
 is the whole mechanism: a Fragment or a different component at that slot
 remounts the block, and a freshly mounted closed `AnimatedDetails` pins height
-0 and snaps instead of animating. Across the finalize hand-off the same
-instance receives `done`/`open`, so the same `AnimatedDetails` plays the
-existing 240ms fold. `BlockView`'s thinking branch delegates to the same
+0 and snaps instead of animating. When the draft row exists (`done` already
+true) the same instance receives the settled `open`/text props, so the same
+`AnimatedDetails` is kept. `BlockView`'s thinking branch delegates to the same
 component, so split / merged frames, history and raw-report contexts render
 identically.
 
@@ -95,13 +109,19 @@ bold, code blocks), not monospace text.
   appear: frozen rows persist beside LATER live drafts and must never subscribe
   to or read them. Thinking drafts now live per thread scope; see
   [Per-scope live streaming state for sidechain threads](../architecture/2026-12-22-per-scope-live-streaming-state.md).
+- Streaming thinking produces no transcript row or y-gap; the Working status
+  line owns the live word (shimmer, reduced-motion static), and the heading
+  leaf subscribes to the thinking draft itself so the 80ms flush never
+  re-renders the bar. A finished block's timeline row is collapsed by default
+  and carries the latest heading (ATX / standalone bold / HTML / setext).
 - Tests: `thinking-body.test.tsx` (three modes, markdown rendering, hand-off
-  same-instance pin, pixel parity), `useStickToBottom.test.tsx`
-  (follow/pause/resume, bottom tolerance), the MessageList hand-off test now
-  pins the `details` node identity across draft→settled (the remount trap),
-  and the extended render-isolation pin. Browser re-verification of a real
-  thinking turn (growth → markdown wrap → capped follow → fold) is still
-  required after this change.
+  same-instance pin, pixel parity), `thinking-heading.test.ts`,
+  `LiveWorkingBubble.test.tsx` (shimmer state + heading), `useStickToBottom.test.tsx`
+  (follow/pause/resume, bottom tolerance), the MessageList hand-off tests pin
+  the `details` node identity across draft→settled (the remount trap), and the
+  extended render-isolation pin. Browser re-verification of a real thinking
+  turn (growth → markdown wrap → capped follow → expand) is still required
+  after this change.
 
 ## Related
 

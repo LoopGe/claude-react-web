@@ -433,6 +433,26 @@ describe('SessionStore: thinking draft snapshot projection', () => {
     const snap = store.getSnapshot()
     expect(liveScope(snap)?.thinkingDraft).toEqual({ key: 'thinking:1', text: 'a', done: false })
     expect(liveScope(snap)?.thinkingDraftKey ?? null).toBe('thinking:1')
+    // Streaming thoughts belong to the Working status line; the timeline row
+    // only appears once the block finishes.
+    expect(liveScope(snap)?.thinkingDraftSettledKey ?? null).toBeNull()
+  })
+
+  it('exposes thinkingDraftSettledKey once the thinking block stops', () => {
+    const store = new SessionStore('s-think-settled')
+    store.dispatch({ type: 'MESSAGE', message: {
+      type: 'stream_event', uuid: 'se-start', parent_tool_use_id: null,
+      event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } },
+    } as unknown as SdkMessage })
+    store.dispatch({ type: 'MESSAGE', message: thinkingDelta('se-1', 'a') })
+    store.dispatch({ type: 'MESSAGE', message: {
+      type: 'stream_event', uuid: 'se-stop', parent_tool_use_id: null,
+      event: { type: 'content_block_stop', index: 0 },
+    } as unknown as SdkMessage })
+    store.dispatch({ type: 'LIVE_TURN_FLUSH' })
+    const snap = store.getSnapshot()
+    expect(liveScope(snap)?.thinkingDraft?.done).toBe(true)
+    expect(liveScope(snap)?.thinkingDraftSettledKey).toBe('thinking:1')
   })
 
   it('thinkingDraftKey stays reference-stable across follow-up flushes', () => {

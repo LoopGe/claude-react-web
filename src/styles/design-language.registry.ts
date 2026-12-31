@@ -78,14 +78,12 @@ export const PAPER_SURFACES = [
 
 /** Message-stream cards: paper inside the transcript, never blurred. */
 export const MESSAGE_CARDS = [
-  'msg.assistant',
   'tool-card',
   'tool-group-card',
   'subagent-card',
   'workflow-card',
   'findings-card',
   'turn-changes-card',
-  'work-run-card',
   'delivery-card',
   'mention-card',
 ] as const
@@ -166,7 +164,6 @@ export const CONTROLS = [
 
 /** Glass status strips inside the transcript (they are not floating). */
 export const STATUS_STRIPS = [
-  'working-bar',
   'pinned-user-message',
   'chat-older-float-pill',
 ] as const

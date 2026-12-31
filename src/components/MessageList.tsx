@@ -671,8 +671,8 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   }, [workflowCtx]))
 
   // A turn's result frame can arrive while a background subagent or workflow
-  // is still working. The Work Run must stay in its running/live-tail form
-  // until those records settle, otherwise the density fold hides live work.
+  // is still working. The Work Run must stay in its running form until those
+  // records settle, otherwise the density fold hides live work.
   const isLiveWorkRow = useCallback((row: TranscriptRow): boolean => {
     const messages = row.toolGroup ? row.toolGroup.members : [row.msg]
     for (const message of messages) {
@@ -826,9 +826,11 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   const draftKey = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'draftKey')
   const frozenDrafts = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'frozenDrafts')
   const draftRowKeys = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'draftRowKeys')
-  // Stable key projection of the streaming thinking row (same discipline as
+  // Stable key projection of a FINISHED thinking block (same discipline as
   // draftKey — the body leaf owns the flush-rate churn, not the row layer).
-  const thinkingDraftKey = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'thinkingDraftKey')
+  // Streaming thinking lives in the Working status line; the timeline row
+  // enters only when the block stops.
+  const thinkingDraftSettledKey = useLiveScopeField(liveDraftStoreId, liveDraftScope, 'thinkingDraftSettledKey')
   const {
     rows: renderableItems,
     firstItemId,
@@ -843,7 +845,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     if (showsLiveDrafts) {
       const liveDrafts = buildDraftRows(
         draftKey != null ? { key: draftKey, text: '' } : null,
-        thinkingDraftKey != null ? { key: thinkingDraftKey, text: '', done: false } : null,
+        thinkingDraftSettledKey != null ? { key: thinkingDraftSettledKey, text: '', done: true } : null,
       )
       // Frozen TEXT half-cards are anchored to the result that closed their
       // turn; re-insert them there instead of appending them after the settled
@@ -914,7 +916,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       workRunByRowId: byRowId,
     }
   }, [
-    builtRows, showsLiveDrafts, draftKey, frozenDrafts, thinkingDraftKey, items,
+    builtRows, showsLiveDrafts, draftKey, frozenDrafts, thinkingDraftSettledKey, items,
     working, searchActiveMsgIdx, isStatic, transcriptPresentation, workRunOverrides,
     isLiveWorkRow, workRunTurnKey, workRunTurnState,
   ])

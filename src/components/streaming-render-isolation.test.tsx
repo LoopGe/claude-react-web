@@ -517,7 +517,7 @@ describe('live-turn streaming re-renders only the leaves', () => {
     expect(counts.SessionMessageList).toBeGreaterThan(0)
   }, 30_000)
 
-  it('thinking-only flushes re-render only the ThinkingBody leaf (MessageList / DraftTextBody stay at 0)', async () => {
+  it('thinking-only flushes render no transcript row (MessageList / DraftTextBody stay at 0)', async () => {
     const SID = 'stream-thinking-iso'
     const store = getSessionStore(SID)
     await act(async () => {
@@ -543,7 +543,9 @@ describe('live-turn streaming re-renders only the leaves', () => {
       store.dispatch({ type: 'MESSAGE', message: { type: 'stream_event', uuid: 't-seed', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'thought0 ' } } } as never })
       await sleep(150)
     })
-    expect(container.querySelector('[data-message-id="thinking:1"]')).toBeTruthy()
+    // Streaming thinking lives in the Working status line (outside MessageList);
+    // no transcript row is built until the thinking block stops.
+    expect(container.querySelector('[data-message-id="thinking:1"]')).toBeNull()
     expect(container.querySelector('[data-message-id="draft:1"]')).toBeTruthy()
 
     // Count flushes by thinkingDraft.text changes — thinking-only flushes do
@@ -575,14 +577,11 @@ describe('live-turn streaming re-renders only the leaves', () => {
     expect(counts.MessageList).toBe(0)
     expect(counts.SessionMessageList).toBe(0)
     expect(counts.DraftTextBody).toBe(0)
-    // …while the thinking body leaf re-rendered once per published flush.
-    expect(counts.ThinkingBody).toBeGreaterThanOrEqual(flushes)
+    // …no thinking row leaf mounted during the streaming window either.
+    expect(counts.ThinkingBody).toBe(0)
     // Thinking never feeds the text accumulator: streamingContent is unchanged
     // across the whole thinking window ('' — liveTurn exists, no text flushed).
     expect(store.getSnapshot().streamingContent).toBe(contentBefore)
-    // The thinking row shows the whole streamed text (expanded, done=false).
-    const body = container.querySelector('[data-message-id="thinking:1"] .thinking-body')
-    expect(body?.textContent).toContain('thought0')
-    expect(body?.textContent).toContain(`thought${DELTAS}`)
+    expect(container.querySelector('[data-message-id="thinking:1"]')).toBeNull()
   }, 30_000)
 })

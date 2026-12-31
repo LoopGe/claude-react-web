@@ -9,10 +9,11 @@
 // composer bar — the bar only mounts mid-turn, so the Tasks overlay had no
 // entry point while idle.)
 
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { useIsPresent } from 'motion/react'
-import type { ActiveSubagent, ActivePhase } from '../../session-store/types'
-import { useOptionalSessionField, useSessionField } from '../../session-store/selectors'
+import { MAIN_LIVE_SCOPE, type ActiveSubagent, type ActivePhase } from '../../session-store/types'
+import { useLiveScopeField, useOptionalSessionField, useSessionField } from '../../session-store/selectors'
+import { thinkingHeading } from './thinking-heading'
 import type { SdkMessage } from '../../types'
 import { formatTokens } from '../../utils/format'
 import { ElapsedTimer } from '../ElapsedTimer'
@@ -142,7 +143,30 @@ function RetryPill({ msg }: { msg: SdkMessage }) {
   )
 }
 
+/** The live thought's heading/topic beside the "Thinking" word. A leaf that
+ *  subscribes to the thinking draft itself, so the 80ms streaming flush only
+ *  re-renders this small span, never the working bar. */
+const ThinkingHeading = memo(function ThinkingHeading({
+  sessionId,
+  active,
+}: {
+  sessionId?: string
+  active: boolean
+}) {
+  const draft = useLiveScopeField(
+    active ? sessionId : undefined,
+    active ? MAIN_LIVE_SCOPE : undefined,
+    'thinkingDraft',
+  )
+  const text = draft?.text ?? ''
+  const heading = useMemo(() => (active ? thinkingHeading(text) : null), [active, text])
+  if (!active || heading === null) return null
+  return <span className="working-bar-heading" title={heading}>{heading}</span>
+})
+
 export interface WorkingBubbleProps {
+  /** Owning session, for the live thinking heading beside the label. */
+  sessionId?: string
   startedAt?: number
   activeSubagents?: ActiveSubagent[]
   /** Live thinking-token estimate for the current thinking block
@@ -183,6 +207,7 @@ export interface WorkingBubbleProps {
 }
 
 export const WorkingBubble = memo(function WorkingBubble({
+  sessionId,
   startedAt,
   activeSubagents,
   thinkingTokens,
@@ -265,9 +290,11 @@ export const WorkingBubble = memo(function WorkingBubble({
   // gated on `!idle` or `hasSubagents`, so this is the complete empty case.
   if (idle && !hasSubagents) return null
 
+  const thinking = labelKey === 'thinking'
+
   return (
     <div
-      className={`working-bar${hasSubagents ? ' working-bar-with-agents' : ''}${waiting ? ' working-bar-waiting' : ''}${idle ? ' working-bar-idle' : ''}${retrying ? ' working-bar-retry' : ''}`}
+      className={`working-bar${hasSubagents ? ' working-bar-with-agents' : ''}${waiting ? ' working-bar-waiting' : ''}${idle ? ' working-bar-idle' : ''}${retrying ? ' working-bar-retry' : ''}${thinking ? ' working-bar-thinking' : ''}`}
       aria-live="polite"
       aria-label={
         waiting
@@ -298,6 +325,7 @@ export const WorkingBubble = memo(function WorkingBubble({
               {labelText}
             </span>
           )}
+          {!idle && <ThinkingHeading sessionId={sessionId} active={thinking} />}
         </>
       </PluginStatusIndicator>
       {/* The turn timer is only meaningful while the turn is active; hide it
@@ -400,6 +428,7 @@ export const LiveWorkingBubble = memo(function LiveWorkingBubble({
   return (
     <WorkingBubble
       {...bubbleProps}
+      sessionId={sessionId}
       activePhase={activePhase}
       thinkingTokens={showThinkingTokens ? thinkingTokens : undefined}
     />

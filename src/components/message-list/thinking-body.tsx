@@ -23,6 +23,7 @@ import { useLiveScopeField } from '../../session-store/selectors'
 import type { LiveScope } from '../../session-store/types'
 import { useStickToBottom, syncScrollState } from '../../hooks/useStickToBottom'
 import { DraftBlocks } from './draft-body'
+import { thinkingHeading } from './thinking-heading'
 import { thinkingPreviewText } from './thinking-preview'
 import { useT } from '../../i18n/useT'
 import { useTranscriptPresentation } from './transcript-presentation'
@@ -72,13 +73,12 @@ export const ThinkingBody = memo(function ThinkingBody(props: ThinkingBodyProps)
   // Compile the markdown body only when it can be seen: a settled/frozen row
   // mounts collapsed (the body is hidden), so eager compilation would make
   // history load pay a markdown parse per thinking row. `bodyShown` latches
-  // once visible so the exit fold — and a later re-expand — keeps the compiled
-  // content instead of blanking mid-animation.
-  const [bodyShown, setBodyShown] = useState(streaming || open)
+  // once visible so a later collapse/re-expand keeps the compiled content.
+  const [bodyShown, setBodyShown] = useState(open)
   useLayoutEffect(() => {
-    if ((streaming || open) && !bodyShown) setBodyShown(true)
-  }, [streaming, open, bodyShown])
-  const showBody = streaming || open || bodyShown
+    if (open && !bodyShown) setBodyShown(true)
+  }, [open, bodyShown])
+  const showBody = open || bodyShown
   // A settled/frozen block the user expands starts at the TOP: the streamed
   // viewport was parked on the tail, and the fold hand-off deliberately keeps
   // that viewport (no mid-fold content jump), so the reset belongs on open.
@@ -89,31 +89,32 @@ export const ThinkingBody = memo(function ThinkingBody(props: ThinkingBodyProps)
     el.scrollTop = 0
     syncScrollState(el)
   }, [live, open, bodyShown])
-  // The summary hides the preview while open; computing it only when it is
-  // displayed keeps the 80ms stream off a whole-accumulator regex.
-  const preview = open || !thinkingPolicy.preview ? '' : thinkingPreviewText(text)
   const t = useT('transcript')
+  // Streaming thinking is owned by the Working status line ("思考中" + topic);
+  // the transcript row only enters once the block has finished (done) or is
+  // settled/frozen. Keeps one quiet row instead of a live expanded card.
+  if (streaming) return null
+  const heading = open ? null : thinkingHeading(text)
+  const preview = !open && heading === null && thinkingPolicy.preview
+    ? thinkingPreviewText(text)
+    : ''
   return (
     <AnimatedDetails
       className="thinking-details"
       summaryClassName="thinking-summary"
-      // The live row's height churns every flush; re-pin it synchronously in the
-      // content commit (integer height) so the transcript row grows in the same
-      // frame and the follow pin paints neither a stale dip nor a sub-pixel
-      // wobble. Settled and frozen rows have static content and keep the default
-      // observer-only pin.
-      nativeSnapHeight={live}
       summary={(
         <>
-          <span className="thinking-label">{t('msg.thinking')}</span>
-          <span className="thinking-preview">{preview}</span>
+          <span className="thinking-label">{t('msg.thought')}</span>
+          {heading !== null
+            ? <span className="thinking-heading">{heading}</span>
+            : preview !== '' && <span className="thinking-preview">{preview}</span>}
         </>
       )}
       open={open}
       onOpenChange={setUserOpen}
     >
       <div className="thinking-body" ref={scrollRef} data-text-interaction-source="">
-        {showBody && <DraftBlocks text={text} animate={streaming} cursor={false} />}
+        {showBody && <DraftBlocks text={text} animate={false} cursor={false} />}
       </div>
     </AnimatedDetails>
   )

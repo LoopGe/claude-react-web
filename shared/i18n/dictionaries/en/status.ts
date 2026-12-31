@@ -115,7 +115,7 @@ export const en = {
   // Working bubble
   'working.waiting': 'Waiting...',
   'working.recap': 'Recap...',
-  'working.thinking': 'Thinking...',
+  'working.thinking': 'Thinking',
   'working.writing': 'Writing...',
   'working.callingMcp': 'Calling MCP...',
   'working.calling': 'Calling {tool}...',

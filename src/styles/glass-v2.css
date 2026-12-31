@@ -627,24 +627,9 @@
 }
 
 /* ── Status strips ──────────────────────────────────────────────────
-   The working bar keeps its animated accent halo on the outer box (the
-   halo is load-bearing status feedback); its static ::before plate takes
-   the V2 body/rim, same split the original CSS uses to avoid the Chromium
-   backdrop-filter + animation layer bug. The pinned-question card and the
-   older-history pill get the same small-surface recipe directly. */
-:root .working-bar {
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--v2-glass-border));
-}
-:root .working-bar.working-bar-idle {
-  border-color: var(--v2-glass-border);
-}
-:root .working-bar::before {
-  background-color: var(--v2-glass-fill);
-  background-image: var(--v2-glass-sheen);
-  backdrop-filter: var(--v2-glass-blur);
-  -webkit-backdrop-filter: var(--v2-glass-blur);
-  box-shadow: var(--v2-surface-insets-small);
-}
+   The working bar is a quiet inline text strip now (no glass plate). The
+   pinned-question card and the older-history pill keep the small-surface
+   recipe directly. */
 :root .pinned-user-message {
   background-color: var(--v2-glass-fill);
   background-image: var(--v2-glass-sheen);
@@ -854,14 +839,12 @@
    virtual list pays a paint pass only, never a composite layer). The user
    bubble and the semantic variants (tool/system/error/notice) keep their
    own border colours. */
-:root .msg.assistant,
 :root .tool-card,
 :root .tool-group-card,
 :root .subagent-card,
 :root .workflow-card,
 :root .findings-card,
 :root .turn-changes-card,
-:root .work-run-card,
 :root .delivery-card,
 :root .mention-card {
   border-color: var(--v2-glass-border);

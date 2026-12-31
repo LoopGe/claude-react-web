@@ -24,7 +24,6 @@ export interface TranscriptPresentation {
 const FLAT_WORK_RUN: WorkRunPresentation = {
   workRun: 'flat',
   intermediateReplies: 'visible',
-  liveTailRows: 0,
 }
 
 const PRESENTATIONS: Readonly<Record<TranscriptDetailMode, TranscriptPresentation>> = {
@@ -35,7 +34,6 @@ const PRESENTATIONS: Readonly<Record<TranscriptDetailMode, TranscriptPresentatio
     workRun: {
       workRun: 'auto',
       intermediateReplies: 'visible',
-      liveTailRows: 1,
     },
     toolGroups: { grouping: 'flat', settled: 'auto', settleHoldMs: 2200 },
     thinking: { settled: 'collapsed', preview: true },

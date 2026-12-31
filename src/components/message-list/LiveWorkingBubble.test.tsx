@@ -70,11 +70,11 @@ describe('LiveWorkingBubble', () => {
     const raw = container.querySelector('[data-testid="raw"]') as HTMLElement
     act(() => { send(sid, blockStart({ type: 'thinking' })) })
     // null → phase commits immediately on both.
-    expect(label(dwell)).toBe('Thinking...')
-    expect(label(raw)).toBe('Thinking...')
+    expect(label(dwell)).toBe('Thinking')
+    expect(label(raw)).toBe('Thinking')
     act(() => { send(sid, blockStart({ type: 'text', text: '' })) })
     // phase → phase: the dwelled label holds, the raw one switches.
-    expect(label(dwell)).toBe('Thinking...')
+    expect(label(dwell)).toBe('Thinking')
     expect(label(raw)).toBe('Writing...')
     await act(() => sleep(380))
     expect(label(dwell)).toBe('Writing...')
@@ -92,7 +92,7 @@ describe('LiveWorkingBubble', () => {
       send(sid, blockStart({ type: 'thinking' }))
       send(sid, { type: 'system', subtype: 'thinking_tokens', uuid: 'tt', estimated_tokens: 4200 } as unknown as SdkMessage)
     })
-    expect(label(container)).toBe('Thinking...')
+    expect(label(container)).toBe('Thinking')
     expect(container.querySelector('.working-thinking')).not.toBeNull()
 
     // The exit starts, then the turn-end sweep nulls the live turn. The
@@ -102,7 +102,7 @@ describe('LiveWorkingBubble', () => {
     act(() => { send(sid, { type: 'result', uuid: 'r-exit', subtype: 'success' } as unknown as SdkMessage) })
     expect(getSessionStore(sid).getSnapshot().activePhase).toBeNull()
     expect(getSessionStore(sid).getSnapshot().thinkingTokens).toBeNull()
-    expect(label(container)).toBe('Thinking...')
+    expect(label(container)).toBe('Thinking')
     expect(container.querySelector('.working-thinking')).not.toBeNull()
 
     // Re-entering (AnimatePresence brings the same child back) resumes live values.
@@ -128,7 +128,7 @@ describe('LiveWorkingBubble', () => {
       send(sid, blockStart({ type: 'thinking' }))
       send(sid, { type: 'system', subtype: 'thinking_tokens', uuid: 'tt', estimated_tokens: 4200 } as unknown as SdkMessage)
     })
-    expect(label(container)).toBe('Thinking...')
+    expect(label(container)).toBe('Thinking')
     expect(exiting(container)).toBe(false)
 
     // Unmount: AnimatePresence starts the exit. Then the turn-end sweep nulls
@@ -138,11 +138,29 @@ describe('LiveWorkingBubble', () => {
     act(() => { send(sid, { type: 'result', uuid: 'r-exit-real', subtype: 'success' } as unknown as SdkMessage) })
     expect(getSessionStore(sid).getSnapshot().activePhase).toBeNull()
     expect(exiting(container)).toBe(true)
-    expect(label(container)).toBe('Thinking...')
+    expect(label(container)).toBe('Thinking')
     expect(container.querySelector('.working-thinking')?.textContent).toContain('~4.2k tok')
 
     // The exit runs to completion and AnimatePresence removes the bubble.
     await waitFor(() => expect(container.querySelector('.working-bar')).toBeNull())
+  })
+
+  it('marks the Thinking label for shimmer and shows the live thought heading', () => {
+    const sid = 'lwb-heading'
+    const { container } = render(<LiveWorkingBubble sessionId={sid} active />)
+    act(() => {
+      send(sid, blockStart({ type: 'thinking' }))
+      send(sid, streamEvent({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '# Investigate cache\nlook at the keys' } }))
+      getSessionStore(sid).dispatch({ type: 'LIVE_TURN_FLUSH' })
+    })
+    expect(label(container)).toBe('Thinking')
+    expect(container.querySelector('.working-bar')?.className).toContain('working-bar-thinking')
+    expect(container.querySelector('.working-bar-heading')?.textContent).toBe('Investigate cache')
+
+    act(() => { send(sid, blockStart({ type: 'text', text: '' })) })
+    expect(label(container)).toBe('Writing...')
+    expect(container.querySelector('.working-bar')?.className).not.toContain('working-bar-thinking')
+    expect(container.querySelector('.working-bar-heading')).toBeNull()
   })
 
   it('shows the thinking-phase estimate only when showThinkingTokens is set', () => {

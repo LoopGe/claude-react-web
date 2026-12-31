@@ -32,7 +32,7 @@ The registry is the machine-checked list. A new surface is added there first, th
 
 **Paper (chrome):** `side-card`, `settings-group`, `app-empty-state`, `setup-card`, `app-plugins-list`, `plugin-detail-head`, `marketplace-card`, `marketplace-plugin-row`, `snippet-row`, `settings-skill-result-row`, `settings-skill-frontmatter`, `settings-skill-picker-row`, `perm-preview`, `approval-subject`, `workflow-phase-group`, `lightbox-error`, `turn-minimap-card`, `question-option`, `question-inline-option`, `profile-create-option`, `appearance-skin-card`, `settings-readonly-value`, `mcp-app-frame`, `settings-skill-row`
 
-**Transcript (paper):** `msg.assistant`, `tool-card`, `tool-group-card`, `subagent-card`, `workflow-card`, `findings-card`, `turn-changes-card`, `work-run-card`, `delivery-card`, `mention-card`
+**Transcript (paper):** `tool-card`, `tool-group-card`, `subagent-card`, `workflow-card`, `findings-card`, `turn-changes-card`, `delivery-card`, `mention-card`
 
 **Text entries (well):** `input.input`, `textarea.textarea`, `select`, `git-commit-textarea`, `git-new-branch-input`, `tools-tab input`, `tools-tab textarea`, `question-other-input`, `elicit-input`, `perm-feedback-input`, `schedule-custom input`, `palette-search-field`, `model-picker-search`, `field-picker-search`, `project-picker-search`, `search-panel-input-row`, `side-files-search`, `git-panel-filter-bar`, `appearance-bg-url`, `settings-skill-picker-search`
 
@@ -42,7 +42,7 @@ The registry is the machine-checked list. A new surface is added there first, th
 
 **Controls (glass plates/chips):** `composer-card`, `prompt-suggestion-chip`, `attachment-chip`, `composer-quote-card`, `scheduled-chip`, `queued-msg`, `transcript-recovery-waiting`, `transcript-recovery-blocked`, `schedule-preset`, `file-preview-card`, `msg-file-chip`, `usage-action`, `hooks-event-badge`, `settings-skill-source-tabs`, `settings-skill-source-btn`, `git-panel-section-count`, `settings-scope-toggle`, `settings-scope-btn`
 
-**Status strips (glass, in-transcript):** `working-bar`, `pinned-user-message`, `chat-older-float-pill`
+**Status strips (glass, in-transcript):** `pinned-user-message`, `chat-older-float-pill`
 
 **Lenses:** `session-nav-lens`, `side-tab-lens`, `settings-group-lens`, `settings-leaf-lens`, `shortcut-help-lens`, `plugin-center-lens`, `side-git-lens`, `git-tabs-lens`, `resource-tabs-lens`, `session-list-halo`
 

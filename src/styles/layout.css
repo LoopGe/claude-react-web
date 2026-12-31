@@ -867,8 +867,8 @@ body.resizing-col .app-body {
      per-session accent via inline style on .chat-panel, the global
      :root-computed --msg-user-* values would otherwise be inherited as
      already-resolved colors and ignore the session override. */
-  --msg-user-bg: color-mix(in srgb, var(--accent) 28%, var(--bg));
-  --msg-user-border: color-mix(in srgb, var(--accent) 50%, var(--bg));
+  --msg-user-bg: var(--bg-elev-2);
+  --msg-user-border: transparent;
   --msg-user-fg: var(--fg);
   --msg-user-header-fg: color-mix(in srgb, var(--accent) 75%, var(--fg));
   --msg-user-link-fg: var(--accent);

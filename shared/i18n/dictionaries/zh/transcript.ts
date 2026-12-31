@@ -47,9 +47,18 @@ export const zh = {
   'workRun.replies.other': '{count} 条中间回复',
   'workRun.more': '另有 {count} 项',
   'workRun.separator': '·',
+  'workRun.group.commands': '命令',
+  'workRun.group.reads': '读取',
+  'workRun.group.edits': '编辑',
+  'workRun.group.subagents': '子代理',
+  'workRun.group.thoughts': '思考',
+  'workRun.group.replies': '回复',
+  'workRun.group.monitors': '事件',
+  'workRun.group.other': '其他',
 
   // ── 思考 / 子代理 ──
   'msg.thinking': '思考中',
+  'msg.thought': '思考',
   'msg.quotedText': '“{text}”',
   'msg.waiting': '{count} 个等待中',
 
@@ -84,6 +93,7 @@ export const zh = {
   'tool.onlySuffix': '仅：{domains}',
   'tool.blockSuffix': '屏蔽：{domains}',
   'copy.command': '复制命令',
+  'copy.output': '复制输出',
   'copy.pattern': '复制模式',
   'copy.query': '复制查询',
 

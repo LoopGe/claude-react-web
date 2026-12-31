@@ -417,6 +417,10 @@ export interface LiveScopeSnapshot {
   draftRowKeys: Readonly<Record<string, string>>
   thinkingDraft: ThinkingDraftState | null
   thinkingDraftKey: string | null
+  /** Key of a finished thinking block still waiting for its settled frame.
+   *  Row layers build the collapsed "Thought" row from this — the streaming
+   *  phase is shown in the Working status line instead. */
+  thinkingDraftSettledKey: string | null
 }
 
 export interface LiveTurnState {

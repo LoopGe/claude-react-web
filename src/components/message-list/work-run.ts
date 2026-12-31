@@ -39,8 +39,6 @@ export interface WorkRunPresentation {
   workRun: WorkRunMode
   /** Whether intermediate assistant prose is process (folded) or answer. */
   intermediateReplies: 'visible' | 'fold'
-  /** Rows kept visible under a running run's header. */
-  liveTailRows: number
 }
 
 /** A drill-in surface (subagent / workflow conversation) has no main-thread
@@ -98,8 +96,6 @@ export interface WorkRun {
   /** The member rows, rendered inside the header card's collapse body. */
   memberRows: TranscriptRow[]
   open: boolean
-  /** Visible rows under a running header when the run is not manually open. */
-  liveTail: number
   /** Member rows the header hides. */
   hiddenCount: number
   startedAt?: number
@@ -109,8 +105,7 @@ export interface FoldTurnWorkOptions {
   presentation: WorkRunPresentation
   /** Explicit user overrides. Absent = follow the policy; true = keep open;
    *  false = keep the full member list closed even when the policy would open
-   *  it (a running run still shows its live tail). Search remains a hard
-   *  override above both. */
+   *  it. Search remains a hard override above both. */
   workRunOverrides: ReadonlyMap<string, boolean>
   working: boolean
   /** Active search target: its run is forced open before seek resolution. */
@@ -230,6 +225,59 @@ function rowItemIndices(row: TranscriptRow): readonly number[] {
 
 function rowIds(row: TranscriptRow): readonly string[] {
   return row.toolGroup ? row.toolGroup.memberIds : [row.id]
+}
+
+/** Timeline grouping category for one Work Run member row. The expanded
+ *  timeline renders one rail node per category (in first-appearance order)
+ *  instead of one flat list, so a turn's commands, edits and reads read as
+ *  three tidy clusters. */
+export type WorkRunRowGroup =
+  | 'commands'
+  | 'reads'
+  | 'edits'
+  | 'subagents'
+  | 'thoughts'
+  | 'replies'
+  | 'monitors'
+  | 'other'
+
+function toolGroupForName(name: string): WorkRunRowGroup | null {
+  if (COMMAND_TOOLS.has(name)) return 'commands'
+  if (READ_TOOLS.has(name)) return 'reads'
+  if (EDIT_TOOLS.has(name)) return 'edits'
+  if (SUBAGENT_TOOLS.has(name)) return 'subagents'
+  return null
+}
+
+function rowGroupOf(message: SdkMessage): WorkRunRowGroup | null {
+  if (message.type !== 'assistant') return null
+  const blocks = getBlocks(message)
+  for (const block of blocks) {
+    if (block.type === 'tool_use' && typeof block.name === 'string') {
+      const group = toolGroupForName(block.name)
+      if (group) return group
+    }
+  }
+  if (blocks.length > 0 && blocks.every(block => block.type === 'thinking')) return 'thoughts'
+  if (blocks.some(block => block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '')) {
+    return 'replies'
+  }
+  if (blocks.some(block => block.type === 'tool_use')) return 'other'
+  return null
+}
+
+export function workRunRowGroup(row: TranscriptRow): WorkRunRowGroup {
+  if (row.monitorEvent) return 'monitors'
+  if (!row.msg) return 'other'
+  if (row.toolGroup) {
+    for (const member of row.toolGroup.members) {
+      const group = rowGroupOf(member)
+      if (group) return group
+    }
+    return 'other'
+  }
+  if (row.msg.type === 'user' && parseMonitorEventBatch(row.msg)) return 'monitors'
+  return rowGroupOf(row.msg) ?? 'other'
 }
 
 function countToolUse(summary: WorkRunSummary, message: SdkMessage): void {
@@ -409,12 +457,7 @@ export function foldTurnWorkRows(
     // the user closed this run. Otherwise an explicit user choice beats the
     // policy.
     const open = searchOpen || (override ?? presentation.workRun === 'open')
-    // A running run's collapsed body is its live-tail preview, so an explicit
-    // close cannot hide the tail (it only keeps the full member list closed).
-    const liveTail = state === 'running' && !open
-      ? Math.min(Math.max(0, presentation.liveTailRows), segment.length)
-      : 0
-    const hiddenCount = segment.length - (open ? segment.length : liveTail)
+    const hiddenCount = open ? 0 : segment.length
 
     const header: TranscriptRow = {
       id: runId,
@@ -432,7 +475,6 @@ export function foldTurnWorkRows(
         memberItemIndices,
         memberRows: segment,
         open,
-        liveTail,
         hiddenCount,
         startedAt: segment.find(row => typeof row.receivedAt === 'number')?.receivedAt,
       },
@@ -541,7 +583,7 @@ export function foldTurnWorkRows(
     lastVisibleId = 'start'
 
     // The latest prose is a visible boundary; work after it folds into its
-    // own running run (with its own live tail) instead of leaking raw rows.
+    // own running run instead of leaking raw rows.
     if (finalIdx < 0) {
       emitRegion(regionAll, { turnKey, state: 'running' })
     } else {

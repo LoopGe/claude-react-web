@@ -25,7 +25,6 @@ function run(extra: Partial<WorkRun> = {}): WorkRun {
     memberItemIndices: [],
     memberRows: [],
     open: false,
-    liveTail: 0,
     hiddenCount: 5,
     ...extra,
   }
@@ -35,11 +34,24 @@ describe('WorkRunRow', () => {
   it('renders the completed summary and count categories', () => {
     render(<WorkRunRow workRun={run()} onToggle={() => {}} renderBody={() => null} />)
 
-    expect(screen.getByText('Worked through 5 steps')).toBeTruthy()
-    expect(screen.getByText(/1 command/)).toBeTruthy()
-    expect(screen.getByText(/2 files read/)).toBeTruthy()
-    expect(screen.getByText(/1 thought/)).toBeTruthy()
+    expect(screen.getByText('1 command · 2 files read · 1 thought')).toBeTruthy()
     expect(screen.getByText('12s')).toBeTruthy()
+  })
+
+  it('falls back to the worked title when the run has no categorized counts', () => {
+    const empty = {
+      rows: 5,
+      toolCalls: 0,
+      commands: 0,
+      reads: 0,
+      edits: 0,
+      thoughts: 0,
+      subagents: 0,
+      monitors: 0,
+      replies: 0,
+    }
+    render(<WorkRunRow workRun={run({ summary: empty })} onToggle={() => {}} renderBody={() => null} />)
+    expect(screen.getByText('Worked through 5 steps')).toBeTruthy()
   })
 
   it('toggles the requested next state', () => {
@@ -51,8 +63,19 @@ describe('WorkRunRow', () => {
   })
 
   it('renders a running header and the failed/stopped states', () => {
+    const noCounts = {
+      rows: 0,
+      toolCalls: 0,
+      commands: 0,
+      reads: 0,
+      edits: 0,
+      thoughts: 0,
+      subagents: 0,
+      monitors: 0,
+      replies: 0,
+    }
     const { rerender } = render(
-      <WorkRunRow workRun={run({ state: 'running', summary: { ...run().summary, durationMs: undefined } })} onToggle={() => {}} renderBody={() => null} />,
+      <WorkRunRow workRun={run({ state: 'running', summary: { ...noCounts, durationMs: undefined } })} onToggle={() => {}} renderBody={() => null} />,
     )
     expect(screen.getByText('Working…')).toBeTruthy()
 
@@ -63,29 +86,29 @@ describe('WorkRunRow', () => {
     expect(screen.getByText('Stopped after 5 steps')).toBeTruthy()
   })
 
-  it('shows the live-tail preview while the header stays collapsed', () => {
+  it('keeps a running collapsed run closed until toggled', () => {
     const onToggle = vi.fn()
-    const { container } = render(<WorkRunRow workRun={run({ state: 'running', open: false, liveTail: 2 })} onToggle={onToggle} renderBody={() => null} />)
+    const { container } = render(<WorkRunRow workRun={run({ state: 'running', open: false })} onToggle={onToggle} renderBody={() => null} />)
     const card = container.querySelector('[data-work-run-id="work:u1:start"]')
-    expect(card?.getAttribute('data-work-run-body-open')).toBe('true')
+    expect(card?.getAttribute('data-work-run-body-open')).toBe('false')
     const toggle = screen.getByTestId('work-run-toggle')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(toggle)
     expect(onToggle).toHaveBeenCalledWith(true)
   })
 
-  it('keeps the live-tail rows through the close tween after completion', () => {
+  it('keeps member rows mounted through the close tween after first open', () => {
     const memberRows = ['a', 'b', 'c'].map((id) => ({ id } as TranscriptRow))
     const renderBody = vi.fn<(rows: readonly TranscriptRow[]) => null>(() => null)
     const { rerender } = render(
-      <WorkRunRow workRun={run({ state: 'running', open: false, liveTail: 1, memberRows })} onToggle={() => {}} renderBody={renderBody} />,
+      <WorkRunRow workRun={run({ state: 'running', open: true, memberRows })} onToggle={() => {}} renderBody={renderBody} />,
     )
-    expect(renderBody.mock.calls.at(-1)?.[0].map((row) => row.id)).toEqual(['c'])
+    expect(renderBody.mock.calls.at(-1)?.[0].map((row) => row.id)).toEqual(['a', 'b', 'c'])
 
     rerender(
-      <WorkRunRow workRun={run({ state: 'done', open: false, liveTail: 0, memberRows })} onToggle={() => {}} renderBody={renderBody} />,
+      <WorkRunRow workRun={run({ state: 'done', open: false, memberRows })} onToggle={() => {}} renderBody={renderBody} />,
     )
-    expect(renderBody.mock.calls.at(-1)?.[0].map((row) => row.id)).toEqual(['c'])
+    expect(renderBody.mock.calls.at(-1)?.[0].map((row) => row.id)).toEqual(['a', 'b', 'c'])
   })
 
   it('exposes aria-expanded and the run identity', () => {

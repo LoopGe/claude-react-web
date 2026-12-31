@@ -41,7 +41,8 @@ import { useCopy } from '../hooks/useCopy'
 import type { ToolResultEntry, ToolStatus } from '../session-store/types'
 import type { Block } from '../types'
 import { truncate, stripAnsi } from '../utils/text'
-import { toolResultBodyParts, type ToolResultImage } from '../../shared/tool-result-text'
+import { toolResultBodyParts, toolResultTextRuns, type ToolResultImage } from '../../shared/tool-result-text'
+import { useInWorkRunTool } from './message-list/work-run-tool-context'
 import { countMatches } from '../../shared/search/match'
 import { useImageContents } from '../hooks/useImageContent'
 import { MsgImage } from './MsgImage'
@@ -467,6 +468,7 @@ export const ToolCard = memo(function ToolCard({
   hideStatus = false,
   copyValue,
   copyLabel,
+  shellCommand,
   onBackground,
   actions,
   preview,
@@ -491,6 +493,9 @@ export const ToolCard = memo(function ToolCard({
   hideStatus?: boolean
   copyValue?: () => string
   copyLabel?: string
+  /** Full shell command. Inside a Work Run timeline an expanded card appends
+   *  the command block above its result. */
+  shellCommand?: string
   /** Background exactly this tool call (Ctrl+B semantics, per-tool). Only
    *  offered while the card is running — a settled tool has nothing to
    *  detach. Views pass it only for backgroundable tools (Bash/PowerShell). */
@@ -525,6 +530,7 @@ export const ToolCard = memo(function ToolCard({
   // result is still pending or for tools that own their result rendering
   // (Plan/Question/Subagent never reach ToolCard anyway).
   const t = useT('transcript')
+  const inWorkRun = useInWorkRunTool()
   const result = useToolResult(toolUseId)
   // Arms a one-shot entrance animation on the merged result section when the
   // result genuinely lands (never on scroll-back remounts — see the hook).
@@ -571,9 +577,13 @@ export const ToolCard = memo(function ToolCard({
     event.preventDefault()
     headerToggle.onToggle()
   }
+  // Work Run shell detail: keep the card's normal header row and expand the
+  // full command + result block downward from it (nothing above is replaced).
+  const shellExpanded = inWorkRun && shellCommand != null && result != null && resultExpanded
+  const shellOutputCopy = shellExpanded && result != null ? toolResultTextRuns(result.content).join('\n\n') : ''
   return (
     <div
-      className={`file-card tool-card${result ? ' tool-card-expandable' : ''} ${className}`.trim()}
+      className={`file-card tool-card${result ? ' tool-card-expandable' : ''}${shellExpanded && result?.isError ? ' tool-card-shell-error' : ''} ${className}`.trim()}
       onClick={result ? handleCardClick : undefined}
       onKeyDown={result ? handleCardKeyDown : undefined}
       tabIndex={result ? 0 : undefined}
@@ -622,7 +632,11 @@ export const ToolCard = memo(function ToolCard({
               />
             )}
             {actions}
-            {copyValue && <CopyButton getValue={copyValue} label={copyLabel} />}
+            {/* Work Run timeline rows drop the header-row copy button; the
+                expanded result blocks own copy. */}
+            {copyValue && !inWorkRun && (
+              <CopyButton getValue={copyValue} label={copyLabel} />
+            )}
             {preview && <PreviewOpenButton path={preview.path} params={preview.params} />}
           </span>
         )}
@@ -634,15 +648,36 @@ export const ToolCard = memo(function ToolCard({
           </span>
         )}
       </div>
-      {children != null && <div className="tool-card-body">{children}</div>}
-      {result && (
-        <ToolResultSection
-          result={result}
-          entering={resultEntering}
-          searchQuery={searchQuery}
-          activeMatchIdx={activeMatchIdx}
-          open={resultExpanded}
-        />
+      {inWorkRun && shellCommand != null && result != null ? (
+        <AnimatedCollapse open={resultExpanded} unmountOnExit={false} animateResize>
+          <div className="shell-detail">
+            <div className="shell-detail-block shell-detail-command-block">
+              <div className="shell-detail-copy">
+                <CopyButton getValue={() => shellCommand} label={copyLabel ?? t('copy.command')} size={14} />
+              </div>
+              <pre className="shell-detail-command">{shellCommand}</pre>
+            </div>
+            <div className="shell-detail-block shell-detail-result">
+              <div className="shell-detail-copy">
+                <CopyButton getValue={() => shellOutputCopy} label={t('copy.output')} size={14} />
+              </div>
+              <ToolResultBody content={result.content} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
+            </div>
+          </div>
+        </AnimatedCollapse>
+      ) : (
+        <>
+          {children != null && children !== false && <div className="tool-card-body">{children}</div>}
+          {result && (
+            <ToolResultSection
+              result={result}
+              entering={resultEntering}
+              searchQuery={searchQuery}
+              activeMatchIdx={activeMatchIdx}
+              open={resultExpanded}
+            />
+          )}
+        </>
       )}
     </div>
   )
@@ -678,11 +713,14 @@ export const ToolResultSection = memo(function ToolResultSection({
   /** When provided, renders the summary-less card-owned fold at this state. */
   open?: boolean
 }) {
+  const t = useT('transcript')
+  const inWorkRun = useInWorkRunTool()
   const { revealing, handleAnimationEnd } = useRevealClass(entering, 'item-enter')
   const wrapperRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const cardOwned = open !== undefined
   const expanded = cardOwned ? Boolean(open) || Boolean(searchQuery?.trim()) : undefined
+  const outputCopy = inWorkRun && cardOwned ? toolResultTextRuns(result.content).join('\n\n') : ''
 
   // The reveal's height is driven from rAF in whole CSS px: a fractional
   // `grid-template-rows` tween re-phases every glyph below the section each
@@ -707,6 +745,11 @@ export const ToolResultSection = memo(function ToolResultSection({
         {cardOwned ? (
           <AnimatedCollapse open={expanded!} unmountOnExit={false}>
             <div className="tool-card-result-body">
+              {outputCopy !== '' && (
+                <div className="tool-result-copy">
+                  <CopyButton getValue={() => outputCopy} label={t('copy.output')} size={14} />
+                </div>
+              )}
               <ToolResultBody content={result.content} searchQuery={searchQuery} activeMatchIdx={activeMatchIdx} />
             </div>
           </AnimatedCollapse>

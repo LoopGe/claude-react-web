@@ -289,11 +289,10 @@
   --msg-error-border: #5a2525;
   --msg-error-fg: #ffb1b1;
   --msg-rate-limit-fg: #ffe0a0;
-  /* User message bubble derives its color from the theme's accent so the
-     "you" side automatically follows whatever palette is active. Mixed
-     with --bg / --fg so it stays a subtle tint, not a saturated block. */
-  --msg-user-bg: color-mix(in srgb, var(--accent) 28%, var(--bg));
-  --msg-user-border: color-mix(in srgb, var(--accent) 50%, var(--bg));
+  /* User message bubble: quiet neutral plate (opencode-style), one step off
+     the page ground, no rim. */
+  --msg-user-bg: var(--bg-elev-2);
+  --msg-user-border: transparent;
   --msg-user-fg: var(--fg);
   --msg-user-header-fg: color-mix(in srgb, var(--accent) 75%, var(--fg));
   --msg-user-link-fg: var(--accent);

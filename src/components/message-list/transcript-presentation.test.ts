@@ -10,8 +10,7 @@ describe('transcriptPresentationFor', () => {
 
   it('keeps Standard on Work Run with flat tools and the reasoning defaults', () => {
     const policy = transcriptPresentationFor('standard')
-    expect(policy.workRun.workRun).toBe('auto')
-    expect(policy.workRun.liveTailRows).toBe(1)
+    expect(policy.workRun).toEqual({ workRun: 'auto', intermediateReplies: 'visible' })
     expect(policy.toolGroups).toEqual({ grouping: 'flat', settled: 'auto', settleHoldMs: 2200 })
     expect(policy.thinking).toEqual({ settled: 'collapsed', preview: true })
   })

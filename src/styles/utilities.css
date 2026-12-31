@@ -1371,6 +1371,7 @@ button.tool-group-failed-jump:focus-visible {
 [data-motion="off"] .session-item-perm-badge,
 [data-motion="off"] .working-bar,
 [data-motion="off"] .working-bar-label,
+[data-motion="off"] .working-bar-thinking .working-bar-label,
 [data-motion="off"] .subagent-swarm,
 [data-motion="off"] .skeleton-row,
 [data-motion="off"] .session-nav-strip,
@@ -1386,6 +1387,12 @@ button.tool-group-failed-jump:focus-visible {
 [data-motion="off"] .session-nav-trail .session-status-dot,
 [data-motion="off"] .session-nav-trail .session-status-dot.exiting {
   animation: none;
+}
+/* With motion off the shimmer stops — reset the clipped gradient fill so the
+   label stays readable instead of painting transparent text. */
+[data-motion="off"] .working-bar-thinking .working-bar-label {
+  background-image: none;
+  color: var(--fg-muted);
 }
 [data-motion="off"] .session-nav-strip,
 [data-motion="off"] .session-nav-tab,
@@ -4095,69 +4102,78 @@ select.input {
 
 /* ── Work Run (turn-level process summary) ─────────────────────────────
  *
- * The header is its own card; the member rows below are the normal transcript
- * cards (no outer card wrapping them). The body still lives inside an
- * AnimatedCollapse (ToolGroupCard's height primitive), so the disclosure
- * tweens height without adding a visual nesting layer.
+ * opencode-style quiet summary line + a timeline body. The header is a bare
+ * muted text line (no card shell, chevron reveals on hover); the body groups
+ * member rows by tool kind under one hairline rail with a node per group.
+ * The body still lives inside an AnimatedCollapse (ToolGroupCard's height
+ * primitive), so the disclosure tweens height without a visual nesting layer.
  */
 .work-run-card {
   min-width: 0;
   font-size: var(--fs-base);
 }
 .work-run-toggle {
-  width: 100%;
-  min-width: 0;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-elev);
-  color: var(--fg);
+  gap: var(--space-1-5);
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
   font: inherit;
+  font-size: var(--fs-base);
+  line-height: 1.6;
   text-align: left;
   user-select: none;
   cursor: pointer;
 }
-.work-run-toggle:hover {
-  background: var(--btn-hover-bg);
+.work-run-toggle:hover,
+.work-run-toggle:focus-visible {
+  color: var(--fg);
 }
 .work-run-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.work-run-title {
+  min-width: 0;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-run-duration {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
 }
 .work-run-chevron {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: var(--size-26px);
-  height: var(--size-26px);
   color: var(--fg-muted);
   line-height: 0;
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+  opacity: 0;
+  transform: translateX(-2px);
+  transition:
+    opacity var(--motion-duration-fast) var(--motion-ease-standard),
+    transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.work-run-toggle:hover .work-run-chevron,
+.work-run-toggle:focus-visible .work-run-chevron,
+.work-run-card[data-work-run-open="true"] .work-run-chevron {
+  opacity: 1;
+  transform: translateX(0);
 }
 .work-run-card[data-work-run-open="true"] .work-run-chevron {
   transform: rotate(90deg);
 }
-.work-run-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: var(--radius-pill);
-  background: var(--fg-muted);
-}
-.work-run-card[data-work-run-state="running"] .work-run-dot {
-  background: var(--accent);
-}
-.work-run-card[data-work-run-state="failed"] .work-run-dot {
-  background: var(--danger);
-}
-.work-run-card[data-work-run-state="stopped"] .work-run-dot {
-  background: var(--warn);
-}
-.work-run-title {
+.work-run-card[data-work-run-state="running"] .work-run-title {
   color: var(--fg);
 }
 .work-run-card[data-work-run-state="failed"] .work-run-title {
@@ -4166,27 +4182,72 @@ select.input {
 .work-run-card[data-work-run-state="stopped"] .work-run-title {
   color: var(--warn-text);
 }
-.work-run-counts {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.work-run-duration {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-/* Work Run body: the member rows live inside the header row's
-   AnimatedCollapse (ToolGroupCard's height animation), but the body itself is
-   transparent — the members are the normal transcript cards, not nested in a
-   second card. */
+/* Work Run body: a timeline grouped by tool kind. */
 .work-run-body {
+  padding-top: var(--space-2);
+}
+.work-run-timeline {
   display: flex;
   flex-direction: column;
-  gap: var(--chat-row-gap);
-  /* Same rhythm as the transcript rows: the header-to-first-member gap is the
-     full row gap, matching the inter-member gap and the gap below the run. */
-  padding-top: var(--chat-row-gap);
+  gap: 10px;
+  padding-left: 18px;
+  min-width: 0;
+}
+.work-run-group {
+  position: relative;
+  min-width: 0;
+}
+.work-run-group::before {
+  content: '';
+  position: absolute;
+  left: -14px;
+  top: 10px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--border);
+}
+.work-run-group::after {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 4px;
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-circle);
+  background: var(--bg);
+  border: 2px solid var(--border);
+  box-sizing: border-box;
+}
+.work-run-group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 4px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.05em;
+  color: var(--fg-muted);
+}
+.work-run-group-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0;
+}
+.work-run-group-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .work-run-member {
   display: flex;
@@ -4195,6 +4256,209 @@ select.input {
 }
 .work-run-member > .tool-card {
   margin-top: 0;
+}
+/* Flatten the assistant bubble inside the timeline: rows are plain blocks on
+   the page ground, the tool card owns the only surface. */
+.work-run-card .work-run-member > .msg.assistant {
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+/* Flat tool rows inside the timeline: the tool card loses its card shell and
+   becomes a quiet opencode-style row — small muted glyph, title + subtitle,
+   actions revealed on hover, results in an inset code block. Scoped to the
+   Work Run body; tool cards elsewhere keep their card surface. */
+.work-run-card .work-run-body .tool-card {
+  margin-top: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.work-run-card .work-run-body .tool-card:hover {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+.work-run-card .work-run-body .tool-card-header {
+  min-height: 0;
+  align-items: center;
+  gap: var(--space-2);
+  row-gap: 2px;
+  padding: 5px var(--space-2);
+  border-bottom: 0;
+}
+.work-run-card .work-run-body .tool-card-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--fg-muted);
+}
+.work-run-card .work-run-body .tool-card-icon .tool-tile,
+.work-run-card .work-run-body .tool-card-icon .file-glyph {
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--fs-sm);
+}
+.work-run-card .work-run-body .tool-card-icon .tool-tile svg,
+.work-run-card .work-run-body .tool-card-icon .file-glyph .file-glyph-svg {
+  width: 15px;
+  height: 15px;
+}
+.work-run-card .work-run-body .file-card-text {
+  gap: 0;
+}
+.work-run-card .work-run-body .tool-card-title,
+.work-run-card .work-run-body .file-card-name {
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
+  line-height: 1.45;
+}
+.work-run-card .work-run-body .tool-card-subtitle,
+.work-run-card .work-run-body .file-card-sub {
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.work-run-card .work-run-body .tool-card-bash .bash-tool-line,
+.work-run-card .work-run-body .tool-card-grep .grep-tool-pattern,
+.work-run-card .work-run-body .tool-card-glob .grep-tool-pattern,
+.work-run-card .work-run-body .tool-card-websearch .grep-tool-pattern,
+.work-run-card .work-run-body .tool-card-skill .skill-tool-name,
+.work-run-card .work-run-body .tool-card-web .web-tool-url {
+  font-size: var(--fs-base);
+}
+.work-run-card .work-run-body .tool-card-bash .bash-tool-prompt {
+  color: var(--fg-muted);
+  font-weight: var(--fw-regular);
+}
+.work-run-card .work-run-body .file-card-heading-btn:hover {
+  background: transparent;
+}
+/* Actions: copy / preview / background reveal on hover or keyboard focus;
+   success needs no badge, only running/error keep a small status glyph. */
+.work-run-card .work-run-body .tool-card-actions {
+  gap: 2px;
+}
+.work-run-card .work-run-body .tool-card-actions > .icon-btn,
+.work-run-card .work-run-body .tool-card-actions > .action-btn {
+  opacity: 0;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.work-run-card .work-run-body .tool-card:hover .tool-card-actions > .icon-btn,
+.work-run-card .work-run-body .tool-card:hover .tool-card-actions > .action-btn,
+.work-run-card .work-run-body .tool-card:focus-within .tool-card-actions > .icon-btn,
+.work-run-card .work-run-body .tool-card:focus-within .tool-card-actions > .action-btn {
+  opacity: 1;
+}
+.work-run-card .work-run-body .tool-card-actions .tool-status-slot {
+  width: 22px;
+  height: 22px;
+}
+.work-run-card .work-run-body .tool-card-actions .tool-status-slot:has(.tool-status-success) {
+  display: none;
+}
+/* Running/error keep their semantic tinted circle at full 18px so a failure
+   stays readable; only the success badge is suppressed (it says nothing). */
+.work-run-card .work-run-body .tool-card-actions .tool-status {
+  width: 18px;
+  height: 18px;
+}
+.work-run-card .work-run-body .tool-card-actions .tool-status svg {
+  width: 12px;
+  height: 12px;
+}
+/* Expanded body / result: one inset code-block surface instead of a nested card.
+   `:not(:empty)` matters: BashToolView passes `false` children when the command
+   is short, which still mounts an empty .tool-card-body — without the guard the
+   border paints a stray 2px horizontal line under every short command. */
+.work-run-card .work-run-body .tool-card-body:empty {
+  display: none;
+}
+.work-run-card .work-run-body .tool-card-body:not(:empty) {
+  margin: 2px var(--space-2) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+.work-run-card .work-run-body .tool-card-result-inner {
+  border-top: 0;
+  background: transparent;
+  padding: 0;
+}
+.work-run-card .work-run-body .tool-card-result-inline .tool-card-result-body {
+  position: relative;
+  margin: 2px var(--space-2) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
+  padding: var(--space-2) var(--space-3);
+}
+.work-run-card .work-run-body .tool-result-copy {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+}
+.work-run-card .work-run-body .tool-card-result-inline .tool-card-result-body .tool-input {
+  padding-right: var(--size-26px);
+}
+/* One output typography for every expanded tool body inside the timeline
+   (generic results, shell output, diff/command bodies): mono, muted, no
+   nested padding or background — the outer inset block owns the surface. */
+.work-run-card .work-run-body .tool-input {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* Expanded shell detail: appended below the normal header row; one inset
+   block holds the full command above the result, separated by a hairline. */
+.work-run-card .work-run-body .shell-detail {
+  margin: 2px var(--space-2) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+.work-run-card .work-run-body .shell-detail-block {
+  position: relative;
+  padding: var(--space-2) var(--space-3);
+}
+.work-run-card .work-run-body .shell-detail-block + .shell-detail-block {
+  border-top: 1px solid var(--border);
+}
+.work-run-card .work-run-body .shell-detail-copy {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+}
+.work-run-card .work-run-body .shell-detail-command {
+  margin: 0;
+  padding-right: var(--size-26px);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--fg);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.work-run-card .work-run-body .shell-detail-result .tool-input {
+  padding-right: var(--size-26px);
+}
+.work-run-card .work-run-body .tool-card-shell-error .shell-detail-result .tool-input {
+  color: var(--danger-text);
 }
 @media (prefers-reduced-motion: reduce) {
   .work-run-chevron { transition: none; }

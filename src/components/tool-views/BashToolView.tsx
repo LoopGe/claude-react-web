@@ -6,6 +6,7 @@
 
 import { memo } from 'react'
 import { useBackgroundTool } from '../../hooks/useBackgroundTool'
+import { useInWorkRunTool } from '../message-list/work-run-tool-context'
 import { ToolCard, ToolTile } from '../ToolCard'
 import { AnimatedDetails } from '../AnimatedCollapse'
 import { IconTerminal } from '../icons/ToolIcons'
@@ -35,6 +36,7 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
   // Hook first (before the early return below) — the session-level
   // background action from the BackgroundTool context.
   const backgroundTool = useBackgroundTool()
+  const inWorkRun = useInWorkRunTool()
   if (!input || typeof input !== 'object') {
     return <div className="tool-input">{formatJson(input)}</div>
   }
@@ -80,6 +82,7 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
       toolUseId={toolUseId}
       copyValue={() => command}
       copyLabel={t('copy.command')}
+      shellCommand={command}
       // Per-card background action: only a FOREGROUND shell command is
       // backgroundable (`run_in_background: true` already detached at spawn)
       // and only when the parent wired the session action in. ToolCard
@@ -89,7 +92,9 @@ export const BashToolView = memo(function BashToolView({ input, toolName, toolUs
       searchQuery={searchQuery}
       activeMatchIdx={activeMatchIdx}
     >
-      {tooLong && (
+      {/* Inside a Work Run timeline the expanded shell detail already shows
+          the full command; the collapsed row drops this fold hint. */}
+      {!inWorkRun && tooLong && (
         <div className="bash-tool-body">
           <AnimatedDetails
             className="bash-tool-collapsible"

@@ -38,6 +38,7 @@ function projectLiveScope(state: LiveScopeState): LiveScopeSnapshot {
     draftRowKeys: state.draftRowKeys,
     thinkingDraft: state.thinkingDraft,
     thinkingDraftKey: state.thinkingDraft?.key ?? null,
+    thinkingDraftSettledKey: state.thinkingDraft?.done ? state.thinkingDraft.key : null,
   }
   liveScopeSnapshotCache.set(state, projected)
   return projected

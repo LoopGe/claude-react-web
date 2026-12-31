@@ -6523,12 +6523,41 @@ describe('in-place draft rows (store-backed)', () => {
         event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking } },
       } as unknown as SdkMessage,
     })
+  const thinkingStart = () =>
+    dispatch({
+      type: 'MESSAGE',
+      message: {
+        type: 'stream_event',
+        uuid: `se-ts-${Math.random()}`,
+        parent_tool_use_id: null,
+        event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } },
+      } as unknown as SdkMessage,
+    })
+  const thinkingStop = () => {
+    dispatch({
+      type: 'MESSAGE',
+      message: {
+        type: 'stream_event',
+        uuid: `se-te-${Math.random()}`,
+        parent_tool_use_id: null,
+        event: { type: 'content_block_stop', index: 0 },
+      } as unknown as SdkMessage,
+    })
+    flush()
+  }
 
-  it('appends the thinking row above the draft row', () => {
+  it('keeps streaming thinking out of the transcript and appends the thought row once it stops', () => {
+    thinkingStart()
     thinkingDelta('ponder')
     streamDelta('hello')
     flush()
-    const { container } = renderList()
+    const { container, rerender } = renderList()
+    expect(container.querySelector('[data-message-id="thinking:1"]')).toBeNull()
+    expect(container.querySelector('[data-message-id="draft:1"]')).toBeTruthy()
+    act(() => {
+      thinkingStop()
+      rerender(list())
+    })
     const thinkRow = container.querySelector('[data-message-id="thinking:1"]')
     const draftRow = container.querySelector('[data-message-id="draft:1"]')
     expect(thinkRow).toBeTruthy()
@@ -6536,17 +6565,19 @@ describe('in-place draft rows (store-backed)', () => {
     expect(thinkRow!.compareDocumentPosition(draftRow!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('thinking-only turn renders the thinking row without a draft row', () => {
+  it('thinking-only turn renders the thought row without a draft row after it stops', () => {
+    thinkingStart()
     thinkingDelta('ponder')
-    flush()
+    thinkingStop()
     const { container } = renderList()
     expect(container.querySelector('[data-message-id="thinking:1"]')).toBeTruthy()
     expect(container.querySelector('[data-message-id^="draft:"]')).toBeNull()
   })
 
   it('settled thinking frame keeps the thinking row DOM node AND details instance via the alias table (computeItemKey zero-change pin)', () => {
+    thinkingStart()
     thinkingDelta('ponder')
-    flush()
+    thinkingStop()
     const { container, rerender } = renderList()
     const before = container.querySelector('[data-message-id="thinking:1"]') as HTMLElement
     expect(before).toBeTruthy()
@@ -6578,9 +6609,10 @@ describe('in-place draft rows (store-backed)', () => {
     expect(after.querySelector('details')?.getAttribute('data-state')).toBe('closed')
   })
 
-  it('interrupt during thinking drops the live thinking row (thinking is never frozen)', () => {
+  it('interrupt after a finished thinking block drops the thought row (thinking is never frozen)', () => {
+    thinkingStart()
     thinkingDelta('partial thought')
-    flush()
+    thinkingStop()
     const { container, rerender } = renderList()
     expect(container.querySelector('[data-message-id="thinking:1"]')).toBeTruthy()
     act(() => {
@@ -6980,7 +7012,7 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     ] as SdkMessage[])
   }
 
-  const collapsed = { workRun: 'collapsed' as const, intermediateReplies: 'visible' as const, liveTailRows: 3 }
+  const collapsed = { workRun: 'collapsed' as const, intermediateReplies: 'visible' as const }
 
   it('renders one collapsed header and hides its member rows', () => {
     const { container } = render(
@@ -7023,7 +7055,7 @@ describe('MessageList — Work Run reveal (step 3)', () => {
   })
 
   it('closes a policy-open run and keeps it closed', async () => {
-    const open = { workRun: 'open' as const, intermediateReplies: 'visible' as const, liveTailRows: 3 }
+    const open = { workRun: 'open' as const, intermediateReplies: 'visible' as const }
     const { container } = render(
       <MessageList items={workRunItems()} workRunPresentation={open} />,
     )
@@ -7043,7 +7075,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     const auto = {
       workRun: 'auto' as const,
       intermediateReplies: 'visible' as const,
-      liveTailRows: 3,
     }
     const runningItems = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
@@ -7070,9 +7101,8 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     )
     const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
     expect(run()?.getAttribute('data-work-run-open')).toBe('false')
-    // The live-tail preview is visible while the header stays collapsed; the
-    // toggle expands the full member list.
-    expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
+    // A running run stays closed until the user expands it; no live-tail preview.
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('false')
     expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
 
     rerender(
@@ -7090,7 +7120,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     const auto = {
       workRun: 'auto' as const,
       intermediateReplies: 'visible' as const,
-      liveTailRows: 3,
     }
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
@@ -7123,7 +7152,7 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     expect(container.querySelector('[data-testid="work-run-toggle"]')?.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('returns a running run to its live tail after expand then collapse', () => {
+  it('keeps a running run closed after expand then collapse', () => {
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
       makeMsg('assistant', {
@@ -7145,31 +7174,28 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     )
     const run = () => container.querySelector('[data-work-run-id="work:u1:start"]')
     const toggle = () => container.querySelector('[data-testid="work-run-toggle"]') as HTMLElement
-    // Collapsed running state: header + latest live-tail row only.
+    // Collapsed running state: header only, no live-tail preview.
     expect(run()?.getAttribute('data-work-run-open')).toBe('false')
-    expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('false')
     expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
-    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeNull()
 
     fireEvent.click(toggle())
     expect(run()?.getAttribute('data-work-run-open')).toBe('true')
     expect(toggle().getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('[data-message-id="item-1"]')).toBeTruthy()
+    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
 
     fireEvent.click(toggle())
     expect(run()?.getAttribute('data-work-run-open')).toBe('false')
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
-    // Collapsing returns to the live-tail preview, not a closed body.
-    expect(run()?.getAttribute('data-work-run-body-open')).toBe('true')
-    expect(container.querySelector('[data-message-id="item-1"]')).toBeNull()
-    expect(container.querySelector('[data-message-id="item-3"]')).toBeTruthy()
+    expect(run()?.getAttribute('data-work-run-body-open')).toBe('false')
   })
 
   it('keeps a completed run live while a background tool is still running', () => {
     const presentation = {
       workRun: 'collapsed' as const,
       intermediateReplies: 'visible' as const,
-      liveTailRows: 3,
     }
     const { container, rerender } = render(
       <MessageList
@@ -7341,7 +7367,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     const foldReplies = {
       workRun: 'collapsed' as const,
       intermediateReplies: 'fold' as const,
-      liveTailRows: 3,
     }
     const items = toItems([
       makeMsg('user', { uuid: 'u1', message: { content: [{ type: 'text', text: 'go' }] } }),
@@ -7393,7 +7418,6 @@ describe('MessageList — Work Run reveal (step 3)', () => {
     const presentation = {
       workRun: 'collapsed' as const,
       intermediateReplies: 'visible' as const,
-      liveTailRows: 3,
     }
     const index = new Map<string, ActiveSubagent>([
       ['r1-tu', subagentRecord('r1-tu', { status: 'background' })],
