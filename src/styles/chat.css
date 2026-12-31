@@ -3712,7 +3712,7 @@ button.msg-mention-chip:hover {
   row-gap: var(--space-1-5);
 }
 .working-bar-label {
-  color: var(--fg-muted);
+  color: var(--accent-text);
   font-weight: var(--fw-medium);
   letter-spacing: 0.01em;
   /* Soft crossfade on phase change: MessageList keys this span by the
@@ -3723,16 +3723,18 @@ button.msg-mention-chip:hover {
   animation: item-enter var(--motion-duration-base) var(--motion-ease-enter) both;
 }
 /* Thinking phase: opencode-style text shimmer — a highlight sweeps across
-   the "思考中" word instead of a spinner. Reduced motion renders plain muted
-   text (no clipped transparent fill). */
+   the "思考中" word instead of a spinner. The sweep is accent ink brightening
+   to --fg (copy ink, AA on both themes); --accent-bright is a FILL token
+   (mixed toward white) and washes out as clipped text on the light theme.
+   Reduced motion renders plain accent text (no clipped transparent fill). */
 .working-bar-thinking .working-bar-label {
   background-image: linear-gradient(
     90deg,
-    var(--fg-muted) 0%,
-    var(--fg-muted) 35%,
+    var(--accent-text) 0%,
+    var(--accent-text) 35%,
     var(--fg) 50%,
-    var(--fg-muted) 65%,
-    var(--fg-muted) 100%
+    var(--accent-text) 65%,
+    var(--accent-text) 100%
   );
   background-size: 200% 100%;
   background-clip: text;
@@ -3759,7 +3761,7 @@ button.msg-mention-chip:hover {
    borderless pill). tabular-nums keeps digits from jumping around as
    seconds tick over — the badge width stays constant. */
 .working-timer {
-  color: var(--fg-muted);
+  color: var(--accent-text);
   background: transparent;
   text-transform: none;
 }
@@ -3784,7 +3786,7 @@ button.msg-mention-chip:hover {
   width: var(--size-6px);
   height: var(--size-6px);
   border-radius: var(--radius-circle);
-  background: var(--fg-muted);
+  background: var(--accent);
   opacity: 0.35;
   animation: working-dot-bounce 1.2s ease-in-out infinite;
 }
@@ -4103,7 +4105,7 @@ button.msg-mention-chip:hover {
   }
   .working-bar-thinking .working-bar-label {
     background-image: none;
-    color: var(--fg-muted);
+    color: var(--accent-text);
   }
 }
 

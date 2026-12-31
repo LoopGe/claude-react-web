@@ -1392,7 +1392,7 @@ button.tool-group-failed-jump:focus-visible {
    label stays readable instead of painting transparent text. */
 [data-motion="off"] .working-bar-thinking .working-bar-label {
   background-image: none;
-  color: var(--fg-muted);
+  color: var(--accent-text);
 }
 [data-motion="off"] .session-nav-strip,
 [data-motion="off"] .session-nav-tab,
