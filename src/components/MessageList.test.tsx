@@ -4699,6 +4699,161 @@ describe('MessageList', () => {
     expect(spy).not.toHaveBeenCalled()
     spy.mockRestore()
   })
+
+  it('renders transcriptFooter inside the in-flow footer row, before the overlay spacer', () => {
+    const msgs = [
+      makeMsg('assistant', { message: { content: [{ type: 'text', text: 'Settled' }] } }),
+    ]
+    const { container } = render(
+      <MessageList
+        items={toItems(msgs as SdkMessage[])}
+        transcriptFooter={<div className="probe-tail">tail</div>}
+      />,
+    )
+
+    const scroller = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
+    const row = scroller.querySelector('.virtuoso-footer-row') as HTMLElement
+    expect(row).not.toBeNull()
+    expect(row.querySelector('.probe-tail')).not.toBeNull()
+    // The tail is scroll content, NOT a member of the bottom overlay stack.
+    const stack = container.querySelector('.chat-bottom-stack') as HTMLElement
+    expect(stack.contains(row)).toBe(false)
+
+    // The overlay spacer (driven by the stack height) follows the row.
+    const stackHeight = 64
+    Object.defineProperty(stack, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: stackHeight, width: 400, top: 0, left: 0, right: 400, bottom: stackHeight, x: 0, y: 0 }),
+    })
+    act(() => { fireResize(stack) })
+    const spacer = scroller.querySelector('.virtuoso-bottom-spacer') as HTMLElement
+    expect(spacer).not.toBeNull()
+    expect(Number.parseFloat(spacer.style.height)).toBe(64)
+    expect(
+      row.compareDocumentPosition(spacer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('re-pins to the bottom when the in-flow footer row grows (the status line mounts)', () => {
+    // The WorkingBubble slot is normal footer content now: when the bubble
+    // mounts, scrollHeight grows but no scroll event fires and the item-list
+    // observer (a SIBLING of the Footer slot) stays silent. The measured footer
+    // row height feeds the same committed-height re-pin the overlay spacer uses.
+    virtuosoMockState.atBottomReport = true
+    virtuosoMockState.reportBeforeRef = true
+    virtuosoMockState.scrollHeight = 200
+    virtuosoMockState.clientHeight = 100
+    virtuosoMockState.scrollTop = 100 // at bottom (200 - 100)
+
+    const msgs = [
+      makeMsg('assistant', { message: { content: [{ type: 'text', text: 'Settled message' }] } }),
+    ]
+    const { container } = render(
+      <MessageList
+        items={toItems(msgs as SdkMessage[])}
+        transcriptFooter={<div className="probe-tail">tail</div>}
+      />,
+    )
+
+    const scroller = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
+    const row = scroller.querySelector('.virtuoso-footer-row') as HTMLElement
+    expect(row).not.toBeNull()
+
+    // Model real layout: the in-flow footer row is part of scrollHeight.
+    let rowHeight = 0
+    Object.defineProperty(scroller, 'scrollHeight', {
+      configurable: true,
+      get: () => 200 + rowHeight,
+    })
+    Object.defineProperty(row, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: rowHeight, width: 400, top: 0, left: 0, right: 400, bottom: rowHeight, x: 0, y: 0 }),
+    })
+
+    // The bubble mounts: the footer row grows 0 -> 33. The pin writes
+    // scrollTop = the fresh scrollHeight (the mock stores the written value).
+    rowHeight = 33
+    act(() => { fireResize(row) })
+    expect(scroller.scrollTop).toBe(233)
+    expect(followingOf(container)).toBe('true')
+  })
+
+  it('keeps the footer row (portal slot) mounted across bottom stack height changes', () => {
+    // The footer hosts the WorkingBubble portal target. If the Footer component
+    // identity changed with the stack height, Virtuoso would remount the footer
+    // subtree, churning the slot ref and replaying the bubble's entrance.
+    const msgs = [
+      makeMsg('assistant', { message: { content: [{ type: 'text', text: 'Settled' }] } }),
+    ]
+    const { container } = render(
+      <MessageList
+        items={toItems(msgs as SdkMessage[])}
+        transcriptFooter={<div className="probe-tail">tail</div>}
+      />,
+    )
+
+    const scroller = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
+    const stack = container.querySelector('.chat-bottom-stack') as HTMLElement
+    const row = scroller.querySelector('.virtuoso-footer-row') as HTMLElement
+    const tail = scroller.querySelector('.probe-tail') as HTMLElement
+    expect(row).not.toBeNull()
+    expect(tail).not.toBeNull()
+
+    let stackHeight = 0
+    Object.defineProperty(stack, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: stackHeight, width: 400, top: 0, left: 0, right: 400, bottom: stackHeight, x: 0, y: 0 }),
+    })
+    for (const next of [40, 80, 120]) {
+      stackHeight = next
+      act(() => { fireResize(stack) })
+    }
+
+    expect(scroller.querySelector('.virtuoso-footer-row')).toBe(row)
+    expect(scroller.querySelector('.probe-tail')).toBe(tail)
+  })
+
+  it('re-attaches the footer-row observer after a transcriptRevealKey switch', () => {
+    // The footer row sits inside the keyed `.chat-messages` subtree, so a
+    // session switch remounts it. The measurement effect must re-observe the
+    // NEW row, or a bubble mounting after the switch would never re-pin.
+    virtuosoMockState.atBottomReport = true
+    virtuosoMockState.reportBeforeRef = true
+    virtuosoMockState.scrollHeight = 200
+    virtuosoMockState.clientHeight = 100
+    virtuosoMockState.scrollTop = 100
+
+    const msgs = [
+      makeMsg('assistant', { message: { content: [{ type: 'text', text: 'Settled message' }] } }),
+    ]
+    const renderFor = (key: string) => (
+      <MessageList
+        items={toItems(msgs as SdkMessage[])}
+        transcriptRevealKey={key}
+        transcriptFooter={<div className="probe-tail">tail</div>}
+      />
+    )
+    const { container, rerender } = render(renderFor('session-a'))
+    rerender(renderFor('session-b'))
+
+    const scroller = container.querySelector('.chat-virtuoso-scroller') as HTMLElement
+    const row = scroller.querySelector('.virtuoso-footer-row') as HTMLElement
+    expect(row).not.toBeNull()
+
+    let rowHeight = 0
+    Object.defineProperty(scroller, 'scrollHeight', {
+      configurable: true,
+      get: () => 200 + rowHeight,
+    })
+    Object.defineProperty(row, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ height: rowHeight, width: 400, top: 0, left: 0, right: 400, bottom: rowHeight, x: 0, y: 0 }),
+    })
+
+    rowHeight = 30
+    act(() => { fireResize(row) })
+    expect(scroller.scrollTop).toBe(230)
+  })
 })
 
 describe('SendMessage tool card', () => {

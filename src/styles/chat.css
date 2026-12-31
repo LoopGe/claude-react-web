@@ -436,19 +436,18 @@
 .virtuoso-item-wrapper > .tool-card {
   background: var(--bg-elev);
 }
-/* Virtuoso Footer doesn't go through .virtuoso-item-wrapper, so transcript
-   metadata needs the same centering padding to align with message rows. */
-.virtuoso-footer-wrapper {
+/* The transcript's in-flow tail inside Virtuoso's Footer: the WorkingBubble
+   row (`.working-bubble-slot` → the shared `.bottom-card-motion` wrapper →
+   `.working-bar`). It sits AFTER the last message row and BEFORE the overlay
+   spacer, so it scrolls with the transcript like any other content — the last
+   row's own padding-bottom supplies the gap above it, and `.working-bar`'s
+   bottom margin separates it from the composer dock / task cards below. A flex
+   column so the slot's `display: contents` forwards the motion wrapper as the
+   flex item (no margin collapse through the row) and the row's height includes
+   the bubble's margins — the measured height the scroll re-pin reads. */
+.virtuoso-footer-row {
   display: flex;
   flex-direction: column;
-  padding-left: var(--chat-reading-inset);
-  padding-right: var(--chat-reading-inset);
-  /* Half of --chat-row-gap on top keeps the recap bubble a full --chat-row-gap
-     below the previous item (matching .virtuoso-item-wrapper's rhythm now that
-     .chat-messages has no container padding); the bottom uses the same token
-     so the whole spacing vocabulary stays unified at --chat-row-gap. */
-  padding-top: calc(var(--chat-row-gap) / 2);
-  padding-bottom: var(--chat-row-gap);
 }
 /* Bottom overlay stack — the task cards (passed into MessageList as
    `bottomOverlay`) sit in one bottom-anchored layer, so settled messages
@@ -1185,13 +1184,14 @@ button.chat-empty-env-chip:hover {
   position: relative;
 }
 /* Slot in MessageList's bottomOverlay — display:contents so .chat-dock is
-   the stack's flex item (same trick as .working-bubble-slot). */
+   the stack's flex item (same trick as .working-bubble-slot, which forwards
+   its wrapper into .virtuoso-footer-row instead). */
 .chat-dock-slot {
   display: contents;
 }
 /* Bottom dock (error + composer) inside .chat-bottom-stack — same mount
-   path AND the same margin contract as TodoChecklist / WorkingBubble /
-   MonitorBar: reading-column inset + --chat-row-gap bottom. Never shrinks:
+   path AND the same margin contract as TodoChecklist / MonitorBar:
+   reading-column inset + --chat-row-gap bottom. Never shrinks:
    the stack's 45% cap squeezes the cards above, not the input.
    pointer-events re-enabled because the stack base is click-through. */
 .chat-dock {
@@ -3671,23 +3671,16 @@ button.msg-mention-chip:hover {
   margin-top: var(--space-1);
 }
 
-/* Working status card — frosted member of the transcript's bottom-overlay
-   stack. Settled messages scroll behind it and show through. Portaled from
-   Chat via .working-bubble-slot so MessageList's memo stays stable.
-
-   Chromium bug this structure exists to avoid: putting an infinite CSS
-   animation AND backdrop-filter on the SAME box force-layerizes it, the
-   backdrop sample comes back empty, and the card paints as a solid slab
-   over the transcript. So:
-     .working-bar          → animated halo + border only (transparent fill)
-     .working-bar::before  → STATIC glass surface (fill + backdrop-filter)
-   box-shadow animation is not a backdrop-root property, so the ::before
-   still samples the messages underneath. */
+/* Working status line — the transcript's in-flow tail row (Virtuoso Footer,
+   `.virtuoso-footer-row`), directly under the last message. It scrolls with
+   the transcript (open code-style sticky-scroll): visible while following,
+   gone when the user reads back. Portaled from Chat via .working-bubble-slot
+   so MessageList's memo stays stable. */
 .working-bubble-slot {
   /* Empty slot contributes no height; when the portal mounts a child the
-     child's own margins participate in the stack. `contents` so the shared
-     `.bottom-card-motion` wrapper (messages.css) is the flex item (matches the
-     sibling cards' role). */
+     child's own margins participate in the footer row. `contents` so the
+     shared `.bottom-card-motion` wrapper (messages.css) is the flex item of
+     `.virtuoso-footer-row`. */
   display: contents;
 }
 .working-bar {

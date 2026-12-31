@@ -127,9 +127,10 @@ const EMPTY_VIRT_IDX = new Map<number, number>()
 const EMPTY_WORK_RUN_BY_ITEM_INDEX: ReadonlyMap<number, string> = new Map()
 const EMPTY_WORK_RUN_BY_ROW_ID: ReadonlyMap<string, string> = new Map()
 
-/** Commit band for the bottom-stack height (see the hysteresis comment on the
- *  measuring effect): sub-4px wobble never re-fires the spacer re-pin. */
-const BOTTOM_STACK_COMMIT_HYSTERESIS_PX = 4
+/** Commit band for the footer heights (the bottom-stack height and the in-flow
+ *  footer row — see the hysteresis comment on the stack measuring effect):
+ *  sub-4px wobble never re-fires the spacer re-pin. */
+const FOOTER_HEIGHT_COMMIT_HYSTERESIS_PX = 4
 
 /** Module-scope Virtuoso Header: the top spacer. A stable component identity
  *  keeps Virtuoso from remounting the header when the `components` object
@@ -140,20 +141,20 @@ function VirtuosoTopSpacer() {
 
 /** The transcript's tail: the in-flow footer row (Chat portals the WorkingBubble
  *  slot into it) followed by the bottom-overlay spacer that reserves room for
- *  the absolutely-positioned task cards + composer dock. The height/overlay
+ *  the absolutely-positioned task cards + composer dock. `spacerHeight`/`tail`
  *  arrive through context so this component's identity can stay module-stable
  *  (Virtuoso remounts a Footer whose component type changes, which would churn
  *  the portal target and replay the bubble's entrance animation). */
-const TranscriptFooterContext = createContext<{ spacerHeight: number; overlay: ReactNode }>({
+const TranscriptFooterContext = createContext<{ spacerHeight: number; tail: ReactNode }>({
   spacerHeight: 0,
-  overlay: null,
+  tail: null,
 })
 
 function TranscriptFooter() {
-  const { spacerHeight, overlay } = useContext(TranscriptFooterContext)
+  const { spacerHeight, tail } = useContext(TranscriptFooterContext)
   return (
     <>
-      <div className="virtuoso-footer-row">{overlay}</div>
+      <div className="virtuoso-footer-row">{tail}</div>
       {spacerHeight > 0 ? <BottomOverlaySpacer height={spacerHeight} /> : null}
     </>
   )
@@ -1413,7 +1414,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       // no hysteresis. On the first settled frame restore the normal reading and
       // commit it immediately so no residual reserve snaps away later.
       const next =
-        !transitioning && !settlingExit && Math.abs(stack - committedHeight) < BOTTOM_STACK_COMMIT_HYSTERESIS_PX
+        !transitioning && !settlingExit && Math.abs(stack - committedHeight) < FOOTER_HEIGHT_COMMIT_HYSTERESIS_PX
           ? committedHeight
           : stack
       committedHeight = next
@@ -1474,22 +1475,25 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     const el = messagesElRef.current?.querySelector<HTMLElement>('.virtuoso-footer-row')
     if (!el) return
     const readHeight = () => Math.ceil(Math.max(el.getBoundingClientRect().height, el.scrollHeight))
-    let committed = 0
     const update = () => {
       const next = readHeight()
       // Banded like the stack height: sub-4px wobble (line rounding, the
       // bubble's exit-tween frames) never re-fires the instant re-pin; a
-      // return to 0 always commits so an exit that ends there lands.
-      if (next !== 0 && Math.abs(next - committed) < BOTTOM_STACK_COMMIT_HYSTERESIS_PX) return
-      committed = next
-      setFooterRowHeight((prev) => (prev === next ? prev : next))
+      // return to 0 always commits so an exit that ends there lands. Compared
+      // against the committed STATE (not a local counter) so a re-attach after
+      // `transcriptRevealKey` keeps the band.
+      setFooterRowHeight((prev) => {
+        if (next === prev) return prev
+        if (next !== 0 && Math.abs(next - prev) < FOOTER_HEIGHT_COMMIT_HYSTERESIS_PX) return prev
+        return next
+      })
     }
     update()
     if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(update)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [transcriptRevealKey])
+  }, [transcriptRevealKey, messagesElRef])
 
   // --- Scroll to previous / next user message / turn-final reply ----------
   // ONE pass over the rows derives BOTH navigation target lists, so the
@@ -2178,7 +2182,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   }), [])
 
   const transcriptFooterCtx = useMemo(
-    () => ({ spacerHeight: bottomStackHeight, overlay: transcriptFooter }),
+    () => ({ spacerHeight: bottomStackHeight, tail: transcriptFooter }),
     [bottomStackHeight, transcriptFooter],
   )
 
@@ -2329,8 +2333,15 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
                centering put the stack one composer-half too low — invisible
                on the bare icon+title+subtitle stack, obvious once the
                env rows (MCP servers / plugins) grow it. Same measured value
-               the transcript reserves via BottomOverlaySpacer. */
-            style={bottomStackHeight > 0 ? { bottom: bottomStackHeight } : undefined}
+               the transcript reserves via BottomOverlaySpacer, plus the
+               in-flow footer row: the empty-state box is an overlay ABOVE the
+               scroller, so leaving the row out would let it cover the
+               WorkingBubble when a recapping/waiting turn has no rows yet. */
+            style={
+              bottomStackHeight + footerRowHeight > 0
+                ? { bottom: bottomStackHeight + footerRowHeight }
+                : undefined
+            }
           >
             {/* Like the lazy Settings / Git / Tasks panels, the lazy game is
                 paired with an ErrorBoundary: a rejected chunk degrades to "no

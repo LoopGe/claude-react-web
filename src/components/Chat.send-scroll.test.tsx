@@ -12,16 +12,19 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react'
 const nav = vi.hoisted(() => ({ toBottom: vi.fn() }))
 
 // Stub the transcript list: register a fake navigator and render the
-// bottomOverlay (which owns the dock slot the Composer portals into).
+// bottomOverlay (which owns the dock slot the Composer portals into) plus the
+// in-flow transcriptFooter (which owns the WorkingBubble slot).
 vi.mock('./SessionMessageList', async () => {
   const React = await vi.importActual<typeof import('react')>('react')
   return {
     SessionMessageList: ({
       onRegisterNavigate,
       bottomOverlay,
+      transcriptFooter,
     }: {
       onRegisterNavigate?: (n: unknown) => void
       bottomOverlay?: React.ReactNode
+      transcriptFooter?: React.ReactNode
     }) => {
       React.useEffect(() => {
         onRegisterNavigate?.({
@@ -33,7 +36,12 @@ vi.mock('./SessionMessageList', async () => {
           toBottom: () => nav.toBottom(),
         })
       }, [onRegisterNavigate])
-      return <div data-testid="transcript-stub">{bottomOverlay}</div>
+      return (
+        <div data-testid="transcript-stub">
+          {transcriptFooter}
+          {bottomOverlay}
+        </div>
+      )
     },
   }
 })

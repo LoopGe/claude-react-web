@@ -1,8 +1,10 @@
 // The "working" bubble (L4).
 //
-// Rendered by the panel BELOW the transcript, not as a row inside it: it is
-// turn-scoped chrome (elapsed timer, subagent swarm pill), so it must not
-// participate in virtualization.
+// Portaled from Chat into MessageList's in-flow transcript tail (Virtuoso's
+// Footer, `.virtuoso-footer-row`): the status line is the last content row,
+// directly under the last message, and scrolls with the transcript. It is NOT
+// a virtualized item (the slot sits outside the item list, so its height
+// changes never churn row measurement).
 //
 // Split out of MessageList so the container is readable; no logic changed.
 // (The background-task count pill that used to live here moved into the

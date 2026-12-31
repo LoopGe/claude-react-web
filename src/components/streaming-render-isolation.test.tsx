@@ -416,8 +416,9 @@ describe('live-turn streaming re-renders only the leaves', () => {
       </ToastProvider>,
     )
     // Wait for the synchronizer's tail fetch + listener registration + the
-    // bottomOverlay ref callbacks (workingSlot / dockSlot) to fire so the
-    // working-bubble portal mounts SessionWorkingBubble.
+    // slot ref callbacks (dockSlot in bottomOverlay; workingSlot in the
+    // transcript footer) to fire so the working-bubble portal mounts
+    // SessionWorkingBubble.
     for (let i = 0; i < 100 && !sessionListeners.get(SID)?.size; i++) await act(() => sleep(20))
     await act(() => sleep(200))
 

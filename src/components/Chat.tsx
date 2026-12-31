@@ -2305,11 +2305,14 @@ export const Chat = memo(function Chat({
   // re-rendering the whole virtualized transcript for nothing. Every other
   // prop at that call site is referentially stable, so this was the only one
   // that could break the memo.
-  // WorkingBubble + the composer dock portal into stable slots inside
-  // MessageList's `bottomOverlay` (same stack as TodoChecklist / MonitorBar):
-  // messages scroll behind and show through the frosted surfaces. The slots
-  // are referentially stable so high-frequency re-renders (timer, token
-  // rate, composer keystrokes) never invalidate MessageList's memo.
+  // The composer dock portals into a stable slot inside MessageList's
+  // `bottomOverlay` (same stack as TodoChecklist / MonitorBar): messages scroll
+  // behind and show through the frosted surfaces. The WorkingBubble portal
+  // target instead lives in the transcript's in-flow tail (`transcriptFooter`,
+  // Virtuoso's Footer): it is the last content row, directly under the last
+  // message, and scrolls with the transcript. The slots are referentially
+  // stable so high-frequency re-renders (timer, token rate, composer
+  // keystrokes) never invalidate MessageList's memo.
   const [workingSlot, setWorkingSlot] = useState<HTMLDivElement | null>(null)
   const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null)
   // ContextOrb portals into the composer bar. Held outside Composer's props
@@ -2325,7 +2328,6 @@ export const Chat = memo(function Chat({
   const bottomOverlay = useMemo(
     () => (
       <>
-        <div ref={setWorkingSlot} className="working-bubble-slot" />
         <SessionBottomCards
           sessionId={session.id}
           working={session.working}
@@ -2339,6 +2341,15 @@ export const Chat = memo(function Chat({
       </>
     ),
     [session.working, effectiveClearing, session.id, taskList],
+  )
+
+  // The transcript tail: the WorkingBubble's portal target, rendered by
+  // MessageList inside Virtuoso's Footer — after the last row, before the
+  // overlay spacer. Memoized with no deps: the slot element never changes, so
+  // MessageList's memo stays intact across Chat re-renders.
+  const transcriptFooter = useMemo(
+    () => <div ref={setWorkingSlot} className="working-bubble-slot" />,
+    [],
   )
 
   // Empty-state environment section: the MCP servers / built-in tools /
@@ -2651,6 +2662,11 @@ export const Chat = memo(function Chat({
           // MessageList's Footer spacer (never permanently hidden).
           // `bottomOverlay` is memoized above — see the note there.
           bottomOverlay={bottomOverlay}
+          // The WorkingBubble slot rides the transcript tail (Virtuoso Footer,
+          // in flow): the status line is the last content row, under the last
+          // message, and scrolls away with the transcript when the user reads
+          // back. Memoized above.
+          transcriptFooter={transcriptFooter}
           emptyStateExtra={emptyStateExtra}
         />
         </MessageMetadataProvider>
@@ -2875,9 +2891,10 @@ export const Chat = memo(function Chat({
       </SubagentProvider>
 
       {/* Bottom dock (error + composer) portaled into MessageList's
-          bottom-overlay stack — identical mount path as WorkingBubble /
-          TodoChecklist, so the frosted cards sit over the transcript and
-          messages scroll behind them. */}
+          bottom-overlay stack — same mount path as TodoChecklist / MonitorBar,
+          so the frosted cards sit over the transcript and messages scroll
+          behind them. (The WorkingBubble is NOT in this stack: it portals into
+          the in-flow transcript footer.) */}
       {dockSlot &&
         createPortal(
           <div className="chat-dock">
@@ -2983,9 +3000,10 @@ export const Chat = memo(function Chat({
           orbSlot,
         )}
 
-      {/* WorkingBubble — same portal-into-bottomOverlay path as the dock. The
-          mount condition (and why it carries no separate `waiting` disjunct)
-          lives in shouldMountWorkingBubble. */}
+      {/* WorkingBubble — portaled into the in-flow transcript footer slot
+          (`transcriptFooter`), NOT the bottom overlay stack. The mount
+          condition (and why it carries no separate `waiting` disjunct) lives
+          in shouldMountWorkingBubble. */}
       {workingSlot &&
         createPortal(
           <AnimatePresence initial={false}>

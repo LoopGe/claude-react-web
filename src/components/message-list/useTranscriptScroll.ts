@@ -87,6 +87,10 @@ const SCROLL_DOWN_KEYS = new Set(['PageDown', 'ArrowDown', 'End'])
  * reserves room for the absolutely-positioned bottom-stack task cards, so
  * counting it would make a viewport that is visually pinned to the last
  * settled message read as ~110px short of the bottom.
+ *
+ * Only `.virtuoso-bottom-spacer` counts. The Footer also hosts the in-flow
+ * tail row (the WorkingBubble slot, `.virtuoso-footer-row`) — that is real
+ * content above the spacer, so it stays in every distance calculation.
  */
 const getBottomSpacerHeight = (el: HTMLElement) => {
   const spacer = el.querySelector<HTMLElement>('.virtuoso-bottom-spacer')
@@ -168,6 +172,12 @@ export interface UseTranscriptScrollOptions {
   /** Committed height of the bottom-overlay spacer. Owned by the caller
    *  because it also drives the Footer slot. */
   bottomStackHeight: number
+  /** Committed height of the in-flow transcript tail (`.virtuoso-footer-row`,
+   *  the WorkingBubble slot). It is real content, not part of the dead-zone
+   *  spacer (`getBottomSpacerHeight` stays spacer-only), but a footer growth
+   *  must re-pin a following viewport exactly like a spacer growth does — no
+   *  scroll event and no item-list resize fire for it. */
+  footerRowHeight?: number
   /** The hook's mirror of Virtuoso's `firstItemIndex` anchor. Kept in sync by
    *  the owner (which owns the anchor), so seekToIndex can resolve DATA-space
    *  indices to the OFFSET-space stamps Virtuoso writes on row elements. */
@@ -255,6 +265,7 @@ export function useTranscriptScroll({
   itemCount,
   transcriptRevealKey,
   bottomStackHeight,
+  footerRowHeight = 0,
   firstItemIndexRef,
   onVisibleTopChange,
   onUserScrollIntent,
@@ -262,6 +273,10 @@ export function useTranscriptScroll({
   showEpoch,
   followEnabled = true,
 }: UseTranscriptScrollOptions): TranscriptScrollApi {
+  // Every committed footer height change (overlay spacer OR the in-flow tail
+  // row) re-pins a following viewport in the same frame — see the spacer-pin
+  // effect below.
+  const footerHeight = bottomStackHeight + footerRowHeight
   // Boolean form of rowCount for effect deps: the scroll/gesture listeners
   // only need to (re-)attach when the scroller comes into existence, not on
   // every appended row. See the listener effect's closing comment.
@@ -731,7 +746,8 @@ export function useTranscriptScroll({
     return () => ro.disconnect()
   }, [rowCount, pinToBottom, confirmBottomGeometry])
 
-  // Re-pin AFTER the bottom spacer commits its new height.
+  // Re-pin AFTER the footer commits its new height (overlay spacer OR the
+  // in-flow tail row).
   //
   // Root cause of "the scrollbar sits one line short of the bottom while the
   // bottom stack's height is changing": the caller's ResizeObserver measures
@@ -745,19 +761,22 @@ export function useTranscriptScroll({
   // The content-growth backstop below does not catch this: it observes
   // Virtuoso's item-list, and the bottom spacer lives in the Footer slot — a
   // SIBLING of the item-list — so an item-list ResizeObserver never fires when
-  // the spacer resizes.
+  // the spacer resizes. The same holds for the footer's in-flow tail row (the
+  // WorkingBubble slot): a bubble mount/growth is footer content, not item-list
+  // content.
   //
-  // Pinning here, in a layout effect keyed on the spacer height, runs AFTER
-  // React has committed the new spacer (so scrollHeight is fresh) but BEFORE
-  // paint, so the viewport is at the real bottom in the very frame it grows.
+  // Pinning here, in a layout effect keyed on the combined footer height, runs
+  // AFTER React has committed the new footer (so scrollHeight is fresh) but
+  // BEFORE paint, so the viewport is at the real bottom in the very frame it
+  // grows.
   useLayoutEffect(() => {
-    // <= 0 means no spacer is rendered (the Footer is gated on it), so there is
+    // <= 0 means the footer is empty (no spacer, no tail row), so there is
     // nothing to re-pin for — skip, to avoid yanking the viewport on mount or
     // after streaming ends when a non-bottom position may be intentional.
-    if (bottomStackHeight <= 0) return
-    dbg('spacer-pin', () => ({ bottomStackHeight, animating: scrollStateRef.current.owner.kind === 'follow' }))
+    if (footerHeight <= 0) return
+    dbg('spacer-pin', () => ({ bottomStackHeight, footerRowHeight, animating: scrollStateRef.current.owner.kind === 'follow' }))
     pinToBottom(undefined, { delivery: 'next-observation' })
-  }, [bottomStackHeight, pinToBottom])
+  }, [footerHeight, bottomStackHeight, footerRowHeight, pinToBottom])
 
   // Re-pin when SETTLED content grows AFTER the follow animation has already
   // finalized. Root cause of "a tall message (or a rapid burst) lands partway
@@ -1277,16 +1296,17 @@ export function useTranscriptScroll({
     // first row) — the 0→1 transition, not every append.
   }, [hasRows, syncBottomGeometry, confirmBottomGeometry, emitVisibleTop, transcriptRevealKey, cancelContinuousOwner, dispatch, writer, justReshowed])
 
-  // Re-read the spacer-aware geometry when the spacer COMMITS a new height.
+  // Re-read the spacer-aware geometry when the footer COMMITS a new height.
   //
   // `syncBottomGeometry` reads the spacer from the DOM (getBottomSpacerHeight),
   // not from this number, so the value here is only a trigger: a taller task
-  // list / dock widens the dead zone and can flip the spacer-aware at-bottom
-  // state. Split out of the listener effect above so the height churn of a
-  // fold does not re-bind listeners.
+  // list / dock widens the dead zone, and a taller in-flow tail row moves the
+  // true bottom — either can flip the at-bottom state. Split out of the
+  // listener effect above so the height churn of a fold does not re-bind
+  // listeners.
   useEffect(() => {
     confirmBottomGeometry(scrollerRef.current)
-  }, [bottomStackHeight, confirmBottomGeometry])
+  }, [footerHeight, confirmBottomGeometry])
 
   // Clean up the follow debounce timer on unmount.
   useEffect(() => () => {
