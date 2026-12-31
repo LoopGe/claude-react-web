@@ -22,6 +22,7 @@ import {
   type TeamWorktreeStatus,
 } from '../../shared/team'
 import { SideCard } from './SideCard'
+import { TeamAvatar } from './team-page-parts'
 import { Checkbox } from '../components/ui/FormControls'
 import { IconRefresh } from '../components/icons/ToolIcons'
 import { teamMemberDisplayName } from '../team/team-attention'
@@ -366,6 +367,7 @@ export function TeamWorktreesCard({ rootId, enabled, sessions }: TeamWorktreesCa
     return (
       <li key={delivery.memberId} className="side-list-row team-worktree-row">
         <div className="team-worktree-head">
+          <TeamAvatar name={name} size="sm" />
           <span className="team-worktree-name">{name}</span>
           <span className="team-member-branch">{t('team.memberBranch', { branch: delivery.branch })}</span>
         </div>

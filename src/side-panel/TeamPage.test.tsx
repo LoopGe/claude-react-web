@@ -142,7 +142,9 @@ describe('TeamPage', () => {
     await waitFor(() => expect(mocks.api.post).toHaveBeenCalledWith('/sessions/lead-1/team-mode', { enabled: true }))
     expect(await screen.findByRole('button', { name: 'Disable Team mode' })).toBeTruthy()
     expect(screen.getByText('Audit parser')).toBeTruthy()
-    expect(screen.getByText('task-1 · in progress · owner worker')).toBeTruthy()
+    const taskRow = screen.getByText('Audit parser').closest('li')!
+    expect(taskRow.textContent).toContain('worker')
+    expect(taskRow.textContent).not.toContain('task-1 ·')
     expect(screen.getByText('Please audit')).toBeTruthy()
     expect(screen.getByText('lead → worker')).toBeTruthy()
   })
@@ -181,7 +183,7 @@ describe('TeamPage', () => {
 
     expect(await screen.findByRole('button', { name: 'Open worker' })).toBeTruthy()
     const workerRow = screen.getByRole('button', { name: 'Open worker' })
-    expect(workerRow.textContent).toContain('Working on a turn')
+    expect(workerRow.textContent).toContain('Working')
     expect(workerRow.querySelector('.session-status-dot')?.className).toContain('status-working')
     expect(workerRow.textContent).toContain('branch crw/abc12345')
     expect(workerRow.querySelector('.session-item-perm-badge')?.textContent).toBe('2')
@@ -233,7 +235,9 @@ describe('TeamPage', () => {
       })
     })
     expect(await screen.findByText('Live task')).toBeTruthy()
-    expect(screen.getByText('task-7 · pending · 1 dependency')).toBeTruthy()
+    const blockedRow = screen.getByText('Live task').closest('li')!
+    expect(blockedRow.textContent).toContain('Unassigned')
+    expect(blockedRow.textContent).toContain('waiting task-6')
     expect(screen.getByText('Finished')).toBeTruthy()
     expect(screen.getByText('Delivery failed: sleeping')).toBeTruthy()
   })
@@ -401,7 +405,8 @@ describe('TeamPage', () => {
       { action: 'complete', expectedRevision: 2 },
     ))
     fireEvent.click(await screen.findByRole('button', { name: /Completed 1/ }))
-    expect(await screen.findByText('task-1 · completed')).toBeTruthy()
+    const completedRow = (await screen.findByText('New')).closest('li')!
+    expect(completedRow.className).toContain('done')
   })
 
   it('requires a second click before deleting a task', async () => {
@@ -1248,16 +1253,19 @@ describe('TeamPage', () => {
     })
     const { container } = renderPage(<TeamPage session={lead} sessions={[lead, worker, sleeper, ghost]} />)
 
-    // Worker: 3 turns, 6K billed tokens, 2m20s active (2m LLM + 20s tools), working ~2m5s.
-    // Elapsed working time is read from Date.now() at render, so allow the next
-    // whole second (integer-second rounding boundary) instead of pinning 2m5s.
-    expect(await screen.findByText(/^3 turns · 6K tok · active 2m20s · working 2m[56]s$/)).toBeTruthy()
-    // Lead: 2 turns, 4K billed tokens, 1m30s active, last active 5m ago.
-    expect(screen.getByText('2 turns · 4K tok · active 1m30s · last active 5m ago')).toBeTruthy()
+    // Worker: 3 turns, 6K billed tokens, 2m20s active (2m LLM + 20s tools); its
+    // activity line carries the elapsed working time (~2m5s — read from
+    // Date.now() at render, so allow the next whole second).
+    expect(await screen.findByText('3 turns · 6K tok · active 2m20s')).toBeTruthy()
+    expect(screen.getByText(/^working for 2m[56]s$/)).toBeTruthy()
+    // Lead: 2 turns, 4K billed tokens, 1m30s active; activity line: last active 5m ago.
+    expect(screen.getByText('2 turns · 4K tok · active 1m30s')).toBeTruthy()
+    expect(screen.getByText('last active 5m ago')).toBeTruthy()
     // Dormant/terminated members without a readable log fall back to the muted
     // placeholder: a null response and a rejected route both stay quiet.
-    expect(screen.getByText('No stats · last active 2h ago')).toBeTruthy()
-    expect(screen.getByText('No stats · last active 3h ago')).toBeTruthy()
+    expect(screen.getAllByText('No stats')).toHaveLength(2)
+    expect(screen.getByText('last active 2h ago')).toBeTruthy()
+    expect(screen.getByText('last active 3h ago')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
     // Totals include the lead + all members; unavailable stats are skipped.
     const totals = screen.getByText('4 members · 5 turns · 10K tok · active 3m50s')
@@ -1354,8 +1362,10 @@ describe('TeamPage', () => {
     })
     const wrap = (ui: Parameters<typeof renderPage>[0]) => <ToastProvider>{ui}</ToastProvider>
     const { rerender } = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
-    expect(await screen.findByText('1 turn · 100 tok · active 0s · last active 10m ago')).toBeTruthy()
-    expect(await screen.findByText('2 turns · 200 tok · active 0s · last active 3m ago')).toBeTruthy()
+    expect(await screen.findByText('1 turn · 100 tok · active 0s')).toBeTruthy()
+    expect(await screen.findByText('2 turns · 200 tok · active 0s')).toBeTruthy()
+    expect(screen.getByText('last active 10m ago')).toBeTruthy()
+    expect(screen.getByText('last active 3m ago')).toBeTruthy()
     const hitsOf = (url: string) => calls.get(url) ?? 0
     expect(hitsOf('/sessions/lead-1/stats')).toBe(1)
     expect(hitsOf('/sessions/member-1/stats')).toBe(1)
@@ -1369,7 +1379,8 @@ describe('TeamPage', () => {
     expect(hitsOf('/sessions/member-1/stats')).toBe(1)
     await waitFor(() => expect(hitsOf('/sessions/member-1/stats')).toBe(2), { timeout: 2000 })
     expect(hitsOf('/sessions/lead-1/stats')).toBe(1)
-    expect(await screen.findByText('2 turns · 200 tok · active 0s · last active now')).toBeTruthy()
+    expect(await screen.findByText('2 turns · 200 tok · active 0s')).toBeTruthy()
+    expect(screen.getByText('last active now')).toBeTruthy()
 
     // A Team snapshot revision change refreshes every roster member (debounced).
     act(() => {
@@ -1402,11 +1413,12 @@ describe('TeamPage', () => {
     // Removing a member drops its cached stats; re-adding fetches fresh.
     const moved = { ...worker, lastActivityAt: base }
     rerender(wrap(<TeamPage session={lead} sessions={[lead]} />))
-    expect(screen.queryByText('2 turns · 200 tok · active 0s · last active now')).toBeNull()
+    expect(screen.queryByText('2 turns · 200 tok · active 0s')).toBeNull()
+    expect(screen.queryByText('last active now')).toBeNull()
     expect(screen.getByText('1 member · 1 turn · 100 tok · active 0s')).toBeTruthy()
     rerender(wrap(<TeamPage session={lead} sessions={[lead, moved]} />))
     await waitFor(() => expect(hitsOf('/sessions/member-1/stats')).toBe(5), { timeout: 2000 })
-    expect(await screen.findByText(/^2 turns · 200 tok · active 0s · last active /)).toBeTruthy()
+    expect(await screen.findByText('2 turns · 200 tok · active 0s')).toBeTruthy()
   })
 
   it('shows pending_review cadence in filters and actions and hides verify controls in the member view', async () => {
@@ -1432,7 +1444,11 @@ describe('TeamPage', () => {
     mocks.api.get.mockResolvedValue(snap)
     const { unmount } = renderPage(<TeamPage session={lead} sessions={[lead, worker]} />)
 
-    expect(await screen.findByText('task-1 · pending review · owner worker')).toBeTruthy()
+    const reviewRow = (await screen.findByText('Review me')).closest('li')!
+    expect(reviewRow.textContent).toContain('worker')
+    expect(reviewRow.textContent).toContain('pending review')
+    // A task awaiting review opens expanded by default, so its verify actions show.
+    expect(reviewRow.className).toContain('expanded')
     expect(screen.getByText('Queued')).toBeTruthy()
     expect((screen.getByRole('button', { name: 'pending review 1' }) as HTMLButtonElement).getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(screen.getByRole('button', { name: 'pending review 1' }))
@@ -1461,7 +1477,9 @@ describe('TeamPage', () => {
 
     renderPage(<TeamPage session={worker} sessions={[lead, worker]} />)
     expect(await screen.findByText('Viewing as teammate “worker”.')).toBeTruthy()
-    expect(screen.getByText('task-1 · pending review · owner worker')).toBeTruthy()
+    const memberReviewRow = screen.getByText('Review me').closest('li')!
+    expect(memberReviewRow.textContent).toContain('worker')
+    expect(memberReviewRow.textContent).toContain('pending review')
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Request changes' })).toBeNull()
   })
@@ -1589,7 +1607,8 @@ describe('TeamPage', () => {
     expect(screen.getByText('blocked')).toBeTruthy()
     expect(screen.getByText('question')).toBeTruthy()
     expect(screen.getAllByText('reported by worker · 5m ago')).toHaveLength(3)
-    expect(screen.getByText('src/parser.ts, src/parser.test.ts')).toBeTruthy()
+    expect(screen.getByText('src/parser.ts')).toBeTruthy()
+    expect(screen.getByText('src/parser.test.ts')).toBeTruthy()
     const passed = screen.getByText('npm test')
     expect(passed.tagName).toBe('CODE')
     expect(passed.closest('li')?.getAttribute('title')).toBe('passed')

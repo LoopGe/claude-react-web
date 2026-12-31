@@ -2,13 +2,14 @@
 
 import type { TFunction } from '../i18n/useT'
 import { teamPermissionErrorText } from './team-permission-errors'
-import type {
-  TeamReportOutcome,
-  TeamShutdownRequest,
-  TeamSnapshot,
-  TeamTaskStaleReason,
-  TeamTaskStatus,
-  TeamTaskVerificationDecision,
+import {
+  TEAM_LEAD_NAME,
+  type TeamReportOutcome,
+  type TeamShutdownRequest,
+  type TeamSnapshot,
+  type TeamTaskStaleReason,
+  type TeamTaskStatus,
+  type TeamTaskVerificationDecision,
 } from '../../shared/team'
 import type { SessionDotStatus } from '../utils/session-status'
 
@@ -101,11 +102,120 @@ export function teamTaskDotModifier(status: TeamTaskStatus): SessionDotStatus {
   }
 }
 
+/** Short member-row state label for the Team page: Working / Idle / Sleeping.
+ *  Ended, errored, compacting or background-waiting sessions return null so
+ *  the caller keeps the detailed `statusLabel` wording (crash, resume failed,
+ *  waiting for a subagent, …). */
+export function teamMemberStateLabel(
+  t: TFunction<'chat'>,
+  session: {
+    terminated: boolean
+    working: boolean
+    running: boolean
+    error?: string
+    compacting?: boolean
+    backgroundSubagentCount?: number
+  },
+): string | null {
+  if (session.terminated || session.error || session.compacting === true) return null
+  if (session.working) return t('team.memberState.working')
+  if (session.running && (session.backgroundSubagentCount ?? 0) > 0) return null
+  if (session.running) return t('team.memberState.idle')
+  return t('team.memberState.sleeping')
+}
+
 export function formatTeamMessageTime(createdAt: number): string {
   const date = new Date(createdAt)
   const hours = String(date.getHours()).padStart(2, '0')
   const minutes = String(date.getMinutes()).padStart(2, '0')
   return `${hours}:${minutes}`
+}
+
+/** Number of member identity tones (the lead uses the neutral tone 0). */
+const TEAM_MEMBER_TONES = 5
+
+/** Stable identity tone for a member name: 0 for the lead, 1..5 for
+ *  teammates keyed by a hash of the name so the same teammate keeps one
+ *  colour across every card and across reloads. */
+export function teamMemberTone(name: string): number {
+  if (name === TEAM_LEAD_NAME) return 0
+  let hash = 0
+  for (let index = 0; index < name.length; index += 1) {
+    hash = (hash * 33 + name.charCodeAt(index)) >>> 0
+  }
+  return 1 + (hash % TEAM_MEMBER_TONES)
+}
+
+/** Two-letter avatar initials ("display-native" → "DN", "worker" → "WO"). */
+export function teamMemberInitials(name: string): string {
+  const parts = name.split(/[^A-Za-z0-9]+/).filter((part) => part !== '')
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ''}${parts[1]![0] ?? ''}`.toUpperCase()
+  }
+  const single = name.replace(/[^A-Za-z0-9]/g, '')
+  return (single.slice(0, 2) || name.slice(0, 2) || '?').toUpperCase()
+}
+
+/** One block of a report summary rendered with lightweight markdown: blank
+ *  lines separate paragraphs, `- ` / `* ` lines form a list, `#` headings and
+ *  short all-caps lines become sub-headings. Inline `code` and **bold** stay
+ *  in the text and are rendered by the view. */
+export type TeamReportSummaryBlock =
+  | { kind: 'paragraph'; text: string }
+  | { kind: 'subhead'; text: string }
+  | { kind: 'list'; items: string[] }
+
+const REPORT_BULLET = /^\s*[-*]\s+(.*)$/
+const REPORT_HEADING = /^#{1,6}\s+(.*)$/
+const REPORT_SUBHEAD = /^[A-Z][A-Z0-9 _/+&.-]{2,47}$/
+
+export function parseReportSummary(text: string): TeamReportSummaryBlock[] {
+  const blocks: TeamReportSummaryBlock[] = []
+  let paragraph: string[] = []
+  let list: string[] | null = null
+  const flushParagraph = () => {
+    if (paragraph.length === 0) return
+    blocks.push({ kind: 'paragraph', text: paragraph.join('\n') })
+    paragraph = []
+  }
+  const flushList = () => {
+    if (list !== null && list.length > 0) blocks.push({ kind: 'list', items: list })
+    list = null
+  }
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trimEnd()
+    const trimmed = line.trim()
+    if (trimmed === '') {
+      flushParagraph()
+      flushList()
+      continue
+    }
+    const bullet = REPORT_BULLET.exec(line)
+    if (bullet) {
+      flushParagraph()
+      if (list === null) list = []
+      list.push(bullet[1] ?? '')
+      continue
+    }
+    const heading = REPORT_HEADING.exec(trimmed)
+    if (heading) {
+      flushParagraph()
+      flushList()
+      blocks.push({ kind: 'subhead', text: heading[1] ?? '' })
+      continue
+    }
+    if (REPORT_SUBHEAD.test(trimmed)) {
+      flushParagraph()
+      flushList()
+      blocks.push({ kind: 'subhead', text: trimmed })
+      continue
+    }
+    flushList()
+    paragraph.push(line)
+  }
+  flushParagraph()
+  flushList()
+  return blocks
 }
 
 export function parseScopes(raw: string): string[] {

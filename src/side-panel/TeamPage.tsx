@@ -7,7 +7,7 @@
 // per mutation) with a REST seed on mount. Members are NOT part of the
 // snapshot: they are derived from SessionInfo.team on the sessions prop.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import type { SessionInfo } from '../types'
 import {
   TEAM_LEAD_NAME,
@@ -28,7 +28,6 @@ import {
 import { useWsHub } from '../hooks/useWsHub'
 import { api } from '../hooks/useApi'
 import { useLocale, useT } from '../i18n/useT'
-import { formatFullTimestamp, formatRelativeFromMsLocalized } from '../utils/format'
 import { useToast } from '../hooks/useToast'
 import { shortenModel, statusLabel, teamMemberDotModifier } from '../utils/session-status'
 import { permissionModeLabel } from '../components/permission-mode-display'
@@ -46,7 +45,7 @@ import { SideCard } from './SideCard'
 import { TeamApprovalsCard } from './TeamApprovalsCard'
 import { TeamWorktreesCard } from './TeamWorktreesCard'
 import { useTeamStats } from './useTeamStats'
-import { aggregateTeamStats, formatMemberStats, formatTeamTotals } from './team-stats'
+import { aggregateTeamStats, formatMemberActivityLine, formatMemberStats, formatTeamTotals } from './team-stats'
 import { ContextMenu, type ContextMenuItem } from '../components/ContextMenu'
 import { SessionStatusDot } from '../components/SessionStatusDot'
 import {
@@ -59,21 +58,28 @@ import {
 import { Checkbox } from '../components/ui/FormControls'
 
 import {
-  taskStatusLabel,
-  reportOutcomeLabel,
-  verificationDecisionLabel,
   staleReasonLabel,
   activeShutdownByMember,
   TeamMessageKindLabel,
   teamTaskDotModifier,
   formatTeamMessageTime,
+  teamMemberStateLabel,
   parseScopes,
   parseCriteria,
   sameScopes,
   sameDepSet,
   writeErrorMessage,
 } from './team-page-helpers'
-import { TeamMessageBody, TaskDraftFields, EMPTY_TASK_DRAFT, type TaskDraft } from './team-page-parts'
+import {
+  TeamAvatar,
+  TeamMessageBody,
+  TeamTaskCriteria,
+  TeamTaskReport,
+  TeamTaskVerification,
+  TaskDraftFields,
+  EMPTY_TASK_DRAFT,
+  type TaskDraft,
+} from './team-page-parts'
 
 const MESSAGES_SHOWN = 50
 
@@ -190,6 +196,14 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
   const [configError, setConfigError] = useState<string | null>(null)
   // Wall clock for stale-badge ages, ticked once a minute while mounted.
   const [now, setNow] = useState(() => Date.now())
+  // Pending approvals reported by the approvals card (questions, plan reviews,
+  // permission requests) for the "Needs you" strip.
+  const [approvalCount, setApprovalCount] = useState(0)
+  // Per-task expand overrides; a task without an override defaults to expanded
+  // while it waits for the lead's review, collapsed otherwise.
+  const [taskFold, setTaskFold] = useState<Record<string, boolean>>({})
+  const [flashTarget, setFlashTarget] = useState<'tasks' | 'approvals' | null>(null)
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const taskMenuTriggerRef = useRef<HTMLButtonElement | null>(null)
 
@@ -679,6 +693,12 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
 
   const buildTaskMenuItems = (task: TeamTask): ContextMenuItem[] => {
     const items: ContextMenuItem[] = []
+    if (task.status === 'completed' || task.status === 'cancelled') {
+      items.push({
+        label: t('team.taskReopen'),
+        onClick: () => { void runTaskAction(task, { action: 'reopen' }) },
+      })
+    }
     if (task.status === 'in_progress') {
       items.push({
         label: t('team.taskRelease'),
@@ -1052,16 +1072,91 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     : null
   const newTaskNotifyActive = notifyActive(newTaskOwner, newTaskNotify)
 
-  const taskMetaText = (task: TeamTask): string => {
-    const parts = [task.id, taskStatusLabel(t, task.status)]
-    if (task.owner) parts.push(t('team.ownerLabel', { owner: task.owner }))
-    if (task.blockedBy.length > 0) {
-      parts.push(t.plural('team.blockedBy', task.blockedBy.length, { count: task.blockedBy.length }))
+  const pendingReviewCount = taskList.filter((task) => task.status === 'pending_review').length
+  const needsYouCount = pendingReviewCount + approvalCount
+  const showNeedsYou = !isMember && snapshot?.enabled === true && needsYouCount > 0
+
+  const isTaskExpanded = (task: TeamTask): boolean =>
+    taskFold[task.id] ?? task.status === 'pending_review'
+
+  const toggleTaskExpanded = (task: TeamTask) => {
+    setTaskFold((prev) => ({
+      ...prev,
+      [task.id]: !(prev[task.id] ?? task.status === 'pending_review'),
+    }))
+  }
+
+  const flashCard = useCallback((target: 'tasks' | 'approvals') => {
+    setFlashTarget(target)
+    if (flashTimerRef.current !== null) clearTimeout(flashTimerRef.current)
+    flashTimerRef.current = setTimeout(() => setFlashTarget(null), 1800)
+  }, [])
+
+  useEffect(() => () => {
+    if (flashTimerRef.current !== null) clearTimeout(flashTimerRef.current)
+  }, [])
+
+  const scrollToCard = (id: string) => {
+    if (typeof document === 'undefined') return
+    const el = document.getElementById(id)
+    if (!el || typeof el.scrollIntoView !== 'function') return
+    try {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } catch {
+      // Older test environments do not implement scrollIntoView options.
+    }
+  }
+
+  const jumpToReviewTasks = () => {
+    setTaskFilter('pending_review')
+    setOwnerFilter('all')
+    // Drop manual fold overrides so every task awaiting review lands expanded.
+    setTaskFold({})
+    flashCard('tasks')
+    scrollToCard('team-tasks-card')
+  }
+
+  const jumpToApprovals = () => {
+    flashCard('approvals')
+    scrollToCard('team-approvals-card')
+  }
+
+  /** Compact task meta line: owner identity (or Unassigned), then only the
+   *  facts that are not already implied by the row's status dot/group:
+   *  "pending review" / "cancelled", blocking dependencies, write scopes. */
+  const renderTaskMeta = (task: TeamTask, blockers: readonly string[]): ReactNode[] => {
+    const parts: ReactNode[] = []
+    if (task.owner) {
+      parts.push(
+        <span key="owner" className="team-who">
+          <TeamAvatar name={task.owner} size="sm" />
+          <span className="team-who-name">{task.owner}</span>
+        </span>,
+      )
+    } else {
+      parts.push(<span key="owner">{t('team.taskUnassigned')}</span>)
+    }
+    if (task.status === 'pending_review') {
+      parts.push(<span key="review" className="team-task-meta-warn">{t('team.taskStatus.pendingReview')}</span>)
+    }
+    if (task.status === 'cancelled') {
+      parts.push(<span key="cancelled">{t('team.taskStatus.cancelled')}</span>)
+    }
+    if (task.status === 'pending' && blockers.length > 0) {
+      parts.push(<span key="blocked">{t('team.taskWaitingOn', { ids: blockers.join(', ') })}</span>)
     }
     if (task.writeScopes.length > 0) {
-      parts.push(t.plural('team.taskScopeCount', task.writeScopes.length, { count: task.writeScopes.length }))
+      parts.push(
+        <span key="scopes">
+          {t.plural('team.taskScopeCount', task.writeScopes.length, { count: task.writeScopes.length })}
+        </span>,
+      )
     }
-    return parts.join(' · ')
+    return parts.flatMap((node, index) => (
+      index === 0
+        ? [node]
+        : [<span key={`sep-${index}`} className="team-task-meta-sep" aria-hidden="true">·</span>, node]
+    ))
   }
 
   const renderTaskRow = (task: TeamTask) => {
@@ -1085,85 +1180,74 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
     const canVerify = canWrite && !isMember && task.status === 'pending_review'
     const report = task.report
     const verification = task.verification
+    const expanded = isTaskExpanded(task)
+    const feedbackOpen = canVerify && feedbackTaskId === task.id
+    const hasDetail = Boolean(
+      (task.acceptanceCriteria !== undefined && task.acceptanceCriteria.length > 0)
+      || report
+      || verification
+      || (canWrite && !editing && (done || canVerify)),
+    )
     return (
-      <li key={task.id} className={`side-list-row team-task-row team-task-item${done ? ' done' : ''}`}>
+      <li
+        key={task.id}
+        id={`team-task-${task.id}`}
+        className={`side-list-row team-task-row team-task-item${done ? ' done' : ''}${expanded && hasDetail ? ' expanded' : ''}`}
+      >
         <div className="team-task-top">
-          <SessionStatusDot
-            status={teamTaskDotModifier(task.status)}
-            className="team-task-status"
-            aria-hidden="true"
-          />
-          <div className="team-task-text">
-            <span
-              className="team-task-title"
-              title={task.description ? `${task.subject}\n${task.description}` : task.subject}
-            >
-              {task.subject}
-            </span>
-            <span className="team-task-meta">{taskMetaText(task)}</span>
-            {stale && (
+          <button
+            type="button"
+            className="team-task-toggle"
+            aria-expanded={expanded && hasDetail}
+            aria-label={t('team.taskToggleDetails', { subject: task.subject })}
+            onClick={() => toggleTaskExpanded(task)}
+          >
+            <SessionStatusDot
+              status={teamTaskDotModifier(task.status)}
+              className="team-task-status"
+              aria-hidden="true"
+            />
+            <span className="team-task-text">
               <span
-                className="team-stale-badge"
-                title={t('team.stale.title', { reason: staleReason, age: staleAge })}
+                className="team-task-title"
+                title={task.description ? `${task.subject}\n${task.description}` : task.subject}
               >
-                {t('team.stale.badge', { reason: staleReason, age: staleAge })}
+                {task.subject}
               </span>
+              <span className="team-task-meta">{renderTaskMeta(task, blockers)}</span>
+              {stale && (
+                <span
+                  className="team-stale-badge"
+                  title={t('team.stale.title', { reason: staleReason, age: staleAge })}
+                >
+                  {t('team.stale.badge', { reason: staleReason, age: staleAge })}
+                </span>
+              )}
+            </span>
+          </button>
+          <div className="team-task-actions">
+            {canWrite && !editing && task.status === 'pending' && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={taskBusy !== null || blockers.length > 0}
+                title={blockers.length > 0 ? t('team.taskBlockedTitle', { ids: blockers.join(', ') }) : undefined}
+                onClick={() => void runTaskAction(task, { action: 'claim' })}
+              >
+                {t('team.taskClaim')}
+              </button>
             )}
-          </div>
-          {canWrite && !editing && (
-            <div className="team-task-actions">
-              {task.status === 'pending' && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={taskBusy !== null || blockers.length > 0}
-                  title={blockers.length > 0 ? t('team.taskBlockedTitle', { ids: blockers.join(', ') }) : undefined}
-                  onClick={() => void runTaskAction(task, { action: 'claim' })}
-                >
-                  {t('team.taskClaim')}
-                </button>
-              )}
-              {task.status === 'in_progress' && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={taskBusy !== null}
-                  onClick={() => void runTaskAction(task, { action: 'complete' })}
-                >
-                  {t('team.taskComplete')}
-                </button>
-              )}
-              {done && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={taskBusy !== null}
-                  onClick={() => void runTaskAction(task, { action: 'reopen' })}
-                >
-                  {t('team.taskReopen')}
-                </button>
-              )}
-              {canVerify && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    disabled={taskBusy !== null}
-                    onClick={() => acceptTask(task)}
-                  >
-                    {t('team.accept')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={taskBusy !== null}
-                    aria-expanded={feedbackTaskId === task.id}
-                    onClick={() => (feedbackTaskId === task.id ? closeFeedback() : openFeedback(task))}
-                  >
-                    {t('team.requestChanges')}
-                  </button>
-                </>
-              )}
+            {canWrite && !editing && task.status === 'in_progress' && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={taskBusy !== null}
+                onClick={() => void runTaskAction(task, { action: 'complete' })}
+              >
+                {t('team.taskComplete')}
+              </button>
+            )}
+            {canWrite && !editing && (
               <button
                 type="button"
                 className="team-icon-btn"
@@ -1176,135 +1260,99 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               >
                 ⋯
               </button>
+            )}
+            {hasDetail && (
+              <button
+                type="button"
+                className="team-task-chev"
+                tabIndex={-1}
+                aria-hidden="true"
+                onClick={() => toggleTaskExpanded(task)}
+              >
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3.5 2 6.5 5 3.5 8" />
+                </svg>
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="team-task-body" hidden={!(expanded && hasDetail)}>
+          <div className="team-task-detail">
+            {task.acceptanceCriteria !== undefined && task.acceptanceCriteria.length > 0 && (
+              <TeamTaskCriteria items={task.acceptanceCriteria} t={t} />
+            )}
+            {report && <TeamTaskReport report={report} t={t} locale={locale} />}
+            {verification && <TeamTaskVerification verification={verification} t={t} locale={locale} />}
+            {canWrite && !editing && (done || canVerify) && (
+              <div className="team-task-footer-actions">
+                {done && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={taskBusy !== null}
+                    onClick={() => void runTaskAction(task, { action: 'reopen' })}
+                  >
+                    {t('team.taskReopen')}
+                  </button>
+                )}
+                {canVerify && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={taskBusy !== null}
+                      aria-expanded={feedbackOpen}
+                      onClick={() => (feedbackOpen ? closeFeedback() : openFeedback(task))}
+                    >
+                      {t('team.requestChanges')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      disabled={taskBusy !== null}
+                      onClick={() => acceptTask(task)}
+                    >
+                      {t('team.accept')}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          {feedbackOpen && (
+            <div className="team-form team-task-feedback">
+              <label className="team-field">
+                <span>{t('team.feedback')}</span>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  value={feedbackDraft}
+                  disabled={busy}
+                  placeholder={t('team.feedbackPlaceholder')}
+                  onChange={(e) => setFeedbackDraft(e.target.value)}
+                />
+              </label>
+              <div className="team-form-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy || feedbackDraft.trim() === ''}
+                  onClick={() => void submitRequestChanges(task)}
+                >
+                  {t('team.sendFeedback')}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={closeFeedback}
+                >
+                  {t('team.cancel')}
+                </button>
+              </div>
             </div>
           )}
         </div>
-        {task.acceptanceCriteria && task.acceptanceCriteria.length > 0 && (
-          <div className="team-task-detail team-task-criteria">
-            <span className="team-task-detail-title">{t('team.acceptanceCriteria')}</span>
-            <ul className="team-task-detail-list">
-              {task.acceptanceCriteria.map((item, index) => (
-                <li key={index}>{item}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {report && (
-          <div className="team-task-detail team-task-report">
-            <div className="team-task-detail-head">
-              <span className="team-task-detail-title">{t('team.reportTitle')}</span>
-              <span className={`team-report-outcome ${report.outcome}`}>
-                {reportOutcomeLabel(t, report.outcome)}
-              </span>
-              <span className="team-task-detail-by" title={formatFullTimestamp(report.at)}>
-                {t('team.reportBy', { by: report.by, time: formatRelativeFromMsLocalized(report.at, locale) })}
-              </span>
-            </div>
-            <p className="team-report-summary">{report.summary}</p>
-            {report.evidence?.files !== undefined && report.evidence.files.length > 0 && (
-              <div className="team-task-kv">
-                <span className="team-task-k">{t('team.reportFiles')}</span>
-                <span className="team-task-v">{report.evidence.files.join(', ')}</span>
-              </div>
-            )}
-            {report.evidence?.tests !== undefined && report.evidence.tests.length > 0 && (
-              <div className="team-task-kv">
-                <span className="team-task-k">{t('team.reportTests')}</span>
-                <ul className="team-report-tests">
-                  {report.evidence.tests.map((test, index) => (
-                    <li
-                      key={index}
-                      className={`team-report-test ${test.ok ? 'ok' : 'fail'}`}
-                      title={test.ok ? t('team.reportTestPassed') : t('team.reportTestFailed')}
-                    >
-                      <span className="team-report-test-mark" aria-hidden="true">{test.ok ? '✓' : '✗'}</span>
-                      <code>{test.command}</code>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {report.evidence?.commit && (
-              <div className="team-task-kv">
-                <span className="team-task-k">{t('team.reportCommit')}</span>
-                <span className="team-task-v team-task-mono">{report.evidence.commit}</span>
-              </div>
-            )}
-            {report.evidence?.branch && (
-              <div className="team-task-kv">
-                <span className="team-task-k">{t('team.reportBranch')}</span>
-                <span className="team-task-v team-task-mono">{report.evidence.branch}</span>
-              </div>
-            )}
-            {report.blocker && (
-              <div className="team-task-kv">
-                <span className="team-task-k">{t('team.reportBlocker')}</span>
-                <span className="team-task-v">{report.blocker}</span>
-              </div>
-            )}
-            {report.question && (
-              <div className="team-task-kv">
-                <span className="team-task-k">{t('team.reportQuestion')}</span>
-                <span className="team-task-v">{report.question}</span>
-              </div>
-            )}
-          </div>
-        )}
-        {verification && (
-          <div className="team-task-detail team-task-verification">
-            <div className="team-task-detail-head">
-              <span className="team-task-detail-title">{t('team.verificationTitle')}</span>
-              <span className={`team-verification-badge ${verification.decision}`}>
-                {verificationDecisionLabel(t, verification.decision)}
-              </span>
-              <span className="team-task-detail-by" title={formatFullTimestamp(verification.at)}>
-                {t('team.verificationBy', {
-                  by: verification.by,
-                  time: formatRelativeFromMsLocalized(verification.at, locale),
-                })}
-              </span>
-            </div>
-            {verification.feedback && (
-              <div className="team-task-kv">
-                <span className="team-task-k">{t('team.feedback')}</span>
-                <span className="team-task-v">{verification.feedback}</span>
-              </div>
-            )}
-          </div>
-        )}
-        {canVerify && feedbackTaskId === task.id && (
-          <div className="team-form team-task-feedback">
-            <label className="team-field">
-              <span>{t('team.feedback')}</span>
-              <textarea
-                className="textarea"
-                rows={2}
-                value={feedbackDraft}
-                disabled={busy}
-                placeholder={t('team.feedbackPlaceholder')}
-                onChange={(e) => setFeedbackDraft(e.target.value)}
-              />
-            </label>
-            <div className="team-form-actions">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={busy || feedbackDraft.trim() === ''}
-                onClick={() => void submitRequestChanges(task)}
-              >
-                {t('team.sendFeedback')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={busy}
-                onClick={closeFeedback}
-              >
-                {t('team.cancel')}
-              </button>
-            </div>
-          </div>
-        )}
         {canWrite && !editing && deleteConfirmId === task.id && (
           <div className="team-task-remove-confirm">
             <p className="side-card-empty">{t('team.taskDeletePrompt', { id: task.id })}</p>
@@ -1447,6 +1495,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               >
                 <span className={`team-done-chev${showDone ? ' open' : ''}`} aria-hidden>▸</span>
                 <span>{doneLabel}</span>
+                <span className="team-done-rule" aria-hidden="true" />
               </button>
               {showDone && (
                 <ul className="side-list">{doneVisible.map(renderTaskRow)}</ul>
@@ -1612,7 +1661,46 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
         )}
       </section>
 
+      {showNeedsYou && (
+        <div className="team-needs-you" role="region" aria-label={t('team.needsYou')}>
+          <svg className="team-needs-you-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M8 2.2a4.3 4.3 0 0 0-4.3 4.3c0 3.2-1.2 4.2-1.2 4.2h11s-1.2-1-1.2-4.2A4.3 4.3 0 0 0 8 2.2Z" />
+            <path d="M6.6 12.6a1.55 1.55 0 0 0 2.8 0" />
+          </svg>
+          <span className="team-needs-you-label">{t('team.needsYou')}</span>
+          <span className="team-needs-you-count">{needsYouCount}</span>
+          <span className="team-needs-you-spacer" aria-hidden="true" />
+          {pendingReviewCount > 0 && (
+            <button
+              type="button"
+              className="team-needs-you-item"
+              title={t('team.needsYou.jumpReview')}
+              onClick={jumpToReviewTasks}
+            >
+              <SessionStatusDot status="waiting" aria-hidden="true" />
+              <span>{t('team.needsYou.pendingReview')}</span>
+              <span className="team-needs-you-n">{pendingReviewCount}</span>
+            </button>
+          )}
+          {approvalCount > 0 && (
+            <button
+              type="button"
+              className="team-needs-you-item"
+              title={t('team.needsYou.jumpApprovals')}
+              onClick={jumpToApprovals}
+            >
+              <SessionStatusDot status="waiting" aria-hidden="true" />
+              <span>{t('team.needsYou.approvals')}</span>
+              <span className="team-needs-you-n">{approvalCount}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       <TeamApprovalsCard
+        id="team-approvals-card"
+        className={flashTarget === 'approvals' ? 'team-flash' : undefined}
+        onCountChange={setApprovalCount}
         rootId={rootId}
         sessions={sessions}
         onSelectSession={onSelectSession}
@@ -1634,7 +1722,9 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
             {roster.map((s) => {
               const name = teamMemberDisplayName(s)
               const pending = s.pendingPermissionCount ?? 0
-              const status = statusLabel(s, tStatus)
+              const status = teamMemberStateLabel(t, s) ?? statusLabel(s, tStatus)
+              const activity = formatMemberActivityLine(s, t, locale, now)
+              const working = s.working === true
               const branch = s.worktree?.branch ?? s.activeWorktree?.branch
               const isMemberRow = s.team?.role === 'member'
               // Effective composition readout: only the fields that differ from
@@ -1668,7 +1758,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                 }
               }
               const busy = memberBusyId === s.id
-              const memberStats = formatMemberStats(s, statsById[s.id], t, locale)
+              const memberStats = formatMemberStats(s, statsById[s.id], t, locale, now, false)
               const shutdown = isMemberRow ? activeShutdowns.get(s.id) : undefined
               // Only one inline member panel exists per page; it renders under
               // its own member's row (a removed member has no row, so no panel).
@@ -1678,6 +1768,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
               return (
                 <li key={s.id} className="team-member-item">
                   <div className="side-list-row team-member-row">
+                    <TeamAvatar name={name} />
                     <button
                       type="button"
                       className="team-member-open"
@@ -1694,14 +1785,22 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                           {pending > 9 ? '9+' : pending}
                         </span>
                       )}
-                      <span className="side-list-text">
-                        {name}
-                        {branch && (
-                          <span
-                            className="team-member-branch"
-                            title={s.worktree?.path ?? s.activeWorktree?.path}
-                          >
-                            {t('team.memberBranch', { branch })}
+                      <span className="team-member-text">
+                        <span className="team-member-headline">
+                          <span className="team-member-name">{name}</span>
+                          {branch && (
+                            <span
+                              className="team-member-branch"
+                              title={s.worktree?.path ?? s.activeWorktree?.path}
+                            >
+                              {t('team.memberBranch', { branch })}
+                            </span>
+                          )}
+                        </span>
+                        {activity !== null && (
+                          <span className={`team-member-activity${working ? ' is-working' : ''}`}>
+                            {working && <span className="team-member-spinner" aria-hidden="true" />}
+                            <span className="team-member-activity-text">{activity}</span>
                           </span>
                         )}
                       </span>
@@ -1710,7 +1809,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                           status={teamMemberDotModifier(s)}
                           aria-hidden="true"
                         />
-                        {status}
+                        <span className="team-member-status-label">{status}</span>
                       </span>
                     </button>
                     {isMemberRow && (
@@ -2020,19 +2119,38 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
       <TeamWorktreesCard rootId={rootId} enabled={snapshot?.enabled ?? false} sessions={sessions} />
 
       <SideCard
+        id="team-tasks-card"
+        className={flashTarget === 'tasks' ? 'team-flash' : undefined}
         title={t('team.tasks')}
         aside={snapshot ? String(taskList.length) : undefined}
         count
-        action={canWrite ? (
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-expanded={newTaskOpen}
-            onClick={() => { setNewTaskOpen((open) => !open); setTaskError(null) }}
-          >
-            {t('team.newTask')}
-          </button>
-        ) : undefined}
+        action={(
+          <>
+            {snapshot && taskList.length > 0 && (
+              <select
+                className="select team-owner-filter"
+                aria-label={t('team.filterOwner')}
+                value={ownerFilter}
+                onChange={(e) => setOwnerFilter(e.target.value)}
+              >
+                <option value="all">{t('team.filterAllOwners')}</option>
+                <option value="none">{t('team.taskUnassigned')}</option>
+                {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            )}
+            {canWrite && (
+              <button
+                type="button"
+                className="team-text-btn team-new-task-btn"
+                aria-expanded={newTaskOpen}
+                onClick={() => { setNewTaskOpen((open) => !open); setTaskError(null) }}
+              >
+                <span aria-hidden="true">+</span>
+                <span>{t('team.newTask')}</span>
+              </button>
+            )}
+          </>
+        )}
       >
         {taskError && <p className="side-card-empty team-error" role="alert">{taskError}</p>}
         {snapshot && !canWrite && <p className="side-card-empty">{t('team.readonlyNotice')}</p>}
@@ -2118,16 +2236,6 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                 <span className="team-filter-count">{filterDef.count}</span>
               </button>
             ))}
-            <select
-              className="select team-owner-filter"
-              aria-label={t('team.filterOwner')}
-              value={ownerFilter}
-              onChange={(e) => setOwnerFilter(e.target.value)}
-            >
-              <option value="all">{t('team.filterAllOwners')}</option>
-              <option value="none">{t('team.taskUnassigned')}</option>
-              {ownerNames.map((name) => <option key={name} value={name}>{name}</option>)}
-            </select>
           </div>
         )}
         {renderTaskBoard()}
@@ -2183,6 +2291,7 @@ export function TeamPage({ session, sessions, onSelectSession }: TeamPageProps) 
                       <div className="team-message-meta">
                         {unread && <span className="team-message-unread-dot" aria-hidden="true" />}
                         {unread && <span className="sr-only">{t('team.messageUnread')}</span>}
+                        <TeamAvatar name={message.from} size="sm" />
                         <span className="team-message-peers">
                           {t('team.messageFromTo', { from: message.from, to: message.to })}
                         </span>

@@ -9,6 +9,8 @@ export function SideCard({
   aside,
   count,
   action,
+  className,
+  id,
   children,
 }: {
   title: string
@@ -17,11 +19,15 @@ export function SideCard({
   count?: boolean
   /** Optional trailing header control (rendered after the aside). */
   action?: ReactNode
+  /** Extra class on the card section (e.g. a transient attention flash). */
+  className?: string
+  /** Optional DOM id (attention-strip jump targets). */
+  id?: string
   children: ReactNode
 }) {
   const hasMeta = Boolean(aside || action)
   return (
-    <section className="side-card">
+    <section id={id} className={`side-card${className ? ` ${className}` : ''}`}>
       <header className="side-card-head">
         <h3>{title}</h3>
         {hasMeta && (

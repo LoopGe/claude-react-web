@@ -19,7 +19,7 @@ const GROUPS = [
   {
     canonical: 'spin',
     retired: ['handoff-spin'],
-    references: { 'chat.css': 2, 'utilities.css': 1, 'overlays.css': 1 },
+    references: { 'chat.css': 2, 'utilities.css': 1, 'overlays.css': 1, 'side-panel.css': 1 },
   },
   {
     canonical: 'content-enter',

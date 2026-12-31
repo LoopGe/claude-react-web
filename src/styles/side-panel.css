@@ -658,17 +658,28 @@ body.resizing-col .side-panel {
   color: var(--danger-text);
 }
 
+/* Team page local hairline: used by the task/message/member list separators
+   and the detail panel's section dividers. */
+.side-page-team {
+  --team-hairline: color-mix(in srgb, var(--border) 50%, transparent);
+}
+
 .team-member-row .side-list-num {
-  max-width: 55%;
+  max-width: 48%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .team-member-status {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  margin-top: var(--space-1);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
 }
 
 /* The shared `.session-status-dot` palette has no green "live" class — a
@@ -679,10 +690,69 @@ body.resizing-col .side-panel {
 }
 
 .team-member-branch {
-  margin-left: var(--space-1);
+  flex: none;
+  max-width: 120px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--bg-elev);
   color: var(--fg-muted);
   font-family: var(--mono);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Member identity: tone-tinted initials avatar shared by every card ── */
+.team-avatar {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-circle);
+  background: color-mix(in srgb, var(--team-tone, var(--fg-muted)) 16%, transparent);
+  color: var(--team-tone, var(--fg-muted));
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.02em;
+  line-height: 1;
+  user-select: none;
+}
+
+.team-avatar-sm {
+  width: 16px;
+  height: 16px;
+  font-size: var(--fs-2xs);
+  letter-spacing: -0.04em;
+}
+
+/* Identity tones: dark default (tokens.css :root is dark), light override. */
+.team-tone-0 { --team-tone: var(--fg-muted); }
+.team-tone-1 { --team-tone: #8e9cf0; }
+.team-tone-2 { --team-tone: #b08bea; }
+.team-tone-3 { --team-tone: #6fc7a8; }
+.team-tone-4 { --team-tone: #e0a06a; }
+.team-tone-5 { --team-tone: #d98bb8; }
+[data-theme="light"] .team-tone-1 { --team-tone: #4f62c8; }
+[data-theme="light"] .team-tone-2 { --team-tone: #7a54c4; }
+[data-theme="light"] .team-tone-3 { --team-tone: #2f8a6b; }
+[data-theme="light"] .team-tone-4 { --team-tone: #b0602e; }
+[data-theme="light"] .team-tone-5 { --team-tone: #b4498c; }
+
+.team-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  vertical-align: middle;
+}
+
+.team-who-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -692,23 +762,24 @@ body.resizing-col .side-panel {
   cursor: default;
 }
 
-.team-task-row:hover,
 .team-message-row:hover,
 .team-approval-row:hover {
-  background: var(--bg-elev-2);
+  background: var(--bg-elev);
 }
 
 :root:not([data-skin="hc"]):not([data-skin="soft-hc"]):not([data-skin="brutalist"]) .team-worktree-row:hover {
   background: var(--v2-control-hover-fill);
 }
 
-.team-message-row.unread {
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
-  box-shadow: inset 2px 0 0 0 var(--accent);
+/* Unread messages are marked by the accent dot + heavier peers line only;
+   the row keeps the card face so the hairline-separated list stays calm. */
+.side-list-row.team-message-row + .side-list-row.team-message-row {
+  border-top: 1px solid var(--team-hairline);
 }
 
-.team-message-row.unread:hover {
-  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
+.team-message-row.unread .team-message-peers {
+  color: var(--fg);
+  font-weight: var(--fw-semibold);
 }
 
 .team-message-unread-dot {
@@ -833,12 +904,43 @@ body.resizing-col .side-panel {
   gap: var(--space-1);
 }
 
+.side-list-row.team-task-item + .side-list-row.team-task-item {
+  border-top: 1px solid var(--team-hairline);
+}
+
 .team-task-top {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-1-5);
+  gap: var(--space-0-5);
   width: 100%;
   min-width: 0;
+}
+
+/* The dot + title + meta block is the expand toggle; the chevron on the
+   right is its decorative twin (keyboard users get the toggle button). */
+.team-task-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-task-toggle:hover {
+  background: var(--bg-elev);
+}
+
+.team-task-toggle:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
 .team-task-status {
@@ -850,11 +952,12 @@ body.resizing-col .side-panel {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-0-5);
+  gap: 1px;
 }
 
 .team-task-title {
   font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
   line-height: 1.45;
   color: var(--fg);
   overflow-wrap: anywhere;
@@ -866,14 +969,29 @@ body.resizing-col .side-panel {
 
 .team-task-item.done .team-task-title {
   color: var(--fg-muted);
+  font-weight: var(--fw-regular);
 }
 
 .team-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-1);
+  row-gap: 1px;
   min-width: 0;
   font-size: var(--fs-xs);
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--fg-muted);
   overflow-wrap: anywhere;
+}
+
+.team-task-meta-sep {
+  opacity: 0.45;
+}
+
+.team-task-meta-warn {
+  color: var(--warn-text);
+  font-weight: var(--fw-medium);
 }
 
 /* Stale-task badge: derived on the board regardless of the stale-reminder
@@ -895,7 +1013,35 @@ body.resizing-col .side-panel {
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-0-5);
+}
+
+.team-task-chev {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.team-task-chev:hover {
+  background: var(--bg-elev-2);
+  color: var(--fg);
+}
+
+.team-task-chev svg {
+  display: block;
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.team-task-item.expanded .team-task-chev svg {
+  transform: rotate(90deg);
 }
 
 .team-task-remove-confirm {
@@ -910,17 +1056,41 @@ body.resizing-col .side-panel {
   margin-top: var(--space-1-5);
 }
 
-/* Task detail panels (acceptance criteria, structured report, verification)
-   sit recessed inside the task row like the delete confirm / forms. */
+/* Task details: ONE recessed panel per task, sections separated by hairlines
+   (no nested bordered boxes). Indented under the title text. */
+.team-task-body[hidden] {
+  display: none;
+}
+
 .team-task-detail {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-1-5);
-  border: 1px solid var(--border);
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1) var(--space-4);
+  padding: var(--space-2-5);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
+  background: var(--bg-elev);
+}
+
+.team-task-section {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.team-task-section + .team-task-section {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--team-hairline);
+}
+
+.team-task-subsection {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
 }
 
 .team-task-detail-head {
@@ -938,6 +1108,9 @@ body.resizing-col .side-panel {
 }
 
 .team-task-detail-by {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   min-width: 0;
   margin-left: auto;
   font-size: var(--fs-2xs);
@@ -945,16 +1118,61 @@ body.resizing-col .side-panel {
   white-space: nowrap;
 }
 
-.team-task-detail-list {
+.team-task-detail-by-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-task-criteria-list {
   margin: 0;
-  padding-left: var(--space-3);
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--fg);
   overflow-wrap: anywhere;
+}
+
+.team-task-criteria-list li {
+  position: relative;
+  padding-left: var(--space-3);
+}
+
+.team-task-criteria-list li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.55em;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-circle);
+  background: var(--fg-muted);
+  opacity: 0.6;
+}
+
+.team-task-criteria-list.is-folded li:nth-child(n+4) {
+  display: none;
+}
+
+/* Fold toggles: quiet accent text buttons (Show N more / Show all / less). */
+.team-fold-btn {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.team-fold-btn:hover {
+  text-decoration: underline;
 }
 
 .team-report-outcome,
@@ -981,15 +1199,190 @@ body.resizing-col .side-panel {
   background: color-mix(in srgb, var(--warn) 14%, transparent);
 }
 
+/* Report summary: lightweight markdown blocks, clamped to four lines with a
+   bottom fade instead of an inner scrollbar. */
+.team-report-summary-wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.team-report-summary-wrap.is-clamped::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 20px;
+  background: linear-gradient(to bottom, transparent, var(--bg-elev));
+  pointer-events: none;
+}
+
 .team-report-summary {
-  margin: 0;
-  max-height: 160px;
-  overflow: auto;
-  font-size: var(--fs-xs);
-  line-height: 1.5;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
   color: var(--fg);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.team-report-summary.is-clamped {
+  max-height: calc(4 * 1.55em);
+  overflow: hidden;
+}
+
+.team-report-summary p {
+  margin: 0 0 var(--space-1);
+  white-space: pre-wrap;
+}
+
+.team-report-summary p:last-child {
+  margin-bottom: 0;
+}
+
+.team-report-summary .team-report-sub {
+  margin: var(--space-1-5) 0 var(--space-1);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+  text-transform: uppercase;
+}
+
+.team-report-list {
+  margin: 0;
+  padding-left: var(--space-3-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.team-report-list li {
+  overflow-wrap: anywhere;
+}
+
+.team-report-list li::marker {
+  color: var(--fg-muted);
+}
+
+.team-report-summary code {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  background: var(--bg-elev-2);
+  border-radius: var(--radius-xs);
+  padding: 0 var(--space-0-5);
+}
+
+.team-report-summary strong {
+  font-weight: var(--fw-semibold);
+}
+
+/* Commit / branch evidence chips. */
+.team-ev-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-0-5);
+}
+
+.team-ev {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--team-hairline);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--fg-muted);
+}
+
+.team-ev code {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--fg);
+}
+
+/* Files disclosure: label + count chip + chevron; open list is one mono path
+   per line (ellipsized, full path in the title). */
+.team-report-disclosure {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-report-disclosure-count {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elev-2);
+  color: var(--fg-muted);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-regular);
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.team-report-chev {
+  margin-left: auto;
+  font-size: var(--fs-2xs);
+  color: var(--fg-muted);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.team-report-chev.open {
+  transform: rotate(90deg);
+}
+
+.team-report-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: var(--space-0-5) 0 0;
+}
+
+.team-report-file-list[hidden] {
+  display: none;
+}
+
+.team-report-file-list code {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  line-height: 1.75;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-report-tests-sum {
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-medium);
+  color: var(--ok-text);
+}
+
+.team-report-tests-sum.has-failures {
+  color: var(--warn-text);
+}
+
+/* Detail footer: primary actions right-aligned under the last section. */
+.team-task-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--team-hairline);
 }
 
 .team-task-kv {
@@ -1014,11 +1407,6 @@ body.resizing-col .side-panel {
   overflow-wrap: anywhere;
 }
 
-.team-task-mono {
-  font-family: var(--mono);
-  font-size: var(--fs-2xs);
-}
-
 .team-report-tests {
   flex: 1 1 auto;
   min-width: 0;
@@ -1028,6 +1416,10 @@ body.resizing-col .side-panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
+}
+
+.team-report-tests.is-folded .team-report-test:nth-child(n+4) {
+  display: none;
 }
 
 .team-report-test {
@@ -1054,7 +1446,10 @@ body.resizing-col .side-panel {
   min-width: 0;
   font-family: var(--mono);
   font-size: var(--fs-2xs);
-  overflow-wrap: anywhere;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Worktree delivery card: target line, member delivery rows, review file list
@@ -1082,7 +1477,7 @@ body.resizing-col .side-panel {
 
 .team-worktree-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: var(--space-1-5);
   min-width: 0;
@@ -1438,7 +1833,7 @@ body.resizing-col .side-panel {
 .team-member-config {
   min-width: 0;
   overflow-wrap: anywhere;
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-1) 0 var(--space-8);
   font-size: var(--fs-xs);
   color: var(--fg-muted);
 }
@@ -1447,22 +1842,32 @@ body.resizing-col .side-panel {
 .team-member-stats {
   min-width: 0;
   overflow-wrap: anywhere;
-  padding: 0 var(--space-1) var(--space-1);
+  padding: 0 var(--space-1) var(--space-1) var(--space-8);
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--fg-muted);
 }
 
 .side-list-row.team-member-row {
-  padding: 0;
+  align-items: flex-start;
+  padding: var(--space-0-5) var(--space-1);
   gap: var(--space-1);
+  border-radius: var(--radius-sm);
+}
+
+.side-list-row.team-member-row:hover {
+  background: var(--bg-elev);
+}
+
+.side-list-row.team-member-row > .team-avatar {
+  margin-top: var(--space-1-5);
 }
 
 .team-member-open {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-1-5);
   padding: var(--space-1) var(--space-1);
   border: 0;
@@ -1473,6 +1878,59 @@ body.resizing-col .side-panel {
   font-size: var(--fs-base);
   text-align: left;
   cursor: pointer;
+}
+
+.team-member-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.team-member-headline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.team-member-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-member-activity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.team-member-activity.is-working {
+  color: var(--fg);
+}
+
+.team-member-activity-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-member-spinner {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-top-color: var(--accent);
+  animation: spin var(--motion-duration-spin) linear infinite;
 }
 
 .team-member-open:disabled {
@@ -1626,38 +2084,50 @@ body.resizing-col .side-panel {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  margin: var(--space-1-5) 0;
+  margin: var(--space-1) 0;
 }
 
+/* Quiet filter chips: borderless, muted until selected (accent tint + ink). */
 .team-filter-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 1px var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
   font-size: var(--fs-xs);
-  line-height: 1.6;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .team-filter-chip:hover {
   color: var(--fg);
+  background: var(--bg-elev);
 }
 
 .team-filter-chip.on {
-  color: var(--fg);
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   font-weight: var(--fw-semibold);
+}
+
+/* Out-specify glass-v2's selected-surface ring for the Team page's quiet
+   chips: the tinted fill alone carries the selection. */
+:root .side-page-team .team-filter-chip.on {
+  border-color: transparent;
+  background-color: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 .team-filter-count {
   font-size: var(--fs-2xs);
   color: var(--fg-muted);
   font-weight: var(--fw-regular);
+  font-variant-numeric: tabular-nums;
 }
 
 .team-filter-chip.on .team-filter-count {
@@ -1665,28 +2135,53 @@ body.resizing-col .side-panel {
 }
 
 .team-owner-filter {
-  margin-left: auto;
-  max-width: 118px;
+  flex: none;
+  height: 24px;
+  max-width: 96px;
+  padding: 0 var(--space-4) 0 var(--space-1-5);
+  border-color: transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--fg-muted);
   font-size: var(--fs-xs);
+}
+
+.team-owner-filter:hover {
+  border-color: var(--border);
+  background-color: var(--bg);
+  color: var(--fg);
+}
+
+.team-new-task-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-sm);
+  font-weight: var(--fw-medium);
 }
 
 .team-done-toggle {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  margin-top: var(--space-1-5);
-  padding: var(--space-1) var(--space-1);
+  gap: var(--space-1-5);
+  width: 100%;
+  margin-top: var(--space-1);
+  padding: var(--space-1-5) var(--space-1) var(--space-1);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
   font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .team-done-toggle:hover {
-  background: var(--bg-elev-2);
   color: var(--fg);
 }
 
@@ -1698,6 +2193,13 @@ body.resizing-col .side-panel {
 
 .team-done-chev.open {
   transform: rotate(90deg);
+}
+
+.team-done-rule {
+  flex: 1 1 auto;
+  min-width: var(--space-4);
+  height: 1px;
+  background: var(--team-hairline);
 }
 
 .team-text-btn {
@@ -1714,6 +2216,81 @@ body.resizing-col .side-panel {
 
 .team-text-btn:hover {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+/* ── "Needs you" attention strip ─────────────────────────────────── */
+.team-needs-you {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warn) 9%, var(--bg));
+}
+
+.team-needs-you-icon {
+  flex: none;
+  color: var(--warn-text);
+}
+
+.team-needs-you-label {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--warn-text);
+  white-space: nowrap;
+}
+
+.team-needs-you-count {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+  color: var(--warn-text);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.team-needs-you-spacer {
+  flex: 1 1 auto;
+  min-width: var(--space-1);
+}
+
+.team-needs-you-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--team-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.team-needs-you-item:hover {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+
+.team-needs-you-item .session-status-dot {
+  flex: none;
+}
+
+.team-needs-you-n {
+  color: var(--fg-muted);
+  font-size: var(--fs-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Attention-strip jump target: brief warn ring around the landed card. */
+.team-flash {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 55%, transparent);
 }
 
 .team-attention-badge {

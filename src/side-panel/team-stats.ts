@@ -82,6 +82,25 @@ export function formatMemberActivity(
   return null
 }
 
+/** Member-row activity line on the Team page: elapsed time while a turn is
+ *  in flight ("working for 2m"), otherwise the relative last activity. The
+ *  row's status chip already names the state, so this line never repeats it. */
+export function formatMemberActivityLine(
+  session: SessionInfo,
+  t: TFunction<'chat'>,
+  locale: LocaleId,
+  now: number = Date.now(),
+): string | null {
+  if (typeof session.workingSince === 'number' && Number.isFinite(session.workingSince) && session.workingSince > 0) {
+    return t('team.memberActiveFor', { duration: formatStatDuration(Math.max(0, now - session.workingSince), t) })
+  }
+  if (Number.isFinite(session.lastActivityAt) && session.lastActivityAt > 0) {
+    const time = formatRelativeFromMsLocalized(session.lastActivityAt, locale, now)
+    if (time !== '') return t('team.lastActive', { time })
+  }
+  return null
+}
+
 export interface StatsReadout {
   /** Compact single-line readout joined by middot separators. */
   text: string
@@ -95,6 +114,7 @@ export function formatMemberStats(
   t: TFunction<'chat'>,
   locale: LocaleId,
   now: number = Date.now(),
+  includeActivity: boolean = true,
 ): StatsReadout {
   const parts: string[] = []
   let title: string | undefined
@@ -114,9 +134,12 @@ export function formatMemberStats(
     parts.push(t('team.statsUnavailable'))
   }
   // `undefined` = the stats request has not settled yet: show only the
-  // activity readout instead of flashing the unavailable placeholder.
-  const activity = formatMemberActivity(session, t, locale, now)
-  if (activity !== null) parts.push(activity)
+  // activity readout instead of flashing the unavailable placeholder. The
+  // Team page prints activity on its own row line, so it opts out here.
+  if (includeActivity) {
+    const activity = formatMemberActivity(session, t, locale, now)
+    if (activity !== null) parts.push(activity)
+  }
   return { text: parts.join(' · '), title }
 }
 

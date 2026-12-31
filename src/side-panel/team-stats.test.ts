@@ -6,6 +6,7 @@ import { bindT, bindTPlural } from '../../shared/i18n/runtime'
 import type { TFunction } from '../i18n/useT'
 import {
   aggregateTeamStats,
+  formatMemberActivityLine,
   formatMemberStats,
   formatTeamTotals,
 } from './team-stats'
@@ -61,6 +62,16 @@ describe('team-stats', () => {
     const unavailable = formatMemberStats(row, null, t, DEFAULT_LOCALE, NOW)
     expect(unavailable.text).toBe('No stats · last active 2m ago')
     expect(unavailable.title).toBeUndefined()
+  })
+
+  it('can omit the activity suffix from the usage readout and print it on its own line', () => {
+    const working = session({ id: 'm1', working: true, workingSince: NOW - 125_000 })
+    const usage = formatMemberStats(working, stats({ turns: 3, llmMs: 120_000, toolMs: 20_000 }), t, DEFAULT_LOCALE, NOW, false)
+    expect(usage.text).toBe('3 turns · 0 tok · active 2m20s')
+    // The Team page's activity line never repeats the state word: working shows
+    // elapsed wall time, everything else shows relative last activity.
+    expect(formatMemberActivityLine(working, t, DEFAULT_LOCALE, NOW)).toBe('working for 2m5s')
+    expect(formatMemberActivityLine(session({ id: 'm2' }), t, DEFAULT_LOCALE, NOW)).toBe('last active 2m ago')
   })
 
   it('separates loading totals from settled-unavailable totals', () => {

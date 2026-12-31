@@ -12,6 +12,7 @@ import { api } from '../hooks/useApi'
 import { useT, type TFunction } from '../i18n/useT'
 import { permissionModeLabel } from '../components/permission-mode-display'
 import { SideCard } from './SideCard'
+import { TeamAvatar } from './team-page-parts'
 import { TeamApprovalRow, type PermissionDecisionBody } from './TeamApprovalRow'
 import { teamPermissionErrorText } from './team-permission-errors'
 import type { PlanReviewAction } from '../components/PlanReviewDialog'
@@ -24,6 +25,13 @@ export interface TeamApprovalsCardProps {
   /** Pending permission-collaboration requests from the team snapshot (lead
    *  proposals awaiting the user's decision). Optional: omitted when empty. */
   permissionRequests?: TeamPermissionRequest[]
+  /** Reports the pending approval count (0 when the card renders nothing) so
+   *  the Team page's "Needs you" strip can aggregate it. */
+  onCountChange?: (count: number) => void
+  /** Extra class on the card section (transient attention flash). */
+  className?: string
+  /** Optional DOM id (attention-strip jump target). */
+  id?: string
 }
 
 function memberSessionPath(memberId: string, suffix: string): string {
@@ -52,6 +60,9 @@ export function TeamApprovalsCard({
   sessions,
   onSelectSession,
   permissionRequests,
+  onCountChange,
+  className,
+  id,
 }: TeamApprovalsCardProps) {
   const t = useT('chat')
   const tCommon = useT('common')
@@ -302,12 +313,16 @@ export function TeamApprovalsCard({
     }
   }
 
-  if (rows.length === 0 && pendingPermissions.length === 0 && !error) return null
-
   const approvalCount = rows.length + pendingPermissions.length
 
+  useEffect(() => {
+    onCountChange?.(approvalCount)
+  }, [approvalCount, onCountChange])
+
+  if (rows.length === 0 && pendingPermissions.length === 0 && !error) return null
+
   return (
-    <SideCard title={t('team.approvals')} aside={String(approvalCount)} count>
+    <SideCard id={id} className={className} title={t('team.approvals')} aside={String(approvalCount)} count>
       {error && <p className="side-card-empty team-error" role="alert">{error}</p>}
       {pendingPermissions.length > 0 && (
         <div className="team-permission-requests">
@@ -324,6 +339,7 @@ export function TeamApprovalsCard({
               return (
                 <li key={request.id} className="side-list-row team-approval-row team-permission-row">
                   <div className="team-approval-main">
+                    <TeamAvatar name={request.memberName} size="sm" />
                     <span className="team-approval-member">{request.memberName}</span>
                     <span className="team-approval-label" title={label}>{label}</span>
                   </div>

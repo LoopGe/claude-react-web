@@ -19,6 +19,7 @@ import {
   TeamApprovalQuestionForm,
   type InlineQuestionRequest,
 } from './TeamApprovalQuestionForm'
+import { TeamAvatar } from './team-page-parts'
 
 type PlanReviewRequest = Extract<PermissionRequest, { kind: 'plan-review' }>
 
@@ -101,6 +102,7 @@ export function TeamApprovalRow({
   return (
     <li className="side-list-row team-approval-row">
       <div className="team-approval-main">
+        <TeamAvatar name={memberName} size="sm" />
         <span className="team-approval-member">{memberName}</span>
         <span className="team-approval-label" title={label}>{label}</span>
         <span className="team-approval-kind">{approvalKindLabel(t, request.kind)}</span>
