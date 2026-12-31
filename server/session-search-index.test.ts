@@ -289,4 +289,41 @@ describe('createSessionSearchIndex', () => {
     const res = await index.search('files', 'report.pdf', 100)
     expect(res.hits[0]?.turnPrompt).toBe('report.pdf')
   })
+
+  it('skips a successful Present result (its card is hidden) but keeps a failed one searchable', async () => {
+    const presentUse = (seq: number, uuid: string, id: string) => ({
+      seq,
+      uuid,
+      msg: {
+        type: 'assistant',
+        uuid,
+        parent_tool_use_id: null,
+        message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Present', input: { files: [{ path: 'report.pdf' }] } }] },
+      },
+    })
+    const result = (seq: number, uuid: string, id: string, text: string, isError: boolean) => ({
+      seq,
+      uuid,
+      msg: {
+        type: 'user',
+        uuid,
+        parent_tool_use_id: null,
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text, ...(isError ? { is_error: true } : {}) }] },
+      },
+    })
+    const deps = makeDeps({
+      present: [
+        textMessage(0, 'u0', 'user', 'deliver it'),
+        presentUse(1, 'a1', 'p1'),
+        result(2, 'u2', 'p1', 'Presented /repo/report.pdf', false),
+        presentUse(3, 'a3', 'p2'),
+        result(4, 'u4', 'p2', 'Presented missing.pdf ENOENT', true),
+      ],
+    })
+    const index = createSessionSearchIndex(deps)
+    expect((await index.search('present', 'report.pdf', 100)).hits).toEqual([])
+    const failed = (await index.search('present', 'missing.pdf', 100)).hits
+    expect(failed).toHaveLength(1)
+    expect(failed[0]).toMatchObject({ messageSeq: 4, ownerToolUseId: 'p2', role: 'tool_result' })
+  })
 })

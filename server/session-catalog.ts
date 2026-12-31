@@ -10,6 +10,7 @@ import type { MessageSearchHit } from '../shared/search-results.js'
 import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { findRanges } from '../shared/search/match.js'
 import { countMessageSearchMatches, locateMessageSearchMatch } from '../shared/search/segments.js'
+import { isTranscriptHiddenToolName } from '../shared/present.js'
 import type { ImportableTranscriptsResponse, TranscriptImportResponse } from '../shared/transcript-importers.js'
 import { sameCwd } from './cwd-equality.js'
 import { HttpError } from './errors.js'
@@ -479,9 +480,23 @@ export class SessionCatalogService {
         return
       }
 
+      // Transcript-hidden tool calls (Present — see isTranscriptHiddenToolName)
+      // render no card, so their successful results must not match a search.
+      // Collect the ids up front: the result frame does not carry the tool
+      // name, and entries arrive in log order (tool_use precedes its result).
+      const hiddenToolUseIds = new Set<string>()
+      for (const entry of entries) {
+        const content = (entry.message as { type?: unknown; message?: { content?: unknown } } | null)?.message?.content
+        if (!Array.isArray(content)) continue
+        for (const block of content as Array<{ type?: unknown; id?: unknown; name?: unknown }>) {
+          if (block?.type !== 'tool_use' || !isTranscriptHiddenToolName(block.name)) continue
+          if (typeof block.id === 'string') hiddenToolUseIds.add(block.id)
+        }
+      }
+
       let sessionMatchOrdinal = 0
       for (const entry of entries) {
-        const segments = extractMessageSearchSegments(entry.message as SDKMessage)
+        const segments = extractMessageSearchSegments(entry.message as SDKMessage, hiddenToolUseIds)
         const matchCount = countMessageSearchMatches(segments, q)
         if (matchCount === 0) continue
         const first = locateMessageSearchMatch(segments, q, 0)

@@ -5,6 +5,15 @@
 /** Canonical native tool name. */
 export const PRESENT_TOOL_NAME = 'Present'
 
+/** True when a tool name's successful call renders no transcript card: its
+ *  outcome is carried by a dedicated surface (Present → the turn-tail delivery
+ *  card). A failed call stays visible as an ordinary tool-error row — the
+ *  delivery card only exists for a successful call, so hiding a failure would
+ *  leave no trace at all. */
+export function isTranscriptHiddenToolName(name: unknown): boolean {
+  return name === PRESENT_TOOL_NAME
+}
+
 /** Hard per-call ceiling. The schema recommends 1-2 / at most 4. */
 export const PRESENT_MAX_FILES = 8
 

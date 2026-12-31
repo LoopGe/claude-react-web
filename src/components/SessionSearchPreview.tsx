@@ -6,6 +6,7 @@ import { WorkflowProvider } from '../hooks/useWorkflowContext'
 import { SkillProvider, skillRecordAsSubagent } from '../hooks/useSkillContext'
 import { toTranscriptItem, getBlocks, extractToolUseId } from '../session-store/normalize'
 import { resultHitMemberOrdinal } from './message-list/search-addressing'
+import { withoutHiddenToolUses } from './message-list/hidden-tool-uses'
 import { countMatches } from '../search/match'
 import { extractMessageSearchSegments } from '../search'
 import { countMessageSearchMatches } from '../../shared/search/segments'
@@ -209,7 +210,11 @@ export function SessionSearchPreview({
   const hitMemberOrdinal =
     target.kind === 'hit' && target.hit.ownerToolUseId && ownerItemIndex >= 0 && targetInfo.msg
       ? resultHitMemberOrdinal(
-          items[ownerItemIndex].msg,
+          // The member space is the RENDERED row's space: hidden tool calls
+          // (a successful Present) are projected out there, and the server
+          // index skips their results, so the ordinal conversion must walk
+          // the projected message too.
+          withoutHiddenToolUses(items[ownerItemIndex].msg, lifecycle.toolResults),
           lifecycle.toolResults,
           targetInfo.msg,
           target.hit.ownerToolUseId,

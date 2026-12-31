@@ -31,3 +31,23 @@ describe('result-frame search/export parity', () => {
     expect(JSON.stringify(extractMessageSearchSegments(err))).toContain('API error 500')
   })
 })
+
+describe('transcript-hidden tool results (Present)', () => {
+  const resultMsg = (isError: boolean) => ({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 'p1', content: 'Presented /repo/a.pdf', ...(isError ? { is_error: true } : {}) }],
+    },
+  }) as unknown as SdkMessage
+
+  it('skips a successful hidden-tool result from the search segments', () => {
+    expect(extractMessageSearchSegments(resultMsg(false), new Set(['p1']))).toEqual([])
+    expect(extractMessageSearchSegments(resultMsg(false))).not.toEqual([])
+  })
+
+  it('keeps a failed hidden-tool result searchable (fail-visible)', () => {
+    expect(extractMessageSearchSegments(resultMsg(true), new Set(['p1']))).not.toEqual([])
+  })
+})

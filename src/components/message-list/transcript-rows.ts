@@ -62,6 +62,7 @@ import { parseMonitorEventBatch, parseMonitorTaskId, parseUnroutableCompletion }
 import { toolResultTextRuns } from '../../../shared/tool-result-text'
 import { taskResultVersionForText } from '../../../shared/tasks'
 import { willRenderEmpty } from './rendering'
+import { withoutHiddenToolUses } from './hidden-tool-uses'
 
 /**
  * One row of the rendered transcript — an entry in Virtuoso's `data` array.
@@ -349,10 +350,16 @@ function pushRow(
   item: TranscriptItem,
   itemIndex: number,
   isResultConsumed: (id: string) => boolean,
+  toolResults: ReadonlyMap<string, ToolResultEntry> | undefined,
   taskResultVersions?: ReadonlyMap<string, number>,
   compactContext?: { boundaryForSummary: ReadonlyMap<number, SdkMessage>; summarizedBoundaries: ReadonlySet<number> },
 ): void {
   if (item.hiddenByDefault) return
+  // Hidden tool calls (a successful Present — see hidden-tool-uses.ts) are
+  // projected out of the message BEFORE visibility is judged: a message that
+  // carried only the hidden call renders empty and drops here, and a mixed
+  // message keeps its remaining blocks for splitting, grouping and summaries.
+  const msg = withoutHiddenToolUses(item.msg, toolResults)
   // The fused recap card: a boundary whose summary frame is in this window
   // has no row of its own — the summary row renders both (one event, one
   // card). A boundary with no summary in the window keeps its stats card.
@@ -363,8 +370,8 @@ function pushRow(
   // record holds THIS report, not an older/different one. State-dependent,
   // so it lives here beside the other visibility filters rather than in the
   // content-only `shouldHideByDefault` gate the server search index shares.
-  if (taskResultVersions && taskResultVersions.size > 0 && item.msg.type === 'user') {
-    const identity = unroutableCompletionIdentity(item.msg)
+  if (taskResultVersions && taskResultVersions.size > 0 && msg.type === 'user') {
+    const identity = unroutableCompletionIdentity(msg)
     if (identity) {
       const held = taskResultVersions.get(identity.taskId)
       if (held !== undefined && held === identity.version) return
@@ -375,7 +382,7 @@ function pushRow(
   // leaves an empty `.virtuoso-item-wrapper` whose padding doubles the gap
   // after every tool call. Kept in lockstep with MessageView via the shared
   // willRenderEmpty.
-  if (willRenderEmpty(item.msg, item.isCompactSummary, isResultConsumed)) return
+  if (willRenderEmpty(msg, item.isCompactSummary, isResultConsumed)) return
   // Orphan `result` footer: a result closes ITS OWN turn, so it is suppressed
   // when that turn produced no visible user/assistant row — a lone frame, the
   // head of a partially-loaded history page, or a turn whose content is all
@@ -397,7 +404,7 @@ function pushRow(
   // never enters the array at all — no post-pass, no index bookkeeping to
   // renumber afterwards.
   let turnAnchors: { userUuid: string | null; assistantUuid: string | null } | undefined
-  if (item.msg.type === 'result') {
+  if (msg.type === 'result') {
     let hasTurnContent = false
     let userUuid: string | null = null
     let assistantUuid: string | null = null
@@ -425,8 +432,8 @@ function pushRow(
   // fold as tool groups. Runs share the item's items[] position — search
   // routing rebases the whole-message ordinal onto the owning run
   // (routeSplitItemOrdinal).
-  const runs = item.msg.type === 'assistant' && !item.isCompactSummary
-    ? splitMixedAssistantMessage(item.msg)
+  const runs = msg.type === 'assistant' && !item.isCompactSummary
+    ? splitMixedAssistantMessage(msg)
     : null
   if (runs) {
     // The draft's settled DOM continues on the content run — a reasoning run can
@@ -462,10 +469,10 @@ function pushRow(
   }
   out.push({
     id: item.id,
-    msg: item.msg,
+    msg,
     isCompactSummary: item.isCompactSummary,
     compactBoundary: item.isCompactSummary ? compactContext?.boundaryForSummary.get(itemIndex) : undefined,
-    monitorEvent: item.msg.type === 'user' && parseMonitorEventBatch(item.msg) != null ? true : undefined,
+    monitorEvent: msg.type === 'user' && parseMonitorEventBatch(msg) != null ? true : undefined,
     // Delegate rather than copy: `item.plainText` is a lazy memoised getter
     // (see toTranscriptItem) and `buildTranscriptRows` runs on every transcript
     // render. Copying the value here would force the markdown extraction for
@@ -479,7 +486,7 @@ function pushRow(
     sending: item.sending,
     optimisticSourceId: item.optimisticSourceId,
     deliveryStatus: item.deliveryStatus,
-    turnAnchors: item.msg.type === 'result' ? turnAnchors : undefined,
+    turnAnchors: msg.type === 'result' ? turnAnchors : undefined,
     receivedAt: item.receivedAt,
   })
 }
@@ -746,7 +753,7 @@ export function buildTranscriptRows({
     // block's sentinels (search's itemIndex → row index reverse map is keyed
     // on them).
     for (let li = 0; li < leadingItems.length; li++) {
-      pushRow(out, leadingItems[li], -1 - li, isResultConsumed, taskResultVersions)
+      pushRow(out, leadingItems[li], -1 - li, isResultConsumed, toolResults, taskResultVersions)
     }
   }
 
@@ -757,12 +764,12 @@ export function buildTranscriptRows({
     } else {
       if (item.msg.parent_tool_use_id !== parentToolUseIdFilter) continue
     }
-    pushRow(out, item, i, isResultConsumed, taskResultVersions, compactContext)
+    pushRow(out, item, i, isResultConsumed, toolResults, taskResultVersions, compactContext)
   }
 
   if (trailingItems) {
     for (let ti = 0; ti < trailingItems.length; ti++) {
-      pushRow(out, trailingItems[ti], -1000 - ti, isResultConsumed, taskResultVersions)
+      pushRow(out, trailingItems[ti], -1000 - ti, isResultConsumed, toolResults, taskResultVersions)
     }
   }
 

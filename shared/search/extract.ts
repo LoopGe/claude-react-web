@@ -66,6 +66,8 @@ interface SearchableBlock {
   text?: unknown
   name?: unknown
   input?: unknown
+  tool_use_id?: unknown
+  is_error?: unknown
 }
 
 /** Lazy-built processor.  Parsing is synchronous; we keep one
@@ -312,8 +314,18 @@ export function extractMessagePlainText(msg: SearchableMessage): string | null {
 /** Build the independent search document for a message. Canonical plainText
  * above deliberately stays unchanged for prompt editing and dedup; this view
  * adds only user-visible attachment names and keeps every renderer's matches
- * in its own segment. */
-export function extractMessageSearchSegments(msg: SearchableMessage): MessageSearchSegment[] {
+ * in its own segment.
+ *
+ *  `hiddenToolUseIds` are tool_use ids whose transcript card is hidden
+ *  (`isTranscriptHiddenToolName` — Present): their NON-error tool_result
+ *  content renders nowhere, so it must not match a search either. A failed
+ *  result stays visible (fail-visible) and stays searchable. The caller owns
+ *  collecting the ids (the index tracks them across messages; the catalog
+ *  pre-scans the session's entries). */
+export function extractMessageSearchSegments(
+  msg: SearchableMessage,
+  hiddenToolUseIds?: ReadonlySet<string>,
+): MessageSearchSegment[] {
   const out: MessageSearchSegment[] = []
   // A monitor event batch renders as the compact MonitorEventView card
   // (title + verbatim event lines), NOT as markdown — index exactly the
@@ -385,6 +397,12 @@ export function extractMessageSearchSegments(msg: SearchableMessage): MessageSea
           attachment: { id: file.id, name: file.name, size: file.size },
         })
       } else if (b.type === 'tool_result') {
+        // A successful result of a transcript-hidden tool (Present) is
+        // rendered by no surface: skip it so search never points at a card
+        // that is not there. A failed result keeps its error text searchable.
+        if (typeof b.tool_use_id === 'string'
+          && hiddenToolUseIds?.has(b.tool_use_id)
+          && b.is_error !== true) continue
         // RAW rendered runs (shared/tool-result-text), one segment per run —
         // the same view ToolResultDetails renders, so markdown syntax in tool
         // output (`**`, `#`, `_`) stays searchable and ordinals agree end to

@@ -246,6 +246,71 @@ describe('SessionSearchPreview', () => {
     expect(container.querySelector('[data-message-id="u6"]')).toBeNull()
   })
 
+  it('converts a result hit in the projected member space when a Present call is hidden', () => {
+    const page = {
+      ...PAGE,
+      messages: [
+        {
+          seq: 5,
+          uuid: 'a5',
+          msg: {
+            type: 'assistant',
+            uuid: 'a5',
+            message: {
+              role: 'assistant',
+              content: [
+                { type: 'tool_use', id: 'p1', name: 'Present', input: { files: [{ path: 'needle.pdf' }] } },
+                { type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'ls' } },
+              ],
+            },
+          },
+        },
+        {
+          seq: 6,
+          uuid: 'u6',
+          msg: {
+            type: 'user',
+            uuid: 'u6',
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'p1', content: 'Presented /repo/needle.pdf' }] },
+          },
+        },
+        {
+          seq: 7,
+          uuid: 'u7',
+          msg: {
+            type: 'user',
+            uuid: 'u7',
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'needle output' }] },
+          },
+        },
+      ],
+    }
+    const { container } = renderPreview(
+      { page: page as MessagePreviewState['page'] },
+      {
+        target: {
+          kind: 'hit',
+          hit: {
+            ...HIT,
+            seq: 5,
+            messageSeq: 7,
+            messageUuid: 'u7',
+            role: 'tool_result',
+            ownerToolUseId: 'b1',
+            matchOrdinal: 0,
+            matchCount: 1,
+          },
+          query: 'needle',
+        },
+      },
+    )
+
+    // The Present card is hidden, and the hit lands on the Bash result — not
+    // shifted by the Present result's hidden matches.
+    expect(container.querySelector('.tool-card-unknown')).toBeNull()
+    expect(container.querySelector('mark.search-hl-active')?.textContent).toBe('needle')
+  })
+
   it('settles a subagent summary without inlining its replayed result', () => {
     const agentPage = {
       ...PAGE,

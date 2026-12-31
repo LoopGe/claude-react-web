@@ -7576,3 +7576,45 @@ describe('scoped live transcript rendering', () => {
     expect(mainView.container.querySelector('.chat-messages-empty')).toBeNull()
   })
 })
+
+describe('Present tool card is hidden from the transcript', () => {
+  const presentMsgs = (isError: boolean) => [
+    makeMsg('user', { uuid: 'u-1', message: { role: 'user', content: [{ type: 'text', text: 'deliver it' }] } }),
+    makeMsg('assistant', {
+      uuid: 'a-1',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'p-1', name: 'Present', input: { files: [{ path: 'dist/report.pdf', description: 'final report' }] } }],
+      },
+    }),
+    makeMsg('user', {
+      uuid: 'u-2',
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'p-1', content: 'Presented /repo/dist/report.pdf', ...(isError ? { is_error: true } : {}) }],
+      },
+    }),
+    makeMsg('result', { uuid: 'r-1', subtype: 'success', is_error: false, result: 'done' }),
+  ] as SdkMessage[]
+
+  it('renders no Present card for a successful call — the delivery card carries it', () => {
+    const toolResults = new Map([['p-1', { content: 'Presented /repo/dist/report.pdf', isError: false }]])
+    const { container } = render(
+      <MessageList items={toItems(presentMsgs(false))} toolResults={toolResults} />,
+    )
+    expect(container.querySelector('.tool-card-unknown')).toBeNull()
+    expect(container.textContent).not.toContain('Raw input')
+    expect(container.querySelector('.delivery-card')).toBeTruthy()
+    expect(container.textContent).toContain('report.pdf')
+    expect(container.textContent).toContain('final report')
+  })
+
+  it('keeps a failed Present visible as an ordinary error row', () => {
+    const toolResults = new Map([['p-1', { content: 'ENOENT', isError: true }]])
+    const { container } = render(
+      <MessageList items={toItems(presentMsgs(true))} toolResults={toolResults} />,
+    )
+    expect(container.querySelector('.tool-card-unknown')).toBeTruthy()
+    expect(container.querySelector('.delivery-card')).toBeNull()
+  })
+})

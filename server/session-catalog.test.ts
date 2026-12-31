@@ -6,6 +6,7 @@ function catalogWith(opts: {
   live?: ReturnType<typeof makeTestSession>[]
   stored?: Array<{ id: string; lastActivityAt?: number }>
   deferred?: string[]
+  provider?: Record<string, unknown>
 } = {}) {
   const live = opts.live ?? []
   const stored = opts.stored ?? []
@@ -29,7 +30,7 @@ function catalogWith(opts: {
     working: false,
   })
   return new SessionCatalogService({
-    providers: { list: () => [], get: () => ({}) } as never,
+    providers: { list: () => [], get: () => (opts.provider ?? {}) } as never,
     transcriptImporters: {} as never,
     steeredStore: {} as never,
     store: () => ({
@@ -78,5 +79,23 @@ describe('SessionCatalogService', () => {
     })
     expect(catalog.list().map((s) => s.id).sort()).toEqual(['live', 'stored'])
     expect(() => catalog.get('missing')).toThrowError(expect.objectContaining({ status: 404 }))
+  })
+
+  it('skips a successful Present result in message search but keeps a failed one', async () => {
+    const entries = [
+      { index: 0, sourceOrdinal: 0, message: { type: 'user', uuid: 'u0', message: { role: 'user', content: 'deliver' } } },
+      { index: 1, sourceOrdinal: 1, message: { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'p1', name: 'Present', input: { files: [{ path: 'report.pdf' }] } }] } } },
+      { index: 2, sourceOrdinal: 2, message: { type: 'user', uuid: 'u2', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'p1', content: 'Presented /repo/report.pdf' }] } } },
+      { index: 3, sourceOrdinal: 3, message: { type: 'assistant', uuid: 'a3', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'p2', name: 'Present', input: { files: [{ path: 'missing.pdf' }] } }] } } },
+      { index: 4, sourceOrdinal: 4, message: { type: 'user', uuid: 'u4', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'p2', content: 'Presented missing.pdf ENOENT', is_error: true }] } } },
+    ]
+    const catalog = catalogWith({
+      stored: [{ id: 's1', lastActivityAt: 10 }],
+      provider: { readHistoryEntries: async () => entries },
+    })
+    expect(await catalog.searchMessages('report.pdf')).toEqual([])
+    const hits = await catalog.searchMessages('missing.pdf')
+    expect(hits).toHaveLength(1)
+    expect(hits[0]).toMatchObject({ sessionId: 's1', messageUuid: 'u4' })
   })
 })

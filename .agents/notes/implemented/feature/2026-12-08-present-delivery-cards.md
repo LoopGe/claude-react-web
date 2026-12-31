@@ -45,6 +45,21 @@ per-turn delivery card.
   description/type; the whole card previews the file in the right Sidebar.
   The v1 card is preview-only; native open is deferred. There is no side-panel
   delivery summary.
+- **The Present tool card is hidden from the transcript.** Present has no
+  dedicated view, so the generic unknown-tool card rendered its raw JSON input
+  permanently (a "default expanded" card duplicating the delivery card). The
+  row model projects hidden tool_use blocks out of the message before
+  visibility, splitting, tool-grouping and Work Run summaries
+  (`src/components/message-list/hidden-tool-uses.ts`,
+  `isTranscriptHiddenToolName` in `shared/present.ts`), so a Present-only
+  message drops its row and a mixed message keeps its remaining blocks. A
+  FAILED call is never hidden — it stays an ordinary tool-error row
+  (fail-visible; the delivery card only exists for a successful call). The
+  same projection feeds the split search route (`resolveSplitRoute`) and the
+  server search index + cross-session catalog skip the successful Present
+  `tool_result` segments (`extractMessageSearchSegments` takes the hidden
+  tool_use ids; both callers track them), so no search hit points at a card
+  that is not rendered.
 
 The superseded side-panel Agent `@` card and its `mentionedPaths`/mention-stat
 groundwork were removed.
@@ -80,12 +95,20 @@ summary would duplicate it without adding turn context.
 **Native open/reveal in v1.** Deferred by request. The card opens the Sidebar
 preview only; DSH's shared native opening control can be added later.
 
+**Collapse the generic raw-JSON card by default instead of hiding Present.**
+Rejected: it would still leave a noise row in tool groups and Work Runs, and
+would not match the delivery-card model. Hiding only the Present call (with
+the failed call kept visible) keeps the transcript free of the duplicate card.
+
 ## Consequences
 
 The card is fact-based and synchronous: it never flashes a placeholder and
 never needs a stat probe or mention grammar. It shows only successful
-main-thread `Present` calls; failed calls remain ordinary tool-error rows,
-and subagent-internal calls are not surfaced (the parent must present). The
+main-thread `Present` calls; failed calls remain ordinary tool-error rows
+(their Present card stays visible too), and subagent-internal calls are not
+surfaced (the parent must present). A successful Present call has no tool
+card anywhere in the transcript, and its `Presented <path>` result text is not
+searchable (the delivery card text is not indexed either). The
 data is limited to the loaded transcript window. A file deleted after a
 successful declaration keeps its card; previewing it surfaces the read-failed
 frame. Declared paths are absolute at call time, so a later cwd switch does
@@ -100,6 +123,16 @@ pins successful-only grouping, absolute path pairing, dedupe/last-description,
 subagent exclusion, turn reset and result-text fallback.
 `src/components/message-list/TurnDeliveriesCard.test.tsx` pins single-card and
 2-column layouts, the four-card fold, preview click and the empty case.
+`src/components/message-list/hidden-tool-uses.test.ts` pins the projection and
+its row-model effect (Present-only row dropped, mixed message trimmed, group
+summary without Present, failed Present kept, split-run identity for the search
+route). `MessageList.test.tsx` ("Present tool card is hidden from the
+transcript") pins the rendered outcome — no unknown-tool card, delivery card
+intact, failed card kept. `SessionSearchPreview.test.tsx` pins the result-hit
+ordinal conversion in the projected member space when a parallel Present call
+is hidden. `shared/search/extract.test.ts`, `server/session-search-index.test.ts`
+and `server/session-catalog.test.ts` pin the search exclusion (successful
+result skipped, failed result searchable).
 
 ## Related
 

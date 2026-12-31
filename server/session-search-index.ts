@@ -14,6 +14,7 @@
 import { extractMessageSearchSegments } from '../shared/search/extract.js'
 import { countMessageSearchMatches, locateMessageSearchMatch, type MessageSearchSegment } from '../shared/search/segments.js'
 import { shouldHideByDefault } from '../shared/message-visibility.js'
+import { isTranscriptHiddenToolName } from '../shared/present.js'
 import { userMessageHasToolResult } from '../shared/user-frames.js'
 import { splitMentionContext } from '../shared/session-mention.js'
 import type { TranscriptPageMessage, TranscriptPageResponse } from '../shared/transcript-page.js'
@@ -63,6 +64,10 @@ interface IndexState {
   rows: Row[]
   turn: TurnState
   toolUseSeq: Map<string, number>
+  /** tool_use ids whose transcript card is hidden (Present — see
+   *  isTranscriptHiddenToolName): their successful results render nowhere and
+   *  are skipped from the index; failed results stay visible/searchable. */
+  hiddenToolUseIds: Set<string>
   generation: number
   headSeq: number
   lastIndexedSeq: number
@@ -130,6 +135,7 @@ function emptyState(): IndexState {
     rows: [],
     turn: { turnNo: 0, turnSeq: 0, turnPrompt: 'Session start' },
     toolUseSeq: new Map(),
+    hiddenToolUseIds: new Set(),
     generation: 0,
     headSeq: 0,
     lastIndexedSeq: -1,
@@ -153,11 +159,15 @@ function consume(state: IndexState, messages: readonly TranscriptPageMessage[]):
       for (const block of blocksOf(msg)) {
         if (block.type === 'tool_use' && typeof block.id === 'string') {
           state.toolUseSeq.set(block.id, entry.seq)
+          if (isTranscriptHiddenToolName(block.name)) state.hiddenToolUseIds.add(block.id)
         }
       }
     }
 
-    const rawSegments = extractMessageSearchSegments(msg as Parameters<typeof extractMessageSearchSegments>[0])
+    const rawSegments = extractMessageSearchSegments(
+      msg as Parameters<typeof extractMessageSearchSegments>[0],
+      state.hiddenToolUseIds,
+    )
     // The injected `[mention-context …]` prefix is not the user's prose: strip it
     // before indexing, or a referenced session's transcript becomes searchable
     // as if the user wrote it (spec §7.1).

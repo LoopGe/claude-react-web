@@ -7,7 +7,7 @@
 // Filters out `stream_event` partials (the final assistant message
 // carries the complete content, so showing both just flickers).
 
-import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createContext, Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Virtuoso, type Components, type VirtuosoHandle } from 'react-virtuoso'
 import { MeasuredItem } from './message-list/MeasuredItem'
 import { lookupRowHeight, ROW_HEIGHT_FALLBACK_PX } from '../utils/row-height-cache'
@@ -51,6 +51,7 @@ import { userBodyFoldKey } from './message-list/fold-key'
 import { ToolGroupCard } from './message-list/ToolGroupCard'
 import { assistantResultIdxByBlock, rowSearchMatchCount, routeSplitItemOrdinal } from './message-list/search-addressing'
 import { rowDraftAlias, splitMixedAssistantMessage } from './message-list/message-split'
+import { withoutHiddenToolUses } from './message-list/hidden-tool-uses'
 import { BottomOverlaySpacer } from './message-list/views/frame-views'
 import { TurnMinimap } from './message-list/TurnMinimap'
 import {
@@ -105,11 +106,12 @@ const EasterEggGame = lazy(() => {
 
 /** Re-export type for backward compatibility (types don't affect Fast Refresh). */
 export type { ActiveSubagent } from '../session-store/types'
-/** `WorkingBubble` moved to ./message-list/WorkingBubble — it is turn-scoped
- *  panel chrome, not a transcript row. Re-exported here so the panels that
- *  render both keep a single import site. The panels mount the
- *  `LiveWorkingBubble` leaf, which subscribes to the live-turn telemetry
- *  itself (see there). */
+/** `WorkingBubble` moved to ./message-list/WorkingBubble. It is not a
+ *  virtualized transcript row: MessageList renders its slot in Virtuoso's
+ *  Footer (`transcriptFooter`) and Chat portals the bubble into it. Re-exported
+ *  here so the panels that render both keep a single import site. The panels
+ *  mount the `LiveWorkingBubble` leaf, which subscribes to the live-turn
+ *  telemetry itself (see there). */
 export { WorkingBubble, LiveWorkingBubble } from './message-list/WorkingBubble'
 
 /** Stable empty sentinel for the frozen-draft list while a live scope has no
@@ -128,6 +130,34 @@ const EMPTY_WORK_RUN_BY_ROW_ID: ReadonlyMap<string, string> = new Map()
 /** Commit band for the bottom-stack height (see the hysteresis comment on the
  *  measuring effect): sub-4px wobble never re-fires the spacer re-pin. */
 const BOTTOM_STACK_COMMIT_HYSTERESIS_PX = 4
+
+/** Module-scope Virtuoso Header: the top spacer. A stable component identity
+ *  keeps Virtuoso from remounting the header when the `components` object
+ *  changes (it no longer does — see `virtuosoComponents`). */
+function VirtuosoTopSpacer() {
+  return <div className="virtuoso-top-spacer" aria-hidden />
+}
+
+/** The transcript's tail: the in-flow footer row (Chat portals the WorkingBubble
+ *  slot into it) followed by the bottom-overlay spacer that reserves room for
+ *  the absolutely-positioned task cards + composer dock. The height/overlay
+ *  arrive through context so this component's identity can stay module-stable
+ *  (Virtuoso remounts a Footer whose component type changes, which would churn
+ *  the portal target and replay the bubble's entrance animation). */
+const TranscriptFooterContext = createContext<{ spacerHeight: number; overlay: ReactNode }>({
+  spacerHeight: 0,
+  overlay: null,
+})
+
+function TranscriptFooter() {
+  const { spacerHeight, overlay } = useContext(TranscriptFooterContext)
+  return (
+    <>
+      <div className="virtuoso-footer-row">{overlay}</div>
+      {spacerHeight > 0 ? <BottomOverlaySpacer height={spacerHeight} /> : null}
+    </>
+  )
+}
 
 /** Virtuoso data elements are transcript rows (the in-place draft card rows
  *  included). The old inline streaming tail row (a synthetic union member)
@@ -165,12 +195,20 @@ interface Props {
    *  by a hard snap to empty. The centered "Clearing…" pill is NOT owned
    *  here — Chat mounts ResetOverlay for it. */
   clearing?: boolean
-  /** Bottom-anchored overlay content rendered *below* the live streaming
-   *  bubble inside `.chat-bottom-stack` (currently the task checklist and the
-   *  monitor bar). Lives here rather than in Chat so its measured height can
-   *  share the streaming region's spacer + re-pin machinery — one source of
-   *  truth for "how much room the bottom of the transcript must reserve". */
+  /** Bottom-anchored overlay content inside `.chat-bottom-stack` (the task
+   *  checklist, the monitor bar, and the composer dock slot). Lives here rather
+   *  than in Chat so its measured height can share the Footer spacer + re-pin
+   *  machinery — one source of truth for "how much room the bottom of the
+   *  transcript must reserve". The running status line is NOT part of this
+   *  stack anymore: it is the in-flow `transcriptFooter` below. */
   bottomOverlay?: React.ReactNode
+  /** In-flow transcript tail rendered inside Virtuoso's Footer, AFTER the last
+   *  row and BEFORE the bottom-overlay spacer (Chat portals the WorkingBubble
+   *  slot into it). Unlike `bottomOverlay`, it is normal scroll content: it sits
+   *  directly under the last message and scrolls away with it. Its height is
+   *  measured so a footer growth re-pins the following viewport in the same
+   *  frame. */
+  transcriptFooter?: React.ReactNode
   /** False while the initial replay from the server is still buffering.
    *  Gates the transcript reveal animation (the one-shot entrance fade on
    *  keyed messages) so it only fires once the replayed content has landed.
@@ -459,9 +497,13 @@ function resolveSplitRoute(
   if (sami == null || sami < 0 || !q) return null
   const item = items[sami]
   if (!item || item.msg.type !== 'assistant') return null
-  const runs = splitMixedAssistantMessage(item.msg)
+  // Same hidden-tool projection the row model applies (transcript-rows.ts):
+  // the split enumeration must match the rows it built, or the identity join
+  // below misses AND the ordinal space disagrees with the visible marks.
+  const msg = withoutHiddenToolUses(item.msg, toolResults)
+  const runs = splitMixedAssistantMessage(msg)
   if (!runs) return null
-  const route = routeSplitItemOrdinal(item.msg, runs, toolResults, samii ?? 0, q)
+  const route = routeSplitItemOrdinal(msg, runs, toolResults, samii ?? 0, q)
   if (!route) return null
   const targetMsg = runs[route.runIndex]
   // Join the run to its row by message object identity — the run may render
@@ -499,7 +541,7 @@ function useToggleKeySet(): [ReadonlySet<string>, (foldKey: string) => void, () 
   return [keys, toggle, clear]
 }
 
-export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, liveStoreId, liveScope, dockQueued = false, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, onDiscardTurn, isDiscardable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail, workRunTurnKey, workRunTurnState }: Props) {
+export const MessageList = memo(function MessageList({ items, working, clearing, bottomOverlay, transcriptFooter, replayReady = true, transcriptSettling = false, transcriptRevealKey, panelVisible, showEpoch, sessionId, liveStoreId, liveScope, dockQueued = false, static: isStatic = false, planStatus = EMPTY_PLAN_STATUS, planContent = EMPTY_PLAN_CONTENT, questionAnswers = EMPTY_QUESTION_ANSWERS, toolStatus = EMPTY_TOOL_STATUS, toolResults = EMPTY_TOOL_RESULTS, searchQuery, searchActiveMsgIdx, searchActiveMatchInItem, parentToolUseIdFilter, subagent, loadOlder, hasOlder = false, oldestSeq, loadingOlder = false, onRegisterNavigate, onUserMessagesChange, emptyStateContent, emptyStateExtra, expectHistory, onSwitchModel, onAbortBash, copyTextForTurn, onForkTurn, onRewindTurn, isRewindable, onDiscardTurn, isDiscardable, resolveForkAnchor, onVisibleRangeChange, onPinnedUserMessageChange, cwd, onBackgroundTool, tasklist, workRunPresentation, transcriptDetail, workRunTurnKey, workRunTurnState }: Props) {
   const virtuosoRef = useRef<VirtuosoHandle>(null)
 
   // Overlay scrollbar: hides the native bar and floats a thumb over
@@ -537,6 +579,13 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
   // not eliminating the per-frame one. The hook's listener registration is
   // deliberately kept OFF this state so the fold can't churn its listeners.
   const [bottomStackHeight, setBottomStackHeight] = useState(0)
+  // Measured height of the in-flow transcript tail (`.virtuoso-footer-row` —
+  // the WorkingBubble slot). It is real scroll content, NOT part of the
+  // overlay spacer, so the hook's dead-zone math ignores it; this state exists
+  // only to re-pin the following viewport when the bubble mounts or grows
+  // (footer growth fires no item-list observer and no scroll event). Same
+  // commit-band rationale as the stack height above.
+  const [footerRowHeight, setFooterRowHeight] = useState(0)
   // Easter-egg: triple-clicking the empty-state sparkle swaps in a hidden
   // dino-style game. Local UI state only — no session/persistence concerns.
   const [gameOpen, setGameOpen] = useState(false)
@@ -1148,6 +1197,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     itemCount: items.length,
     transcriptRevealKey,
     bottomStackHeight,
+    footerRowHeight,
     firstItemIndexRef: firstItemIndexValRef,
     onVisibleTopChange: forwardVisibleTop,
     onUserScrollIntent: () => { navCursorRef.current = null },
@@ -1411,6 +1461,35 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
       ro?.disconnect()
     }
   }, [])
+
+  // Measure the in-flow transcript tail (`.virtuoso-footer-row`, the
+  // WorkingBubble slot). The bubble is normal scroll content now: when it
+  // mounts or grows, scrollHeight grows while no scroll event fires and the
+  // item-list observer (which watches a SIBLING of the Footer slot) stays
+  // silent. Committing its height feeds the hook's footer re-pin, so a
+  // following viewport stays glued to the true bottom in the same frame.
+  // Re-attaches on `transcriptRevealKey`: the footer sits inside the keyed
+  // `.chat-messages` subtree, which remounts on a session switch.
+  useLayoutEffect(() => {
+    const el = messagesElRef.current?.querySelector<HTMLElement>('.virtuoso-footer-row')
+    if (!el) return
+    const readHeight = () => Math.ceil(Math.max(el.getBoundingClientRect().height, el.scrollHeight))
+    let committed = 0
+    const update = () => {
+      const next = readHeight()
+      // Banded like the stack height: sub-4px wobble (line rounding, the
+      // bubble's exit-tween frames) never re-fires the instant re-pin; a
+      // return to 0 always commits so an exit that ends there lands.
+      if (next !== 0 && Math.abs(next - committed) < BOTTOM_STACK_COMMIT_HYSTERESIS_PX) return
+      committed = next
+      setFooterRowHeight((prev) => (prev === next ? prev : next))
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [transcriptRevealKey])
 
   // --- Scroll to previous / next user message / turn-final reply ----------
   // ONE pass over the rows derives BOTH navigation target lists, so the
@@ -2082,23 +2161,26 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
     [virtuosoData, draftRowKeys],
   )
 
-  const virtuosoComponents = useMemo(() => {
-    const components: Components<VirtuosoItem> = {}
-    // Wrapper that records measured row heights into the cache. Module-scope
-    // component (identity-stable), so this memo re-creating the object never
-    // remounts items.
-    components.Item = MeasuredItem as Components<VirtuosoItem>['Item']
+  // ONE stable components object for the list's lifetime. Every entry is a
+  // module-scope component (identity-stable): Virtuoso remounts a Header/Footer
+  // whose component type changes, and the Footer now hosts the WorkingBubble
+  // portal target — recreating it on every height commit would churn that slot
+  // ref and replay the bubble's entrance. The Footer's dynamic inputs (spacer
+  // height + the tail overlay) arrive through TranscriptFooterContext instead.
+  const virtuosoComponents = useMemo<Components<VirtuosoItem>>(() => ({
+    // Wrapper that records measured row heights into the cache.
+    Item: MeasuredItem as Components<VirtuosoItem>['Item'],
     // The panel header floats over the scroller, so the list starts with a
     // spacer of its live height (published by ChatPanel as --chat-header-h;
     // the CSS collapses it to 0 outside a panel).
-    components.Header = () => <div className="virtuoso-top-spacer" aria-hidden />
-    if (bottomStackHeight > 0) {
-      components.Footer = () => (
-        <BottomOverlaySpacer height={bottomStackHeight} />
-      )
-    }
-    return components
-  }, [bottomStackHeight])
+    Header: VirtuosoTopSpacer,
+    Footer: TranscriptFooter,
+  }), [])
+
+  const transcriptFooterCtx = useMemo(
+    () => ({ spacerHeight: bottomStackHeight, overlay: transcriptFooter }),
+    [bottomStackHeight, transcriptFooter],
+  )
 
   // Fold the TaskCreate/TaskUpdate stream into a Map<taskId, TaskState> so
   // the inline TaskMutationView card can resolve a TaskUpdate's subject
@@ -2163,6 +2245,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
             bottom on the very first frame. The empty state below is an overlay
             that covers the idle (header-less) scroller while there's nothing
             to show. */}
+        <TranscriptFooterContext.Provider value={transcriptFooterCtx}>
         <Virtuoso
           ref={virtuosoRef}
           scrollerRef={scrollerRefCb}
@@ -2223,6 +2306,7 @@ export const MessageList = memo(function MessageList({ items, working, clearing,
           increaseViewportBy={{ top: 600, bottom: 600 }}
           alignToBottom={!isStatic}
         />
+        </TranscriptFooterContext.Provider>
         {/* The empty-state block, gated on "nothing rendered" AND — for the
             DEFAULT "Start a conversation" stack — "no transcript data".
             `emptyStateContent` (e.g. SubagentOverlay) still shows on
