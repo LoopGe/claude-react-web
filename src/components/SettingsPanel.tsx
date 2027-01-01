@@ -18,12 +18,8 @@ import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { resolveSessionPrefs } from '../types/config'
 import type { FirstPartyToolStatus } from '../../shared/first-party'
 import { GIT_TOOLS_SERVER_NAME } from '../../shared/first-party'
-import { IconLoader, IconTerminal } from './icons/ToolIcons'
-import { EmptyState } from './EmptyState'
-import { Skeleton } from './Skeleton'
 import { ErrorBoundary } from './ErrorBoundary'
 import { useExitPresence } from '../hooks/useExitPresence'
-import { AnimatedDetails } from './AnimatedCollapse'
 import { HooksPanel } from './HooksPanel'
 import { LockedFeatureNotice } from './LockedFeatureNotice'
 import { UsagePanel } from './UsagePanel'
@@ -34,14 +30,14 @@ import { useT } from '../i18n/useT'
 import ToolsTab from './tools/ToolsTab'
 import { GeneralSettingsTab } from './settings/session/GeneralSettingsTab'
 import { AppearanceSettingsTab } from './settings/session/AppearanceSettingsTab'
+import { SkillsSettingsTab } from './settings/session/SkillsSettingsTab'
+import { McpSettingsTab } from './settings/session/McpSettingsTab'
 
 // McpInstaller is a heavy modal-within-modal component opened only on user
 // intent (Add MCP). Lazy-load it so SettingsPanel itself stays thin.
 const McpInstaller = lazy(() =>
   import('./McpInstaller').then((m) => ({ default: m.McpInstaller })),
 )
-import { LoadedSkillsRows, SessionSkillPolicyCard, McpServerCard } from './SettingsPanelSections'
-import { formatTokens } from '../utils/format'
 import type { ContextUsage } from '../types/context-usage'
 export { McpServerCard } from './SettingsPanelSections'
 
@@ -740,19 +736,9 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
     return { globalMcpServers, sessionMcpServers }
   }, [effectiveMcpWithOverride, allGlobalNames])
 
-  // The two provenance boxes, data-driven so the card wiring is written
-  // once (a per-box prop divergence would otherwise be a silent bug).
-
   // mcp-status is only ever fetched for running sessions (the server 410s
-  // it otherwise), so the loading phase only exists for them — deriving
-  // here (instead of settling the raw flag in the effect) lets a dormant
-  // session reach the "No MCP servers" empty state immediately while
-  // leaving the raw loadingMeta untouched for its other consumers.
+  // it otherwise), so the loading phase only exists for them.
   const mcpStatusLoading = loadingMeta && session.running
-  const mcpBoxes: Array<{ title: string; desc: string; servers: McpServerStatus[]; isGlobal: boolean }> = [
-    { title: t('panel.mcp.globalBox'), desc: t('panel.mcp.globalBoxDesc'), servers: globalMcpServers, isGlobal: true },
-    { title: t('panel.mcp.sessionBox'), desc: t('panel.mcp.sessionBoxDesc'), servers: sessionMcpServers, isGlobal: false },
-  ]
 
   const addMcpServer = async (name: string) => {
     try {
@@ -897,80 +883,17 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       )}
 
       {tab === 'skills' && (
-      <div className="settings-stack">
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.skills.policyTitle')}</h4>
-          <span className="settings-group-desc">
-            {t('panel.skills.policyDesc')}
-          </span>
-        </div>
-        <div className="settings-group-body">
-          <SessionSkillPolicyCard
-            session={session}
-            disabled={busy || session.terminated}
-            onApply={setSkillOverride}
-          />
-        </div>
-      </section>
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.skills.loadedTitle')}</h4>
-          <span className="settings-group-desc">{t('panel.skills.loadedDesc')}</span>
-        </div>
-        <div className="settings-group-body">
-          {usage?.skills && (
-            <div className="settings-skill-reload-row">
-              <AnimatedDetails
-                className="settings-detail"
-                summary={t('panel.skills.summary', {
-                  loaded: usage.skills.includedSkills,
-                  total: usage.skills.totalSkills,
-                  tokens: formatTokens(usage.skills.tokenCount),
-                })}
-              >
-                <div className="settings-detail-body">
-                  <LoadedSkillsRows
-                    rows={usage.skills.skillFrontmatter ?? []}
-                    cwd={session.cwd}
-                  />
-                </div>
-              </AnimatedDetails>
-              {/* Also disabled for dormant sessions: a cached breakdown keeps
-                  the row visible after running→dormant (the panel is keyed by
-                  session id, not liveness), but the reload POST would 410 and
-                  the follow-up refetch could never run. */}
-              <button className="btn btn-sm" onClick={reloadSkills} disabled={busy || session.terminated || !session.running || reloadingSkills || loadingUsage}>
-                {reloadingSkills ? <IconLoader size={12} className="settings-card-spin" /> : t('panel.skills.reload')}
-              </button>
-            </div>
-          )}
-          {/* The token detail rides the live-only detailed read; surface its
-              non-success states instead of silently rendering nothing. The
-              error hint is gated on usageError ALONE (plus !loadingUsage): a
-              failed refresh must stay visible even while stale rows render,
-              but not double up with the loading hint during a retry. */}
-          {!session.running && !session.terminated && (
-            <span className="hint">{t('panel.skills.resumeHint')}</span>
-          )}
-          {/* Shown for BOTH the initial load and a reload-triggered refetch —
-              gating it on !usage?.skills would leave a refresh spinning with
-              stale rows and no visible reason for the disabled button. */}
-          {session.running && loadingUsage && (
-            <span className="hint">{t('panel.skills.loading')}</span>
-          )}
-          {session.running && usageError && !loadingUsage && (
-            <span className="hint">
-              {usage?.skills
-                ? t('panel.skills.refreshFailed') + ' '
-                : t('panel.skills.loadFailed') + ' '}
-              <button type="button" className="settings-reset-link" onClick={loadDetailedUsage}>{t('panel.skills.retryLink')}</button>
-            </span>
-          )}
-        </div>
-      </section>
-      </div>
+        <SkillsSettingsTab
+          session={session}
+          busy={busy}
+          usage={usage}
+          usageError={usageError}
+          loadingUsage={loadingUsage}
+          reloadingSkills={reloadingSkills}
+          onReloadSkills={reloadSkills}
+          onRetryUsage={loadDetailedUsage}
+          onApplySkillOverride={setSkillOverride}
+        />
       )}
 
       {tab === 'hooks' && (
@@ -990,103 +913,22 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
       )}
 
       {tab === 'mcp' && (
-      <div className="settings-stack">
-        <div className="settings-tab-head">
-          <h4>{t('panel.mcp.title')}</h4>
-          <div className="settings-section-head-actions">
-            <button
-              className="btn btn-sm"
-              onClick={() => { setMcpInstallerEdit(undefined); setShowMcpInstaller(true) }}
-            >
-              {t('panel.mcp.manage')}
-            </button>
-          </div>
-        </div>
-        {/* One boxed group per provenance (empty boxes stay unrendered), so a
-            card's source is readable from its container alone; the per-card
-            badges remain as the per-entry confirmation. The boxes wait for
-            the global-names read to settle: partitioning before that would
-            flash global servers as "Session only" (no source marker yet,
-            membership unknown). The read is a local store fetch bounded at
-            3s — normally milliseconds; a wedged backend degrades to the
-            error fallback box, never an unbounded skeleton. */}
-        {(!globalNamesSettled || (mcpStatusLoading && effectiveMcpWithOverride.length === 0)) && <Skeleton rows={2} />}
-        {globalNamesSettled && !mcpStatusLoading && effectiveMcpWithOverride.length === 0 && <EmptyState icon={<IconTerminal size={16} />} title={t('panel.mcp.noServers')} />}
-        {globalNamesSettled && !globalNamesError && mcpBoxes.filter((box) => box.servers.length > 0).map((box) => (
-          <section className="settings-group" key={box.title}>
-            <div className="settings-group-head">
-              <h4>{box.title}</h4>
-              <span className="settings-group-desc">{box.desc}</span>
-            </div>
-            <div className="settings-group-body settings-carded-group-body">
-              {box.servers.map((srv) => (
-                <McpServerCard
-                  key={srv.name}
-                  server={srv}
-                  isGlobal={box.isGlobal}
-                  onReconnect={reconnectMcp}
-                  onToggle={toggleMcp}
-                  pending={pendingMcp.has(srv.name)}
-                  disabled={busy || session.terminated}
-                />
-              ))}
-            </div>
-          </section>
-        ))}
-        {/* Store-read failure fallback: provenance is unknown, so render one
-            neutral ungrouped box (no session badges — they would be guesses)
-            instead of partitioning on empty global-name sets. */}
-        {globalNamesSettled && globalNamesError && effectiveMcpWithOverride.length > 0 && (
-          <section className="settings-group">
-            <div className="settings-group-head">
-              <h4>{t('panel.mcp.allServers')}</h4>
-              <span className="settings-group-desc">
-                {t('panel.mcp.storeUnavailable')}
-              </span>
-            </div>
-            <div className="settings-group-body settings-carded-group-body">
-              {effectiveMcpWithOverride.map((srv) => (
-                <McpServerCard
-                  key={srv.name}
-                  server={srv}
-                  isGlobal={false}
-                  provenanceKnown={false}
-                  onReconnect={reconnectMcp}
-                  onToggle={toggleMcp}
-                  pending={pendingMcp.has(srv.name)}
-                  disabled={busy || session.terminated}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-        {/* Live sessions only: Add POSTs setMcpServers, which the server
-            rejects for non-live sessions — the global-names fetch is now
-            unconditional, so without this gate the buttons would render on
-            dormant sessions and every click would toast an error. */}
-        {session.running && availableMcpNames.length > 0 && (
-          <section className="settings-group">
-            <div className="settings-group-head">
-              <h4>{t('panel.mcp.available')}</h4>
-              <span className="settings-group-desc">{t('panel.mcp.availableDesc')}</span>
-            </div>
-            <div className="settings-group-body settings-carded-group-body">
-              {availableMcpNames.map((name) => (
-                <div key={name} className="settings-mcp-available-row">
-                  <span className="settings-mcp-available-name">{name}</span>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => void addMcpServer(name)}
-                    disabled={busy || session.terminated}
-                  >
-                    {t('panel.mcp.add')}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-      </div>
+        <McpSettingsTab
+          session={session}
+          busy={busy}
+          globalNamesSettled={globalNamesSettled}
+          globalNamesError={globalNamesError}
+          mcpStatusLoading={mcpStatusLoading}
+          effectiveMcpWithOverride={effectiveMcpWithOverride}
+          globalMcpServers={globalMcpServers}
+          sessionMcpServers={sessionMcpServers}
+          availableMcpNames={availableMcpNames}
+          pendingMcp={pendingMcp}
+          onManage={() => { setMcpInstallerEdit(undefined); setShowMcpInstaller(true) }}
+          onReconnect={reconnectMcp}
+          onToggle={toggleMcp}
+          onAdd={addMcpServer}
+        />
       )}
 
       {tab === 'usage' && (

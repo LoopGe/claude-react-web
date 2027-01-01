@@ -534,11 +534,20 @@ also aligns the property name with the bucket it now lives in.
   navigation and lazy dialog composition. `AppearanceTab` remains exported
   from `GlobalSettingsModal.tsx` for existing test/import compatibility.
 - `src/components/settings/session/` (`GeneralSettingsTab.tsx`,
-  `AppearanceSettingsTab.tsx`): session-settings tab bodies split from
+  `AppearanceSettingsTab.tsx`, `SkillsSettingsTab.tsx`,
+  `McpSettingsTab.tsx`): session-settings tab bodies split from
   `SettingsPanel.tsx`; the panel keeps tab/nav state, prefs and API
   mutations, MCP/skills data loading, height/overlay wiring and lazy
   composition. General owns identity/live fields and plugin session settings;
-  Appearance owns per-session display overrides over global defaults.
+  Appearance owns per-session display overrides over global defaults; Skills
+  owns policy/loaded-skill controls; MCP owns provenance boxes, cards and add
+  actions.
+- `src/components/useChatQuoteController.ts` / `.test.tsx`: select-to-quote
+  popover state, transcript-area ref, selection anchoring, pending-card
+  add/remove/edit/delete and stale-edit auto-close extracted from `Chat.tsx`;
+  the hook receives the `usePendingQuotes` operations, composer-disabled gate,
+  toast and chat translator. Pending-card persistence and send-time composition
+  continue to live in `usePendingQuotes` and `prompt-comments`.
 - `src/app-plugins/panel-ui/` (`shared.ts`, `leaf-nodes.tsx`, `HostNode.tsx`,
   `PluginPanelViewMount.tsx`): plugin panel tree renderer split into pure
   helpers/context, leaf components, node dispatch and mount lifecycle;
@@ -822,8 +831,12 @@ Given up / known edges:
   methods. Pure accounting math stays in `server/session-context-usage.ts`.
 - Chat composer draft restoration/debounced persistence lives in
   `useChatDraftPersistence.ts`; send / bash / scheduled-send orchestration lives
-  in `useChatSendController.ts`. `Chat.tsx` keeps transcript subscriptions,
-  refs, quote UI and local/command callbacks and wires them into the hooks.
+  in `useChatSendController.ts`; select-to-quote popover/card editing lives in
+  `useChatQuoteController.ts`. `Chat.tsx` keeps transcript subscriptions, refs,
+  composer/command callbacks and wires them into the hooks. New quote
+  selection/popover behavior extends the controller rather than the panel;
+  pending-card persistence and send-time composition stay in
+  `usePendingQuotes` / `prompt-comments`.
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
   sessions, actions, plugin sources, files, links) and settle/drill/dismiss
   actions live in `useComposerAtPicker.ts`; `Composer.tsx` owns the editor,
@@ -920,7 +933,9 @@ Given up / known edges:
   tests); the desired-state extraction keeps the manager, split, desired-store,
   default-install and marketplace-desired suites green (43 focused tests);
   session-settings tab extraction keeps the SettingsPanel, MCP-card and
-  PluginSessionSettings suites green (59 tests).
+  PluginSessionSettings suites green (59 tests); the follow-up Skills/MCP tab
+  split plus the new quote-controller hook tests keep those suites plus
+  QuoteSelectionToolbar green (73 tests, including 5 hook cases).
   `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.node.json --noEmit`,
   `npm run lint`, `npm run verify:agent-notes` and `npm run build` pass, and
   `server/session-manager.test.ts` + the transcript/sidecar/store/writer suites
