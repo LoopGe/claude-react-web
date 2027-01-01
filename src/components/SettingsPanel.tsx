@@ -7,22 +7,14 @@ import type { ApiError } from '../transport/types'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
-import { HoverHint } from './HoverHint'
 import { measureSettingsPanelBodyHeight } from '../utils/settings-panel-measure'
 import { useToast, apiErrorToastOpts } from '../hooks/useToast'
 import { parseTaskBudgetInput } from '../../shared/session-info'
 import { useSessionUsage } from '../hooks/useSessionUsage'
 import { useModelOptions } from '../hooks/useModelOptions'
 import type { McpServerConfigMeta, McpServerStatus, PermissionMode, SessionInfo, SessionSkillOverride } from '../types'
-import {
-  PERMISSION_PRESETS,
-  canonicalModeForPreset,
-  presetForMode,
-} from '../../shared/permission-modes'
 import type { GlobalPrefs } from '../types/config'
-import { TRANSCRIPT_DETAIL_MODES, type TranscriptDetailMode } from '../../shared/transcript-detail'
-import { TRANSCRIPT_DETAIL_LABEL_KEYS } from './transcript-detail-labels'
-import { Segmented } from './Segmented'
+import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { resolveSessionPrefs } from '../types/config'
 import type { FirstPartyToolStatus } from '../../shared/first-party'
 import { GIT_TOOLS_SERVER_NAME } from '../../shared/first-party'
@@ -36,15 +28,12 @@ import { HooksPanel } from './HooksPanel'
 import { LockedFeatureNotice } from './LockedFeatureNotice'
 import { UsagePanel } from './UsagePanel'
 import { DiagnosticsPanel } from './DiagnosticsPanel'
-import { SessionProfileSelect } from './SessionProfileSelect'
 import { SettingsTabNav } from './SettingsTabNav'
 import type { SettingsNavGroup } from './SettingsTabNav'
 import { useT } from '../i18n/useT'
-import { CAN_USE_TOOL_CALLBACK } from './settings/settings-copy'
-import { Switch } from './Switch'
-import { SettingsRow } from './SettingsRow'
-import { PluginSessionSettingsSections } from './settings/PluginSessionSettings'
 import ToolsTab from './tools/ToolsTab'
+import { GeneralSettingsTab } from './settings/session/GeneralSettingsTab'
+import { AppearanceSettingsTab } from './settings/session/AppearanceSettingsTab'
 
 // McpInstaller is a heavy modal-within-modal component opened only on user
 // intent (Add MCP). Lazy-load it so SettingsPanel itself stays thin.
@@ -178,7 +167,6 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // own tab (General controls, MCP servers).
   const [tab, setTab] = useState<SettingsTab>('general')
   const t = useT('settingsPanel')
-  const tSettings = useT('settings')
   const tRuntime = useT('runtime')
   // Two-level nav (see SettingsTabNav). Built here so the group/label copy
   // comes from the dictionary; `useT` hands back the same function until the
@@ -876,238 +864,36 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
             retry on tab change. */}
         <ErrorBoundary resetKey={tab}>
       {tab === 'general' && (
-      <div className="settings-stack">
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.session.title')}</h4>
-          <span className="settings-group-desc">{t('panel.session.desc')}</span>
-        </div>
-        <SettingsRow stack title={t('panel.session.id')}>
-          <HoverHint label={session.id} side="top">
-            <div className="settings-readonly-value mono">{session.id}</div>
-          </HoverHint>
-        </SettingsRow>
-        <SettingsRow stack title={t('panel.session.cwd')}>
-          <HoverHint label={session.cwd ?? '—'} side="top">
-            <div className="settings-readonly-value mono">{session.cwd ?? '—'}</div>
-          </HoverHint>
-        </SettingsRow>
-        <SettingsRow stack title={t('panel.session.created')}>
-          <HoverHint label={new Date(session.createdAt).toLocaleString()} side="top">
-            <div className="settings-readonly-value">{new Date(session.createdAt).toLocaleString()}</div>
-          </HoverHint>
-        </SettingsRow>
-      </section>
-
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.live.title')}</h4>
-          <span className="settings-group-desc">{t('panel.live.desc')}</span>
-        </div>
-        <SettingsRow stack title={<label htmlFor={panelUid + '-title'}>{t('panel.live.titleField')}</label>}>
-          <input
-            id={panelUid + '-title'}
-            ref={titleInputRef}
-            className="input"
-            value={titleDraft}
-            placeholder={t('panel.live.autoPlaceholder')}
-            onChange={(e) => setTitleDraft(e.target.value)}
-            onBlur={() => void commitTitle()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                ;(e.currentTarget as HTMLInputElement).blur()
-              } else if (e.key === 'Escape') {
-                // Only intercept Escape when there are pending edits —
-                // otherwise let it propagate so the global Escape chain
-                // closes the panel as usual.
-                if (titleDraft.trim() !== (session.title ?? '').trim()) {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  skipCommitRef.current = true
-                  setTitleDraft(session.title ?? '')
-                }
-                ;(e.currentTarget as HTMLInputElement).blur()
-              }
-            }}
-          />
-        </SettingsRow>
-        <SessionProfileSelect session={session} onSessionUpdate={onSessionUpdate} />
-        <SettingsRow
-          stack
-          title={<label htmlFor={panelUid + '-model'}>{t('panel.live.model')}</label>}
-          hint={t('panel.live.modelHint')}
-        >
-          <select
-            id={panelUid + '-model'}
-            className="select"
-            value={session.model ?? ''}
-            onChange={(e) => void changeModel(e.target.value)}
-            disabled={busy || session.terminated}
-          >
-            <option value="">{t('models.defaultOption')}</option>
-            {modelOptions.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {/* `||` not `??` — SDK has been observed to return
-                 *  display_name as an empty string for some proxy
-                 *  providers, which would render a blank label even
-                 *  though the id is well-formed. */}
-                {m.displayName || m.id}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-
-        <SettingsRow
-          stack
-          title={<label htmlFor={panelUid + '-permission-mode'}>{t('panel.live.permissionMode')}</label>}
-          hint={<>{t('panel.live.permissionHintPrefix')}{' '}
-            <code>{CAN_USE_TOOL_CALLBACK}</code> {t('panel.live.permissionHintSuffix')}</>}
-        >
-          <select
-            id={panelUid + '-permission-mode'}
-            className="select"
-            value={canonicalModeForPreset(presetForMode(session.permissionMode))}
-            onChange={(e) => void changePermissionMode(e.target.value as PermissionMode)}
-            disabled={busy || session.terminated}
-          >
-            {PERMISSION_PRESETS.map((preset) => (
-              <option key={preset.id} value={preset.mode}>
-                {t(preset.labelKey)}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-
-        <SettingsRow
-          stack
-          title={<label htmlFor={panelUid + '-task-budget'}>{t('panel.live.taskBudget')}</label>}
-          hint={t('panel.live.taskBudgetHint')}
-        >
-          <input
-            id={panelUid + '-task-budget'}
-            ref={taskBudgetInputRef}
-            className="input"
-            type="text"
-            inputMode="numeric"
-            placeholder={t('panel.live.nonePlaceholder')}
-            value={taskBudgetDraft}
-            onChange={(e) => setTaskBudgetDraft(e.target.value)}
-            onBlur={() => void commitTaskBudget()}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                ;(e.currentTarget as HTMLInputElement).blur()
-              }
-            }}
-          />
-        </SettingsRow>
-      </section>
-
-      <PluginSessionSettingsSections
-        session={session}
-        onSessionUpdate={onSessionUpdate}
-        disabled={busy}
-      />
-
-      </div>
+        <GeneralSettingsTab
+          session={session}
+          onSessionUpdate={onSessionUpdate}
+          panelUid={panelUid}
+          titleInputRef={titleInputRef}
+          titleDraft={titleDraft}
+          setTitleDraft={setTitleDraft}
+          skipCommitRef={skipCommitRef}
+          commitTitle={commitTitle}
+          modelOptions={modelOptions}
+          changeModel={changeModel}
+          changePermissionMode={changePermissionMode}
+          busy={busy}
+          taskBudgetInputRef={taskBudgetInputRef}
+          taskBudgetDraft={taskBudgetDraft}
+          setTaskBudgetDraft={setTaskBudgetDraft}
+          commitTaskBudget={commitTaskBudget}
+        />
       )}
 
       {tab === 'appearance' && (
-      <div className="settings-stack">
-      <section className="settings-group">
-        <div className="settings-group-head">
-          <h4>{t('panel.display.title')}</h4>
-          <span className="settings-group-desc">
-            {t('panel.display.desc')}
-          </span>
-        </div>
-        {/* The switch reflects the EFFECTIVE value (session override ??
-            global); toggling writes a per-session override. "Reset" clears
-            the override so the session re-inherits the global default live. */}
-        <SettingsRow
-          title={t('display.pinnedTitle')}
-          hint={<> {t('display.pinnedHint')}{' '}
-            {session.showPinnedUserMessage === undefined
-              ? t('panel.display.inheritingGlobal', {
-                state: globalPrefs.showPinnedUserMessage ? t('state.on') : t('state.off'),
-              })
-              : t('panel.display.override')}
-            {session.showPinnedUserMessage !== undefined && (
-              <button
-                type="button"
-                className="settings-reset-link"
-                disabled={busy || session.terminated}
-                onClick={() => void changePref({ showPinnedUserMessage: null })}
-              >
-                {t('panel.display.resetInherit')}
-              </button>
-            )}</>}
-        >
-          <Switch
-            label={t('panel.display.pinnedTitle')}
-            checked={effShowPinned}
-            disabled={busy || session.terminated}
-            onChange={(next) => void changePref({ showPinnedUserMessage: next })}
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          title={t('display.recapTitle')}
-          hint={<> {t('display.recapHint')}{' '}
-            {session.autoRecap === undefined
-              ? t('panel.display.inheritingGlobal', {
-                state: globalPrefs.autoRecap ? t('state.on') : t('state.off'),
-              })
-              : t('panel.display.override')}
-            {session.autoRecap !== undefined && (
-              <button
-                type="button"
-                className="settings-reset-link"
-                disabled={busy || session.terminated}
-                onClick={() => void changePref({ autoRecap: null })}
-              >
-                {t('panel.display.resetInherit')}
-              </button>
-            )}</>}
-        >
-          <Switch
-            label={t('display.recapTitle')}
-            checked={effAutoRecap}
-            disabled={busy || session.terminated}
-            onChange={(next) => void changePref({ autoRecap: next })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title={t('panel.display.transcriptDetail')}
-          hint={<> {t('panel.display.transcriptDetailHint')}{' '}
-            {session.transcriptDetail === undefined
-              ? t('panel.display.inheritingGlobal', {
-                state: tSettings(TRANSCRIPT_DETAIL_LABEL_KEYS[effTranscriptDetail]),
-              })
-              : t('panel.display.override')}
-            {session.transcriptDetail !== undefined && (
-              <button
-                type="button"
-                className="settings-reset-link"
-                disabled={busy || session.terminated}
-                onClick={() => void changePref({ transcriptDetail: null })}
-              >
-                {t('panel.display.resetInherit')}
-              </button>
-            )}</>}
-        >
-          <Segmented
-            variant="grid"
-            ariaLabel={t('panel.display.transcriptDetail')}
-            value={effTranscriptDetail}
-            options={TRANSCRIPT_DETAIL_MODES}
-            labelFor={(mode) => tSettings(TRANSCRIPT_DETAIL_LABEL_KEYS[mode])}
-            onChange={(mode) => void changePref({ transcriptDetail: mode })}
-          />
-        </SettingsRow>
-      </section>
-      </div>
+        <AppearanceSettingsTab
+          session={session}
+          globalPrefs={globalPrefs}
+          busy={busy}
+          effShowPinned={effShowPinned}
+          effAutoRecap={effAutoRecap}
+          effTranscriptDetail={effTranscriptDetail}
+          changePref={changePref}
+        />
       )}
 
       {tab === 'skills' && (

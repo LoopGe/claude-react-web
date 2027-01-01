@@ -129,12 +129,14 @@ brokers that own them, without changing the on-disk `sessions.json` format:
   No wire frame, sidecar/reset-journal/fork-seed/prompt-uuid disk format, or
   `SessionRuntime` shape changed.
 - **Usage, context probes, auxiliary accounting and compaction live in
-  `SessionUsageCompactionCoordinator`.** The coordinator (`server/session-usage-compaction.ts`)
-  owns the shared `AuxUsageTracker` (exposed to provider/classifier/recap wiring),
+  `SessionUsageCompactionCoordinator` and `SessionContextUsageService`.** The
+  coordinator (`server/session-usage-compaction.ts`) owns the shared
+  `AuxUsageTracker` (exposed to provider/classifier/recap wiring),
   `autoCompactOperations`, `precomputedSummaries`, `precomputeOperations`,
-  `precomputeFailures`, context-usage probe/reconcile/seed flows, session stats,
-  public `compact` / `cancelHandoff`, manual-compact request recording, pre-compact
-  hook dispatch, in-place auto/manual/mid-turn compaction, and background precompute.
+  `precomputeFailures`, public `compact` / `cancelHandoff`, manual-compact request
+  recording, pre-compact hook dispatch, in-place auto/manual/mid-turn compaction,
+  and background precompute. Context-usage reads/probes/seeding, session stats
+  and their public delegates live in `server/session-context-usage-service.ts`.
   Pure context-usage derivation/facts helpers moved from `session-pump.ts` to
   `server/session-context-usage.ts` (with compatibility re-exports from the pump)
   so the coordinator does not depend on the pump loop. Dependencies are injected
@@ -531,6 +533,12 @@ also aligns the property name with the bucket it now lives in.
   `GlobalSettingsModal.tsx`; the modal keeps only tab state, config load/save,
   navigation and lazy dialog composition. `AppearanceTab` remains exported
   from `GlobalSettingsModal.tsx` for existing test/import compatibility.
+- `src/components/settings/session/` (`GeneralSettingsTab.tsx`,
+  `AppearanceSettingsTab.tsx`): session-settings tab bodies split from
+  `SettingsPanel.tsx`; the panel keeps tab/nav state, prefs and API
+  mutations, MCP/skills data loading, height/overlay wiring and lazy
+  composition. General owns identity/live fields and plugin session settings;
+  Appearance owns per-session display overrides over global defaults.
 - `src/app-plugins/panel-ui/` (`shared.ts`, `leaf-nodes.tsx`, `HostNode.tsx`,
   `PluginPanelViewMount.tsx`): plugin panel tree renderer split into pure
   helpers/context, leaf components, node dispatch and mount lifecycle;
@@ -795,7 +803,10 @@ Given up / known edges:
   fields belong in the normalizer/defaults, not in the file store.
 - Global settings tab views belong under `src/components/settings/global/`;
   `GlobalSettingsModal.tsx` owns only modal orchestration and must not regain
-  update/log/appearance domain logic. Plugin panel node rendering belongs under
+  update/log/appearance domain logic. Session settings tab bodies belong under
+  `src/components/settings/session/`; `SettingsPanel.tsx` owns tab/nav state,
+  API mutation orchestration and composition rather than tab-specific JSX.
+  Plugin panel node rendering belongs under
   `src/app-plugins/panel-ui/`; keep the `panel-ui.tsx` public re-export stable
   for host consumers and tests.
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
@@ -816,7 +827,7 @@ Given up / known edges:
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
   sessions, actions, plugin sources, files, links) and settle/drill/dismiss
   actions live in `useComposerAtPicker.ts`; `Composer.tsx` owns the editor,
-  attachments and layout. New mention sources extend the hook rather than growing Composer.r.
+  attachments and layout. New mention sources extend the hook rather than growing Composer.
 - Pure git porcelain/diff parsers, path/ref validators and diff truncators live
   in `server/git-parse.ts`; `git.ts` owns the `runGit` execution layer and
   re-exports the public helper surface (`trimGitErrorOutput`,
@@ -907,7 +918,9 @@ Given up / known edges:
   teardown unit tests alongside `frame-bridge.test.ts` (86 combined), and the
   app-plugin config service extraction keeps the 6 plugin suites green (60
   tests); the desired-state extraction keeps the manager, split, desired-store,
-  default-install and marketplace-desired suites green (43 focused tests).
+  default-install and marketplace-desired suites green (43 focused tests);
+  session-settings tab extraction keeps the SettingsPanel, MCP-card and
+  PluginSessionSettings suites green (59 tests).
   `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.node.json --noEmit`,
   `npm run lint`, `npm run verify:agent-notes` and `npm run build` pass, and
   `server/session-manager.test.ts` + the transcript/sidecar/store/writer suites
