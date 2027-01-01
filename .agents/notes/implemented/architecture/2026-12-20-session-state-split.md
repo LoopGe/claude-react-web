@@ -557,6 +557,12 @@ also aligns the property name with the bucket it now lives in.
   tab union lives in `src/components/settings/settings-tab.ts`. Focused tests
   cover lazy trigger/merge/once-only behavior, retry after failure and reload
   invalidation.
+- `src/components/useSettingsSessionActions.ts` / `.test.tsx`: editable
+  session title and task-budget drafts (focus-guarded server resync, Escape
+  cancel skip, commit/validation/error reset) plus the shared busy/toast
+  mutation wrapper for model, permission-mode and skill-override writes.
+  Focused tests cover title commit/skip/error, task-budget validation/clear,
+  and mutation routing.
 - `src/components/useChatQuoteController.ts` / `.test.tsx`: select-to-quote
   popover state, transcript-area ref, selection anchoring, pending-card
   add/remove/edit/delete and stale-edit auto-close extracted from `Chat.tsx`;
@@ -572,6 +578,13 @@ also aligns the property name with the bucket it now lives in.
   location + `when`, with click forwarding the selection/anchor to the plugin
   command runner; focused tests cover filtering, command context and
   session-working suppression.
+- `src/components/ChatContextMenu.tsx` / `.test.tsx`: transcript right-click
+  menu rendering extracted from `Chat.tsx` (copy/search, plugin items, scroll
+  navigation, rewind, exports, settings/group/panel/delete actions). The
+  component owns its i18n/toast hooks and receives callbacks/data through
+  `ChatContextMenuProps`; `SessionAskConfirm` is shared from
+  `session-delete-menu.tsx`. Focused tests cover selection actions, disabled
+  rewind, panel management and delete confirmation.
 - `src/app-plugins/panel-ui/` (`shared.ts`, `leaf-nodes.tsx`, `HostNode.tsx`,
   `PluginPanelViewMount.tsx`): plugin panel tree renderer split into pure
   helpers/context, leaf components, node dispatch and mount lifecycle;
@@ -843,7 +856,9 @@ Given up / known edges:
   that hook rather than regrowing MCP polling/optimistic logic in the panel.
   Skills detailed-usage loading/retry/reload and session-usage state belong in
   `useSettingsUsage.ts`; extend that hook rather than regrowing lazy-load and
-  merge logic in the panel. Plugin panel node rendering belongs under
+  merge logic in the panel. Editable title/task-budget drafts and shared
+  session mutation wrappers belong in `useSettingsSessionActions.ts`. Plugin
+  panel node rendering belongs under
   `src/app-plugins/panel-ui/`; keep the `panel-ui.tsx` public re-export stable
   for host consumers and tests.
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
@@ -867,7 +882,9 @@ Given up / known edges:
   pending-card persistence and send-time composition stay in
   `usePendingQuotes` / `prompt-comments`; new turn-tail behavior extends the
   turn-tail hook instead of the panel; plugin selection-menu filtering and
-  command dispatch live in `useChatPluginSelectionMenu.tsx`.
+  command dispatch live in `useChatPluginSelectionMenu.tsx`; transcript
+  right-click menu items/actions live in `ChatContextMenu.tsx` and new entries
+  extend that component rather than the Chat render body.
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
   sessions, actions, plugin sources, files, links) and settle/drill/dismiss
   actions live in `useComposerAtPicker.ts`; `Composer.tsx` owns the editor,
@@ -970,7 +987,9 @@ Given up / known edges:
   controller hook adds 3 focused tests (62 combined with SettingsPanel suites)
   and the turn-tail hook adds 2 focused tests. The settings usage hook adds 3
   focused tests (49 combined with the SettingsPanel/MCP hook suites) and the
-  plugin selection-menu hook adds 2 focused tests.
+  plugin selection-menu hook adds 2 focused tests. The session-actions hook
+  adds 4 focused tests and `ChatContextMenu` adds 2 focused tests (52 combined
+  with the SettingsPanel and Chat send-scroll suites).
   `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.node.json --noEmit`,
   `npm run lint`, `npm run verify:agent-notes` and `npm run build` pass, and
   `server/session-manager.test.ts` + the transcript/sidecar/store/writer suites

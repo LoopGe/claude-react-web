@@ -10,7 +10,6 @@
 
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { sessionTitleOrFallback } from '../utils/session-title'
 import { shouldMountRecapWindow } from '../utils/recap-visibility'
 import { isSetupRequiredError, setupRequiredDisplay } from '../setup-required'
 // SettingsPanel is split into its own chunk: it is a per-panel overlay that
@@ -63,7 +62,6 @@ import { isPluginSessionSettingsEditable } from '../../shared/app-plugins/sessio
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
 import { useSessionCommands } from '../hooks/useSessionCommands'
-import { writeClipboard } from '../hooks/useCopy'
 import { usePastedImages } from '../hooks/usePastedImages'
 import { useFileDrafts } from '../hooks/useFileDrafts'
 import { useDraftImages } from '../hooks/useDraftImages'
@@ -116,11 +114,8 @@ import { composePromptModelText, type PendingQuote } from '../utils/prompt-comme
 import { PROMPT_COMMENT_MAX } from '../../shared/prompt-comments'
 import { usePendingQuotes } from '../hooks/usePendingQuotes'
 import { AnnotationCommentPopover } from './AnnotationCommentPopover'
-import { ContextMenu, type ContextMenuItem } from './ContextMenu'
-import { permanentDeleteMenuItem, type SessionDeleteHandler } from './session-delete-menu'
+import type { SessionAskConfirm, SessionDeleteHandler } from './session-delete-menu'
 import { ConfirmDialog } from './ConfirmDialog'
-import { exportConversation, exportConversationJson } from '../utils/exportConversation'
-import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconTrash, IconRotateCcw } from './icons/ToolIcons'
 import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
@@ -149,6 +144,7 @@ import { useChatSendController } from './useChatSendController'
 import { useChatQuoteController } from './useChatQuoteController'
 import { useChatTurnTailActions } from './useChatTurnTailActions'
 import { useChatPluginSelectionMenu } from './useChatPluginSelectionMenu'
+import { ChatContextMenu, type ChatContextMenuPosition } from './ChatContextMenu'
 
 interface Props {
   session: SessionInfo
@@ -350,16 +346,7 @@ interface Props {
    *  menu's Delete uses the same confirm UX as the sidebar's. The optional
    *  checkbox fields render a controlled checkbox below the message (used
    *  by "discard from here" for the "permanently delete" toggle). */
-  onAskConfirm?: (config: {
-    title: string
-    message: React.ReactNode
-    confirmLabel: string
-    destructive?: boolean
-    checkboxLabel?: string
-    checkboxChecked?: boolean
-    onCheckboxChange?: (checked: boolean) => void
-    onConfirm: () => void | Promise<void>
-  }) => void
+  onAskConfirm?: SessionAskConfirm
   /** Discard every message after a given assistant message (fork-from-
    *  anchor + panel swap). `deleteOriginal` also unlinks the source
    *  transcript. Driven by the turn-tail discard button.
@@ -799,7 +786,6 @@ export const Chat = memo(function Chat({
   // whose name collides ?otherwise the picker shows duplicates and React
   // warns on the duplicate `key={cmd.name}`.
   const tChat = useT('chat')
-  const tNav = useT('nav')
   const mergedCommands = useMemo<SlashCommand[]>(() => {
     const localNames = new Set(LOCAL_COMMANDS.flatMap((c) => [c.name, ...(c.aliases ?? [])]))
     return [
@@ -1173,9 +1159,7 @@ export const Chat = memo(function Chat({
   // clicking a menu item can collapse the live selection, so we snapshot it.
   // `targetId` is the uuid of the message row the user right-clicked (via
   // `data-message-uuid`), used by the rewind-files menu item.
-  const [exportMenuPos, setExportMenuPos] = useState<
-    { x: number; y: number; selection: string; targetId?: string } | null
-  >(null)
+  const [exportMenuPos, setExportMenuPos] = useState<ChatContextMenuPosition | null>(null)
   // Prefetched discard cut points: the uuids of every successfully-completed
   // turn's last assistant message, with a short preview of each. A turn-tail
   // row is a legal discard point iff its turn's last assistant uuid is in
@@ -2019,170 +2003,24 @@ export const Chat = memo(function Chat({
   return (
     <div className="chat">
       {exportMenuPos && (
-        <ContextMenu
-          x={exportMenuPos.x}
-          y={exportMenuPos.y}
+        <ChatContextMenu
+          position={exportMenuPos}
+          session={session}
+          fullMessages={fullMessages}
+          rewindAnchors={rewindAnchors}
+          isRewindableUserMessage={isRewindableUserMessage}
+          isRewindableWithSnapshot={isRewindableWithSnapshot}
+          openRewindConfirm={openRewindConfirm}
+          buildPluginMenuItems={buildPluginMenuItems}
+          openSearch={openSearch}
+          scrollNavRef={scrollNavRef}
           onClose={() => setExportMenuPos(null)}
-          items={[
-            ...(exportMenuPos.selection.trim()
-              ? [
-                  {
-                    label: tChat('menu.copy'),
-                    icon: <IconCopy size={14} />,
-                    onClick: () => {
-                      // The menu closes on click, so there is no inline
-                      // affordance to flip: failure toasts, success stays
-                      // silent like the native Ctrl+C this mirrors.
-                      void writeClipboard(exportMenuPos.selection).then((ok) => {
-                        if (!ok) toast.error(tRuntime('copy.failed'))
-                      })
-                    },
-                  },
-                  { label: '' },
-                ]
-              : []),
-            // Plugin selection-menu items (e.g. Translate) — injected above
-            // "Search messages" when the user has a selection and a plugin
-            // contributes a matching command.
-            ...(() => {
-              const pluginItems = buildPluginMenuItems(exportMenuPos.selection)
-              return pluginItems.length > 0 ? [...pluginItems, { label: '' } as ContextMenuItem] : []
-            })(),
-            {
-              label: tChat('menu.searchMessages'),
-              icon: <IconSearch size={14} />,
-              onClick: () => openSearch(exportMenuPos.selection),
-            },
-            { label: '' },
-            {
-              label: tChat('menu.prevUser'),
-              icon: <IconArrowUp size={14} />,
-              onClick: () => scrollNavRef.current?.prev(),
-            },
-            {
-              label: tChat('menu.nextUser'),
-              icon: <IconArrowDown size={14} />,
-              onClick: () => scrollNavRef.current?.next(),
-            },
-            {
-              // Replaces the removed floating jump-to-bottom button as the
-              // away-state's way back. Always enabled: jumpToBottom no-ops
-              // when the viewport is already at the bottom (the rAF loop
-              // finds remaining ≈ 0 and finalizes).
-              label: tChat('menu.scrollBottom'),
-              icon: <IconArrowDownToLine size={14} />,
-              onClick: () => scrollNavRef.current?.toBottom(),
-            },
-            { label: '' },
-            // File-snapshot rewind: restore worktree files to their state
-            // at the right-clicked user message. Requires a recorded
-            // snapshot anchor — the server re-guards phase on the real POST
-            // (409 if working, 410/412 for terminated/dormant).
-            {
-              label: tChat('menu.rewindFiles'),
-              icon: <IconRotateCcw size={14} />,
-              danger: true,
-              disabled: !isRewindableWithSnapshot(exportMenuPos.targetId),
-              title: !isRewindableUserMessage(exportMenuPos.targetId)
-                ? tChat('menu.rewindNotUser')
-                : !rewindAnchors.available
-                  ? tChat('menu.rewindNoSnapshots')
-                  : !rewindAnchors.anchorIds.has(exportMenuPos.targetId ?? '')
-                    ? tChat('menu.rewindNoSnapshot')
-                    : undefined,
-              onClick: () => {
-                const mid = exportMenuPos.targetId
-                if (mid && isRewindableWithSnapshot(mid)) {
-                  openRewindConfirm(mid)
-                }
-              },
-            } as ContextMenuItem,
-            { label: '' },
-            {
-              label: tChat('menu.exportMarkdown'),
-              icon: <IconFileText size={14} />,
-              onClick: () => {
-                exportConversation(fullMessages, sessionTitleOrFallback(session))
-                toast.success(tRuntime('chat.exportedMarkdown'))
-              },
-            },
-            {
-              label: tChat('menu.exportJson'),
-              icon: <IconFileCode size={14} />,
-              onClick: () => {
-                exportConversationJson(fullMessages, sessionTitleOrFallback(session))
-                toast.success(tRuntime('chat.exportedJson'))
-              },
-            },
-            { label: '' },
-            ...(onOpenSettingsPanel
-              ? [
-                  {
-                    label: tChat('menu.settings'),
-                    icon: <IconSettings size={14} />,
-                    onClick: () => onOpenSettingsPanel(session.id),
-                  },
-                ]
-              : []),
-            // Deactivate the whole group: close every open panel in it while
-            // keeping membership (App.closeGroupPanels). Distinct from the
-            // "Remove from <group>" item below, which closes just this panel
-            // and ungroups it. Only offered for grouped sessions.
-            ...(onCloseGroupPanels && groupLabel
-              ? [
-                  {
-                    label: tChat('menu.closeGroup', { name: groupLabel }),
-                    icon: <IconX size={14} />,
-                    onClick: () => onCloseGroupPanels(),
-                  },
-                ]
-              : []),
-            ...(onClosePanel
-              ? [
-                  {
-                    label: groupLabel
-                      ? tChat('menu.removeFromGroup', { name: groupLabel })
-                      : tChat('menu.closePanel'),
-                    icon: <IconX size={14} />,
-                    onClick: () => onClosePanel(session.id),
-                  },
-                ]
-              : []),
-            // Delete the session entirely (same handler as the sidebar's
-            // Delete). Always confirm first, even for empty scratch
-            // sessions. Mirrors SessionContextMenu's Delete row.
-            ...(onDelete
-              ? [
-                  { label: '' },
-                  {
-                    label: tChat('menu.delete'),
-                    icon: <IconTrash size={14} />,
-                    danger: true,
-                    onClick: () => {
-                      const title = sessionTitleOrFallback(session)
-                      if (onAskConfirm) {
-                        onAskConfirm({
-                          title: tChat('menu.deleteTitle'),
-                          message: (
-                            <>
-                              <p>{tChat('menu.deleteMessage', { name: title })}</p>
-                              <p>{tChat('menu.deleteDetail')}</p>
-                            </>
-                          ),
-                          confirmLabel: tChat('action.delete'),
-                          destructive: true,
-                          onConfirm: () => onDelete(session.id),
-                        })
-                        return
-                      }
-                      onDelete(session.id)
-                    },
-                  },
-                  { label: '' },
-                  permanentDeleteMenuItem(session, onDelete, tNav, onAskConfirm),
-                ]
-              : []),
-          ]}
+          onOpenSettingsPanel={onOpenSettingsPanel}
+          onCloseGroupPanels={onCloseGroupPanels}
+          groupLabel={groupLabel}
+          onClosePanel={onClosePanel}
+          onDelete={onDelete}
+          onAskConfirm={onAskConfirm}
         />
       )}
 

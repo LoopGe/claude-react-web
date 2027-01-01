@@ -12,11 +12,14 @@ export interface SessionDeleteOptions {
 
 export type SessionDeleteHandler = (sessionId: string, opts?: SessionDeleteOptions) => void
 
-type AskConfirm = (config: {
+export type SessionAskConfirm = (config: {
   title: string
   message: ReactNode
   confirmLabel: string
   destructive?: boolean
+  checkboxLabel?: string
+  checkboxChecked?: boolean
+  onCheckboxChange?: (checked: boolean) => void
   onConfirm: () => void | Promise<void>
 }) => void
 
@@ -26,7 +29,7 @@ export function permanentDeleteMenuItem(
   session: SessionInfo,
   onDelete: SessionDeleteHandler,
   t: TFunction<'nav'>,
-  onAskConfirm?: AskConfirm,
+  onAskConfirm?: SessionAskConfirm,
 ): ContextMenuItem {
   return {
     label: t('deletePermanent.label'),
