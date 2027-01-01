@@ -786,6 +786,11 @@ Given up / known edges:
   update/log/appearance domain logic. Plugin panel node rendering belongs under
   `src/app-plugins/panel-ui/`; keep the `panel-ui.tsx` public re-export stable
   for host consumers and tests.
+- Team side-panel page state and mutations stay in `TeamPage.tsx`; pure
+  member-config/filter/task-board helpers live in `team-page-helpers.ts`, the
+  task row renderer in `TeamTaskRow.tsx`, and the inline member action panels
+  in `TeamMemberPanels.tsx`. New TeamPage views extend those modules rather
+  than regrowing the page component; DOM classes/roles remain the test contract.
 - Shared SessionManager test fixtures belong in
   `server/__test-utils__/session-manager-fixture.ts`; new suites import them
   rather than copying timing/transcript/plugin fixtures into another file.

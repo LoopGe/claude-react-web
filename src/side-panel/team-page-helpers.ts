@@ -1,9 +1,19 @@
 // Pure TeamPage helpers: labels, member state projections and task draft parsing.
 
 import type { TFunction } from '../i18n/useT'
+import type { SessionInfo } from '../types'
 import { teamPermissionErrorText } from './team-permission-errors'
+import { canonicalModeForPreset, presetForMode } from '../../shared/permission-modes'
+import { teamMemberDisplayName } from '../team/team-attention'
+import type { ReasoningEffortId } from '../../shared/model-capability'
 import {
   TEAM_LEAD_NAME,
+  isTeamMemberActiveForStale,
+  isTeamMemberPermissionMode,
+  type TeamMemberConfigPatch,
+  type TeamMemberPermissionMode,
+  type TeamMessage,
+  type TeamTask,
   type TeamReportOutcome,
   type TeamShutdownRequest,
   type TeamSnapshot,
@@ -311,3 +321,184 @@ export function writeErrorMessage(t: TFunction<'chat'>, err: unknown): string {
       return t('team.error.generic', { error: detail })
   }
 }
+
+/** Team page filter domains. */
+export type TeamMessageFilter = 'all' | TeamMessage['kind'] | 'unread'
+export type TeamTaskFilter = 'all' | TeamTaskStatus
+
+export interface MemberConfigDraft {
+  /** '' = inherit the lead's current model (`model: null` on the wire). */
+  model: string
+  /** '' = model default / no explicit effort (`effort: null`). */
+  effort: string
+  /** '' = no persona (`agent: null`). */
+  agent: string
+}
+
+export const EMPTY_MEMBER_CONFIG_DRAFT = (): MemberConfigDraft => ({ model: '', effort: '', agent: '' })
+
+export function memberConfigDraft(member: SessionInfo): MemberConfigDraft {
+  return {
+    model: member.model ?? '',
+    effort: member.effortLevel ?? '',
+    agent: member.agent ?? '',
+  }
+}
+
+/** Canonical mode for a member's persisted permissionMode (legacy SDK modes
+ *  project onto the nearest canonical preset), defaulting to Ask. */
+export function canonicalMemberMode(mode: SessionInfo['permissionMode']): TeamMemberPermissionMode {
+  const canonical = canonicalModeForPreset(presetForMode(mode))
+  return isTeamMemberPermissionMode(canonical) ? canonical : 'default'
+}
+
+/** Only the fields that differ from the member's current configuration travel
+ *  in the PATCH. An agent that pins effort omits effort entirely (even null),
+ *  because the server rejects an explicit effort next to the pin. */
+export function buildMemberConfigPatch(
+  member: SessionInfo,
+  draft: MemberConfigDraft,
+  effortPinned: boolean,
+): TeamMemberConfigPatch {
+  const patch: TeamMemberConfigPatch = {}
+  if (draft.model !== (member.model ?? '')) {
+    patch.model = draft.model === '' ? null : draft.model
+  }
+  if (!effortPinned && draft.effort !== (member.effortLevel ?? '')) {
+    patch.effort = draft.effort === '' ? null : (draft.effort as ReasoningEffortId)
+  }
+  if (draft.agent !== (member.agent ?? '')) {
+    patch.agent = draft.agent === '' ? null : draft.agent
+  }
+  return patch
+}
+
+/** Per-member stale-activity map keyed by display name. */
+export function memberActivityMap(members: readonly SessionInfo[]): Map<string, boolean> {
+  const map = new Map<string, boolean>()
+  for (const member of members) {
+    map.set(
+      teamMemberDisplayName(member),
+      isTeamMemberActiveForStale({
+        running: member.running,
+        slept: member.slept === true,
+        terminated: member.terminated,
+        working: member.working,
+        phase: member.phase,
+        pendingPermissionCount: member.pendingPermissionCount,
+      }),
+    )
+  }
+  return map
+}
+
+export function notifyUnavailableReason(
+  ownerName: string,
+  members: readonly SessionInfo[],
+): 'sleeping' | 'terminated' | null {
+  if (!ownerName || ownerName === TEAM_LEAD_NAME) return null
+  const target = members.find((member) => teamMemberDisplayName(member) === ownerName)
+  if (!target) return null
+  if (target.terminated) return 'terminated'
+  if (target.slept === true) return 'sleeping'
+  return null
+}
+
+export function notifyActive(
+  ownerName: string,
+  notifyChecked: boolean,
+  members: readonly SessionInfo[],
+): boolean {
+  if (!notifyChecked || !ownerName || ownerName === TEAM_LEAD_NAME) return false
+  // Fail open when the member session is not in the current list: let the
+  // message POST report TEAM_MEMBER_NOT_FOUND instead of silently skipping.
+  return notifyUnavailableReason(ownerName, members) === null
+}
+
+export function isUnreadTeamMessage(message: TeamMessage, lastReadSeq: number): boolean {
+  return message.to === TEAM_LEAD_NAME && message.seq > lastReadSeq
+}
+
+/** Filter first, then take the newest `limit` messages (reversed); an older
+ *  unread message must still show up under the Unread filter. */
+export function visibleTeamMessages(
+  messages: readonly TeamMessage[],
+  filter: TeamMessageFilter,
+  lastReadSeq: number,
+  limit: number,
+): { filtered: TeamMessage[]; visible: TeamMessage[] } {
+  const matches = (message: TeamMessage): boolean => {
+    if (filter === 'message' || filter === 'notice') return message.kind === filter
+    if (filter === 'unread') return isUnreadTeamMessage(message, lastReadSeq)
+    return true
+  }
+  const filtered = messages.filter(matches)
+  return { filtered, visible: filtered.slice(-limit).reverse() }
+}
+
+export interface TeamTaskBoardView {
+  counts: Record<TeamTaskFilter, number>
+  activeFilter: TeamTaskFilter
+  activeVisible: TeamTask[]
+  doneVisible: TeamTask[]
+  statusVisible: TeamTask[]
+  completedDoneCount: number
+  cancelledDoneCount: number
+}
+
+/** Derived task-board slices and filter counts for the owner + status filters. */
+export function teamTaskBoardView(
+  taskList: readonly TeamTask[],
+  taskFilter: TeamTaskFilter,
+  ownerFilter: string,
+): TeamTaskBoardView {
+  const matchesOwner = (task: TeamTask): boolean => {
+    if (ownerFilter === 'all') return true
+    if (ownerFilter === 'none') return !task.owner
+    return task.owner === ownerFilter
+  }
+  const ownerPool = taskList.filter(matchesOwner)
+  const count = (status: TeamTaskStatus): number =>
+    ownerPool.filter((task) => task.status === status).length
+  const counts: Record<TeamTaskFilter, number> = {
+    all: ownerPool.length,
+    pending: count('pending'),
+    in_progress: count('in_progress'),
+    pending_review: count('pending_review'),
+    completed: count('completed'),
+    cancelled: count('cancelled'),
+  }
+  const activeFilter: TeamTaskFilter =
+    (taskFilter === 'cancelled' && counts.cancelled === 0)
+    || (taskFilter === 'pending_review' && counts.pending_review === 0)
+      ? 'all'
+      : taskFilter
+  const activeVisible = taskList.filter(
+    (task) =>
+      (task.status === 'pending' || task.status === 'in_progress' || task.status === 'pending_review')
+      && matchesOwner(task),
+  )
+  const doneVisible = taskList.filter(
+    (task) => (task.status === 'completed' || task.status === 'cancelled') && matchesOwner(task),
+  )
+  const statusVisible = activeFilter === 'all'
+    ? []
+    : taskList.filter((task) => task.status === activeFilter && matchesOwner(task))
+  const completedDoneCount = doneVisible.filter((task) => task.status === 'completed').length
+  return {
+    counts,
+    activeFilter,
+    activeVisible,
+    doneVisible,
+    statusVisible,
+    completedDoneCount,
+    cancelledDoneCount: doneVisible.length - completedDoneCount,
+  }
+}
+
+export type MemberPanelKind = 'rename' | 'config' | 'permission' | 'shutdown' | 'remove'
+export interface MemberPanel {
+  memberId: string
+  kind: MemberPanelKind
+}
+
