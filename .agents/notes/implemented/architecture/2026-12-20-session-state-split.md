@@ -786,6 +786,15 @@ Given up / known edges:
   update/log/appearance domain logic. Plugin panel node rendering belongs under
   `src/app-plugins/panel-ui/`; keep the `panel-ui.tsx` public re-export stable
   for host consumers and tests.
+- ChatPanel session-generation commits (permission/fast/effort/model/agent/
+  thinking) live in `useSessionSettingsCommits.ts`, with the pure thinking
+  projections in `chat-panel-settings.ts`; `ChatPanel.tsx` keeps menu anchors,
+  optimistic composer UI and title/worktree orchestration.
+- Inbound WS client-frame parsing, validation and dispatch live in
+  `server/frame-bridge-client-frames.ts` over the narrow `ClientFrameHost`
+  surface; `frame-bridge.ts` owns connection state and channel drivers and only
+  wires the host object. New client frame kinds extend the dispatcher instead
+  of growing `SessionConnection`.
 - Team side-panel page state and mutations stay in `TeamPage.tsx`; pure
   member-config/filter/task-board helpers live in `team-page-helpers.ts`, the
   task row renderer in `TeamTaskRow.tsx`, and the inline member action panels

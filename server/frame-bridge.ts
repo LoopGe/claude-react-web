@@ -34,7 +34,6 @@ import { getCachedUpdateInfo } from './update-checker.js'
 import { SliceBudget } from './cooperative-yield.js'
 import {
   WS_CAPABILITY_STREAM_EVENTS,
-  type WsClientFrame,
   type WsGitSnapshot,
   WsMessageConsumed,
   WsMessageSteered,
@@ -42,22 +41,7 @@ import {
   WsMessagesEvicted,
   WsMessagesWithdrawn,
   WsSubscribeResultReason,
-  WsSubagentTranscriptSubscribe,
-  WsSubagentTranscriptUnsubscribe,
-  WsTaskOutputSubscribe,
-  WsTaskOutputUnsubscribe,
   WsTasklistSnapshot,
-  WsTeamSubscribe,
-  WsTeamUnsubscribe,
-  WsTerminalSubscribe,
-  WsTerminalUnsubscribe,
-  WsTerminalCreate,
-  WsTerminalInput,
-  WsTerminalResize,
-  WsTerminalResync,
-  WsTerminalClose,
-  WsAppPluginMediaSubscribe,
-  WsAppPluginMediaUnsubscribe,
   WsTranscriptRebased,
   WsRebuildWaiting,
   WsTurnChanges,
@@ -66,16 +50,15 @@ import type { HookRunRecord } from '../shared/hooks.js'
 import type { TaskRecordUi } from '../shared/tasks.js'
 import type { FrameSink } from './frame-bridge-helpers.js'
 import {
-  MAX_PANEL_MEDIA_SUBSCRIPTIONS,
   hookSnapshotEvent,
   messageFrameJson,
-  panelMediaKey,
   promptSuggestionFrameOf,
   sendTasksSnapshot,
 } from './frame-bridge-helpers.js'
 export type { FrameSink } from './frame-bridge-helpers.js'
 
 import { createStreamEventBatcher } from './stream-event-batcher.js'
+import { handleClientFrame, type ClientFrameHost } from './frame-bridge-client-frames.js'
 export {
   STREAM_EVENT_BATCH_MAX_CHARS,
   STREAM_EVENT_BATCH_MAX_ITEMS,
@@ -176,6 +159,7 @@ export class SessionConnection {
   private automationsCleanup: (() => void) | null = null
   private settingsCleanup: (() => void) | null = null
   private closed = false
+  private readonly clientFrameHost: ClientFrameHost
 
   constructor(deps: FrameBridgeDeps, sink: FrameSink) {
     this.sm = deps.sm
@@ -184,6 +168,35 @@ export class SessionConnection {
     this.subagentTranscripts = deps.subagentTranscripts
     this.settingsChangeHub = deps.settingsChangeHub
     this.sink = sink
+    this.clientFrameHost = {
+      sink: this.sink,
+      sm: this.sm,
+      appPlugins: this.appPlugins,
+      subagentTranscripts: this.subagentTranscripts,
+      isClosed: () => this.closed,
+      setCapabilities: (capabilities) => {
+        this.taskOutputV1 = capabilities.includes('taskOutputV1')
+        this.streamEventsV1 = capabilities.includes(WS_CAPABILITY_STREAM_EVENTS)
+      },
+      startSession: (sessionId, orderedRebase) => this.startSession(sessionId, orderedRebase),
+      stopSession: (sessionId) => this.stopSession(sessionId),
+      openTeamChannel: (rootId) => this.openTeamChannel(rootId),
+      openTerminalChannel: (sessionId, reportErrors) => this.openTerminalChannel(sessionId, reportErrors),
+      runTerminalOp: (kind, sessionId, op) => this.runTerminalOp(kind, sessionId, op),
+      subscribeCapability: this.subscribeCapability,
+      starting: this.starting,
+      startingRetry: this.startingRetry,
+      startingCancelled: this.startingCancelled,
+      subs: this.subs,
+      subagentSubs: this.subagentSubs,
+      taskOutputSubs: this.taskOutputSubs,
+      teamSubs: this.teamSubs,
+      teamStarting: this.teamStarting,
+      teamCancelled: this.teamCancelled,
+      teamResubscribe: this.teamResubscribe,
+      terminalSubs: this.terminalSubs,
+      mediaSubs: this.mediaSubs,
+    }
   }
 
   /** Begin the always-on channels (global session list + app plugins +
@@ -424,327 +437,10 @@ export class SessionConnection {
   // --- inbound client frames ---------------------------------------
   /** Handle one client frame. `input` is a raw JSON string (WebSocket) or an
    *  already-decoded object (structured-clone transports like MessagePort). */
+  /** Handle one client frame. `input` is a raw JSON string (WebSocket) or an
+   *  already-decoded object (structured-clone transports like MessagePort). */
   handleClientFrame(input: string | object): void {
-    let frame: WsClientFrame
-    if (typeof input === 'string') {
-      try {
-        frame = JSON.parse(input) as WsClientFrame
-      } catch {
-        this.sink.send({ kind: 'error', message: 'invalid JSON frame' })
-        return
-      }
-    } else {
-      frame = input as WsClientFrame
-    }
-    if (!frame || typeof frame !== 'object' || typeof frame.kind !== 'string') {
-      this.sink.send({ kind: 'error', message: 'frame missing kind' })
-      return
-    }
-    switch (frame.kind) {
-      case 'hello': {
-        const capabilities = Array.isArray(frame.capabilities) ? frame.capabilities : []
-        this.taskOutputV1 = capabilities.includes('taskOutputV1')
-        this.streamEventsV1 = capabilities.includes(WS_CAPABILITY_STREAM_EVENTS)
-        return
-      }
-      case 'subscribe':
-        if (typeof frame.sessionId === 'string' && frame.sessionId) {
-          // Remember the latest declaration: a subscribe that lands while
-          // another is in flight queues a retry (startingRetry), which must
-          // re-run with THIS frame's capability, not the first frame's.
-          this.subscribeCapability.set(frame.sessionId, frame.orderedRebase === true)
-          void this.startSession(frame.sessionId, frame.orderedRebase === true)
-        }
-        break
-      case 'unsubscribe':
-        if (typeof frame.sessionId === 'string' && frame.sessionId) {
-          this.startingRetry.delete(frame.sessionId)
-          this.subscribeCapability.delete(frame.sessionId)
-          if (this.starting.has(frame.sessionId) && !this.subs.has(frame.sessionId)) {
-            this.startingCancelled.add(frame.sessionId)
-          }
-          this.stopSession(frame.sessionId)
-        }
-        break
-      case 'ping':
-        this.sink.send({ kind: 'pong', nonce: frame.nonce })
-        break
-      case 'subagent-transcript-subscribe': {
-        const f = frame as WsSubagentTranscriptSubscribe
-        if (typeof f.sessionId !== 'string' || typeof f.agentId !== 'string' || !f.sessionId || !f.agentId) {
-          this.sink.send({ kind: 'error', message: 'subagent-transcript-subscribe: sessionId/agentId required' })
-          return
-        }
-        if (!this.subagentTranscripts) {
-          this.sink.send({ kind: 'error', message: 'subagent transcript streaming unavailable' })
-          return
-        }
-        const key = `${f.sessionId}::${f.agentId}`
-        if (this.subagentSubs.has(key)) return // duplicate subscribe — snapshot already streaming
-        let sub: ReturnType<SubagentTranscriptSource['subscribeSubagentTranscript']>
-        try {
-          sub = this.subagentTranscripts.subscribeSubagentTranscript(f.sessionId, f.agentId)
-        } catch (err) {
-          this.sink.send({
-            kind: 'error',
-            sessionId: f.sessionId,
-            message: `subagent-transcript subscribe: ${(err as Error).message}`,
-          })
-          return
-        }
-        this.subagentSubs.set(key, sub)
-        void (async () => {
-          try {
-            for await (const ev of sub.iterable) {
-              if (this.closed) return
-              this.sink.send({ kind: 'subagent-transcript', sessionId: ev.sessionId, agentId: ev.agentId, reset: ev.reset, frames: ev.frames })
-            }
-          } catch (err) {
-            if (!this.closed) this.sink.send({ kind: 'error', message: `subagent-transcript channel: ${(err as Error).message}` })
-          }
-        })()
-        return
-      }
-      case 'task-output-subscribe': {
-        const f = frame as WsTaskOutputSubscribe
-        if (typeof f.sessionId !== 'string' || typeof f.taskId !== 'string' || !f.sessionId || !f.taskId) {
-          this.sink.send({ kind: 'error', message: 'task-output-subscribe: sessionId/taskId required' })
-          return
-        }
-        const key = `${f.sessionId}::${f.taskId}`
-        if (this.taskOutputSubs.has(key)) return // duplicate subscribe — already streaming
-        let out: ReturnType<SessionBroadcaster['subscribeTaskOutput']>
-        try {
-          out = this.sm.subscribeTaskOutput(f.sessionId, f.taskId)
-        } catch (err) {
-          this.sink.send({
-            kind: 'error',
-            sessionId: f.sessionId,
-            taskId: f.taskId,
-            message: `task-output subscribe: ${(err as Error).message}`,
-          })
-          return
-        }
-        if (out.kind === 'unavailable') {
-          // The cause rides the frame: the pane explains it in the user's
-          // language and falls back to the spool / capped result instead of
-          // showing one session-blaming sentence for every miss.
-          this.sink.send({
-            kind: 'error',
-            sessionId: f.sessionId,
-            taskId: f.taskId,
-            reason: out.reason,
-            message: `task output streaming unavailable (${out.reason})`,
-          })
-          return
-        }
-        this.taskOutputSubs.set(key, out)
-        // Bind the narrowed variant: a `let` narrowing does not survive into
-        // the async closure below.
-        const sub = out
-        void (async () => {
-          try {
-            for await (const delta of sub.iterable) {
-              if (this.closed) return
-              this.sink.send({ kind: 'task-output', sessionId: f.sessionId, taskId: f.taskId, ...delta })
-            }
-          } catch (err) {
-            if (!this.closed) {
-              this.sink.send({
-                kind: 'error',
-                sessionId: f.sessionId,
-                taskId: f.taskId,
-                message: `task-output channel: ${(err as Error).message}`,
-              })
-            }
-          }
-        })()
-        return
-      }
-      case 'task-output-unsubscribe': {
-        const f = frame as WsTaskOutputUnsubscribe
-        const key = `${f.sessionId}::${f.taskId}`
-        const sub = this.taskOutputSubs.get(key)
-        if (sub) {
-          sub.unsubscribe()
-          this.taskOutputSubs.delete(key)
-        }
-        return
-      }
-      case 'subagent-transcript-unsubscribe': {
-        const f = frame as WsSubagentTranscriptUnsubscribe
-        const key = `${f.sessionId}::${f.agentId}`
-        const sub = this.subagentSubs.get(key)
-        if (sub) {
-          sub.unsubscribe()
-          this.subagentSubs.delete(key)
-        }
-        return
-      }
-      case 'team-subscribe': {
-        const f = frame as WsTeamSubscribe
-        if (typeof f.rootId !== 'string' || !f.rootId) {
-          this.sink.send({ kind: 'error', message: 'team-subscribe: rootId required' })
-          return
-        }
-        if (this.teamSubs.has(f.rootId)) return
-        if (this.teamStarting.has(f.rootId)) {
-          // A subscribe racing a cancelled in-flight open (unsubscribe+resubscribe
-          // before the manager resolves) must reopen once that open settles.
-          if (this.teamCancelled.has(f.rootId)) this.teamResubscribe.add(f.rootId)
-          return
-        }
-        this.teamResubscribe.delete(f.rootId)
-        this.openTeamChannel(f.rootId)
-        return
-      }
-      case 'team-unsubscribe': {
-        const f = frame as WsTeamUnsubscribe
-        if (typeof f.rootId !== 'string' || !f.rootId) return
-        this.teamResubscribe.delete(f.rootId)
-        if (this.teamStarting.has(f.rootId)) this.teamCancelled.add(f.rootId)
-        const sub = this.teamSubs.get(f.rootId)
-        if (sub) {
-          this.teamSubs.delete(f.rootId)
-          sub.unsubscribe()
-        }
-        return
-      }
-      case 'terminal-subscribe': {
-        const f = frame as WsTerminalSubscribe
-        if (typeof f.sessionId !== 'string' || !f.sessionId) {
-          this.sink.send({ kind: 'error', message: 'terminal-subscribe: sessionId required' })
-          return
-        }
-        this.openTerminalChannel(f.sessionId, true)
-        return
-      }
-      case 'terminal-unsubscribe': {
-        const f = frame as WsTerminalUnsubscribe
-        const sub = this.terminalSubs.get(f.sessionId)
-        if (sub) {
-          this.terminalSubs.delete(f.sessionId)
-          sub.unsubscribe()
-        }
-        return
-      }
-      case 'app-plugin-media-subscribe': {
-        const f = frame as WsAppPluginMediaSubscribe
-        if (
-          typeof f.pluginId !== 'string' || !f.pluginId
-          || typeof f.panelId !== 'string' || !f.panelId
-          || typeof f.sessionId !== 'string' || !f.sessionId
-        ) {
-          this.sink.send({ kind: 'error', message: 'app-plugin-media-subscribe: pluginId/panelId/sessionId required' })
-          return
-        }
-        const subscribePanelMedia = this.appPlugins?.subscribePanelMedia
-        if (!subscribePanelMedia) {
-          this.sink.send({ kind: 'error', message: 'panel media unavailable' })
-          return
-        }
-        const key = panelMediaKey(f.pluginId, f.panelId, f.sessionId)
-        // Duplicate subscribe for the same key replaces the previous callback
-        // (no leak); a NEW key beyond the cap is refused.
-        const existing = this.mediaSubs.get(key)
-        if (existing) {
-          this.mediaSubs.delete(key)
-          existing.unsubscribe()
-        } else if (this.mediaSubs.size >= MAX_PANEL_MEDIA_SUBSCRIPTIONS) {
-          this.sink.send({ kind: 'error', message: 'panel media subscription limit reached' })
-          return
-        }
-        const sink = this.sink
-        let unsubscribe: () => void
-        try {
-          unsubscribe = subscribePanelMedia.call(this.appPlugins, f.pluginId, f.panelId, f.sessionId, (data) =>
-            sink.sendBinary ? sink.sendBinary(data) : false,
-          )
-        } catch (err) {
-          this.sink.send({ kind: 'error', message: `panel media subscribe: ${(err as Error).message}` })
-          return
-        }
-        this.mediaSubs.set(key, { unsubscribe })
-        return
-      }
-      case 'app-plugin-media-unsubscribe': {
-        const f = frame as WsAppPluginMediaUnsubscribe
-        if (typeof f.pluginId !== 'string' || typeof f.panelId !== 'string' || typeof f.sessionId !== 'string') return
-        const key = panelMediaKey(f.pluginId, f.panelId, f.sessionId)
-        const sub = this.mediaSubs.get(key)
-        if (sub) {
-          this.mediaSubs.delete(key)
-          sub.unsubscribe()
-        }
-        return
-      }
-      case 'terminal-create': {
-        const f = frame as WsTerminalCreate
-        if (typeof f.sessionId !== 'string' || !f.sessionId || typeof f.cols !== 'number' || typeof f.rows !== 'number') {
-          this.sink.send({ kind: 'error', message: 'terminal-create: sessionId/cols/rows required' })
-          return
-        }
-        // A create after a server-side channel end (sleep / GC dispose ended
-        // the pushable and released the entry) revives the channel: the
-        // creator expects to see the shell it just spawned. Failures stay
-        // quiet here — the create op itself surfaces them.
-        if (!this.terminalSubs.has(f.sessionId)) this.openTerminalChannel(f.sessionId, false)
-        this.runTerminalOp(f.kind, f.sessionId, () => {
-          const snapshot = this.sm.terminalCreate(f.sessionId, f.cols, f.rows)
-          this.sink.send({ kind: 'terminal-snapshot', sessionId: f.sessionId, snapshot })
-        })
-        return
-      }
-      case 'terminal-input': {
-        const f = frame as WsTerminalInput
-        if (typeof f.sessionId !== 'string' || !f.sessionId || typeof f.terminalId !== 'string' || !f.terminalId || typeof f.data !== 'string') {
-          this.sink.send({ kind: 'error', message: 'terminal-input: sessionId/terminalId/data required' })
-          return
-        }
-        this.runTerminalOp(f.kind, f.sessionId, () => {
-          this.sm.terminalInput(f.sessionId, f.terminalId, f.data)
-        })
-        return
-      }
-      case 'terminal-resize': {
-        const f = frame as WsTerminalResize
-        if (typeof f.sessionId !== 'string' || !f.sessionId || typeof f.terminalId !== 'string' || !f.terminalId || typeof f.cols !== 'number' || typeof f.rows !== 'number') {
-          this.sink.send({ kind: 'error', message: 'terminal-resize: sessionId/terminalId/cols/rows required' })
-          return
-        }
-        this.runTerminalOp(f.kind, f.sessionId, () => {
-          this.sm.terminalResize(f.sessionId, f.terminalId, f.cols, f.rows)
-        })
-        return
-      }
-      case 'terminal-resync': {
-        const f = frame as WsTerminalResync
-        if (typeof f.sessionId !== 'string' || !f.sessionId || typeof f.terminalId !== 'string' || !f.terminalId) {
-          this.sink.send({ kind: 'error', message: 'terminal-resync: sessionId/terminalId required' })
-          return
-        }
-        // Seq-gap recovery: answer the CURRENT snapshot (the manager's
-        // terminalId/seq/screen), never a replay of raw output.
-        this.runTerminalOp(f.kind, f.sessionId, () => {
-          this.sink.send({ kind: 'terminal-snapshot', sessionId: f.sessionId, snapshot: this.sm.terminalSnapshot(f.sessionId) })
-        })
-        return
-      }
-      case 'terminal-close': {
-        const f = frame as WsTerminalClose
-        if (typeof f.sessionId !== 'string' || !f.sessionId) {
-          this.sink.send({ kind: 'error', message: 'terminal-close: sessionId required' })
-          return
-        }
-        this.runTerminalOp(f.kind, f.sessionId, () => {
-          this.sm.terminalClose(f.sessionId)
-        })
-        return
-      }
-      default:
-        // Exhaustiveness check — a new client-side kind we don't know.
-        this.sink.send({ kind: 'error', message: `unknown kind: ${(frame as { kind: string }).kind}` })
-    }
+    handleClientFrame(this.clientFrameHost, input)
   }
 
   /** Open (or re-open) this connection's terminal channel for a session:
