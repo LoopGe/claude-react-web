@@ -115,11 +115,9 @@ import { computeWaiting, computeTurnActive, isHumanUserMessage, countQueuedUserT
 import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction } from '../utils/task-actions'
 import type { PastedTextMap } from '../utils/pastedText'
 import { composePromptModelText, type PendingQuote } from '../utils/prompt-comments'
-import { PROMPT_COMMENT_MAX, PROMPT_COMMENTS_MAX } from '../../shared/prompt-comments'
+import { PROMPT_COMMENT_MAX } from '../../shared/prompt-comments'
 import { usePendingQuotes } from '../hooks/usePendingQuotes'
 import { AnnotationCommentPopover } from './AnnotationCommentPopover'
-import type { AnchorRect } from './AnchoredPopover'
-import type { QuoteSelectionContext } from './QuoteSelectionToolbar'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { permanentDeleteMenuItem, type SessionDeleteHandler } from './session-delete-menu'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -154,11 +152,7 @@ import { clearComposerDraftSeed, peekComposerDraftSeed } from '../utils/composer
 import { isQuestion, isPlanPermission, isNonPlanPermission, writeDraftBodies, writeDraftQuotes } from './chat-drafts'
 import { useChatDraftPersistence } from './useChatDraftPersistence'
 import { useChatSendController } from './useChatSendController'
-
-/** Viewport rect of a DOMRect for an anchored popover fallback anchor. */
-function toAnchorRect(rect: DOMRect): AnchorRect {
-  return { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height }
-}
+import { useChatQuoteController } from './useChatQuoteController'
 
 interface Props {
   session: SessionInfo
@@ -1800,90 +1794,29 @@ export const Chat = memo(function Chat({
   }, [session.id, onRegisterScrollNav])
   useEffect(() => () => { scrollNavDisposeRef.current?.() }, [])
 
-  // Select-to-quote: the floating toolbar (mounted over the transcript area)
-  // hands a projected passage to the pending-quote cards (the composer quote
-  // strip above the editor — quotes are not tokens in the draft text).
-  // Selection → anchored comment popover (the shared AnnotationCommentPopover
-  // the plan annotations use): Save adds a card with the optional comment;
-  // Cancel/Esc/outside click discards. Clicking a card reopens the same popover
-  // to edit its comment (quote text stays immutable); Delete removes the whole
-  // card (quote + comment); empty Save clears the comment but keeps the card.
-  const transcriptAreaRef = useRef<HTMLDivElement>(null)
-  const [quotePopover, setQuotePopover] = useState<
-    | { kind: 'new'; text: string; anchor: AnchorRect }
-    | { kind: 'edit'; key: number; text: string; comment: string; anchor: AnchorRect }
-    | null
-  >(null)
-  const quotePopoverTriggerRef = useRef<HTMLElement | null>(null)
-  const closeQuotePopover = useCallback(() => {
-    quotePopoverTriggerRef.current = null
-    setQuotePopover(null)
-  }, [])
-  const handleQuoteSelection = useCallback((text: string, context: QuoteSelectionContext) => {
-    if (composerDisabled) return
-    const quote = text.trim()
-    if (quote === '') return
-    const rects = [...context.range.getClientRects()]
-    const first = rects[0] ?? context.range.getBoundingClientRect()
-    quotePopoverTriggerRef.current = null
-    setQuotePopover({ kind: 'new', text: quote, anchor: toAnchorRect(first) })
-  }, [composerDisabled])
-  // Add a pending quote card with user feedback: used by the `@` menu Quotes
-  // group (which keeps the query word when this returns false) and by the
-  // selection popover's Save.
-  const addQuoteCard = useCallback((text: string, comment?: string): boolean => {
-    if (composerDisabled || text.trim() === '') return false
-    const key = addPendingQuote(text, comment)
-    if (key === null) {
-      toast.info(tChat('composer.quote.limit', { max: PROMPT_COMMENTS_MAX }))
-      return false
-    }
-    return true
-  }, [composerDisabled, addPendingQuote, toast, tChat])
-  const handleQuoteCardRemove = useCallback((key: number) => {
-    removePendingQuote(key)
-    setQuotePopover((p) => (p?.kind === 'edit' && p.key === key ? null : p))
-  }, [removePendingQuote])
-  const handleQuoteCardClick = useCallback((key: number, trigger: HTMLElement) => {
-    const quote = quotes.find((q) => q.key === key)
-    if (quote === undefined) return
-    quotePopoverTriggerRef.current = trigger
-    setQuotePopover({
-      kind: 'edit',
-      key,
-      text: quote.text,
-      comment: quote.comment ?? '',
-      anchor: toAnchorRect(trigger.getBoundingClientRect()),
-    })
-  }, [quotes])
-  // An edit popover whose card disappeared (strip ×, or send/schedule
-  // consuming the cards) closes itself — the card is its anchor.
-  const visibleQuotePopover =
-    quotePopover?.kind === 'edit' && !quotes.some((q) => q.key === quotePopover.key)
-      ? null
-      : quotePopover
-  const handleQuotePopoverSave = useCallback((comment: string) => {
-    if (visibleQuotePopover === null) {
-      closeQuotePopover()
-      return
-    }
-    if (visibleQuotePopover.kind === 'new') {
-      // Cap hit: keep the popover open so the typed comment is not lost.
-      if (!addQuoteCard(visibleQuotePopover.text, comment)) return
-    } else {
-      setPendingQuoteComment(visibleQuotePopover.key, comment)
-    }
-    closeQuotePopover()
-  }, [visibleQuotePopover, addQuoteCard, setPendingQuoteComment, closeQuotePopover])
-  const handleQuotePopoverDelete = useCallback(() => {
-    if (visibleQuotePopover !== null && visibleQuotePopover.kind === 'edit') {
-      // Delete removes the WHOLE card (quote + comment), matching the sent
-      // card's Delete and the strip's × button. Clearing the comment but
-      // keeping the quote is the Save-with-empty-text path.
-      removePendingQuote(visibleQuotePopover.key)
-    }
-    closeQuotePopover()
-  }, [visibleQuotePopover, removePendingQuote, closeQuotePopover])
+  // Select-to-quote: the floating toolbar hands a projected passage to the
+  // pending-quote cards; the controller owns the anchored comment popover and
+  // card edit/remove/delete flows.
+  const {
+    transcriptAreaRef,
+    quotePopover: visibleQuotePopover,
+    quotePopoverTriggerRef,
+    closeQuotePopover,
+    handleQuoteSelection,
+    addQuoteCard,
+    handleQuoteCardRemove,
+    handleQuoteCardClick,
+    handleQuotePopoverSave,
+    handleQuotePopoverDelete,
+  } = useChatQuoteController({
+    quotes,
+    addPendingQuote,
+    setPendingQuoteComment,
+    removePendingQuote,
+    composerDisabled,
+    toast,
+    tChat,
+  })
 
   // Stable wrapper so MessageList's `itemContent` useCallback (whose dep
   // array includes onSwitchModel) keeps a stable identity across streaming
