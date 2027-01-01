@@ -488,6 +488,15 @@ also aligns the property name with the bucket it now lives in.
   service. Focused tests cover error classification, session/settings
   projection, per-plugin cancel scoping, session-cleared unsubscribe and
   global-command isolation.
+- `server/app-plugins/app-plugin-desired-state.ts`:
+  `AppPluginDesiredState` owning shared desired-document adoption, revision
+  gating, single-flight reconcile, source resolution/materialization, consent
+  gating, desired-field application and reconcile-driven
+  activation/deactivation behind an explicit `AppPluginDesiredStateHost`
+  callback seam. `AppPluginManager` keeps the `syncDesired` host-operation
+  facade and wires materialization/runtime callbacks; a failed host write in
+  `persistInstalled` marks the service for reconcile. New desired-state
+  fields extend this service rather than the manager.
 - `server/routes/sessions-core.ts`, `sessions-transcript.ts`,
   `sessions-tasks.ts`, `sessions-settings.ts`, `sessions-catalog.ts`:
   session routes split by HTTP domain under the existing
@@ -753,9 +762,12 @@ Given up / known edges:
   for callers that still import the constants/factory from the bridge.
 - App-plugin configuration, permissions and mention RPC belong in
   `AppPluginConfigService`; new changes there extend `AppPluginConfigHost`
-  rather than growing `AppPluginManager`. If the host seam grows further,
-  narrow high-fan-out callbacks (especially runtime activation) behind a
-  smaller collaborator instead of adding more manager callbacks.
+  rather than growing `AppPluginManager`. Desired-document adoption,
+  materialization and reconcile activation belong in `AppPluginDesiredState`
+  and extend `AppPluginDesiredStateHost`; `AppPluginManager` keeps only the
+  host-operation wrapper and composition callbacks. If the host seam grows
+  further, narrow high-fan-out callbacks (especially runtime activation)
+  behind a smaller collaborator instead of adding more manager callbacks.
 - Disk-seed backfill/projection helpers belong in
   `session-transcript-seed.ts`; new seed logic must not import the coordinator,
   `session-pump.ts` or the manager. Live transcript ingest/reconcile/scheduler
@@ -894,7 +906,9 @@ Given up / known edges:
   `stream-event-batcher.test.ts` adds 7 timer/cap/
   teardown unit tests alongside `frame-bridge.test.ts` (86 combined), and the
   app-plugin config service extraction keeps the 6 plugin suites green (60
-  tests). `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.node.json --noEmit`,
+  tests); the desired-state extraction keeps the manager, split, desired-store,
+  default-install and marketplace-desired suites green (43 focused tests).
+  `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.node.json --noEmit`,
   `npm run lint`, `npm run verify:agent-notes` and `npm run build` pass, and
   `server/session-manager.test.ts` + the transcript/sidecar/store/writer suites
   pass (946 tests). The full `npm run typecheck` still stops in
