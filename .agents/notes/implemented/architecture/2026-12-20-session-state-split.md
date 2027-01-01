@@ -537,17 +537,29 @@ also aligns the property name with the bucket it now lives in.
   `AppearanceSettingsTab.tsx`, `SkillsSettingsTab.tsx`,
   `McpSettingsTab.tsx`): session-settings tab bodies split from
   `SettingsPanel.tsx`; the panel keeps tab/nav state, prefs and API
-  mutations, MCP/skills data loading, height/overlay wiring and lazy
+  mutations, skills usage loading, height/overlay wiring and lazy
   composition. General owns identity/live fields and plugin session settings;
   Appearance owns per-session display overrides over global defaults; Skills
   owns policy/loaded-skill controls; MCP owns provenance boxes, cards and add
   actions.
+- `src/components/useSettingsMcp.ts` / `.test.tsx`: MCP controller extracted
+  from `SettingsPanel.tsx` — global `/mcp-config` names, backoff-loaded
+  `mcp-status`, first-party tool filtering, provenance partitioning,
+  optimistic toggle/reconnect state, add-server payload preservation and the
+  installer open/save/close flow. The panel passes session, shared busy setter,
+  toast and runtime translator, then feeds the derived lists to
+  `McpSettingsTab`; focused tests cover provenance grouping, add-body
+  preservation and confirmed toggle cleanup.
 - `src/components/useChatQuoteController.ts` / `.test.tsx`: select-to-quote
   popover state, transcript-area ref, selection anchoring, pending-card
   add/remove/edit/delete and stale-edit auto-close extracted from `Chat.tsx`;
   the hook receives the `usePendingQuotes` operations, composer-disabled gate,
   toast and chat translator. Pending-card persistence and send-time composition
   continue to live in `usePendingQuotes` and `prompt-comments`.
+- `src/components/useChatTurnTailActions.ts` / `.test.tsx`: turn-tail copy-text
+  lookup, fork-to-anchor dispatch and safe fork-anchor resolution (against
+  discard anchors) extracted from `Chat.tsx`; focused tests cover lookup,
+  fork dispatch and failed-turn anchor degradation.
 - `src/app-plugins/panel-ui/` (`shared.ts`, `leaf-nodes.tsx`, `HostNode.tsx`,
   `PluginPanelViewMount.tsx`): plugin panel tree renderer split into pure
   helpers/context, leaf components, node dispatch and mount lifecycle;
@@ -815,6 +827,8 @@ Given up / known edges:
   update/log/appearance domain logic. Session settings tab bodies belong under
   `src/components/settings/session/`; `SettingsPanel.tsx` owns tab/nav state,
   API mutation orchestration and composition rather than tab-specific JSX.
+  MCP status/provenance/action loading belongs in `useSettingsMcp.ts`; extend
+  that hook rather than regrowing MCP polling/optimistic logic in the panel.
   Plugin panel node rendering belongs under
   `src/app-plugins/panel-ui/`; keep the `panel-ui.tsx` public re-export stable
   for host consumers and tests.
@@ -832,11 +846,13 @@ Given up / known edges:
 - Chat composer draft restoration/debounced persistence lives in
   `useChatDraftPersistence.ts`; send / bash / scheduled-send orchestration lives
   in `useChatSendController.ts`; select-to-quote popover/card editing lives in
-  `useChatQuoteController.ts`. `Chat.tsx` keeps transcript subscriptions, refs,
+  `useChatQuoteController.ts`; turn-tail copy/fork/anchor actions live in
+  `useChatTurnTailActions.ts`. `Chat.tsx` keeps transcript subscriptions, refs,
   composer/command callbacks and wires them into the hooks. New quote
   selection/popover behavior extends the controller rather than the panel;
   pending-card persistence and send-time composition stay in
-  `usePendingQuotes` / `prompt-comments`.
+  `usePendingQuotes` / `prompt-comments`; new turn-tail behavior extends the
+  turn-tail hook instead of the panel.
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
   sessions, actions, plugin sources, files, links) and settle/drill/dismiss
   actions live in `useComposerAtPicker.ts`; `Composer.tsx` owns the editor,
@@ -935,7 +951,9 @@ Given up / known edges:
   session-settings tab extraction keeps the SettingsPanel, MCP-card and
   PluginSessionSettings suites green (59 tests); the follow-up Skills/MCP tab
   split plus the new quote-controller hook tests keep those suites plus
-  QuoteSelectionToolbar green (73 tests, including 5 hook cases).
+  QuoteSelectionToolbar green (73 tests, including 5 hook cases). The MCP
+  controller hook adds 3 focused tests (62 combined with SettingsPanel suites)
+  and the turn-tail hook adds 2 focused tests.
   `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.node.json --noEmit`,
   `npm run lint`, `npm run verify:agent-notes` and `npm run build` pass, and
   `server/session-manager.test.ts` + the transcript/sidecar/store/writer suites

@@ -121,8 +121,7 @@ import { AnnotationCommentPopover } from './AnnotationCommentPopover'
 import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { permanentDeleteMenuItem, type SessionDeleteHandler } from './session-delete-menu'
 import { ConfirmDialog } from './ConfirmDialog'
-import { exportConversation, exportConversationJson, extractText } from '../utils/exportConversation'
-import { resolveForkAnchor } from './message-list/fork-anchor'
+import { exportConversation, exportConversationJson } from '../utils/exportConversation'
 import { useAllContributions } from '../app-plugins/usePluginRegistry'
 import { usePluginCommands } from '../app-plugins/usePluginCommands'
 import { buildWhenContext, filterContributions } from '../app-plugins/when'
@@ -139,7 +138,7 @@ import { useSessionCatalog } from '../hooks/useSessionCatalog'
 import { useExitPresence, usePresenceValue } from '../hooks/useExitPresence'
 import { AnimatePresence } from 'motion/react'
 import { BottomCardMotion } from './BottomCardMotion'
-import type { PermissionRequest, RewindFilesResult, SessionInfo, SlashCommand, SdkMessage } from '../types'
+import type { PermissionRequest, RewindFilesResult, SessionInfo, SlashCommand } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
 import { composeOutgoing } from '../utils/outgoing-text'
@@ -153,6 +152,7 @@ import { isQuestion, isPlanPermission, isNonPlanPermission, writeDraftBodies, wr
 import { useChatDraftPersistence } from './useChatDraftPersistence'
 import { useChatSendController } from './useChatSendController'
 import { useChatQuoteController } from './useChatQuoteController'
+import { useChatTurnTailActions } from './useChatTurnTailActions'
 
 interface Props {
   session: SessionInfo
@@ -1294,20 +1294,17 @@ export const Chat = memo(function Chat({
       })
   }, [session.id, tChat])
 
-  // ── Turn-tail actions (turn-tail spec, 2026-11-30) ──────────────────
-  const copyTextForTurn = useCallback((assistantUuid: string) => {
-    const msg = fullMessages.find((m) => m.uuid === assistantUuid)
-    return msg ? extractText(msg) : null
-  }, [fullMessages])
-  const handleForkTurn = useCallback((assistantUuid: string) => {
-    onForkFromAnchor?.(session.id, assistantUuid)
-  }, [onForkFromAnchor, session.id])
-  const safeForkAnchorIds = useMemo(() => new Set(discardAnchors.keys()), [discardAnchors])
-  const resolveTailForkAnchor = useCallback(
-    (resultMsg: SdkMessage, turnAssistantUuid: string | null) =>
-      resolveForkAnchor(fullMessages, resultMsg, turnAssistantUuid, safeForkAnchorIds),
-    [fullMessages, safeForkAnchorIds],
-  )
+  // Turn-tail row callbacks live in a focused hook.
+  const {
+    copyTextForTurn,
+    handleForkTurn,
+    resolveTailForkAnchor,
+  } = useChatTurnTailActions({
+    sessionId: session.id,
+    fullMessages,
+    discardAnchors,
+    onForkFromAnchor,
+  })
 
   /** Build plugin ContextMenuItems for the current selection. Returns []
    *  when there's no selection or no enabled plugin contributes a
