@@ -1,16 +1,15 @@
 // Right-side settings drawer. Focuses on mid-session controls — options that
 // can only be set at session creation are shown read-only at the top.
 
-import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { api } from '../hooks/useApi'
 import { useAutoHeightTransition } from '../hooks/useAutoHeightTransition'
 import { useOverlayScrollbar } from '../hooks/useOverlayScrollbar'
 import { useMergedRef } from '../utils/mergedRef'
 import { measureSettingsPanelBodyHeight } from '../utils/settings-panel-measure'
 import { useToast } from '../hooks/useToast'
-import { parseTaskBudgetInput } from '../../shared/session-info'
 import { useModelOptions } from '../hooks/useModelOptions'
-import type { PermissionMode, SessionInfo, SessionSkillOverride } from '../types'
+import type { SessionInfo } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import type { TranscriptDetailMode } from '../../shared/transcript-detail'
 import { resolveSessionPrefs } from '../types/config'
@@ -30,6 +29,7 @@ import { SkillsSettingsTab } from './settings/session/SkillsSettingsTab'
 import { McpSettingsTab } from './settings/session/McpSettingsTab'
 import { useSettingsMcp } from './useSettingsMcp'
 import { useSettingsUsage } from './useSettingsUsage'
+import { useSettingsSessionActions } from './useSettingsSessionActions'
 import type { SettingsTab } from './settings/settings-tab'
 
 // McpInstaller is a heavy modal-within-modal component opened only on user
@@ -196,94 +196,26 @@ export const SettingsPanel = memo(function SettingsPanel({ session, globalPrefs,
   // picker would show entries beyond the list. MCP loading/status, global
   // library names and first-party tool filtering live in useSettingsMcp.
 
-  const runAndRefresh = async (fn: () => Promise<{ session: SessionInfo }>) => {
-    setBusy(true)
-    try {
-      const r = await fn()
-      onSessionUpdate(r.session)
-      toast.success(tRuntime('settings.applied'))
-    } catch (e) {
-      toast.error(tRuntime('settings.applyFailed', { message: (e as Error).message }))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  // Editable session title. Seeded from `session.title`; re-synced from the
-  // server-propagated value when the input isn't focused (e.g. the title was
-  // changed from the sidebar's inline rename while this panel was open).
-  // Commits on Enter / blur; Escape cancels and stops propagation so the
-  // first Esc cancels the edit instead of closing the panel.
-  const [titleDraft, setTitleDraft] = useState(session.title ?? '')
-  const titleInputRef = useRef<HTMLInputElement>(null)
-  // Set by the Escape handler to tell the synchronous blur→commitTitle path
-  // to skip committing. blur() fires onBlur synchronously inside the same
-  // keydown call, before the queued setTitleDraft(state reset) is applied —
-  // so commitTitle would otherwise read the stale (edited) draft and treat
-  // Escape as a submit. The ref is the one safe channel across that gap.
-  const skipCommitRef = useRef(false)
-  useEffect(() => {
-    if (titleInputRef.current && document.activeElement === titleInputRef.current) return
-    setTitleDraft(session.title ?? '')
-  }, [session.title])
-
-  const commitTitle = async () => {
-    if (skipCommitRef.current) {
-      skipCommitRef.current = false
-      setTitleDraft(session.title ?? '')
-      return
-    }
-    const title = titleDraft.trim()
-    if (title === (session.title ?? '').trim()) {
-      setTitleDraft(session.title ?? '')
-      return
-    }
-    try {
-      const r = await api.patch<{ session: SessionInfo }>(`/sessions/${session.id}`, { title })
-      onSessionUpdate(r.session)
-    } catch (e) {
-      toast.error(tRuntime('settings.renameSessionFailed', { message: (e as Error).message }))
-      setTitleDraft(session.title ?? '')
-    }
-  }
-
-  const changeModel = (model: string) =>
-    runAndRefresh(() => api.post<{ session: SessionInfo }>(`/sessions/${session.id}/model`, { model: model || undefined }))
-
-  const changePermissionMode = (mode: PermissionMode) =>
-    runAndRefresh(() => api.post<{ session: SessionInfo }>(`/sessions/${session.id}/permission-mode`, { mode }))
-
-  const setSkillOverride = (override: SessionSkillOverride) =>
-    runAndRefresh(() => api.post<{ session: SessionInfo }>(`/sessions/${session.id}/skill-override`, { override }))
-
-  // ── Task budget (SDK Options.taskBudget — spawn-time only) ─────────
-  // Persisted per-session intent. The SDK has no live setter (no Settings
-  // key, no control method), so unlike the controls above this never
-  // touches the running subprocess — it rides the next spawn (auto-recovery
-  // resume / fork / clear). Empty draft = clear. Same draft pattern as the
-  // memory directory input below: seeded from the server value, re-synced
-  // while unfocused, commits on Enter / blur.
-  const [taskBudgetDraft, setTaskBudgetDraft] = useState(session.taskBudget ? String(session.taskBudget.total) : '')
-  const taskBudgetInputRef = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (taskBudgetInputRef.current && document.activeElement === taskBudgetInputRef.current) return
-    setTaskBudgetDraft(session.taskBudget ? String(session.taskBudget.total) : '')
-  }, [session.taskBudget])
-
-  const commitTaskBudget = async () => {
-    // '' = deliberate clear; garbage = toast and keep the persisted value —
-    // never silently destroy a budget because of a typo (parseTaskBudgetInput's
-    // three-way contract).
-    const parsed = parseTaskBudgetInput(taskBudgetDraft)
-    if (parsed === null) {
-      toast.error(tRuntime('settings.taskBudgetInvalid'))
-      return
-    }
-    if ((parsed?.total ?? 0) === (session.taskBudget?.total ?? 0)) return
-    await runAndRefresh(() =>
-      api.post<{ session: SessionInfo }>(`/sessions/${session.id}/task-budget`, { taskBudget: parsed }),
-    )
-  }
+  const {
+    titleDraft,
+    setTitleDraft,
+    titleInputRef,
+    skipCommitRef,
+    commitTitle,
+    changeModel,
+    changePermissionMode,
+    setSkillOverride,
+    taskBudgetDraft,
+    setTaskBudgetDraft,
+    taskBudgetInputRef,
+    commitTaskBudget,
+  } = useSettingsSessionActions({
+    session,
+    onSessionUpdate,
+    setBusy,
+    toast,
+    tRuntime,
+  })
 
   const panelBodyRef = useRef<HTMLDivElement | null>(null)
   const setPanelBodyOs = useOverlayScrollbar({ autoHide: 'leave' })
