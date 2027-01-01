@@ -786,6 +786,16 @@ Given up / known edges:
   update/log/appearance domain logic. Plugin panel node rendering belongs under
   `src/app-plugins/panel-ui/`; keep the `panel-ui.tsx` public re-export stable
   for host consumers and tests.
+- Composer's `@` picker trigger/query state, candidate row assembly (quotes,
+  sessions, actions, plugin sources, files, links) and settle/drill/dismiss
+  actions live in `useComposerAtPicker.ts`; `Composer.tsx` owns the editor,
+  attachments, history navigation and layout. New mention sources extend the
+  hook rather than growing Composer.
+- Pure git porcelain/diff parsers, path/ref validators and diff truncators live
+  in `server/git-parse.ts`; `git.ts` owns the `runGit` execution layer and
+  re-exports the public helper surface (`trimGitErrorOutput`,
+  `validateRepoRelativePath`, `parseNumstatZ`, `validateRef`,
+  `validateCommitHash`). New parsers belong in `git-parse.ts`.
 - ChatPanel session-generation commits (permission/fast/effort/model/agent/
   thinking) live in `useSessionSettingsCommits.ts`, with the pure thinking
   projections in `chat-panel-settings.ts`; `ChatPanel.tsx` keeps menu anchors,
