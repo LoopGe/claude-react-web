@@ -792,6 +792,11 @@ Given up / known edges:
   draft-image stash live in `useComposerHistoryNavigation.ts`. `Composer.tsx`
   owns the editor, attachments and layout. New mention sources extend the
   picker hook rather than growing Composer.
+- Session context-usage reads/probes/seeding, context-usage reconciliation,
+  session statistics and aux-usage reads live in
+  `server/session-context-usage-service.ts`; `SessionUsageCompactionCoordinator`
+  owns compaction/precompute/handoff execution and delegates its public usage
+  methods. Pure accounting math stays in `server/session-context-usage.ts`.
 - Chat composer draft restoration/debounced persistence lives in
   `useChatDraftPersistence.ts`; send / bash / scheduled-send orchestration lives
   in `useChatSendController.ts`. `Chat.tsx` keeps transcript subscriptions,
