@@ -74,7 +74,6 @@ import { useInputHistory } from '../hooks/useInputHistory'
 import { useTerminalChannel } from '../hooks/useTerminalChannel'
 import { useHistoryImageRecall } from '../hooks/useHistoryImageRecall'
 import type { HistoryPanelEntry } from '../hooks/useInputHistoryPanel'
-import { toPersistedImage, deleteDraftImages } from '../state/inputHistoryImages'
 import { usePermissionChannel } from '../hooks/usePermissionChannel'
 import { useElicitationChannel } from '../hooks/useElicitationChannel'
 import { useUserDialogChannel } from '../hooks/useUserDialogChannel'
@@ -112,14 +111,11 @@ import { useTaskList } from '../hooks/useTaskList'
 import type { MessagePreviewTarget } from '../hooks/useMessagePreview'
 import { useSessionTaskCounts, useSessionField, useSessionSeqForUuid, useSessionSelector, getSessionStore, selectHasActivePhase, selectHasTranscriptBackground, selectHasLiveSyncSubagent } from '../session-store/selectors'
 import { isTerminalTaskStatus } from '../../shared/tasks'
-import { computeWaiting, computeTurnActive, autoTitleDescription, autoTitleImages, isHumanUserMessage, countQueuedUserTurns } from '../session-store/normalize'
+import { computeWaiting, computeTurnActive, isHumanUserMessage, countQueuedUserTurns } from '../session-store/normalize'
 import { createDedupGuard, shouldMountWorkingBubble, shouldOfferBackgroundAction } from '../utils/task-actions'
-import { composeOutgoing } from '../utils/outgoing-text'
-import { planSubmission } from '../utils/submission'
 import type { PastedTextMap } from '../utils/pastedText'
-import { buildPromptMetadata, composePromptModelText, type PendingQuote } from '../utils/prompt-comments'
+import { composePromptModelText, type PendingQuote } from '../utils/prompt-comments'
 import { PROMPT_COMMENT_MAX, PROMPT_COMMENTS_MAX } from '../../shared/prompt-comments'
-import { isSlashInvocation } from '../../shared/skills'
 import { usePendingQuotes } from '../hooks/usePendingQuotes'
 import { AnnotationCommentPopover } from './AnnotationCommentPopover'
 import type { AnchorRect } from './AnchoredPopover'
@@ -148,15 +144,16 @@ import { BottomCardMotion } from './BottomCardMotion'
 import type { PermissionRequest, RewindFilesResult, SessionInfo, SlashCommand, SdkMessage } from '../types'
 import type { GlobalPrefs } from '../types/config'
 import { resolveSessionPrefs } from '../types/config'
-import { buildOutgoingBody } from '../utils/message-body'
+import { composeOutgoing } from '../utils/outgoing-text'
 import { intakeComposerFiles } from '../utils/image-intake'
 import type { MessageJumpTarget } from '../../shared/message-jump'
-import { LOCAL_COMMANDS, matchLocalCommand } from '../local-commands'
+import { LOCAL_COMMANDS } from '../local-commands'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
-import { DRAFT_WRITE_DEBOUNCE_MS } from '../constants/storageKeys'
 import { clearComposerDraftSeed, peekComposerDraftSeed } from '../utils/composer-drafts'
 
-import { pendingDrafts, isQuestion, isPlanPermission, isNonPlanPermission, readDraft, writeDraft, writeDraftBodies, writeDraftQuotes, buildScheduledBody } from './chat-drafts'
+import { isQuestion, isPlanPermission, isNonPlanPermission, writeDraftBodies, writeDraftQuotes } from './chat-drafts'
+import { useChatDraftPersistence } from './useChatDraftPersistence'
+import { useChatSendController } from './useChatSendController'
 
 /** Viewport rect of a DOMRect for an anchored popover fallback anchor. */
 function toAnchorRect(rect: DOMRect): AnchorRect {
@@ -395,14 +392,6 @@ interface Props {
   onOpenSettingsPanel?: (sessionId: string) => void
 }
 
-interface SendMessageResponse {
-  ok: boolean
-  message?: {
-    uuid?: string
-    receivedAt?: number
-    clientOperationId?: string
-  }
-}
 
 /** Safety net for the optimistic turn bridge: if a POST resolves but neither
  *  `session.working` nor a stream phase ever arrives (a hung turn), clear the
@@ -433,15 +422,7 @@ export const Chat = memo(function Chat({
   onResume, onForkFromLastCompleted, onForkFromAnchor,
   snippets, onOpenSnippetsManager, onSaveCurrentAsSnippet, onClosePanel, onDelete, onAskConfirm, onDiscard, groupLabel, onCloseGroupPanels, onOpenSettingsPanel,
 }: Props) {
-  // Lazy init reads the persisted draft for THIS session from sessionStorage.
-  // The parent remounts Chat on session switch (<Chat key={session.id}>), so
-  // this initializer runs exactly once per mount — the right place to hydrate.
-  // Restored once per mount: the draft text plus the paste bodies its
-  // `[Pasted text #N]` references resolve against.
-  const [restoredDraft] = useState(() => readDraft(session.id))
-  // One-shot selection seeded with the draft (e.g. the example request after
-  // a prefilled `/automation ` command). Peek here, clear once mounted so a
-  // later remount restores the plain draft without re-selecting.
+  const { restoredDraft, input, setInput } = useChatDraftPersistence(session.id)
   const [initialDraftSelection] = useState(() => peekComposerDraftSeed(session.id)?.selection ?? null)
   useEffect(() => {
     clearComposerDraftSeed(session.id)
@@ -460,17 +441,6 @@ export const Chat = memo(function Chat({
     remove: removePendingQuote,
     consume: consumePendingQuotes,
   } = usePendingQuotes(restoredDraft.quotes, persistQuotes)
-  // One-time legacy draft migration (`[Quote #N]` labels → quote cards): write
-  // the cleaned draft shape back so the labels are not re-migrated on mount.
-  useEffect(() => {
-    if (!restoredDraft.migratedQuoteDraft) return
-    writeDraft(session.id, restoredDraft.text)
-    writeDraftBodies(session.id, restoredDraft.texts)
-    writeDraftQuotes(session.id, restoredDraft.quotes)
-    // Volatile app state — strictly for the restored draft.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  const [input, setInputState] = useState(restoredDraft.text)
   const [sending, setSending] = useState(false)
   // SettingsPanel is kept mounted (CSS-hidden) once shown so its internal
   // state survives close/reopen. We defer its first mount — and thus its
@@ -880,59 +850,6 @@ export const Chat = memo(function Chat({
    *  re-serializing a pasted body on every keystroke is a cost the collapse
    *  exists to avoid, and once the reference is gone there is nothing to
    *  expand. */
-  // Draft writes are debounced. The draft is the EXPANDED text, so a
-  // synchronous sessionStorage write per keystroke re-serializes the whole
-  // pasted body — a 500 KB paste measured ~9.5 ms per write. The trailing edge
-  // is flushed on unmount and on page hide, so an edit made just as the panel
-  // or tab goes away is still persisted.
-  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingDraftRef = useRef<string | null>(null)
-
-  const flushDraft = useCallback(() => {
-    if (draftTimerRef.current !== null) {
-      clearTimeout(draftTimerRef.current)
-      draftTimerRef.current = null
-    }
-    if (pendingDraftRef.current === null) return
-    writeDraft(session.id, pendingDraftRef.current)
-    pendingDraftRef.current = null
-  }, [session.id])
-
-  const setInput = useCallback(
-    (v: string) => {
-      setInputState(v)
-      // The draft keeps the REFERENCE form. It is short, so the per-keystroke
-      // write stays O(text) rather than re-serializing the whole paste; the
-      // bodies persist under their own key, written on paste.
-      if (v) pendingDrafts.set(session.id, v)
-      else pendingDrafts.delete(session.id)
-      // Clearing is immediate: a send consumes the draft, and a deferred write
-      // would leave it in storage to be restored as a phantom draft later.
-      if (v === '') {
-        pendingDraftRef.current = ''
-        flushDraft()
-        return
-      }
-      pendingDraftRef.current = v
-      if (draftTimerRef.current !== null) clearTimeout(draftTimerRef.current)
-      draftTimerRef.current = setTimeout(flushDraft, DRAFT_WRITE_DEBOUNCE_MS)
-    },
-    [session.id, flushDraft],
-  )
-
-  useEffect(() => {
-    // `pagehide` covers tab close / navigation; `visibilitychange` covers the
-    // bfcache path where `pagehide` doesn't fire.
-    const flush = () => flushDraft()
-    window.addEventListener('pagehide', flush)
-    document.addEventListener('visibilitychange', flush)
-    return () => {
-      window.removeEventListener('pagehide', flush)
-      document.removeEventListener('visibilitychange', flush)
-      flushDraft()
-    }
-  }, [flushDraft])
-
   // Shell-style history is persisted in one localStorage ring but partitioned
   // by session: composer navigation (Mod+?? Ctrl+P/N) only walks this
   // session's entries, so one panel never surfaces another's prompts. The
@@ -1618,217 +1535,41 @@ export const Chat = memo(function Chat({
   // registry free of entries for closed panels.
   const scrollNavRef = useRef<ScrollNavigator | null>(null)
 
-  /** Run a `!`/`!!` bash command: optimistic placeholder → POST /exec →
-   *  ack/rollback. `share:true` (`!!`) injects the result into the SDK
-   *  transcript so the model sees it (triggers a model turn); the default
-   *  `share:false` (`!`) is local-only — zero model round-trips. Either way
-   *  the client manages the placeholder lifecycle like a normal send. */
-  const runBashCommand = useCallback(async (command: string, opts: { share?: boolean } = {}) => {
-    clearError()
-    const placeholder = `<bash-input>${command}</bash-input>`
-    const pendingId = insertUserMessage(placeholder, turnActiveRef.current)
-    // A user send always returns to the live tail and re-arms follow.
-    scrollNavRef.current?.toBottom()
-    sendingRef.current = true
-    setSending(true)
-    // Shared bash (`!!`) triggers a real model turn — bridge the WorkingBubble
-    // the same way a normal send does. Local `!` produces no turn, so skip it.
-    if (opts.share && !workingRef.current) setPendingTurnSince(Date.now())
-    try {
-      const res = await api.post<{
-        message: { uuid: string; receivedAt?: number }
-      }>(`/sessions/${session.id}/exec`, { command, confirm: true, share: opts.share }, { timeoutMs: 0 })
-      if (pendingId && typeof res.message?.uuid === 'string') {
-        ackUserMessage(pendingId, res.message.uuid, res.message.receivedAt)
-      }
-      // Preserve the share mode in history: `!cmd` vs `!!cmd` so recalling a
-      // previously-shared command re-runs it shared, not silently downgraded
-      // to local. The bash-history filter matches both (`startsWith('!')`).
-      history.add(`${opts.share ? '!!' : '!'}${command}`)
-      setInput('')
-      setComposerFocusSignal((n) => n + 1)
-    } catch (e) {
-      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
-      if (pendingId) rollbackUserMessage(pendingId)
-      setPendingTurnSince(null)
-    } finally {
-      sendingRef.current = false
-      setSending(false)
-    }
-  }, [session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput])
-
-  const send = useCallback(async () => {
-    // Synchronous guard FIRST ?before any await or React state read,
-    // so two rapid Enter presses (within one frame) can't both pass.
-    if (sendingRef.current) return
-    // `!` bash mode — run a shell command directly in the session cwd,
-    // bypassing the model. Detected before slash-command matching so a
-    // command starting with `!` (rare) still routes here. Mirrors Claude
-    // Code's `!` prefix: the command runs unsandboxed in the user's shell.
-    //   `!cmd`  — local only, zero model round-trips, model never sees output.
-    //   `!!cmd` — share with model: injects output into the transcript so the
-    //             model sees it on the next turn (triggers a real model turn).
-    // Routing reads what the user TYPED, never the expanded prompt — a
-    // collapsed paste whose body begins with `!` must reach the model, not the
-    // shell. See planSubmission.
-    const typed = input.trim()
-    const plan = planSubmission(typed, expandPastedText)
-    if (plan.mode === 'bash') {
-      setInput('')
-      await runBashCommand(plan.command, plan.share ? { share: true } : undefined)
-      return
-    }
-    // Expanded here, after routing, so every path below works on the pasted
-    // bodies instead of `[Pasted text #N]`. No alias rewriting — the old
-    // /summarize rewrite died with the app-side compact flow (see
-    // outgoing-text.ts).
-    const { text: bodyExpanded } = composeOutgoing(input, expandPastedText)
-    // A slash invocation is a command, not a prompt: send its body alone and
-    // keep the pending quote cards for the next normal message.
-    const slashCommand = isSlashInvocation(typed)
-    const sentQuotes = slashCommand ? [] : quotes
-    // Model-facing text: quote blocks first (`> …` + blank line + comment),
-    // then a blank line and the user's prose (opencode's model_text layout).
-    // Structured metadata rides alongside: the display body is the prose and
-    // the comments are the quote cards; undefined when there are no cards.
-    const full = composePromptModelText(bodyExpanded, sentQuotes)
-    const promptMetadata = buildPromptMetadata(bodyExpanded, sentQuotes)
-    // Client-side local commands (e.g. /resume) are intercepted here and
-    // handled in-app instead of being POSTed to the SDK. Matched strictly
-    // (first token only) so real SDK/plugin commands still pass through.
-    const local = matchLocalCommand(typed)
-    if (local) {
-      setInput('')
-      local.run({
-        sessionId: session.id,
-        commands: mergedCommands,
-        requestResumeForPanel: onRequestResumeForPanel,
-        openSettingsTab: onOpenSettingsTab,
-        showHelp: onShowHelp,
-        clearSession: requestClearSession,
-        handoffSession: requestHandoffSession,
-      })
-      return
-    }
-    // Image intake is still decoding. Blocking here (not in the composer)
-    // leaves `!cmd` and local `/commands` above working — those never carry
-    // images — while a normal send cannot race past the in-flight batch.
-    if (pastedImages.pending || fileDrafts.pending) {
-      toast.info(tRuntime('chat.attachmentsProcessing'))
-      return
-    }
-    if (fileDrafts.failed) {
-      toast.info(tRuntime('chat.attachmentsFailedSend'))
-      return
-    }
-    if (!full && pastedImages.images.length === 0 && fileDrafts.ready.length === 0) return
-    sendingRef.current = true
-    setSending(true)
-    // Optimistically mark the turn active in the SAME commit as the message
-    // insert below, so the WorkingBubble mounts alongside the message instead
-    // of one frame later (which shifted the viewport and caused scroll jitter).
-    // Guard on workingRef so a mid-turn queued send doesn't leave it stuck.
-    if (!workingRef.current) setPendingTurnSince(Date.now())
-    clearError()
-    // Insert the optimistic placeholder BEFORE the POST. The server
-    // broadcasts the same user message back over WS the moment send/
-    // sendContent runs, so by the time the POST resolves the broadcast
-    // is already on its way. With this ordering the broadcast lands on
-    // an existing pendingUserMessageId and reducer.applyMessage replaces
-    // the placeholder by id ?which works regardless of content shape
-    // (multimodal arrays included). Previously the optimistic insert
-    // ran AFTER await, so the broadcast arrived first and the dedup
-    // (which compares content with ===) failed for image arrays,
-    // leaving two "you" bubbles in the transcript.
-    // First real user turn? Only the session's first HUMAN-typed message
-    // should trigger auto-title (isHumanUserMessage — not the replay-dedup
-    // signature — so command logs and other synthetic user frames that
-    // arrived earlier or via disk replay don't count). Computed BEFORE the
-    // optimistic insert so the placeholder we just inserted can't skew the
-    // count.
-    const isFirstUserTurn = !messagesRef.current.some(isHumanUserMessage)
-    // Build the full outgoing payload BEFORE the optimistic insert so the
-    // placeholder carries the same content (text + image refs + files) the POST
-    // sends — the queued-not-published window then renders images/files
-    // immediately instead of text-only until materialization. Pure; refs are
-    // ready past the pending/failed gates above. Reused for the POST below.
-    const outgoing = buildOutgoingBody(full, pastedImages.images, fileDrafts.ready)
-    // Capture the title images BEFORE the success path clears the composer
-    // drafts; the fire-and-forget title call below reads this pre-clear array.
-    const titleImages = isFirstUserTurn ? autoTitleImages(pastedImages.images) : []
-    const pendingId = insertUserMessage('content' in outgoing ? outgoing.content : outgoing.text, turnActiveRef.current)
-    // A user send always returns to the live tail and re-arms follow — also
-    // for a mid-turn queued send, so its materialized row stays in view.
-    scrollNavRef.current?.toBottom()
-    // Idempotency key for the POST (spec §8.3): the optimistic placeholder id.
-    // Every send now inserts a placeholder (a text-less images/files-only send
-    // carries the attachment array), so the key is always the placeholder id.
-    const clientOperationId = pendingId
-
-    try {
-      // clientOperationId (spec §8.3): the server dedups a retried POST (a lost
-      // ACK the user re-sends) so it cannot mint a second prompt. `outgoing` was
-      // built before the optimistic insert and is reused here — the placeholder
-      // and the POST carry identical content.
-      const res: SendMessageResponse = await api.post<SendMessageResponse>(
-        `/sessions/${session.id}/messages`,
-        { ...outgoing, ...(promptMetadata === undefined ? {} : { metadata: promptMetadata }), clientOperationId },
-      )
-      if (typeof res.message?.uuid === 'string') {
-        ackUserMessage(pendingId, res.message.uuid, res.message.receivedAt)
-      }
-      // Record the sent text + images in the input history (images persist to
-      // the IDB side store keyed by the new entry's id). Unconditional: an
-      // images-only send (empty text) is a legal shape and must be recallable
-      // — the store ignores empty text-only adds itself. Read from
-      // pastedImages BEFORE the clear() below wipes them.
-      history.add(full, pastedImages.images.map(toPersistedImage))
-      setInput('')
-      // A successful prompt consumes only the cards it captured; a slash
-      // command left them for the next message, and cards added while the
-      // POST was in flight survive.
-      consumePendingQuotes(sentQuotes.map((q) => q.key))
-      clearPastedImages()
-      fileDrafts.clearFiles()
-      // Delete the draft's image record IMPERATIVELY, not via the
-      // useDraftImages effect: this continuation runs after the POST, and if
-      // the panel unmounted mid-POST (group switch / close) the effect is
-      // gone and clearPastedImages' setImages is a no-op on the dead
-      // component — without this the unmount flush's record would come back
-      // as a phantom draft of already-sent images. The catch path
-      // deliberately does NOT delete: a failed send leaves the draft.
-      void deleteDraftImages(session.id)
-      // Put focus back on the textarea so the user can keep typing. If
-      // they used Enter-to-send the focus is already there; if they
-      // clicked the Send button it's currently on the button and the
-      // next keystroke wouldn't show up.
-      setComposerFocusSignal((n) => n + 1)
-      // Auto-title (fire-and-forget): on the first user turn of an untitled
-      // session, ask the server to generate a title from this message. The
-      // server no-ops if the user has already named the session, so a
-      // user-chosen title is never overwritten. Image refs ride along so the
-      // naming model can see what the user attached; without them an
-      // image-plus-text turn titles as "asked about an image, none provided".
-      // A failed title call must never affect message sending.
-      if (isFirstUserTurn && !sessionTitleRef.current) {
-        const description = autoTitleDescription(bodyExpanded, full)
-        void api.post(`/sessions/${session.id}/title`, {
-          description,
-          ...(titleImages.length > 0 ? { images: titleImages } : {}),
-        }).catch(() => {})
-      }
-    } catch (e) {
-      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
-      // Roll back the optimistic placeholder so the user sees that the
-      // send failed (text stays in the input, transcript stays clean). Every
-      // send inserts a placeholder, so pendingId is always set.
-      rollbackUserMessage(pendingId)
-      setPendingTurnSince(null)
-    } finally {
-      sendingRef.current = false
-      setSending(false)
-    }
-  }, [input, session.id, history, insertUserMessage, ackUserMessage, rollbackUserMessage, clearError, setInput, clearPastedImages, pastedImages, fileDrafts, expandPastedText, quotes, consumePendingQuotes, mergedCommands, onRequestResumeForPanel, onOpenSettingsTab, onShowHelp, requestClearSession, requestHandoffSession, runBashCommand, toast, tRuntime])
+  const { send, handleSendScheduled } = useChatSendController({
+    sessionId: session.id,
+    input,
+    setInput,
+    expandPastedText,
+    mergedCommands,
+    quotes,
+    consumePendingQuotes,
+    history,
+    pastedImages,
+    fileDrafts,
+    scheduled,
+    insertUserMessage,
+    ackUserMessage,
+    rollbackUserMessage,
+    clearError,
+    clearPastedImages,
+    requestClearSession,
+    requestHandoffSession,
+    onRequestResumeForPanel,
+    onOpenSettingsTab,
+    onShowHelp,
+    toast,
+    tRuntime,
+    setSending,
+    setLocalError,
+    setPendingTurnSince,
+    setComposerFocusSignal,
+    sendingRef,
+    turnActiveRef,
+    workingRef,
+    scrollNavRef,
+    messagesRef,
+    sessionTitleRef,
+  })
 
   // The Overlay primitive owns the focus traps and presence for the settings
   // and plugin-panel overlays; its `mounted && open` active gate engages the
@@ -2164,46 +1905,6 @@ export const Chat = memo(function Chat({
 
   // Stable wrappers so Composer's React.memo isn't defeated by inline arrows.
   const handleSend = useCallback(() => void send(), [send])
-  /** Schedule the current draft for a future time. Shares send()'s body
-   *  construction; on success clears the composer exactly like a send. */
-  const handleSendScheduled = useCallback(async (fireAtMs: number) => {
-    if (pastedImages.pending || fileDrafts.pending) {
-      toast.info(tRuntime('chat.attachmentsProcessing'))
-      return
-    }
-    if (fileDrafts.ready.length > 0) {
-      toast.info(tRuntime('chat.filesCannotSchedule'))
-      return
-    }
-    if (fileDrafts.failed) {
-      toast.info(tRuntime('chat.attachmentsFailedSchedule'))
-      return
-    }
-    // Slash commands are commands, not prompts: like send(), ship the body
-    // alone and leave the pending quote cards for the next normal message.
-    const slashCommand = isSlashInvocation(input.trim())
-    const sentQuotes = slashCommand ? [] : quotes
-    const built = buildScheduledBody(
-      input,
-      pastedImages.images,
-      expandPastedText,
-      sentQuotes,
-    )
-    if (!built) return
-    try {
-      await scheduled.schedule(fireAtMs, built)
-      setInput('')
-      consumePendingQuotes(sentQuotes.map((q) => q.key))
-      clearPastedImages()
-      // Same imperative draft-record delete as send()'s success path — the
-      // schedule consumed the images, and the await above can straddle a
-      // panel unmount exactly like the POST does.
-      void deleteDraftImages(session.id)
-      setComposerFocusSignal((n) => n + 1)
-    } catch (e) {
-      setLocalError(setupRequiredDisplay((e as Error).message) ?? (e as Error).message)
-    }
-  }, [input, scheduled, setInput, consumePendingQuotes, clearPastedImages, pastedImages, fileDrafts, expandPastedText, quotes, setComposerFocusSignal, setLocalError, session.id, toast, tRuntime])
   /** Snippets are persisted server-side and re-inserted in later sessions, so
    *  a `[Pasted text #N]` reference saved as-is would outlive the body backing
    *  it and resolve to nothing (or to a different paste). Store the composed
