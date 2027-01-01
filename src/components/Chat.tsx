@@ -59,8 +59,6 @@ import { PinnedMessageStore } from '../utils/pinned-message-store'
 import { mergeOutlineRows, type LoadedUserRow, type PinnedMessageRow } from '../utils/outline-merge'
 import { api } from '../hooks/useApi'
 import type { UseGitStatusReturn } from '../hooks/useGitStatus'
-import { useLocalizedText } from '../i18n/localizedText'
-import type { LocalizedText } from '../../shared/app-plugins/localized-text'
 import { isPluginSessionSettingsEditable } from '../../shared/app-plugins/session-settings.js'
 import { useSessionSynchronizer } from '../session-sync/useSessionSynchronizer'
 import { useSessionStreamError } from '../session-sync/useSessionStreamError'
@@ -122,10 +120,7 @@ import { ContextMenu, type ContextMenuItem } from './ContextMenu'
 import { permanentDeleteMenuItem, type SessionDeleteHandler } from './session-delete-menu'
 import { ConfirmDialog } from './ConfirmDialog'
 import { exportConversation, exportConversationJson } from '../utils/exportConversation'
-import { useAllContributions } from '../app-plugins/usePluginRegistry'
-import { usePluginCommands } from '../app-plugins/usePluginCommands'
-import { buildWhenContext, filterContributions } from '../app-plugins/when'
-import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconTrash, IconGlobe, IconRotateCcw } from './icons/ToolIcons'
+import { IconSearch, IconFileText, IconFileCode, IconX, IconCopy, IconSettings, IconArrowUp, IconArrowDown, IconArrowDownToLine, IconTrash, IconRotateCcw } from './icons/ToolIcons'
 import { useToast } from '../hooks/useToast'
 import { useT } from '../i18n/useT'
 import { Overlay } from './Overlay'
@@ -153,6 +148,7 @@ import { useChatDraftPersistence } from './useChatDraftPersistence'
 import { useChatSendController } from './useChatSendController'
 import { useChatQuoteController } from './useChatQuoteController'
 import { useChatTurnTailActions } from './useChatTurnTailActions'
+import { useChatPluginSelectionMenu } from './useChatPluginSelectionMenu'
 
 interface Props {
   session: SessionInfo
@@ -1200,9 +1196,6 @@ export const Chat = memo(function Chat({
   }, [session.id, session.lastTurnAt, onDiscard])
   // Plugin selection-menu commands (e.g. Translate). Injected into the
   // existing right-click menu when the user has a text selection.
-  const allContribs = useAllContributions()
-  const text = useLocalizedText()
-  const { execute: executePluginCommand } = usePluginCommands()
 
   /** True when `uuid` is a recorded turn anchor — a successfully-completed
    *  turn's last assistant message. Only such a uuid is a legal "discard
@@ -1306,50 +1299,10 @@ export const Chat = memo(function Chat({
     onForkFromAnchor,
   })
 
-  /** Build plugin ContextMenuItems for the current selection. Returns []
-   *  when there's no selection or no enabled plugin contributes a
-   *  `message.selectionContextMenu` command whose `when` holds. */
-  const buildPluginMenuItems = useCallback((selection: string): ContextMenuItem[] => {
-    if (!selection.trim()) return []
-    const items: Array<{ id: string; title: LocalizedText; commandId: string; when?: string; order?: number; pluginId: string }> = []
-    for (const c of allContribs) {
-      for (const m of c.contextMenus) {
-        if (m.location === 'message.selectionContextMenu') {
-          items.push({ ...m, pluginId: c.pluginId })
-        }
-      }
-    }
-    const ctx = buildWhenContext({ sessionWorking: !!session.working, messageHasSelection: true, messageSelectionLength: selection.length })
-    const filtered = filterContributions(items, ctx)
-    return filtered.map((m) => ({
-      label: text(m.title) ?? m.id,
-      icon: <IconGlobe size={14} />,
-      onClick: () => {
-        // Capture the selection's screen rect at click time so the popover
-        // anchors to where the user selected, not where they clicked the
-        // menu item.
-        const sel = window.getSelection()
-        const rect = sel && sel.rangeCount > 0
-          ? sel.getRangeAt(0).getBoundingClientRect()
-          : new DOMRect(window.innerWidth / 2, window.innerHeight / 2, 0, 0)
-        void executePluginCommand({
-          pluginId: m.pluginId,
-          commandId: m.commandId,
-          context: {
-            source: 'message-selection',
-            invocationId: '',
-            commandId: m.commandId,
-            invokedAt: Date.now(),
-            sessionId: session.id,
-            messageId: '',
-            message: { role: 'assistant', contentBlockType: 'text' },
-            selection: { text: selection, length: selection.length, truncated: false },
-          } as never,
-          anchor: { messageId: '', element: null, rect },
-        })
-      },
-    }))
-  }, [allContribs, executePluginCommand, session.id, session.working, text])
+  const buildPluginMenuItems = useChatPluginSelectionMenu({
+    sessionId: session.id,
+    sessionWorking: !!session.working,
+  })
   // Export-success feedback now goes through the global toast hub.
   const toast = useToast()
   const tRuntime = useT('runtime')

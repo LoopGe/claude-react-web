@@ -550,6 +550,13 @@ also aligns the property name with the bucket it now lives in.
   toast and runtime translator, then feeds the derived lists to
   `McpSettingsTab`; focused tests cover provenance grouping, add-body
   preservation and confirmed toggle cleanup.
+- `src/components/useSettingsUsage.ts` / `.test.tsx`: lazy detailed
+  context-usage read for the Skills tab plus pull-only session usage. It owns
+  the one-shot guard, abort/stale-sequence supersession, retry reset, merged
+  live/detailed usage memo and reload-skills invalidation; the session settings
+  tab union lives in `src/components/settings/settings-tab.ts`. Focused tests
+  cover lazy trigger/merge/once-only behavior, retry after failure and reload
+  invalidation.
 - `src/components/useChatQuoteController.ts` / `.test.tsx`: select-to-quote
   popover state, transcript-area ref, selection anchoring, pending-card
   add/remove/edit/delete and stale-edit auto-close extracted from `Chat.tsx`;
@@ -560,6 +567,11 @@ also aligns the property name with the bucket it now lives in.
   lookup, fork-to-anchor dispatch and safe fork-anchor resolution (against
   discard anchors) extracted from `Chat.tsx`; focused tests cover lookup,
   fork dispatch and failed-turn anchor degradation.
+- `src/components/useChatPluginSelectionMenu.tsx` / `.test.tsx`:
+  message-selection context-menu items derived from plugin contributions by
+  location + `when`, with click forwarding the selection/anchor to the plugin
+  command runner; focused tests cover filtering, command context and
+  session-working suppression.
 - `src/app-plugins/panel-ui/` (`shared.ts`, `leaf-nodes.tsx`, `HostNode.tsx`,
   `PluginPanelViewMount.tsx`): plugin panel tree renderer split into pure
   helpers/context, leaf components, node dispatch and mount lifecycle;
@@ -829,7 +841,9 @@ Given up / known edges:
   API mutation orchestration and composition rather than tab-specific JSX.
   MCP status/provenance/action loading belongs in `useSettingsMcp.ts`; extend
   that hook rather than regrowing MCP polling/optimistic logic in the panel.
-  Plugin panel node rendering belongs under
+  Skills detailed-usage loading/retry/reload and session-usage state belong in
+  `useSettingsUsage.ts`; extend that hook rather than regrowing lazy-load and
+  merge logic in the panel. Plugin panel node rendering belongs under
   `src/app-plugins/panel-ui/`; keep the `panel-ui.tsx` public re-export stable
   for host consumers and tests.
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
@@ -852,7 +866,8 @@ Given up / known edges:
   selection/popover behavior extends the controller rather than the panel;
   pending-card persistence and send-time composition stay in
   `usePendingQuotes` / `prompt-comments`; new turn-tail behavior extends the
-  turn-tail hook instead of the panel.
+  turn-tail hook instead of the panel; plugin selection-menu filtering and
+  command dispatch live in `useChatPluginSelectionMenu.tsx`.
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
   sessions, actions, plugin sources, files, links) and settle/drill/dismiss
   actions live in `useComposerAtPicker.ts`; `Composer.tsx` owns the editor,
@@ -953,7 +968,9 @@ Given up / known edges:
   split plus the new quote-controller hook tests keep those suites plus
   QuoteSelectionToolbar green (73 tests, including 5 hook cases). The MCP
   controller hook adds 3 focused tests (62 combined with SettingsPanel suites)
-  and the turn-tail hook adds 2 focused tests.
+  and the turn-tail hook adds 2 focused tests. The settings usage hook adds 3
+  focused tests (49 combined with the SettingsPanel/MCP hook suites) and the
+  plugin selection-menu hook adds 2 focused tests.
   `tsc -p tsconfig.json --noEmit`, `tsc -p tsconfig.node.json --noEmit`,
   `npm run lint`, `npm run verify:agent-notes` and `npm run build` pass, and
   `server/session-manager.test.ts` + the transcript/sidecar/store/writer suites
