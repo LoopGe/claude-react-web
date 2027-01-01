@@ -43,6 +43,14 @@ import { AnimatePresence } from 'motion/react'
 import { ModelPicker } from './ModelPicker'
 import { AgentPicker } from './AgentPicker'
 import { resolveModelCapabilities } from '../../shared/model-capability'
+import {
+  thinkingDisplayOf,
+  withThinkingDisplay,
+  withoutThinkingDisplay,
+  preserveThinkingDisplay,
+  isThinkingDisplaySwitchable,
+} from './chat-panel-settings'
+import { useSessionSettingsCommits } from './useSessionSettingsCommits'
 import { cycleEffortLevel, isEffortCycleShortcut } from '../utils/effort-cycle'
 import { getEscapeStackCount } from '../hooks/floating-surface-registry'
 import { basenameOf } from '../utils/paths'
@@ -50,13 +58,8 @@ import { ProjectPopover } from './ProjectPopover'
 import { IconCheck, IconFolder, IconLoader, IconGauge, IconBrain, IconEyeOff, IconMask, IconGitBranch, IconGitFork, IconRefresh } from './icons/ToolIcons'
 import { useAgentDefinitions } from '../hooks/useAgentDefinitions'
 import { PermissionModeIcon, permissionModeLabel } from './permission-mode-display'
-import {
-  PERMISSION_PRESETS,
-  canonicalModeForPreset,
-  presetForMode,
-  type PermissionPresetId,
-} from '../../shared/permission-modes'
-import type { EffortLevel, PermissionMode, SessionInfo, SlashCommand, ThinkingDisplay, ThinkingSetting } from '../types'
+import { PERMISSION_PRESETS, presetForMode } from '../../shared/permission-modes'
+import type { PermissionMode, SessionInfo, SlashCommand } from '../types'
 import type { ClearSessionOptions, SettingsTabName } from '../local-commands'
 import type { MessageJumpTarget } from '../../shared/message-jump'
 import type { GlobalPrefs } from '../types/config'
@@ -70,28 +73,6 @@ import type { ComposerSnippetsApi } from '../hooks/useComposerSnippets'
  *  is disabled for its whole flight regardless — this only gates the glyph, so
  *  a sub-second switch shows nothing beyond the chip's disabled styling. */
 const MODEL_SWITCH_INDICATOR_DELAY_MS = 1000
-
-/** Optimistic-update helper: POST to `apiPath`, update session on success,
- *  rollback + show error toast on failure. Returns the round-trip promise so
- *  callers can track in-flight state (the model chip's spinner); it never
- *  rejects — the failure path is the toast + rollback above. */
-function commitWithRollback(
-  session: SessionInfo,
-  apiPath: string,
-  payload: Record<string, unknown>,
-  before: Partial<SessionInfo>,
-  errorMsg: string,
-  onSessionUpdate: (s: SessionInfo) => void,
-  showError: (msg: string) => void,
-) {
-  return api
-    .post<{ session: SessionInfo }>(apiPath, payload)
-    .then((r) => onSessionUpdate(r.session))
-    .catch(() => {
-      showError(errorMsg)
-      onSessionUpdate({ ...session, ...before } as SessionInfo)
-    })
-}
 
 export interface ChatPanelProps {
   session: SessionInfo
@@ -725,167 +706,33 @@ export const ChatPanel = memo(function ChatPanel({
   }, [worktreeOpen, activeWorktree, onCloseWorktree])
 
 
-  const commitPermissionMode = (preset: PermissionPresetId) => {
-    // Compare by projection: opening a legacy session on acceptEdits and
-    // picking Auto is a no-op, not a pointless write.
-    if (preset === presetForMode(session.permissionMode)) return
-    const mode = canonicalModeForPreset(preset)
-    commitWithRollback(
-      session,
-      `/sessions/${session.id}/permission-mode`,
-      { mode },
-      { permissionMode: session.permissionMode },
-      tRuntime('chatPanel.permissionModeFailed'),
-      onSessionUpdate,
-      toast.error,
-    )
-  }
-
-  const commitFastMode = useCallback(() => {
-    const next = !(session.fastMode ?? false)
-    commitWithRollback(
-      session,
-      `/sessions/${session.id}/fast-mode`,
-      { enabled: next },
-      { fastMode: session.fastMode },
-      tRuntime('chatPanel.fastModeFailed'),
-      onSessionUpdate,
-      toast.error,
-    )
-  }, [session, onSessionUpdate, toast.error, tRuntime])
-
-  /** Commit an explicit (or cleared) reasoning level through /effort-level.
-   *  The model seat routes a same-model pick here; a different model commits
-   *  the pair atomically via commitModelEffort instead. */
-  const commitEffortLevel = (level: EffortLevel | undefined) => {
-    // Guard against a no-op commit when the explicit level is unchanged
-    // (undefined = Default / no explicit level).
-    if (level === session.effortLevel) return
-    // Optimistically update the session so the model badge's effort readout
-    // follows instantly. commitWithRollback reconciles to the server's
-    // response and rolls back to `before` if the POST fails.
-    const optimistic: SessionInfo = { ...session }
-    if (level === undefined) delete optimistic.effortLevel
-    else optimistic.effortLevel = level
-    onSessionUpdate(optimistic)
-    commitWithRollback(
-      session,
-      `/sessions/${session.id}/effort-level`,
-      { level: level ?? null },
-      { effortLevel: session.effortLevel },
-      tRuntime('chatPanel.effortFailed'),
-      onSessionUpdate,
-      toast.error,
-    )
-  }
-
-  /** The model seat's commit: one pick carries the model AND the reasoning
-   *  level it should run with (undefined = no explicit level — the model's
-   *  default applies). Same model → only the effort changes (the existing
-   *  endpoint); a different model → a single /model POST with the effort so
-   *  the pair lands atomically (the server validates the level against the
-   *  target model before switching). */
-  const commitModelEffort = (nextModel: string, effort: EffortLevel | undefined) => {
-    setModelMenu(null)
-    if (chipsDisabled || modelSwitchLabel !== null) return
-    const value = nextModel.trim()
-    if (value === (session.model ?? '')) {
-      commitEffortLevel(effort)
-      return
-    }
-    setModelSwitchLabel(shortenModel(value, tStatus))
-    const optimistic: SessionInfo = { ...session, model: value }
-    if (effort === undefined) delete optimistic.effortLevel
-    else optimistic.effortLevel = effort
-    // Project the target model's reasoning metadata so the badge does not show
-    // the previous model's level during the switch (the server response
-    // replaces it with the authoritative projection).
-    const target = resolveModelReasoning(value)
-    optimistic.effortOptions = target.efforts.map(({ id, name }) => ({ id, name }))
-    optimistic.effortDefault = target.defaultEffort
-    onSessionUpdate(optimistic)
-    void commitWithRollback(
-      session,
-      `/sessions/${session.id}/model`,
-      { model: value, effort: effort ?? null },
-      { model: session.model, effortLevel: session.effortLevel },
-      tRuntime('chatPanel.modelFailed'),
-      onSessionUpdate,
-      toast.error,
-    ).finally(() => setModelSwitchLabel(null))
-  }
-  /** Switch the MAIN-THREAD agent (persona) — its system prompt, model and
-   *  tool restrictions. `null` clears it back to a plain session.
-   *
-   *  Not the same thing as "Run as agent" (RunAsAgentControl), which asks the
-   *  model to DELEGATE a task to a subagent. This changes who the main
-   *  conversation itself is. */
-  const commitAgent = (name: string | null) => {
-    setPersonaMenu(null)
-    if ((name ?? '') === (session.agent ?? '')) return
-    commitWithRollback(
-      session,
-      `/sessions/${session.id}/agent`,
-      { agent: name },
-      { agent: session.agent },
-      tRuntime('chatPanel.agentFailed'),
-      onSessionUpdate,
-      toast.error,
-    )
-  }
-
-  /** Current thinking display mode, or undefined when unset / thinking off. */
-  const displayOf = (t: ThinkingSetting | undefined): ThinkingDisplay | undefined =>
-    t && t.type !== 'disabled' ? t.display : undefined
-  const currentDisplay = displayOf(session.thinking)
-
-  /** Attach a display mode (no-op when thinking is off — the disabled variant
-   *  carries no display, matching SDK ThinkingDisabled). */
-  const withDisplay = (t: ThinkingSetting, display: ThinkingDisplay): ThinkingSetting =>
-    t.type === 'disabled' ? t
-      : t.type === 'adaptive' ? { type: 'adaptive', display }
-      : { type: 'enabled', budgetTokens: t.budgetTokens, display }
-
-  /** Strip the display mode — the "use default" choice. */
-  const withoutDisplay = (t: ThinkingSetting): ThinkingSetting =>
-    t.type === 'disabled' ? t
-      : t.type === 'adaptive' ? { type: 'adaptive' }
-      : { type: 'enabled', budgetTokens: t.budgetTokens }
-
-  /** Carry the current display onto a budget/type change so switching budget
-   *  never silently resets the user's display choice. */
-  const preserveDisplay = (next: ThinkingSetting): ThinkingSetting =>
-    next.type !== 'disabled' && next.display === undefined && currentDisplay
-      ? { ...next, display: currentDisplay }
-      : next
-
-  const commitThinking = (setting: ThinkingSetting, opts?: { clearDisplay?: boolean }) => {
-    const prev = session.thinking
-    if (
-      prev != null &&
-      displayOf(setting) === displayOf(prev) &&
-      ((setting.type === 'adaptive' && prev.type === 'adaptive') ||
-        (setting.type === 'disabled' && prev.type === 'disabled') ||
-        (setting.type === 'enabled' && prev.type === 'enabled' && prev.budgetTokens === setting.budgetTokens))
-    ) return
-    onSessionUpdate({ ...session, thinking: setting })
-    commitWithRollback(
-      session,
-      `/sessions/${session.id}/thinking`,
-      { thinking: setting, clearDisplay: opts?.clearDisplay === true },
-      { thinking: session.thinking },
-      tRuntime('chatPanel.thinkingFailed'),
-      onSessionUpdate,
-      toast.error,
-    )
-  }
+  const {
+    commitPermissionMode,
+    commitFastMode,
+    commitEffortLevel,
+    commitModelEffort,
+    commitAgent,
+    commitThinking,
+  } = useSessionSettingsCommits({
+    session,
+    onSessionUpdate,
+    showError: toast.error,
+    tRuntime,
+    tStatus,
+    chipsDisabled,
+    modelSwitchLabel,
+    setModelSwitchLabel,
+    closeModelMenu: () => setModelMenu(null),
+    closePersonaMenu: () => setPersonaMenu(null),
+    resolveModelReasoning,
+  })
+  const currentDisplay = thinkingDisplayOf(session.thinking)
   // A LIVE display switch is only expressible with a concrete token budget
   // (setMaxThinkingTokens(tokens, display)); a bare {type:'enabled'} — no
   // budget, accepted at create — has none, so the reasoning items would 400
   // on such a session. Hide the section there instead of shipping dead
   // buttons. (Everything else — unset, adaptive, budgeted enabled — passes.)
-  const reasoningSwitchable =
-    session.thinking?.type !== 'enabled' || session.thinking.budgetTokens != null
+  const reasoningSwitchable = isThinkingDisplaySwitchable(session.thinking)
   // Thinking chip gating (three-state like effort): undefined capability →
   // show the chip (fail-open); false → hide it. The chip label shows the
   // effective setting — Auto (model decides) unless the user pinned Off or a
@@ -1484,7 +1331,7 @@ export const ChatPanel = memo(function ChatPanel({
                 {
                   label: t('panel.thinking.auto'),
                   icon: session.thinking == null || session.thinking.type === 'adaptive' ? <IconCheck size={14} /> : ' ',
-                  onClick: () => { setThinkingMenu(null); commitThinking(preserveDisplay({ type: 'adaptive' })) },
+                  onClick: () => { setThinkingMenu(null); commitThinking(preserveThinkingDisplay({ type: 'adaptive' }, currentDisplay)) },
                 },
                 {
                   label: t('panel.thinking.off'),
@@ -1496,7 +1343,7 @@ export const ChatPanel = memo(function ChatPanel({
                   icon: session.thinking?.type === 'enabled' && session.thinking.budgetTokens === n
                     ? <IconCheck size={14} />
                     : ' ',
-                  onClick: () => { setThinkingMenu(null); commitThinking(preserveDisplay({ type: 'enabled', budgetTokens: n })) },
+                  onClick: () => { setThinkingMenu(null); commitThinking(preserveThinkingDisplay({ type: 'enabled', budgetTokens: n }, currentDisplay)) },
                 })),
                 // Reasoning-display section — only while thinking is actually on
                 // (disabled carries no display; SDK ThinkingDisabled omits it)
@@ -1508,12 +1355,12 @@ export const ChatPanel = memo(function ChatPanel({
                   {
                     label: t('panel.thinking.reasoningDefault'),
                     icon: currentDisplay === undefined ? <IconCheck size={14} /> : ' ',
-                    onClick: () => { setThinkingMenu(null); if (currentDisplay !== undefined) commitThinking(withoutDisplay(session.thinking ?? { type: 'adaptive' }), { clearDisplay: true }) },
+                    onClick: () => { setThinkingMenu(null); if (currentDisplay !== undefined) commitThinking(withoutThinkingDisplay(session.thinking ?? { type: 'adaptive' }), { clearDisplay: true }) },
                   },
                   {
                     label: t('panel.thinking.reasoningSummarized'),
                     icon: currentDisplay === 'summarized' ? <IconCheck size={14} /> : ' ',
-                    onClick: () => { setThinkingMenu(null); commitThinking(withDisplay(session.thinking ?? { type: 'adaptive' }, 'summarized')) },
+                    onClick: () => { setThinkingMenu(null); commitThinking(withThinkingDisplay(session.thinking ?? { type: 'adaptive' }, 'summarized')) },
                   },
                   {
                     // SDK 0.3.295: one short title per thinking stretch
@@ -1523,12 +1370,12 @@ export const ChatPanel = memo(function ChatPanel({
                     // toast and the display stays as it was.
                     label: t('panel.thinking.reasoningHighlights'),
                     icon: currentDisplay === 'highlights' ? <IconCheck size={14} /> : ' ',
-                    onClick: () => { setThinkingMenu(null); commitThinking(withDisplay(session.thinking ?? { type: 'adaptive' }, 'highlights')) },
+                    onClick: () => { setThinkingMenu(null); commitThinking(withThinkingDisplay(session.thinking ?? { type: 'adaptive' }, 'highlights')) },
                   },
                   {
                     label: t('panel.thinking.reasoningHidden'),
                     icon: currentDisplay === 'omitted' ? <IconCheck size={14} /> : ' ',
-                    onClick: () => { setThinkingMenu(null); commitThinking(withDisplay(session.thinking ?? { type: 'adaptive' }, 'omitted')) },
+                    onClick: () => { setThinkingMenu(null); commitThinking(withThinkingDisplay(session.thinking ?? { type: 'adaptive' }, 'omitted')) },
                   },
                 ] : []),
               ]}
