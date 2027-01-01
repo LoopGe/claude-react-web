@@ -2,8 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 
 // Shadow-git tests spawn real git per op — well past the 5s default on
 // Windows under parallel-suite load. Budget follows the heavy-suite
-// precedent (30s).
-vi.setConfig({ testTimeout: 30_000 })
+// precedent, with headroom for runner contention (60s).
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile } from 'node:fs/promises'

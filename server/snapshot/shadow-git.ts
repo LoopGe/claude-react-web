@@ -50,14 +50,26 @@ function args(repo: ShadowRepo, cmd: string[]): string[] {
  *  N: <head+tail-trimmed stderr>') — the tail trim keeps the offending rev
  *  of a `bad revision` error visible. */
 async function run(cwd: string, argv: string[], opts?: { allowExit?: ReadonlySet<number> }) {
-  const r = await runGit(cwd, argv, { timeoutMs: SHADOW_GIT_TIMEOUT_MS, allowExitCodes: opts?.allowExit })
+  const r = await runGit(cwd, argv, {
+    timeoutMs: SHADOW_GIT_TIMEOUT_MS,
+    allowExitCodes: opts?.allowExit,
+    // Shadow commands are serialized by SnapshotService; read-only probes and
+    // write-tree must not take optional index locks against the user's repo
+    // or each other (the shadow index is updated only by explicit add/rm).
+    noOptionalLocks: true,
+  })
   return { stdout: r.stdout, stderr: r.stderr, code: r.exitCode }
 }
 
 /** runGit with `stdin` piped in; resolves on ANY numeric exit code (callers
  *  branch on it — `check-ignore` uses 0/1). Spawn-level failures throw. */
 async function runStdin(cwd: string, argv: string[], stdin: string) {
-  const r = await runGit(cwd, argv, { timeoutMs: SHADOW_GIT_TIMEOUT_MS, allowAnyExitCode: true, stdin })
+  const r = await runGit(cwd, argv, {
+    timeoutMs: SHADOW_GIT_TIMEOUT_MS,
+    allowAnyExitCode: true,
+    stdin,
+    noOptionalLocks: true,
+  })
   return { stdout: r.stdout, stderr: r.stderr, code: r.exitCode }
 }
 
