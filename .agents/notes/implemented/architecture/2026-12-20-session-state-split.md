@@ -788,9 +788,18 @@ Given up / known edges:
   for host consumers and tests.
 - Composer's `@` picker trigger/query state, candidate row assembly (quotes,
   sessions, actions, plugin sources, files, links) and settle/drill/dismiss
+  actions live in `useComposerAtPicker.ts`; history recall + wheel navigation +
+  draft-image stash live in `useComposerHistoryNavigation.ts`. `Composer.tsx`
+  owns the editor, attachments and layout. New mention sources extend the
+  picker hook rather than growing Composer.
+- Chat composer draft restoration/debounced persistence lives in
+  `useChatDraftPersistence.ts`; send / bash / scheduled-send orchestration lives
+  in `useChatSendController.ts`. `Chat.tsx` keeps transcript subscriptions,
+  refs, quote UI and local/command callbacks and wires them into the hooks.
+- Composer's `@` picker trigger/query state, candidate row assembly (quotes,
+  sessions, actions, plugin sources, files, links) and settle/drill/dismiss
   actions live in `useComposerAtPicker.ts`; `Composer.tsx` owns the editor,
-  attachments, history navigation and layout. New mention sources extend the
-  hook rather than growing Composer.
+  attachments and layout. New mention sources extend the hook rather than growing Composer.r.
 - Pure git porcelain/diff parsers, path/ref validators and diff truncators live
   in `server/git-parse.ts`; `git.ts` owns the `runGit` execution layer and
   re-exports the public helper surface (`trimGitErrorOutput`,
